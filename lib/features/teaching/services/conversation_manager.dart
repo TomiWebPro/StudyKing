@@ -179,6 +179,12 @@ class ConversationManager {
   static const double _masteryThreshold = 0.7;
   static const double _struggleThreshold = 0.3;
   static const double _paceIncrement = 0.15;
+
+  /// Step applied when the student explicitly asks to slow down / speed up.
+  /// Larger than [_paceIncrement] so one clear request immediately crosses the
+  /// prompt's 0.8 / 1.2 thresholds instead of needing two turns
+  /// (agent_must_read.md §28-45 "interrupt explanations… adapt").
+  static const double _explicitPaceStep = 0.3;
   static const double _maxPace = 1.5;
   static const double _minPace = 0.5;
   static const double _defaultConfidence = 0.5;
@@ -327,6 +333,7 @@ class ConversationManager {
     //     follow-up teaching reply) in _lastExerciseQuestion.
     _detectExerciseRequest(content);
     _updateConfusionSignal(content);
+    final paceFeedback = _updatePaceFeedback(content);
 
     final buffer = StringBuffer();
     var emittedLength = 0;
@@ -341,6 +348,7 @@ class ConversationManager {
       confusionCount: max(_consecutiveIncorrect, _consecutiveConfusionSignals),
       masteryContext: masteryContext,
       lessonPlanContext: lessonPlanContext,
+      paceFeedback: paceFeedback,
     );
 
     try {
@@ -613,6 +621,58 @@ class ConversationManager {
     ],
   };
 
+  /// Explicit pacing requests a student may make mid-lesson. Unlike the
+  /// inferred [adaptivePace] (driven by exercise correctness), these are direct
+  /// instructions the tutor must honour immediately: "this is too fast" must
+  /// slow the lesson down even when the last exercise answer was correct.
+  /// agent_must_read.md §28-45 ("interrupt explanations… adapt to student
+  /// understanding") and §65 ("adjusting study pacing").
+  static const Map<String, Map<String, List<String>>> _paceKeywordsByLocale = {
+    'en': {
+      'slower': [
+        'too fast',
+        'go slower',
+        'speak slower',
+        'slow down',
+        'slow it down',
+        "can't keep up",
+        'cant keep up',
+        'overwhelmed by the pace',
+        'too quickly',
+      ],
+      'faster': [
+        'too slow',
+        'go faster',
+        'speed up',
+        'move faster',
+        'faster please',
+        'too easy',
+      ],
+    },
+    'es': {
+      'slower': [
+        'demasiado rápido',
+        'demasiado rapido',
+        'más despacio',
+        'mas despacio',
+        'más lento',
+        'mas lento',
+        've más lento',
+        've mas lento',
+        'baja el ritmo',
+      ],
+      'faster': [
+        'demasiado lento',
+        'más rápido',
+        'mas rapido',
+        've más rápido',
+        've mas rapido',
+        'acelera',
+        'sube el ritmo',
+      ],
+    },
+  };
+
   List<String> _getContinueKeywords() {
     if (!_continueKeywordsByLocale.containsKey(localeName)) {
       _logger.w('No continue keywords for locale $localeName, falling back to en');
@@ -657,6 +717,34 @@ class ConversationManager {
     } else if (_getContinueKeywords().any((k) => lower.contains(k))) {
       _consecutiveConfusionSignals = 0;
     }
+  }
+
+  /// Detects an explicit pacing request ("this is too fast", "go faster", …)
+  /// in the student's message and nudges [adaptivePace] immediately, returning
+  /// the direction so the prompt can add a one-turn acknowledgement directive.
+  ///
+  /// The numeric nudge is larger than an exercise-driven step so a single clear
+  /// request crosses the prompt's slow/accelerate thresholds. The returned
+  /// directive still fires when the pace is already clamped at
+  /// [_minPace]/[_maxPace], so a repeated request is never silently ignored.
+  PaceFeedback? _updatePaceFeedback(String content) {
+    final lower = content.normalized;
+    final keywords =
+        _paceKeywordsByLocale[localeName] ?? _paceKeywordsByLocale['en']!;
+    final wantsSlower = keywords['slower']!.any((k) => lower.contains(k));
+    final wantsFaster = keywords['faster']!.any((k) => lower.contains(k));
+    // Ignore ambiguous messages that somehow contain both directions.
+    if (wantsSlower == wantsFaster) return null;
+
+    if (wantsSlower) {
+      adaptivePace = max(adaptivePace - _explicitPaceStep, _minPace);
+      _logger.i('Explicit pacing feedback detected: student asked to slow down');
+      return PaceFeedback.slower;
+    }
+
+    adaptivePace = min(adaptivePace + _explicitPaceStep, _maxPace);
+    _logger.i('Explicit pacing feedback detected: student asked to speed up');
+    return PaceFeedback.faster;
   }
 
   void transitionToTeaching() {

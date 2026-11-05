@@ -16,6 +16,13 @@ class PromptEntry {
   });
 }
 
+/// Direction of an explicit student pacing request ("this is too fast" /
+/// "can we go faster"). Detected by [ConversationManager] from the student's
+/// message and surfaced as a one-turn prompt directive so the tutor honours
+/// the request even when [ConversationManager.adaptivePace] is already clamped
+/// (agent_must_read.md §28-45 "adapt explanations to student understanding").
+enum PaceFeedback { slower, faster }
+
 class ConversationPromptSet {
   static final Logger _logger = const Logger('ConversationPromptSet');
 
@@ -59,6 +66,7 @@ class ConversationPromptSet {
     int confusionCount = 0,
     String? masteryContext,
     String? lessonPlanContext,
+    PaceFeedback? paceFeedback,
   }) {
     final l10n = lookupAppLocalizations(Locale(localeName));
     final paceContext = switch (adaptivePace) {
@@ -90,6 +98,14 @@ class ConversationPromptSet {
     if (confusionCount >= 2) {
       final confusionDirective = _buildConfusionDirective(confusionCount);
       systemPrompt = '$systemPrompt\n\n$confusionDirective';
+    }
+    // Explicit pacing feedback ("this is too fast" / "go faster") is the most
+    // direct signal of the student's desired pace. It is a one-turn directive:
+    // the numeric adaptivePace has already been adjusted by ConversationManager,
+    // and this tells the tutor to acknowledge the request and change how much
+    // material it delivers (agent_must_read.md §28-45, §65).
+    if (paceFeedback != null) {
+      systemPrompt = '$systemPrompt\n\n${_buildPaceFeedbackDirective(paceFeedback)}';
     }
     // Inject the student's mastery history (weak topics + recent lessons) so
     // the tutor adapts to actual progress rather than only the current topic
@@ -144,6 +160,31 @@ class ConversationPromptSet {
         '- Ask the student to share their working or thinking process.\n'
         '- If confusion persists, suggest a brief practice session on the '
         'prerequisite concept before continuing.';
+  }
+
+  /// Builds the one-turn directive that honours an explicit pacing request.
+  /// LLM-facing prompt text stays in invariant English (AGENTS.md i18n rules).
+  String _buildPaceFeedbackDirective(PaceFeedback feedback) {
+    switch (feedback) {
+      case PaceFeedback.slower:
+        return 'STUDENT PACING FEEDBACK: the student just asked you to slow '
+            'down. Adapt this response:\n'
+            '- Acknowledge the request in one short sentence and reassure the '
+            'student that you will go slower.\n'
+            '- Cover only one idea at a time; shrink the amount of new content '
+            'and pause before adding another step.\n'
+            '- End with a quick understanding check (e.g. "Does that make '
+            'sense so far?").';
+      case PaceFeedback.faster:
+        return 'STUDENT PACING FEEDBACK: the student just asked you to move '
+            'faster. Adapt this response:\n'
+            '- Acknowledge the request briefly and raise the pace of the '
+            'lesson.\n'
+            '- Skip redundant recap, combine obvious steps, and move to the '
+            'next idea sooner.\n'
+            '- Keep the material correct and still end with a quick check '
+            'question.';
+    }
   }
 
   PromptEntry summary({

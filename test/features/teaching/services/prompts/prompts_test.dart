@@ -333,6 +333,43 @@ void main() {
         expect(entry.systemPrompt, isNot(contains('STUDENT CONFUSION DETECTED')));
       });
 
+      test('system prompt includes slow-down directive for explicit pacing feedback', () {
+        final entry = promptSet.tutorMessage(
+          subjectId: _testSubjectId,
+          topicTitle: _testTopicTitle,
+          adaptivePace: 1.0,
+          phase: ConversationPhase.teaching,
+          paceFeedback: PaceFeedback.slower,
+        );
+        expect(entry.systemPrompt, contains('STUDENT PACING FEEDBACK'));
+        expect(entry.systemPrompt, contains('slow down'));
+        expect(entry.systemPrompt, contains('one idea at a time'));
+        expect(entry.systemPrompt, contains('understanding check'));
+      });
+
+      test('system prompt includes speed-up directive for explicit pacing feedback', () {
+        final entry = promptSet.tutorMessage(
+          subjectId: _testSubjectId,
+          topicTitle: _testTopicTitle,
+          adaptivePace: 1.0,
+          phase: ConversationPhase.teaching,
+          paceFeedback: PaceFeedback.faster,
+        );
+        expect(entry.systemPrompt, contains('STUDENT PACING FEEDBACK'));
+        expect(entry.systemPrompt, contains('move faster'));
+        expect(entry.systemPrompt, contains('Skip redundant recap'));
+      });
+
+      test('system prompt omits pacing directive when no feedback was detected', () {
+        final entry = promptSet.tutorMessage(
+          subjectId: _testSubjectId,
+          topicTitle: _testTopicTitle,
+          adaptivePace: 1.0,
+          phase: ConversationPhase.teaching,
+        );
+        expect(entry.systemPrompt, isNot(contains('STUDENT PACING FEEDBACK')));
+      });
+
       group('lesson plan context injection', () {
         test('injects lessonPlanContext with block type label and section title', () {
           const planContext = 'Current lesson plan: '

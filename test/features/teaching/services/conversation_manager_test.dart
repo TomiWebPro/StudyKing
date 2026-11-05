@@ -985,6 +985,78 @@ void main() {
       });
     });
 
+    group('explicit pacing feedback', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('slows the lesson down when the student says it is too fast',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        expect(manager.adaptivePace, equals(1.0));
+
+        await manager.sendMessage('This is too fast, please slow down').toList();
+
+        expect(manager.adaptivePace, lessThan(0.8));
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(llmService.lastSystemPrompt!, contains('STUDENT PACING FEEDBACK'));
+        expect(llmService.lastSystemPrompt!, contains('slow down'));
+      });
+
+      test('speeds the lesson up when the student says it is too slow',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        await manager.sendMessage('This is too slow, can we go faster?').toList();
+
+        expect(manager.adaptivePace, greaterThan(1.2));
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(llmService.lastSystemPrompt!, contains('STUDENT PACING FEEDBACK'));
+        expect(llmService.lastSystemPrompt!, contains('move faster'));
+      });
+
+      test('honours pacing feedback even when pace is clamped at the floor',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.adaptivePace = 0.5;
+
+        await manager.sendMessage('Please slow down').toList();
+
+        expect(manager.adaptivePace, equals(0.5));
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(llmService.lastSystemPrompt!, contains('STUDENT PACING FEEDBACK'));
+      });
+
+      test('pacing directive is transient and the adjusted pace persists',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        await manager.sendMessage('This is too fast').toList();
+        expect(llmService.lastSystemPrompt!, contains('STUDENT PACING FEEDBACK'));
+
+        await manager.sendMessage('Tell me more about fractions').toList();
+
+        expect(
+          llmService.lastSystemPrompt!,
+          isNot(contains('STUDENT PACING FEEDBACK')),
+        );
+        // The directive is one-turn, but the numeric pace adjustment persists.
+        expect(manager.adaptivePace, lessThan(0.8));
+      });
+
+      test('detects localized pacing feedback', () async {
+        // Keyword detection reads the live localeName, so a Spanish student
+        // asking to slow down is recognised without an English phrase.
+        manager.localeName = 'es';
+        await manager.sendMessage('Hola').toList();
+
+        await manager.sendMessage('Esto es demasiado rápido, más despacio').toList();
+
+        expect(manager.adaptivePace, lessThan(0.8));
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(llmService.lastSystemPrompt!, contains('STUDENT PACING FEEDBACK'));
+      });
+    });
+
     group('mastery context injection', () {
       setUp(() async {
         await manager.initialize();
