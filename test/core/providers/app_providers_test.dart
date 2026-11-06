@@ -5,7 +5,9 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/badge_service.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
@@ -137,6 +139,43 @@ void main() {
 
       expect(en, isA<BadgeService>());
       expect(es, isNot(same(en)));
+    });
+  });
+
+  group('engagementSchedulerConfigProvider', () {
+    test('behavioral: targets the persisted student id, not "default"',
+        () async {
+      final container = ProviderContainer(
+        overrides: [
+          studentIdProvider.overrideWith((ref) async => 'student-42'),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Let the async student-id provider resolve before reading the config.
+      await container.read(studentIdProvider.future);
+      final config = container.read(engagementSchedulerConfigProvider);
+
+      expect(config.studentId, equals('student-42'));
+      expect(config.studentId,
+          isNot(equals(EngagementSchedulerConfig.fallbackStudentId)));
+    });
+
+    test('behavioral: falls back only when the persisted id is empty',
+        () async {
+      final container = ProviderContainer(
+        overrides: [
+          studentIdProvider.overrideWith((ref) async => ''),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(studentIdProvider.future);
+
+      expect(
+        container.read(engagementSchedulerConfigProvider).studentId,
+        equals(EngagementSchedulerConfig.fallbackStudentId),
+      );
     });
   });
 

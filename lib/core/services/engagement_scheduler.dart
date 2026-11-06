@@ -24,6 +24,10 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 
 class EngagementSchedulerConfig {
+  /// Id used when the persisted student id is unavailable (tests, or a very
+  /// early startup read). Production wiring must pass the real id.
+  static const String fallbackStudentId = 'default';
+
   final int checkHour;
   final int checkMinute;
   final String studentId;
@@ -31,7 +35,7 @@ class EngagementSchedulerConfig {
   const EngagementSchedulerConfig({
     this.checkHour = 9,
     this.checkMinute = 0,
-    this.studentId = 'default',
+    this.studentId = fallbackStudentId,
   });
 
   Duration get nextCheckDelay {

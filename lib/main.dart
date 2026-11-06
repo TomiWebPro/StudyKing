@@ -265,9 +265,14 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       // Build LLM config + MentorService so proactive wellbeing nudges can fire
       // from the daily check timer (Vision: mentor off-period engagement).
       final config = settings != null ? _buildLlmConfigFromSettings(settings) : null;
+      // Both the proactive MentorService and the EngagementScheduler must
+      // address the persisted student; falling back to the scheduler's
+      // `'default'` id silently attributes every nudge to a student that
+      // never exists.
+      final schedulerStudentId =
+          studentIdService.getStudentId().data ?? EngagementSchedulerConfig.fallbackStudentId;
       MentorService? mentorService;
       if (config != null) {
-        final studentId = studentIdService.getStudentId().data ?? 'default';
         final provider = config.provider;
         final modelId = config.model.isNotEmpty
             ? config.model
@@ -285,7 +290,7 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
             l10n: defaultL10n,
           ),
           modelId: modelId,
-          studentId: studentId,
+          studentId: schedulerStudentId,
           plannerService: PlannerService(l10n: defaultL10n),
           nudgeRepo: EngagementNudgeRepository(),
           sessionRepository: mainDb.sessionRepository,
@@ -308,6 +313,7 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         sessionRepository: mainDb.sessionRepository,
         plannerService: PlannerService(l10n: defaultL10n),
         mentorService: mentorService,
+        config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
       );
       await schedulerRef.init();

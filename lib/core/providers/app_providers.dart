@@ -67,13 +67,24 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
   );
 });
 
+final engagementSchedulerConfigProvider =
+    Provider<EngagementSchedulerConfig>((ref) {
+  // Watch the initialized id (not a raw StudentIdService read) so the config
+  // resolves once the persisted id is loaded instead of minting an unpersisted
+  // UUID from a service whose box is not open yet.
+  final id = ref.watch(studentIdValueProvider);
+  return EngagementSchedulerConfig(
+    studentId: id.isEmpty ? EngagementSchedulerConfig.fallbackStudentId : id,
+  );
+});
+
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');
     return lookupAppLocalizations(const Locale('en'));
   })();
-  final studentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+  final studentId = ref.watch(studentIdValueProvider);
   final scheduler = EngagementScheduler(
     tracker: ref.watch(studyProgressTrackerProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
@@ -84,6 +95,10 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     sessionRepository: ref.watch(databaseProvider).sessionRepository,
     plannerService: ref.watch(engagementPlannerServiceProvider),
     mentorService: ref.watch(mentorServiceProvider(studentId)),
+    // Vision: proactive nudges/backfill/weekly digest belong to the persisted
+    // student. Without this config the scheduler falls back to `'default'`,
+    // so every nudge it persists is invisible to the real student.
+    config: ref.watch(engagementSchedulerConfigProvider),
     l10n: l10n ?? defaultL10n,
   );
   if (l10n != null) scheduler.updateLocalization(l10n);
