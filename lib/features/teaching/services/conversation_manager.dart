@@ -58,6 +58,20 @@ class ConversationManager {
   String? get currentSyllabusId => _currentSyllabusId;
   String? get currentSyllabusTitle => _currentSyllabusTitle;
 
+  /// Effective subject context for live tutoring turns. When the student has
+  /// dynamically switched syllabi mid-lesson (agent_must_read.md §100), the
+  /// tutor prompt/evaluation should reflect the active syllabus so the AI
+  /// actually pivots; otherwise the original lesson subject is used. The
+  /// persisted [TutorSession.subjectId] keeps the original lesson identity.
+  String get _effectiveSubjectContext =>
+      _currentSyllabusTitle ?? _currentSyllabusId ?? subjectId;
+
+  /// Effective topic context for live tutoring turns. When switched to another
+  /// syllabus we no longer have that syllabus's topic; keep the original topic
+  /// label as a continuity hint while the prompt's subject context drives the
+  /// pivot.
+  String get _effectiveTopicContext => topicTitle;
+
   /// The syllabus goals TutorService injected at lesson start (Vision Next-Term
   /// §3.1: the tutor must know which syllabi are available so the student can
   /// switch mid-lesson). Exposed so behaviour can be asserted in tests.
@@ -338,8 +352,8 @@ class ConversationManager {
     final buffer = StringBuffer();
     var emittedLength = 0;
     final entry = _prompts.tutorMessage(
-      subjectId: subjectId,
-      topicTitle: topicTitle,
+      subjectId: _effectiveSubjectContext,
+      topicTitle: _effectiveTopicContext,
       adaptivePace: adaptivePace,
       phase: phase,
       scheduledSessionId: scheduledSessionId,
@@ -410,6 +424,12 @@ class ConversationManager {
     final message = l10n.tutorImageAnalysisUserPrompt(imageData);
 
     final buffer = StringBuffer();
+    // If the student dynamically switched syllabi mid-lesson, make the image
+    // analysis prompt aware so the tutor responds in the active syllabus
+    // context (agent_must_read.md §100).
+    final imageSystemPrompt = _currentSyllabusTitle != null
+        ? '${l10n.tutorImageAnalysisSystemPrompt}\n\nActive syllabus focus: $_effectiveSubjectContext (student switched during this lesson).'
+        : l10n.tutorImageAnalysisSystemPrompt;
     try {
       // Image analysis is live visual tutoring; attribute its tokens under the
       // tutor task type so the LLM task-manager portal reflects visual-tutoring
@@ -418,7 +438,7 @@ class ConversationManager {
       // LlmTaskType.fromFeature('teaching'), instead of leaking into 'unknown'.
       await for (final chunk in _turnStream(
         userMessage: message,
-        systemPrompt: l10n.tutorImageAnalysisSystemPrompt,
+        systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
       )) {
         buffer.write(chunk);
@@ -525,8 +545,8 @@ class ConversationManager {
       final evalResult = await _exerciseEvaluator.evaluate(
         question: _lastExerciseQuestion,
         studentAnswer: content,
-        subjectId: subjectId,
-        topicTitle: topicTitle,
+        subjectId: _effectiveSubjectContext,
+        topicTitle: _effectiveTopicContext,
       );
       if (evalResult.isFailure) {
         _logger.w('Exercise evaluation failed: ${evalResult.error}');
