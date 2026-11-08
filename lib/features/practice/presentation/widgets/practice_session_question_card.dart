@@ -150,6 +150,25 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                   ),
                 ),
               ),
+              // Never let an unreviewed AI-generated question look like a
+              // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
+              if (question.validationStatus == ValidationStatus.pending) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    l10n.aiGeneratedUnverified,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onTertiaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),

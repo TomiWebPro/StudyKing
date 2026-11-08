@@ -8387,6 +8387,30 @@ abstract class AppLocalizations {
   /// **'AI-generated'**
   String get aiGenerated;
 
+  /// Chip label for AI-generated content awaiting human validation
+  ///
+  /// In en, this message translates to:
+  /// **'Needs review'**
+  String get needsReview;
+
+  /// Action to approve AI-generated content
+  ///
+  /// In en, this message translates to:
+  /// **'Approve'**
+  String get approve;
+
+  /// Confirmation shown after approving an AI-generated question
+  ///
+  /// In en, this message translates to:
+  /// **'Question approved'**
+  String get questionApproved;
+
+  /// Marker shown during practice on unreviewed AI-generated questions
+  ///
+  /// In en, this message translates to:
+  /// **'AI-generated · not yet reviewed'**
+  String get aiGeneratedUnverified;
+
   /// Label for manually created content
   ///
   /// In en, this message translates to:

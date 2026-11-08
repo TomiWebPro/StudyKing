@@ -755,6 +755,10 @@ class ContentPipeline {
           topicId: topicId,
           sourceIds: [sourceId],
           options: options,
+          // Truthful provenance so the Question Bank can distinguish
+          // AI-generated content from student-authored questions
+          // (agent_must_read.md §9; vision_next_term.md §4.3).
+          model: generationModelId.isEmpty ? null : generationModelId,
           tags: ['chunk_${chunkResult.chunkIndex}'],
           markscheme: Markscheme(
             questionId: qId,
@@ -1044,6 +1048,10 @@ class ContentPipeline {
           topicId: topicId,
           sourceIds: [sourceId],
           options: options,
+          // Truthful provenance so the Question Bank can distinguish
+          // AI-generated content from student-authored questions
+          // (agent_must_read.md §9; vision_next_term.md §4.3).
+          model: generationModelId.isEmpty ? null : generationModelId,
           markscheme: Markscheme(
             questionId: qId,
             correctAnswer: correctAnswer,

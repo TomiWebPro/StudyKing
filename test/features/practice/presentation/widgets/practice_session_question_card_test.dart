@@ -83,6 +83,7 @@ void main() {
     QuestionType type = QuestionType.singleChoice,
     String correctAnswer = '4',
     List<String> options = const ['3', '4', '5', '6'],
+    ValidationStatus validationStatus = ValidationStatus.pending,
   }) {
     return Question(
       id: id,
@@ -92,6 +93,7 @@ void main() {
       topicId: 'topic-1',
       markscheme: Markscheme(questionId: id, correctAnswer: correctAnswer),
       options: options,
+      validationStatus: validationStatus,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -111,6 +113,34 @@ void main() {
 
       expect(find.text('What is 2+2?'), findsOneWidget);
       expect(find.text('Multiple Choice'), findsOneWidget);
+    });
+
+    testWidgets('marks an unreviewed AI-generated question', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(validationStatus: ValidationStatus.pending),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      expect(find.text('AI-generated · not yet reviewed'), findsOneWidget);
+    });
+
+    testWidgets('does not mark an approved question', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(validationStatus: ValidationStatus.approved),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      expect(find.text('AI-generated · not yet reviewed'), findsNothing);
     });
 
     testWidgets('renders multi choice options', (tester) async {

@@ -141,10 +141,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter) return false;
       if (_typeFilter.isNotEmpty && q.type.index.toString() != _typeFilter) return false;
       if (_sourceFilter.isNotEmpty && !q.sourceIds.contains(_sourceFilter)) return false;
-      if (_modelFilter != null) {
-        final isManual = q.model == null;
-        if (_modelFilter! != isManual) return false;
-      }
+      if (_modelFilter != null && _modelFilter! == _isAiGenerated(q)) return false;
       if (_searchQuery.isNotEmpty) {
         final query = _searchQuery.normalized;
         if (!q.text.normalized.contains(query)) return false;
@@ -152,6 +149,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       return true;
     }).toList();
   }
+
+  /// A question is AI-generated when it carries a generation model or is
+  /// still awaiting validation. Legacy generated questions predate provenance
+  /// (`model`), so the pending flag keeps them out of the "Manual" bucket
+  /// (agent_must_read.md §9; vision_next_term.md §4.3).
+  bool _isAiGenerated(Question q) =>
+      q.model != null || q.validationStatus == ValidationStatus.pending;
 
   String? _sourceName(String sourceId) {
     return _allSources.where((s) => s.id == sourceId).firstOrNull?.title;
@@ -211,6 +215,36 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _approveQuestion(Question question) async {
+    final l10n = AppLocalizations.of(context)!;
+    final result = await _questionRepo.setValidationStatus(
+      question.id,
+      ValidationStatus.approved,
+    );
+    if (result.isFailure) {
+      _logger.w('Failed to approve question ${question.id}', result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      final idx = _allQuestions.indexWhere((q) => q.id == question.id);
+      if (idx != -1) {
+        _allQuestions[idx] = _allQuestions[idx].copyWith(
+          validationStatus: ValidationStatus.approved,
+          updatedAt: DateTime.now(),
+        );
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.questionApproved)),
+    );
   }
 
   Future<void> _generateVariants(Question question) async {
@@ -1407,9 +1441,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                         if (q.variantIds.isNotEmpty)
                                                           _smallChip(l10n.variantCount(q.variantIds.length), theme),
                                                         _smallChip(
-                                                          q.model != null ? l10n.aiGenerated : l10n.manual,
+                                                          _isAiGenerated(q) ? l10n.aiGenerated : l10n.manual,
                                                           theme,
                                                         ),
+                                                        if (q.validationStatus == ValidationStatus.pending)
+                                                          _smallChip(l10n.needsReview, theme, warning: true),
                                                       ],
                                                     ),
                                                 ],
@@ -1420,6 +1456,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                 onSelected: (v) {
                                                   if (v == 'edit') _editQuestion(q);
                                                   if (v == 'variants') _generateVariants(q);
+                                                  if (v == 'approve') _approveQuestion(q);
                                                   if (v == 'delete') _deleteQuestion(q);
                                                 },
                                                 itemBuilder: (_) => [
@@ -1428,6 +1465,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                     value: 'variants',
                                                     child: Text(l10n.generateVariants),
                                                   ),
+                                                  if (q.validationStatus == ValidationStatus.pending)
+                                                    PopupMenuItem(
+                                                      value: 'approve',
+                                                      child: Text(l10n.approve),
+                                                    ),
                                                   PopupMenuItem(
                                                     value: 'delete',
                                                     child: Text(l10n.delete, style: TextStyle(color: theme.colorScheme.error)),
@@ -1449,14 +1491,20 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     );
   }
 
-  Widget _smallChip(String label, ThemeData theme) {
+  Widget _smallChip(String label, ThemeData theme, {bool warning = false}) {
+    final background = warning
+        ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.7)
+        : theme.colorScheme.secondaryContainer.withValues(alpha: 0.5);
+    final foreground = warning
+        ? theme.colorScheme.onTertiaryContainer
+        : theme.colorScheme.onSecondaryContainer;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.5),
+        color: background,
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSecondaryContainer)),
+      child: Text(label, style: theme.textTheme.labelSmall?.copyWith(color: foreground)),
     );
   }
 

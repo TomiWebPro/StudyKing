@@ -6676,6 +6676,22 @@
   "@aiGenerated": {
     "description": "Label for AI-generated content"
   },
+  "needsReview": "Requiere revisión",
+  "@needsReview": {
+    "description": "Chip label for AI-generated content awaiting human validation"
+  },
+  "approve": "Aprobar",
+  "@approve": {
+    "description": "Action to approve AI-generated content"
+  },
+  "questionApproved": "Pregunta aprobada",
+  "@questionApproved": {
+    "description": "Confirmation shown after approving an AI-generated question"
+  },
+  "aiGeneratedUnverified": "Generado por IA · aún sin revisar",
+  "@aiGeneratedUnverified": {
+    "description": "Marker shown during practice on unreviewed AI-generated questions"
+  },
   "manual": "Manual",
   "@manual": {
     "description": "Label for manually created content"

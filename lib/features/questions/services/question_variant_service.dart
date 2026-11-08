@@ -239,6 +239,8 @@ class QuestionVariantService {
       topic: source.topic,
       tags: source.tags,
       explanation: explanation.isNotEmpty ? explanation : source.explanation,
+      // Truthful provenance: the LLM that generated this variant.
+      model: _modelId.isEmpty ? null : _modelId,
       createdAt: now,
       updatedAt: now,
       // AI-generated variant: mark as unvalidated until reviewed

@@ -651,6 +651,85 @@ void main() {
     });
 
     // -----------------------------------------------------------------------
+    // setValidationStatus
+    // -----------------------------------------------------------------------
+    group('setValidationStatus', () {
+      test('approves a pending AI-generated question and persists it', () async {
+        await repository.create(
+          createTestQuestion(id: 'ai-1', text: 'AI question'),
+        );
+        final before = await repository.get('ai-1');
+        expect(before.data!.validationStatus, ValidationStatus.pending);
+
+        final result = await repository.setValidationStatus(
+          'ai-1',
+          ValidationStatus.approved,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final after = await repository.get('ai-1');
+        expect(after.data!.validationStatus, ValidationStatus.approved);
+      });
+
+      test('can return an approved question to the review queue', () async {
+        await repository.create(
+          Question(
+            id: 'ai-2',
+            text: 'AI question',
+            type: QuestionType.typedAnswer,
+            subjectId: 's1',
+            topicId: 't1',
+            validationStatus: ValidationStatus.approved,
+            createdAt: DateTime(2026, 5, 12),
+            updatedAt: DateTime(2026, 5, 12),
+          ),
+        );
+
+        final result = await repository.setValidationStatus(
+          'ai-2',
+          ValidationStatus.pending,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          (await repository.get('ai-2')).data!.validationStatus,
+          ValidationStatus.pending,
+        );
+      });
+
+      test('returns failure for a non-existent question', () async {
+        final result = await repository.setValidationStatus(
+          'missing',
+          ValidationStatus.approved,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Question_not_found');
+      });
+
+      test('returns failure when box is not open', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_UnopenableBox());
+        final result = await repo.setValidationStatus(
+          'q1',
+          ValidationStatus.approved,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Question_box_not_open');
+      });
+
+      test('returns failure when box.get throws', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_ThrowingBox());
+        final result = await repo.setValidationStatus(
+          'q1',
+          ValidationStatus.approved,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Exception: Box get error');
+      });
+    });
+
+    // -----------------------------------------------------------------------
     // delete (inherited from Repository)
     // -----------------------------------------------------------------------
     group('delete', () {

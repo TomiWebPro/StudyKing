@@ -26,6 +26,34 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
     }
   }
 
+  /// Marks an AI-generated question as reviewed ([ValidationStatus.approved])
+  /// or returns it to the review queue ([ValidationStatus.pending]).
+  ///
+  /// Vision Next-Term §4.3: generated artefacts stay flagged until a
+  /// human/validator approves them. This is the only transition path.
+  Future<Result<void>> setValidationStatus(
+    String questionId,
+    ValidationStatus status,
+  ) async {
+    try {
+      if (!box.isOpen) {
+        return Result.failure('Question_box_not_open');
+      }
+      final question = box.get(questionId);
+      if (question == null) {
+        return Result.failure('Question_not_found');
+      }
+      final updated = question.copyWith(
+        validationStatus: status,
+        updatedAt: DateTime.now(),
+      );
+      return await save(questionId, updated);
+    } catch (e) {
+      _logger.w('Error updating validation status for $questionId', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<List<Question>>> getByTopic(String topicId) async {
     try {
       if (!box.isOpen) {

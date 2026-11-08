@@ -86,6 +86,17 @@ class _FakeQuestionRepo extends QuestionRepository {
     _questions.add(question);
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> setValidationStatus(
+    String questionId,
+    ValidationStatus status,
+  ) async {
+    final index = _questions.indexWhere((q) => q.id == questionId);
+    if (index == -1) return Result.failure('Question_not_found');
+    _questions[index] = _questions[index].copyWith(validationStatus: status);
+    return Result.success(null);
+  }
 }
 
 class _FakeSubjectRepo extends SubjectRepository {
@@ -171,6 +182,7 @@ final mockQuestions = [
     topicId: 't1',
     sourceIds: ['src1'],
     difficultyText: 'medium',
+    validationStatus: ValidationStatus.approved,
     createdAt: DateTime(2024, 1, 15),
     updatedAt: DateTime(2024, 1, 15),
   ),
@@ -182,6 +194,7 @@ final mockQuestions = [
     subjectId: 'sub2',
     topicId: 't2',
     difficultyText: 'easy',
+    validationStatus: ValidationStatus.approved,
     createdAt: DateTime(2024, 2, 20),
     updatedAt: DateTime(2024, 2, 20),
   ),
@@ -194,6 +207,7 @@ final mockQuestions = [
     topicId: 't1',
     sourceIds: ['src2', 'src3'],
     difficultyText: 'hard',
+    validationStatus: ValidationStatus.approved,
     createdAt: DateTime(2024, 3, 10),
     updatedAt: DateTime(2024, 3, 10),
   ),
@@ -1309,6 +1323,112 @@ void main() {
       // Failed recreate: the question stays deleted and an error is shown.
       expect(find.text('What is Newton\'s first law?'), findsNothing);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+  });
+
+  group('QuestionBankScreen - AI validation', () {
+    Question pendingAiQuestion({String id = 'ai-q'}) => Question(
+          id: id,
+          text: 'AI generated question',
+          type: QuestionType.typedAnswer,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          createdAt: DateTime(2024, 4, 1),
+          updatedAt: DateTime(2024, 4, 1),
+        );
+
+    testWidgets('legacy AI question (no model) is AI-generated, not Manual',
+        (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([pendingAiQuestion()]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI-generated'), findsOneWidget);
+      expect(find.text('Manual'), findsNothing);
+      expect(find.text('Needs review'), findsOneWidget);
+    });
+
+    testWidgets('approved manual question is trusted and not flagged',
+        (tester) async {
+      final manual = Question(
+        id: 'manual-q',
+        text: 'Student wrote this',
+        type: QuestionType.typedAnswer,
+        subjectId: 'sub1',
+        topicId: 't1',
+        validationStatus: ValidationStatus.approved,
+        createdAt: DateTime(2024, 4, 1),
+        updatedAt: DateTime(2024, 4, 1),
+      );
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([manual]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Manual'), findsOneWidget);
+      expect(find.text('Needs review'), findsNothing);
+    });
+
+    testWidgets('approving a pending AI question persists and clears the flag',
+        (tester) async {
+      final repo = _FakeQuestionRepo([pendingAiQuestion()]);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Needs review'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Question approved'), findsOneWidget);
+      expect(find.text('Needs review'), findsNothing);
+      final stored = await repo.get('ai-q');
+      expect(stored.data!.validationStatus, ValidationStatus.approved);
+    });
+
+    testWidgets('AI-generated filter includes legacy pending questions',
+        (tester) async {
+      final manual = Question(
+        id: 'manual-q',
+        text: 'Student wrote this',
+        type: QuestionType.typedAnswer,
+        subjectId: 'sub1',
+        topicId: 't1',
+        validationStatus: ValidationStatus.approved,
+        createdAt: DateTime(2024, 4, 1),
+        updatedAt: DateTime(2024, 4, 1),
+      );
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([pendingAiQuestion(), manual]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      // The last "All types" chip is the AI/Manual provenance filter.
+      await tester.tap(find.text('All types').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('AI-generated').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI generated question'), findsOneWidget);
+      expect(find.text('Student wrote this'), findsNothing);
     });
   });
 

@@ -5109,6 +5109,18 @@ class AppLocalizationsEs extends AppLocalizations {
   String get aiGenerated => 'Generado por IA';
 
   @override
+  String get needsReview => 'Requiere revisión';
+
+  @override
+  String get approve => 'Aprobar';
+
+  @override
+  String get questionApproved => 'Pregunta aprobada';
+
+  @override
+  String get aiGeneratedUnverified => 'Generado por IA · aún sin revisar';
+
+  @override
   String get manual => 'Manual';
 
   @override
