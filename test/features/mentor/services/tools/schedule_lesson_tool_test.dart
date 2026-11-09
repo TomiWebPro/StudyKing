@@ -14,62 +14,199 @@ void main() {
 
     setUp(() => planner = FakePlannerService());
 
-    test('returns success when the lesson is scheduled', () async {
+    Map<String, dynamic> request({
+      String topicId = 't1',
+      String topicTitle = 'Algebra',
+      String subjectId = 's1',
+      DateTime? scheduledTime,
+      Object? durationMinutes,
+      String? confirmationToken,
+    }) {
+      return {
+        'topicId': topicId,
+        'topicTitle': topicTitle,
+        'subjectId': subjectId,
+        'scheduledTime': (scheduledTime ?? DateTime.now()).toIso8601String(),
+        if (durationMinutes != null) 'durationMinutes': durationMinutes,
+        if (confirmationToken != null) 'confirmationToken': confirmationToken,
+      };
+    }
+
+    test('first call proposes and never schedules', () async {
       planner.scheduleResult = true;
       final tool = ScheduleLessonTool(
         plannerService: planner,
         localeName: 'en',
       );
-
       final scheduledTime = DateTime.now();
-      final result = await tool.execute({
-        'topicId': 't1',
-        'topicTitle': 'Algebra',
-        'subjectId': 's1',
-        'scheduledTime': scheduledTime.toIso8601String(),
-      });
 
-      expect(result['success'], isTrue);
-      expect(result['message'], isA<String>());
-      expect(planner.scheduleLessonCallCount, 1);
-      expect(planner.lastScheduledTime, scheduledTime);
-    });
-
-    test('reports failure when scheduling does not succeed', () async {
-      planner.scheduleResult = false;
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-
-      final result = await tool.execute({
-        'topicId': 't1',
-        'topicTitle': 'Algebra',
-        'subjectId': 's1',
-        'scheduledTime': DateTime.now().toIso8601String(),
-      });
+      final result = await tool.execute(request(scheduledTime: scheduledTime));
 
       expect(result['success'], isFalse);
-      expect(result['message'], isA<String>());
-      expect(planner.scheduleLessonCallCount, 1);
+      expect(result['requiresConfirmation'], isTrue);
+      expect(result['confirmationToken'], isA<String>());
+      expect(result['confirmationToken'] as String, isNotEmpty);
+      expect(result['proposal'], isA<Map<String, dynamic>>());
+      expect(planner.scheduleLessonCallCount, 0);
     });
 
-    test('parses a stringified durationMinutes without throwing',
-        () async {
+    test(
+      'confirmed token schedules exactly once with the proposed values',
+      () async {
+        planner.scheduleResult = true;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(scheduledTime: scheduledTime, confirmationToken: token),
+        );
+
+        expect(result['success'], isTrue);
+        expect(result['message'], isA<String>());
+        expect(planner.scheduleLessonCallCount, 1);
+        expect(planner.lastScheduledTime, scheduledTime);
+      },
+    );
+
+    test('a confirmation token is single-use', () async {
       planner.scheduleResult = true;
       final tool = ScheduleLessonTool(
         plannerService: planner,
         localeName: 'en',
       );
-
       final scheduledTime = DateTime.now();
-      final result = await tool.execute({
-        'topicId': 't1',
-        'topicTitle': 'Algebra',
-        'subjectId': 's1',
-        'scheduledTime': scheduledTime.toIso8601String(),
-        'durationMinutes': '45',
-      });
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      final first = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+      expect(first['success'], isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
+
+      final replay = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+      expect(replay['requiresConfirmation'], isTrue);
+      expect(replay['confirmationToken'], isNot(equals(token)));
+      expect(
+        planner.scheduleLessonCallCount,
+        1,
+        reason: 'replaying a consumed token must not double-book',
+      );
+    });
+
+    test(
+      'unknown token does not schedule and returns a fresh proposal',
+      () async {
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+
+        final result = await tool.execute(
+          request(confirmationToken: 'not-a-real-token'),
+        );
+
+        expect(result['requiresConfirmation'], isTrue);
+        expect(result['confirmationToken'], isNot(equals('not-a-real-token')));
+        expect(planner.scheduleLessonCallCount, 0);
+      },
+    );
+
+    test('editing the proposal invalidates the original token', () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+      final proposedTime = DateTime.now();
+
+      final proposal = await tool.execute(request(scheduledTime: proposedTime));
+      final token = proposal['confirmationToken'] as String;
+
+      final edited = await tool.execute(
+        request(
+          scheduledTime: proposedTime.add(const Duration(hours: 1)),
+          confirmationToken: token,
+        ),
+      );
+
+      expect(edited['requiresConfirmation'], isTrue);
+      expect(
+        planner.scheduleLessonCallCount,
+        0,
+        reason: 'a token for a different time must never book',
+      );
+
+      // The stale token is gone; the edited proposal now needs its own token.
+      final editedToken = edited['confirmationToken'] as String;
+      final confirmed = await tool.execute(
+        request(
+          scheduledTime: proposedTime.add(const Duration(hours: 1)),
+          confirmationToken: editedToken,
+        ),
+      );
+      expect(confirmed['success'], isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
+    });
+
+    test(
+      'reports failure when the confirmed scheduling does not succeed',
+      () async {
+        planner.scheduleResult = false;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(scheduledTime: scheduledTime, confirmationToken: token),
+        );
+
+        expect(result['success'], isFalse);
+        expect(result['message'], isA<String>());
+        expect(planner.scheduleLessonCallCount, 1);
+      },
+    );
+
+    test('parses a stringified durationMinutes without throwing', () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+      final scheduledTime = DateTime.now();
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime, durationMinutes: '45'),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      final result = await tool.execute(
+        request(
+          scheduledTime: scheduledTime,
+          durationMinutes: '45',
+          confirmationToken: token,
+        ),
+      );
 
       // The LLM emitted "45" as a string; the parsed value
       // must reach the planner service.
@@ -78,8 +215,7 @@ void main() {
       expect(planner.lastScheduledDurationMinutes, equals(45));
     });
 
-    test('returns validation failure for a relative date string',
-        () async {
+    test('returns validation failure for a relative date string', () async {
       final tool = ScheduleLessonTool(
         plannerService: planner,
         localeName: 'en',
@@ -95,8 +231,9 @@ void main() {
       expect(result['success'], isFalse);
       expect(
         result['message'],
-        lookupAppLocalizations(const Locale('en'))
-            .toolScheduleLessonInvalidTime,
+        lookupAppLocalizations(
+          const Locale('en'),
+        ).toolScheduleLessonInvalidTime,
       );
       expect(planner.scheduleLessonCallCount, 0);
     });
@@ -119,8 +256,7 @@ void main() {
       expect(planner.scheduleLessonCallCount, 0);
     });
 
-    test('returns validation failure when scheduledTime is missing',
-        () async {
+    test('returns validation failure when scheduledTime is missing', () async {
       final tool = ScheduleLessonTool(
         plannerService: planner,
         localeName: 'en',
@@ -131,6 +267,19 @@ void main() {
         'topicTitle': 'Algebra',
         'subjectId': 's1',
       });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], isA<String>());
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('returns validation failure when a required field is empty', () async {
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute(request(topicTitle: ''));
 
       expect(result['success'], isFalse);
       expect(result['message'], isA<String>());

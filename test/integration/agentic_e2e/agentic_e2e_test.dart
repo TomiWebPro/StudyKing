@@ -625,7 +625,7 @@ void main() {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: schedule_lesson\n'
           'ARGUMENTS: {"topicId": "topic-1", "topicTitle": "Mechanics", "subjectId": "physics", "scheduledTime": "2026-01-15T10:00:00Z", "durationMinutes": 45}',
-          'Lesson scheduled.',
+          'I have prepared a proposal. Please confirm it before I book it.',
         ]);
 
         final tool = ScheduleLessonTool(
@@ -651,6 +651,15 @@ void main() {
         final args = response.toolCalls.first.arguments;
         expect(args['topicTitle'], 'Mechanics');
         expect(args['durationMinutes'], 45);
+
+        // Vision §Mentor: the first agent scheduling attempt must be a
+        // proposal, never a silent booking. The tool returns a one-time token
+        // that must be echoed in a later turn after explicit confirmation.
+        final toolResult = jsonDecode(response.toolCalls.first.result!)
+            as Map<String, dynamic>;
+        expect(toolResult['success'], isFalse);
+        expect(toolResult['requiresConfirmation'], isTrue);
+        expect(toolResult['confirmationToken'], isA<String>());
       });
 
       test('complete plan→schedule→stats scenario trace', () async {

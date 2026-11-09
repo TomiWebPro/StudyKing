@@ -3,22 +3,56 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:uuid/uuid.dart';
 
+/// Agent tool that proposes and then (after explicit student confirmation)
+/// schedules a lesson.
+///
+/// Vision contract (`agent_must_read.md` §Mentor):
+/// > "This mode should NOT silently alter schedules or commitments without
+/// > explicit user confirmation when important changes are involved."
+///
+/// The tool therefore never books on its first invocation:
+///
+/// 1. First call validates the request, stores it in memory, and returns
+///    `requiresConfirmation: true` plus a one-time `confirmationToken`.
+/// 2. The model must show the proposal to the student and ask them to confirm.
+/// 3. Only after the student explicitly agrees does the model call the tool
+///    again with the same arguments plus that token; only then is
+///    [PlannerService.scheduleLesson] invoked.
+///
+/// The token is single-use and bound to the exact topic/time/duration, so a
+/// stale or edited proposal can never be booked with an earlier token.
 class ScheduleLessonTool extends AgentTool {
   static final Logger _logger = const Logger('ScheduleLessonTool');
+
+  /// Pending proposals are short-lived and bounded so a chatty model cannot
+  /// grow the in-memory store without limit.
+  static const int _maxPendingProposals = 32;
+  static const Duration _proposalTtl = Duration(minutes: 15);
+
   final PlannerService _plannerService;
   final String _localeName;
+  final Map<String, _ScheduleProposal> _pendingProposals = {};
 
-  ScheduleLessonTool({required PlannerService plannerService, required String localeName})
-      : _plannerService = plannerService,
-        _localeName = localeName;
+  ScheduleLessonTool({
+    required PlannerService plannerService,
+    required String localeName,
+  }) : _plannerService = plannerService,
+       _localeName = localeName;
 
   @override
   String get name => 'schedule_lesson';
 
   @override
   String get description =>
-      'Schedule a lesson/session for a specific topic at a given time.';
+      'Propose a lesson/session for a specific topic at a given time. '
+      'IMPORTANT: the first call only creates a proposal and returns '
+      'requiresConfirmation=true plus a confirmationToken; it does NOT book '
+      'anything. Show the proposed topic, time and duration to the student and '
+      'ask them to explicitly confirm. Only after the student agrees, call this '
+      'tool again with the SAME arguments plus the returned confirmationToken. '
+      'Never claim a lesson is scheduled before the confirmation call succeeds.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -29,12 +63,19 @@ class ScheduleLessonTool extends AgentTool {
       'subjectId': {'type': 'string', 'description': 'Subject ID'},
       'scheduledTime': {
         'type': 'string',
-        'description': 'ISO 8601 datetime for the lesson'
+        'description': 'ISO 8601 datetime for the lesson',
       },
       'durationMinutes': {
         'type': 'integer',
         'description': 'Duration in minutes',
         'default': 30,
+      },
+      'confirmationToken': {
+        'type': 'string',
+        'description':
+            'The confirmationToken returned by the first (proposal) call. '
+            'Provide it only after the student has explicitly confirmed the '
+            'exact proposal. Omit it to create a proposal.',
       },
     },
     'required': ['topicId', 'topicTitle', 'subjectId', 'scheduledTime'],
@@ -64,25 +105,131 @@ class ScheduleLessonTool extends AgentTool {
     }
 
     if (scheduledTime == null) {
+      return {'success': false, 'message': l10n.toolScheduleLessonInvalidTime};
+    }
+
+    final topicId = args['topicId']?.toString() ?? '';
+    final topicTitle = args['topicTitle']?.toString() ?? '';
+    final subjectId = args['subjectId']?.toString() ?? '';
+    if (topicId.isEmpty || topicTitle.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'schedule_lesson missing required fields: '
+        'topicId=$topicId topicTitle=$topicTitle subjectId=$subjectId',
+      );
       return {
         'success': false,
-        'message': l10n.toolScheduleLessonInvalidTime,
+        'message': 'topicId, topicTitle and subjectId are required.',
       };
     }
 
-    final successResult = await _plannerService.scheduleLesson(
-      topicId: args['topicId'] as String,
-      topicTitle: args['topicTitle'] as String,
-      subjectId: args['subjectId'] as String,
+    final durationMinutes = AgentTool.intArg(args, 'durationMinutes') ?? 30;
+    final token = args['confirmationToken']?.toString().trim() ?? '';
+
+    if (token.isNotEmpty) {
+      final pending = _pendingProposals[token];
+      if (pending == null) {
+        _logger.w(
+          'schedule_lesson received unknown or expired confirmationToken',
+        );
+      } else if (!pending.matches(
+        topicId: topicId,
+        subjectId: subjectId,
+        scheduledTime: scheduledTime,
+        durationMinutes: durationMinutes,
+      )) {
+        _logger.w(
+          'schedule_lesson confirmationToken does not match the current '
+          'proposal; refusing to book the edited request',
+        );
+        _pendingProposals.remove(token);
+      } else {
+        // Single-use: consume before scheduling so a retry cannot double-book.
+        _pendingProposals.remove(token);
+        final successResult = await _plannerService.scheduleLesson(
+          topicId: topicId,
+          topicTitle: topicTitle,
+          subjectId: subjectId,
+          scheduledTime: scheduledTime,
+          durationMinutes: durationMinutes,
+        );
+        final success = successResult.data ?? false;
+        return {
+          'success': success,
+          'message': success
+              ? l10n.toolScheduleLessonResult(topicTitle)
+              : l10n.toolScheduleLessonFail,
+        };
+      }
+    }
+
+    final newToken = const Uuid().v4();
+    _pendingProposals[newToken] = _ScheduleProposal(
+      topicId: topicId,
+      subjectId: subjectId,
       scheduledTime: scheduledTime,
-      durationMinutes: AgentTool.intArg(args, 'durationMinutes') ?? 30,
+      durationMinutes: durationMinutes,
+      createdAt: DateTime.now(),
     );
-    final success = successResult.data ?? false;
+    _prunePendingProposals();
+
     return {
-      'success': success,
-      'message': success
-          ? l10n.toolScheduleLessonResult(args['topicTitle'] as String)
-          : l10n.toolScheduleLessonFail,
+      'success': false,
+      'requiresConfirmation': true,
+      'confirmationToken': newToken,
+      'proposal': {
+        'topicId': topicId,
+        'topicTitle': topicTitle,
+        'subjectId': subjectId,
+        'scheduledTime': scheduledTime.toIso8601String(),
+        'durationMinutes': durationMinutes,
+      },
+      // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
+      // stay in `en`); the model paraphrases this for the student.
+      'message':
+          'No lesson has been booked. Present this proposal to the '
+          'student ("$topicTitle" on ${scheduledTime.toIso8601String()} for '
+          '$durationMinutes minutes) and ask them to explicitly confirm. Only '
+          'after they agree, call schedule_lesson again with the same '
+          'arguments plus confirmationToken "$newToken".',
     };
+  }
+
+  void _prunePendingProposals() {
+    final now = DateTime.now();
+    _pendingProposals.removeWhere(
+      (_, proposal) => now.difference(proposal.createdAt) > _proposalTtl,
+    );
+    while (_pendingProposals.length > _maxPendingProposals) {
+      _pendingProposals.remove(_pendingProposals.keys.first);
+    }
+  }
+}
+
+class _ScheduleProposal {
+  final String topicId;
+  final String subjectId;
+  final DateTime scheduledTime;
+  final int durationMinutes;
+  final DateTime createdAt;
+
+  const _ScheduleProposal({
+    required this.topicId,
+    required this.subjectId,
+    required this.scheduledTime,
+    required this.durationMinutes,
+    required this.createdAt,
+  });
+
+  bool matches({
+    required String topicId,
+    required String subjectId,
+    required DateTime scheduledTime,
+    required int durationMinutes,
+  }) {
+    return this.topicId == topicId &&
+        this.subjectId == subjectId &&
+        this.scheduledTime.millisecondsSinceEpoch ==
+            scheduledTime.millisecondsSinceEpoch &&
+        this.durationMinutes == durationMinutes;
   }
 }

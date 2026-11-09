@@ -478,12 +478,14 @@ class _FakeThrowingInitLTM extends LongTermMemory {
 /// test the MentorService agent-streaming path without any network or Hive I/O.
 class _FakeStreamingAgent extends LlmAgent {
   final List<String> _chunks;
+  final AgentToolCall? _toolCallToReport;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
   int chatStreamCallCount = 0;
 
-  _FakeStreamingAgent(List<String> chunks)
+  _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
       : _chunks = chunks,
+        _toolCallToReport = toolCallToReport,
         super(
           loop: AgentLoop(
             llmService: FakeLlmService(),
@@ -508,6 +510,10 @@ class _FakeStreamingAgent extends LlmAgent {
     chatStreamCallCount++;
     capturedMessages.add(message);
     capturedSystemPrompts.add(systemPrompt);
+    final reported = _toolCallToReport;
+    if (reported != null) {
+      await onToolCall?.call(reported);
+    }
     for (final chunk in _chunks) {
       yield chunk;
     }
@@ -596,6 +602,35 @@ void main() {
         await service.chat('schedule a math lesson').toList();
 
         expect(service.pendingScheduleProposal, isNotNull);
+      });
+
+      test(
+          'agent-issued schedule_lesson does not also create a keyword proposal',
+          () async {
+        final agent = _FakeStreamingAgent(
+          ['Here is the proposal. Please confirm.'],
+          toolCallToReport: AgentToolCall(
+            id: 'call-1',
+            toolName: 'schedule_lesson',
+            arguments: const {},
+          ),
+        );
+        final service = createMentorService(agent: agent);
+
+        await service.chat('schedule a math lesson').toList();
+
+        // The tool owns the confirmation flow (proposal token + later turn).
+        // A second keyword-derived proposal would show a duplicate dialog and
+        // could double-book the same lesson.
+        expect(service.pendingScheduleProposal, isNull);
+        expect(
+          service.memory.getHistory().map((m) => m.content),
+          anyElement(contains('[schedule_lesson]')),
+        );
+        expect(
+          agent.capturedSystemPrompts.single,
+          contains('AGENT SCHEDULING RULE'),
+        );
       });
     });
 

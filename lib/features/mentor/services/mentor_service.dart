@@ -222,7 +222,7 @@ class MentorService {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
       }
       final context = contextResult.data ?? '';
-      final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext';
+      final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule';
       final history = _memory.getHistory().map((m) => {
         'role': m.role == MessageRole.student ? 'user' : 'assistant',
         'content': m.content,
@@ -232,12 +232,16 @@ class MentorService {
       // word-by-word response while tool calls are executing (vision
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
+      var agentHandledSchedule = false;
       await for (final chunk in _agent.chatStream(
         message: message,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
         onToolCall: (call) async {
+          if (call.toolName == 'schedule_lesson') {
+            agentHandledSchedule = true;
+          }
           final toolMsg = '[${call.toolName}] ${call.result ?? 'executed'}';
           await _memory.addSystemMessage(toolMsg);
         },
@@ -249,7 +253,15 @@ class MentorService {
       final content = buffer.toString();
       await _memory.addAssistantMessage(content);
       await _storeMentorSessionSummary(content);
-      await _checkAndHandlePlanningIntent(message);
+      // The agent's schedule_lesson tool owns the confirmation flow (it
+      // returns a proposal token on the first call). Running the keyword
+      // intent again would surface a second confirmation dialog and could
+      // double-book the same lesson — Vision §Mentor "no silent schedule
+      // changes" demands exactly one confirmation path per turn.
+      await _checkAndHandlePlanningIntent(
+        message,
+        agentHandledSchedule: agentHandledSchedule,
+      );
       return;
     }
 
@@ -301,6 +313,20 @@ class MentorService {
 
     await _checkAndHandlePlanningIntent(message);
   }
+
+  /// Agent-mode clarification for schedule_lesson. The localized mentor prompt
+  /// promises a system confirmation dialog, which is true for the non-agent
+  /// keyword path but NOT for agent tool calls. In agent mode the tool itself
+  /// returns a proposal token and the model must ask the student in-chat.
+  /// LLM-facing invariant English per AGENTS.md.
+  static const String _agentSchedulingRule =
+      'AGENT SCHEDULING RULE: schedule_lesson never books a lesson on its first '
+      'call. It returns requiresConfirmation=true and a confirmationToken. '
+      'Present the proposed topic/time/duration to the student and ask them to '
+      'explicitly confirm. Do NOT say the lesson is booked yet. Only after the '
+      'student agrees, call schedule_lesson again with the same arguments plus '
+      'the confirmationToken. In agent mode no automatic confirmation dialog '
+      'appears, so the chat message itself must ask for confirmation.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -426,12 +452,18 @@ class MentorService {
     return 0;
   }
 
-  Future<void> _checkAndHandlePlanningIntent(String originalMessage) async {
+  Future<void> _checkAndHandlePlanningIntent(
+    String originalMessage, {
+    bool agentHandledSchedule = false,
+  }) async {
     final lower = originalMessage.normalized;
     final scheduleKeywords = MentorKeywords.scheduleKeywordsByLocale[_localeName] ?? MentorKeywords.scheduleKeywordsByLocale['en']!;
     final planKeywords = MentorKeywords.planKeywordsByLocale[_localeName] ?? MentorKeywords.planKeywordsByLocale['en']!;
     final rescheduleKeywords = MentorKeywords.rescheduleKeywordsByLocale[_localeName] ?? MentorKeywords.rescheduleKeywordsByLocale['en']!;
-    final hasScheduleIntent = scheduleKeywords.any((kw) => lower.contains(kw));
+    // When the agent invoked schedule_lesson, that tool is the source of truth
+    // for the confirmation flow; skip the keyword-based duplicate proposal.
+    final hasScheduleIntent = !agentHandledSchedule &&
+        scheduleKeywords.any((kw) => lower.contains(kw));
     final hasPlanIntent = planKeywords.any((kw) => lower.contains(kw));
     final hasRescheduleIntent = rescheduleKeywords.any((kw) => lower.contains(kw));
 
