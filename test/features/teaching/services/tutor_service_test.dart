@@ -299,12 +299,24 @@ class FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<Session?>> get(String key) async {
     final matches = _savedSessions.where((s) => s.id == key);
-    return Result.success(matches.isNotEmpty ? matches.first : null);
+    // Latest write wins, mirroring the Hive-backed repository's `put`.
+    return Result.success(matches.isNotEmpty ? matches.last : null);
   }
 
   @override
   Future<Result<List<Session>>> getAll() async {
     return Result.success(List.from(_savedSessions));
+  }
+
+  /// Serves scheduled (planned) sessions from the in-memory store so prep
+  /// tests never touch a Hive box (the fake does not open one).
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async {
+    return Result.success(
+      _savedSessions
+          .where((s) => s.status == SessionStatus.planned)
+          .toList(),
+    );
   }
 }
 
@@ -2499,6 +2511,247 @@ void main() {
         final lesson = fakeLessonRepo.createdLessons.first;
         expect(lesson.title, equals('Cell Structure'));
         expect(lesson.blocks.first.content, contains('Cell Structure'));
+      });
+
+      test('prepares the soonest upcoming scheduled lesson and links it ready',
+          () async {
+        // Vision Next-Term §4.1: off-period prep must target the lesson that
+        // is actually booked, not an unrelated weak topic, and it must write
+        // the result back to the session so startLesson can consume it.
+        masteryService.weakTopicsToReturn = [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'weak_topic_id',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+            subjectId: 'math',
+          ),
+        ];
+        await fakeSessionRepo.save(
+          'sched-next',
+          Session(
+            id: 'sched-next',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'sched-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+            plannedDurationMinutes: 45,
+            tutorMetadata: const TutorMetadata(topicTitle: 'Electrolysis'),
+          ),
+        );
+
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        final session = TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        );
+
+        final result = await service.generateNextTopicLesson(session);
+
+        expect(result['success'], isTrue);
+        // The scheduled lesson's topic wins over the weak-topic fallback.
+        expect(fakeTool.executedArgs.first['topicId'], equals('sched-topic'));
+        expect(fakeTool.executedArgs.first['subjectId'], equals('chem'));
+        expect(
+          fakeTool.executedArgs.first['topicTitle'],
+          equals('Electrolysis'),
+        );
+
+        // The session is now lesson-ready with the generated lesson id.
+        final linked = (await fakeSessionRepo.get('sched-next')).data!;
+        expect(linked.lessonReady, isTrue);
+        expect(linked.lessonIds, contains(result['lessonId']));
+      });
+
+      test(
+          'startLesson consumes the prepared scheduled lesson without live '
+          'plan generation', () async {
+        await fakeSessionRepo.save(
+          'sched-next',
+          Session(
+            id: 'sched-next',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'sched-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+            plannedDurationMinutes: 45,
+            tutorMetadata: const TutorMetadata(topicTitle: 'Electrolysis'),
+          ),
+        );
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+        await service.generateNextTopicLesson(TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'chem',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        ));
+
+        final callsBefore = llmService.chatCalls;
+        await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'chem',
+          topicId: 'sched-topic',
+          topicTitle: 'Electrolysis',
+          durationMinutes: 45,
+          scheduledSessionId: 'sched-next',
+          localeName: 'en',
+        );
+
+        // The pre-built blocks are adopted verbatim and the live lesson-plan
+        // LLM call is skipped — off-period tokens are actually consumed.
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(
+          service.currentLessonBlocks!.map((b) => b.content),
+          contains('Key concepts: Electrolysis'),
+        );
+        expect(llmService.chatCalls - callsBefore, equals(0));
+      });
+
+      test(
+          'skips prep when the soonest scheduled lesson is already prepared',
+          () async {
+        // Already prepared ahead of time — do not spend duplicate tokens.
+        masteryService.weakTopicsToReturn = [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'weak_topic_id',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+            subjectId: 'math',
+          ),
+        ];
+        await fakeSessionRepo.save(
+          'sched-ready',
+          Session(
+            id: 'sched-ready',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'sched-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+            lessonIds: const ['already-prepared'],
+            lessonReady: true,
+          ),
+        );
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        final result = await service.generateNextTopicLesson(TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'chem',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        ));
+
+        expect(result['success'], isTrue);
+        expect(result['skipped'], isTrue);
+        expect(fakeTool.executedArgs, isEmpty);
+        expect(fakeLessonRepo.createdLessons, isEmpty);
+      });
+
+      test('ignores past scheduled lessons and falls back to weak topic prep',
+          () async {
+        masteryService.weakTopicsToReturn = [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'weak_topic_id',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+            subjectId: 'math',
+          ),
+        ];
+        await fakeSessionRepo.save(
+          'sched-past',
+          Session(
+            id: 'sched-past',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'past-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().subtract(const Duration(days: 1)),
+          ),
+        );
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        await service.generateNextTopicLesson(TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        ));
+
+        expect(
+          fakeTool.executedArgs.first['topicId'],
+          equals('weak_topic_id'),
+        );
       });
     });
   });

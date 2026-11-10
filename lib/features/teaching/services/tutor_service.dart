@@ -689,9 +689,15 @@ class TutorService {
     );
   }
 
-  /// Generates a pre-built lesson for the student's next weak topic as an
-  /// off-period prep task (Vision Next-Term §4.1: "Lesson pre-generation
-  /// ahead of each scheduled lesson").
+  /// Generates a pre-built lesson as an off-period prep task (Vision
+  /// Next-Term §4.1: "Lesson pre-generation ahead of each scheduled lesson").
+  ///
+  /// The soonest upcoming scheduled tutoring session is prepared first and
+  /// linked back to that [Session] (`lessonIds` + `lessonReady`), so
+  /// [startLesson] consumes the artefact instead of synthesising the course
+  /// live. When the student has no upcoming booking (or it is already
+  /// prepared), this falls back to the student's next weak topic so ad-hoc
+  /// study still gets fresh material.
   ///
   /// When [_preGenerateLessonTool] is wired, this invokes the prep tool so
   /// the lesson receives real structured blocks (slides, examples, exercises,
@@ -700,6 +706,9 @@ class TutorService {
   @visibleForTesting
   Future<Map<String, dynamic>> generateNextTopicLesson(TutorSession session) async {
     try {
+      final scheduledResult = await _prepareScheduledLesson(session);
+      if (scheduledResult != null) return scheduledResult;
+
       final weakResult = await _masteryService.getWeakTopics(session.studentId);
       if (weakResult.isSuccess && weakResult.data!.isNotEmpty) {
         final nextTopic = weakResult.data!.first;
@@ -754,6 +763,100 @@ class TutorService {
       _logger.w('Next topic lesson prep failed', e);
       return {'success': false, 'error': e.toString()};
     }
+  }
+
+  /// Prepares the student's soonest upcoming scheduled lesson and links the
+  /// generated artefact to that session.
+  ///
+  /// Returns `null` when there is nothing schedule-shaped to do (no upcoming
+  /// booking, or no prep tool wired so real blocks cannot be built), letting
+  /// the caller fall back to weak-topic prep. Returns a result map when the
+  /// schedule was handled — including the already-prepared skip case, so no
+  /// duplicate tokens are spent on the same lesson.
+  Future<Map<String, dynamic>?> _prepareScheduledLesson(
+    TutorSession fallbackSession,
+  ) async {
+    Session? scheduled;
+    try {
+      final scheduledLessons =
+          await _database.sessionRepository.getScheduledLessons();
+      if (scheduledLessons.isFailure) {
+        _logger.w(
+          'Failed to load scheduled lessons for prep',
+          scheduledLessons.error,
+        );
+        return null;
+      }
+      final now = _clock.now();
+      final upcoming = (scheduledLessons.data ?? [])
+          .where((s) =>
+              s.studentId == fallbackSession.studentId &&
+              s.type == SessionType.tutoring &&
+              !s.completed &&
+              s.startTime.isAfter(now) &&
+              (s.topicId ?? '').isNotEmpty)
+          .toList()
+        ..sort((a, b) => a.startTime.compareTo(b.startTime));
+      if (upcoming.isEmpty) return null;
+      scheduled = upcoming.first;
+    } catch (e) {
+      _logger.w('Failed to resolve the next scheduled lesson for prep', e);
+      return null;
+    }
+
+    // Already prepared ahead of time — do not pay for the same lesson twice.
+    if (scheduled.lessonReady && scheduled.lessonIds.isNotEmpty) {
+      _logger.d(
+        'Next scheduled lesson ${scheduled.id} is already prepared; skipping',
+      );
+      return {
+        'success': true,
+        'skipped': true,
+        'reason': 'lesson_already_prepared',
+      };
+    }
+
+    // Without the prep tool there are only placeholder blocks, which would
+    // suppress the live lesson's default plan. Leave the booking to live
+    // generation in that degraded (no API key) environment.
+    final prepTool = _preGenerateLessonTool;
+    if (prepTool == null) return null;
+
+    final topicId = scheduled.topicId!;
+    final subjectId = (scheduled.subjectId?.isNotEmpty ?? false)
+        ? scheduled.subjectId!
+        : fallbackSession.subjectId;
+    final scheduledTitle = scheduled.tutorMetadata?.topicTitle;
+    final topicTitle = (scheduledTitle != null && scheduledTitle.isNotEmpty)
+        ? scheduledTitle
+        : await _resolveTopicTitle(topicId, subjectId);
+
+    final result = await prepTool.execute({
+      'subjectId': subjectId,
+      'topicId': topicId,
+      'topicTitle': topicTitle,
+      'localeName': _localeName,
+    });
+
+    final lessonId = result['lessonId'];
+    if (result['success'] != true || lessonId is! String || lessonId.isEmpty) {
+      return result;
+    }
+
+    final linked = scheduled.copyWith(
+      lessonIds: [lessonId],
+      lessonReady: true,
+    );
+    final saveResult =
+        await _database.sessionRepository.save(linked.id, linked);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to link prepared lesson $lessonId to scheduled session '
+        '${scheduled.id}',
+        saveResult.error,
+      );
+    }
+    return result;
   }
 
   /// Resolves a human-readable topic title for [topicId] by looking it up in
