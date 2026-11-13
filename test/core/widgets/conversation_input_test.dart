@@ -102,6 +102,31 @@ void main() {
       expect(iconButton.onPressed, isNull);
     });
 
+    testWidgets('shows an enabled stop control while loading when onStop is provided',
+        (tester) async {
+      final controller = TextEditingController();
+      bool stopped = false;
+
+      await tester.pumpWidget(wrapApp(
+        ConversationInput(
+          controller: controller,
+          hintText: 'Message',
+          sendTooltip: 'Send',
+          isLoading: true,
+          onSend: () {},
+          onStop: () => stopped = true,
+        ),
+      ));
+
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      await tester.tap(find.byIcon(Icons.stop_rounded));
+      await tester.pump();
+
+      expect(stopped, isTrue);
+    });
+
     testWidgets('disables text field when isEnabled is false', (tester) async {
       final controller = TextEditingController();
 

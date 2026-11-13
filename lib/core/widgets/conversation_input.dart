@@ -11,6 +11,11 @@ class ConversationInput extends StatefulWidget {
   final String hintText;
   final String sendTooltip;
   final VoidCallback onSend;
+
+  /// Optional interrupt action shown while [isLoading]. When provided, the
+  /// loading spinner is replaced by an enabled stop button so the student can
+  /// cut off a streaming tutor reply (agent_must_read.md §25-30).
+  final VoidCallback? onStop;
   final Widget? leading;
   final List<Widget>? trailing;
   final String? semanticsLabel;
@@ -25,6 +30,7 @@ class ConversationInput extends StatefulWidget {
     required this.hintText,
     required this.sendTooltip,
     required this.onSend,
+    this.onStop,
     this.leading,
     this.trailing,
     this.semanticsLabel,
@@ -45,6 +51,50 @@ class _ConversationInputState extends State<ConversationInput> {
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) setState(() => _isSendingInternal = false);
     });
+  }
+
+  Widget _buildActionButton(BuildContext context, ColorScheme colorScheme) {
+    final l10n = AppLocalizations.of(context)!;
+    final canStop = widget.isLoading && widget.onStop != null;
+    final label = canStop
+        ? l10n.stopResponse
+        : widget.isLoading
+            ? l10n.sending
+            : widget.sendTooltip;
+
+    return Semantics(
+      label: label,
+      button: canStop || !widget.isLoading,
+      child: IconButton.filled(
+        icon: canStop
+            ? const Icon(Icons.stop_rounded)
+            : widget.isLoading
+                ? Semantics(
+                    liveRegion: true,
+                    label: l10n.sending,
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colorScheme.onPrimary,
+                      ),
+                    ),
+                  )
+                : const Icon(Icons.send_rounded),
+        onPressed: canStop
+            ? widget.onStop
+            : widget.isEnabled && !widget.isLoading && !_isSendingInternal
+                ? _debouncedSend
+                : null,
+        tooltip: label,
+        style: IconButton.styleFrom(
+          backgroundColor: colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
+          minimumSize: const Size(48, 48),
+        ),
+      ),
+    );
   }
 
   @override
@@ -125,39 +175,7 @@ class _ConversationInputState extends State<ConversationInput> {
                   if (widget.trailing != null)
                     ...widget.trailing!
                   else
-                    Semantics(
-                      label: widget.isLoading
-                          ? AppLocalizations.of(context)!.sending
-                          : widget.sendTooltip,
-                      button: !widget.isLoading,
-                      child: IconButton.filled(
-                        icon: widget.isLoading
-                            ? Semantics(
-                                liveRegion: true,
-                                label: AppLocalizations.of(context)!.sending,
-                                      child: SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: colorScheme.onPrimary,
-                                        ),
-                                      ),
-                              )
-                            : const Icon(Icons.send_rounded),
-                        onPressed: widget.isEnabled && !widget.isLoading && !_isSendingInternal
-                            ? _debouncedSend
-                            : null,
-                        tooltip: widget.isLoading
-                            ? AppLocalizations.of(context)!.sending
-                            : widget.sendTooltip,
-                        style: IconButton.styleFrom(
-                          backgroundColor: colorScheme.primary,
-                          foregroundColor: colorScheme.onPrimary,
-                          minimumSize: const Size(48, 48),
-                        ),
-                      ),
-                    ),
+                    _buildActionButton(context, colorScheme),
                 ],
               ),
             ),

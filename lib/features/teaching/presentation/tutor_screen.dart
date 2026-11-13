@@ -247,6 +247,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
     }
   }
 
+  /// Student interrupts the tutor mid-explanation
+  /// (agent_must_read.md §25-30). The manager cancels the in-flight stream,
+  /// keeps the partial reply, and the composer re-enables once the turn closes.
+  void _stopStreaming() {
+    if (!_isSending || _manager == null) return;
+    _manager!.requestStop();
+    ref.read(voiceServiceProvider).stopSpeaking();
+  }
+
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
     if (text.isEmpty || _isSending || _manager == null) return;
@@ -969,6 +978,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
                 hintText: l10n.typeYourMessage,
                 sendTooltip: l10n.send,
                 onSend: _sendMessage,
+                onStop: _isSending ? _stopStreaming : null,
                 leading: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

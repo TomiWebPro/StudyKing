@@ -139,6 +139,16 @@ class ConversationManager {
   String localeName;
   int totalTokensUsed = 0;
 
+  /// Set by [requestStop] while a live turn is streaming. The turn loop checks
+  /// it after each chunk (and the cancellable wrapper closes the inner stream
+  /// immediately) so the student can interrupt an explanation
+  /// (agent_must_read.md §25-30: "interrupt explanations").
+  bool _stopRequested = false;
+
+  /// Cancels the inner LLM/AgentLoop stream for the turn currently in flight.
+  /// Null between turns. Set by [_cancellableTurn].
+  Future<void> Function()? _cancelActiveTurn;
+
   ConversationManager({
     required LlmService llmService,
     required String modelId,
@@ -268,7 +278,26 @@ class ConversationManager {
     return buildDefaultPlan();
   }
 
+  /// Ends the tutor turn currently streaming, keeping whatever text has
+  /// already arrived. The partial assistant message is persisted by
+  /// [sendMessage] / [processImage] when their loop exits, so the transcript
+  /// stays honest and the student can immediately send a clarification
+  /// (agent_must_read.md §25-30: "interrupt explanations", "ask follow-up
+  /// questions"). Safe to call when no turn is active.
+  void requestStop() {
+    if (_stopRequested) return;
+    _stopRequested = true;
+    _voiceService?.stopSpeaking();
+    final cancel = _cancelActiveTurn;
+    _cancelActiveTurn = null;
+    if (cancel != null) {
+      unawaited(cancel());
+    }
+    _logger.d('Student interrupted the current tutor turn');
+  }
+
   Stream<String> sendMessage(String content) async* {
+    _stopRequested = false;
     if (phase == ConversationPhase.greeting) {
       _logTransition(phase, ConversationPhase.teaching, 'initial greeting');
       phase = ConversationPhase.teaching;
@@ -365,15 +394,22 @@ class ConversationManager {
       paceFeedback: paceFeedback,
     );
 
+    // A [StreamIterator] (rather than `await for`) lets [requestStop] cancel
+    // the in-flight LLM/AgentLoop stream immediately, instead of waiting for
+    // the next chunk to arrive (agent_must_read.md §25-30: "interrupt
+    // explanations").
+    final iterator = StreamIterator<String>(_turnStream(
+      userMessage: content,
+      systemPrompt: '${entry.systemPrompt}\n\n${entry.userPrompt}',
+      // Live tutoring turns must be attributable in the LLM task-manager
+      // portal (Vision Next-Term §0 thesis: students steer where tokens go).
+      // 'teaching' maps to LlmTaskType.tutor via LlmTaskType.fromFeature.
+      feature: 'teaching',
+    ));
+    _cancelActiveTurn = iterator.cancel;
     try {
-      await for (final chunk in _turnStream(
-        userMessage: content,
-        systemPrompt: '${entry.systemPrompt}\n\n${entry.userPrompt}',
-        // Live tutoring turns must be attributable in the LLM task-manager
-        // portal (Vision Next-Term §0 thesis: students steer where tokens go).
-        // 'teaching' maps to LlmTaskType.tutor via LlmTaskType.fromFeature.
-        feature: 'teaching',
-      )) {
+      while (await iterator.moveNext()) {
+        final chunk = iterator.current;
         buffer.write(chunk);
         final streamed = buffer.toString();
         if (streamed.length > emittedLength) {
@@ -382,17 +418,44 @@ class ConversationManager {
           yield* _buildAdaptiveChunks(streamed.substring(emittedLength));
           emittedLength = streamed.length;
         }
+        // Fallback for a stop that raced stream cancellation: stop on the
+        // next chunk even if cancellation was not observed.
+        if (_stopRequested) break;
       }
     } catch (e) {
       final partialContent = buffer.toString();
       if (partialContent.isNotEmpty) {
         { final memResult = await _memory.addAssistantMessage(partialContent); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
       }
+      _cancelActiveTurn = null;
+      _stopRequested = false;
       rethrow;
+    } finally {
+      _cancelActiveTurn = null;
+      // If the consumer cancelled this generator (e.g. the lesson route was
+      // popped mid-stream), tear the provider stream down instead of leaving
+      // it running. Idempotent after a normal completion or a student stop.
+      unawaited(iterator.cancel());
     }
 
+    final stopped = _stopRequested;
+    _cancelActiveTurn = null;
+    _stopRequested = false;
     final assistantContent = buffer.toString();
-    { final memResult = await _memory.addAssistantMessage(assistantContent); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+    if (assistantContent.isNotEmpty) {
+      { final memResult = await _memory.addAssistantMessage(assistantContent); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+    }
+
+    if (stopped) {
+      // Do not treat an interrupted exercise-request turn as the generated
+      // question, and do not speak the truncated reply. The partial text is
+      // already persisted above so the student sees where the tutor stopped.
+      _pendingExerciseQuestionCapture = false;
+      _logger.d(
+        'Tutor turn stopped by student after ${assistantContent.length} chars',
+      );
+      return;
+    }
 
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
@@ -412,6 +475,7 @@ class ConversationManager {
   }
 
   Stream<String> processImage(String base64Image) async* {
+    _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
     if (phase == ConversationPhase.greeting) {
@@ -436,27 +500,86 @@ class ConversationManager {
       // spend (Vision Next-Term §0 thesis: students steer where tokens go).
       // 'teaching_image_analysis' maps to LlmTaskType.tutor via
       // LlmTaskType.fromFeature('teaching'), instead of leaking into 'unknown'.
-      await for (final chunk in _turnStream(
+      await for (final chunk in _cancellableTurn(_turnStream(
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
-      )) {
+      ))) {
         buffer.write(chunk);
         if (buffer.length > 0) {
           yield chunk;
         }
+        if (_stopRequested) break;
       }
     } catch (e) {
       final partialContent = buffer.toString();
       if (partialContent.isNotEmpty) {
         { final memResult = await _memory.addAssistantMessage(partialContent); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
       }
+      _cancelActiveTurn = null;
+      _stopRequested = false;
       rethrow;
     }
 
+    final stopped = _stopRequested;
+    _cancelActiveTurn = null;
+    _stopRequested = false;
     final assistantContent = buffer.toString();
-    { final memResult = await _memory.addAssistantMessage(assistantContent); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+    if (assistantContent.isNotEmpty) {
+      { final memResult = await _memory.addAssistantMessage(assistantContent); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+    }
+    if (stopped) {
+      _logger.d(
+        'Image turn stopped by student after ${assistantContent.length} chars',
+      );
+      return;
+    }
     _speakResponse(assistantContent);
+  }
+
+  /// Wraps [source] so [requestStop] can end the turn immediately, even when
+  /// the provider/agent stream is slow to notice subscription cancellation.
+  /// Chunks are forwarded unchanged; the wrapper closes as soon as the student
+  /// interrupts (agent_must_read.md §25-30: "interrupt explanations").
+  Stream<String> _cancellableTurn(Stream<String> source) {
+    late final StreamController<String> controller;
+    StreamSubscription<String>? subscription;
+
+    Future<void> stopInner() async {
+      final sub = subscription;
+      subscription = null;
+      // Close first so the student's turn ends right away; the provider
+      // stream is cancelled in the background.
+      if (!controller.isClosed) {
+        unawaited(controller.close());
+      }
+      await sub?.cancel();
+    }
+
+    controller = StreamController<String>(
+      onListen: () {
+        subscription = source.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: () {
+            subscription = null;
+            if (!controller.isClosed) {
+              unawaited(controller.close());
+            }
+          },
+        );
+        _cancelActiveTurn = stopInner;
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () async {
+        _cancelActiveTurn = null;
+        final sub = subscription;
+        subscription = null;
+        await sub?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
   /// Builds the reply stream for a single live-tutoring turn.

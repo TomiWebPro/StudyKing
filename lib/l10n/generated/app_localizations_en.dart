@@ -4588,6 +4588,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sending => 'Sending';
 
   @override
+  String get stopResponse => 'Stop response';
+
+  @override
   String get dailyReminderDescription =>
       'Get a daily reminder to study at your preferred time';
 

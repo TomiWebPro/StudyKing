@@ -111,6 +111,53 @@ class FakeLlmService extends LlmService {
   }
 }
 
+/// LLM whose stream is driven manually by the test, so an in-flight tutor turn
+/// can be interrupted between chunks (agent_must_read.md §25-30).
+class ControllableStreamLlmService extends LlmService {
+  ControllableStreamLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: '',
+          ),
+        );
+
+  bool streamCancelled = false;
+  late final StreamController<String> controller = StreamController<String>(
+    onCancel: () {
+      streamCancelled = true;
+    },
+  );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async =>
+      Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) =>
+      controller.stream;
+}
+
 class FakeExerciseEvaluator extends ExerciseEvaluator {
   bool shouldThrow = false;
   bool shouldReturnFailure = false;
@@ -394,6 +441,50 @@ void main() {
         expect(manager.messages.length, equals(2));
         expect(manager.messages[1].role, equals(MessageRole.tutor));
         expect(manager.messages[1].content, equals('Hello world'));
+      });
+
+      test('requestStop ends the turn early and persists the partial reply once',
+          () async {
+        final controllable = ControllableStreamLlmService();
+        final stoppedManager = ConversationManager(
+          llmService: controllable,
+          modelId: 'test-model',
+          sessionId: 'test-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+        );
+        await stoppedManager.initialize();
+
+        final chunks = <String>[];
+        final done = Completer<void>();
+        final subscription = stoppedManager.sendMessage('Explain this').listen(
+          chunks.add,
+          onDone: done.complete,
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        controllable.controller.add('Partial explanation');
+        await Future<void>.delayed(Duration.zero);
+        expect(chunks.join(), contains('Partial explanation'));
+
+        stoppedManager.requestStop();
+        await done.future.timeout(const Duration(seconds: 2));
+        await subscription.cancel();
+
+        expect(controllable.streamCancelled, isTrue);
+        expect(
+          stoppedManager.messages
+              .where((m) => m.role == MessageRole.tutor)
+              .map((m) => m.content)
+              .toList(),
+          equals(['Partial explanation']),
+        );
+
+        await controllable.controller.close();
       });
 
       test('throws when LLM stream fails during sendMessage', () async {

@@ -6107,6 +6107,10 @@
   "@sending": {
     "description": "Label shown when a message is being sent"
   },
+  "stopResponse": "Detener respuesta",
+  "@stopResponse": {
+    "description": "Button/tooltip to interrupt the tutor while its reply is streaming"
+  },
   "dailyReminderDescription": "Reciba un recordatorio diario para estudiar a su hora preferida",
   "@dailyReminderDescription": {
     "description": "Subtitle for daily reminder toggle"

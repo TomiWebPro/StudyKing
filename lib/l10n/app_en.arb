@@ -6113,6 +6113,10 @@
   "@sending": {
     "description": "Label shown when a message is being sent"
   },
+  "stopResponse": "Stop response",
+  "@stopResponse": {
+    "description": "Button/tooltip to interrupt the tutor while its reply is streaming"
+  },
   "dailyReminderDescription": "Get a daily reminder to study at your preferred time",
   "@dailyReminderDescription": {
     "description": "Subtitle for daily reminder toggle"

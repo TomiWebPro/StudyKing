@@ -7632,6 +7632,12 @@ abstract class AppLocalizations {
   /// **'Sending'**
   String get sending;
 
+  /// Button/tooltip to interrupt the tutor while its reply is streaming
+  ///
+  /// In en, this message translates to:
+  /// **'Stop response'**
+  String get stopResponse;
+
   /// Subtitle for daily reminder toggle
   ///
   /// In en, this message translates to:

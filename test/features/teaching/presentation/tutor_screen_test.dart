@@ -713,6 +713,51 @@ void main() {
       expect(find.text('partial tutor reply now complete'), findsAtLeast(1));
     });
 
+    testWidgets('student can stop a streaming reply and keep the partial text',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+        ),
+      ));
+      await tester.pump();
+      // Let the greeting stream finish.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('partial tutor reply'), findsOneWidget);
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.stop_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Turn closed: stop control gone, composer usable again, partial reply
+      // still in the transcript (agent_must_read.md §25-30).
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+      expect(find.text('partial tutor reply'), findsOneWidget);
+
+      // The fake's second chunk sits behind a Future.delayed that cannot be
+      // interrupted by subscription cancellation; let it fire so the turn's
+      // generator can finish and no timer outlives the test. The interrupted
+      // reply must NOT grow — only the (already complete) greeting contains
+      // the full text.
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('partial tutor reply'), findsOneWidget);
+      expect(find.textContaining('now complete'), findsOneWidget);
+    });
+
     testWidgets('end lesson button shows confirmation then summary dialog', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
