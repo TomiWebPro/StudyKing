@@ -13,6 +13,7 @@ import 'package:studyking/features/teaching/data/models/conversation_message_mod
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
@@ -88,6 +89,7 @@ class MentorService {
     SystemMonitorService? systemMonitor,
     SyllabusFocusService? focusService,
     ReadinessScorer? readinessScorer,
+    LessonRecapRepository? lessonRecapRepository,
   })  : _database = database,
         _llmService = llmService,
         _masteryService = masteryService,
@@ -124,6 +126,7 @@ class MentorService {
       llmConfig: _llmService.config,
       readinessScorer: _readinessScorer,
       agentMemoryStore: _agent?.memory,
+      lessonRecapRepository: lessonRecapRepository,
     );
     _wellbeingService = MentorWellbeingService(
       sessionRepository: _sessionRepository,

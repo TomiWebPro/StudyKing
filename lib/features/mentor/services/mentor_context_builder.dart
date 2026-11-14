@@ -28,6 +28,8 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class MentorContextBuilder {
@@ -68,6 +70,15 @@ class MentorContextBuilder {
   /// implicit resolution in [_buildSyllabusContext] (Vision Next-Term §3.1).
   final SyllabusFocusService? _focusService;
 
+  /// Read-only access to the persisted end-of-lesson recaps ("how the class
+  /// went"). When present, [buildContextPrompt] injects a bounded block of the
+  /// most recent recaps so the mentor can follow up on assigned homework and
+  /// recorded struggles instead of starting every off-period conversation
+  /// blind to the last lesson (vision §Mentor "persistent mentor that
+  /// understands the student's history"; vision_next_term §3.1 context audit).
+  /// Null when unavailable (tests/fallback) — the prompt is left unchanged.
+  final LessonRecapRepository? _lessonRecapRepository;
+
   /// The student's configured LLM provider and backup/failover (Vision
   /// Next-Term §3.1 scenario audit: "List context the LLM needed vs what the
   /// system prompt actually injects"). When present, the active provider and
@@ -103,6 +114,7 @@ class MentorContextBuilder {
     LlmConfiguration? llmConfig,
     ReadinessScorer? readinessScorer,
     AgentMemoryStore? agentMemoryStore,
+    LessonRecapRepository? lessonRecapRepository,
   })  : _progressTracker = progressTracker,
         _masteryService = masteryService,
         _plannerService = plannerService,
@@ -115,7 +127,8 @@ class MentorContextBuilder {
         _llmConfig = llmConfig,
         _readinessScorer = readinessScorer,
         _systemMonitor = systemMonitor,
-        _agentMemoryStore = agentMemoryStore;
+        _agentMemoryStore = agentMemoryStore,
+        _lessonRecapRepository = lessonRecapRepository;
 
   /// Upper bound on the number of per-topic readiness lines injected into the
   /// mentor context (keeps the prompt bounded).
@@ -132,6 +145,17 @@ class MentorContextBuilder {
   /// into the mentor context so the LLM can cite textbook material instead of
   /// reasoning from metadata alone (Vision Next-Term §3.1 / §4.1).
   static const int _maxSourceExcerpts = 3;
+
+  /// Upper bound on the number of end-of-lesson recaps injected into the
+  /// mentor context. Two is enough to cover "last class" plus the one before
+  /// while keeping the prompt bounded.
+  static const int _maxRecentRecaps = 2;
+
+  /// Upper bound on recorded struggles shown per recap.
+  static const int _maxRecapStruggles = 3;
+
+  /// Upper bound on assigned homework items shown per recap.
+  static const int _maxRecapHomework = 2;
 
   Future<Result<String>> buildContextPrompt({String? userMessage}) async {
     try {
@@ -292,6 +316,15 @@ class MentorContextBuilder {
         buffer.writeln('  $bullet${l10n.mentorContextLessonItem(title, localizedDateTime(lesson.startTime, _localeName), lesson.plannedDurationMinutes ?? 30)}');
       }
     }
+
+    // Vision §Mentor / Next-Term §3.1 context audit: inject the persisted
+    // end-of-lesson recaps so the mentor remembers how the last class actually
+    // went — recorded struggles and assigned homework — and can follow up
+    // ("how did Chapter 4 go?") instead of starting every off-period chat blind
+    // to the lesson record the tutor already produced. Bounded and best-effort:
+    // an absent repository or a failed read leaves the prompt unchanged.
+    // LLM-facing: invariant English per AGENTS.md i18n convention.
+    _appendRecentRecaps(buffer, await _loadRecentRecaps(), bullet);
 
     if (weakTopics.isNotEmpty) {
       buffer.writeln('$bullet${l10n.mentorContextWeakTopics}');
@@ -625,6 +658,54 @@ class MentorContextBuilder {
 
   Future<Result<List<Session>>> _loadMissedLessons() async {
     return _plannerService.getMissedLessons();
+  }
+
+  /// Loads the student's most recent persisted lesson recaps, newest first.
+  ///
+  /// Best-effort: returns an empty list when no repository is wired (tests /
+  /// fallback) or the read fails, so the mentor prompt is never broken by an
+  /// unavailable box. The repository already sorts newest-first, so we only
+  /// cap the result.
+  Future<List<LessonRecapModel>> _loadRecentRecaps() async {
+    final repository = _lessonRecapRepository;
+    if (repository == null) return const [];
+    final result = await repository.getStudentRecaps(_plannerService.studentId);
+    if (result.isFailure) {
+      _logger.w('Failed to load lesson recaps for mentor context', result.error);
+      return const [];
+    }
+    final recaps = result.data ?? const <LessonRecapModel>[];
+    return recaps.take(_maxRecentRecaps).toList();
+  }
+
+  /// Appends a bounded "Recent lesson recaps" block: topic title + accuracy,
+  /// then the recorded struggles and assigned homework. LLM-facing: invariant
+  /// English per AGENTS.md i18n convention (accuracy uses the locale-aware
+  /// formatter so the model never sees a malformed percentage).
+  void _appendRecentRecaps(
+    StringBuffer buffer,
+    List<LessonRecapModel> recaps,
+    String bullet,
+  ) {
+    if (recaps.isEmpty) return;
+    buffer.writeln('$bullet Recent lesson recaps (most recent first):');
+    for (final recap in recaps) {
+      final accuracy = formatPercent(
+        recap.accuracyPercent,
+        _localeName,
+        minFractionDigits: 0,
+      );
+      final date = localizedDateTime(recap.generatedAt, _localeName);
+      buffer.writeln('  $bullet${recap.topicTitle} ($date) — accuracy $accuracy');
+      if (recap.struggles.isNotEmpty) {
+        final struggles = recap.struggles.take(_maxRecapStruggles).join('; ');
+        buffer.writeln('    $bullet Struggled with: $struggles');
+      }
+      if (recap.homework.isNotEmpty) {
+        final homework = recap.homework.take(_maxRecapHomework).join('; ');
+        buffer.writeln('    $bullet Homework: $homework');
+      }
+    }
   }
 
   int _getPlanDay(PersonalLearningPlan plan) {

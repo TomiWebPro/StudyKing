@@ -10,6 +10,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -206,6 +207,37 @@ void main() {
       addTearDown(container.dispose);
 
       final repo = container.read(mentorSessionRepositoryProvider);
+      expect(repo, same(fakeRepo));
+    });
+
+    test('mentorLessonRecapRepositoryProvider creates a LessonRecapRepository',
+        () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final repo = container.read(mentorLessonRecapRepositoryProvider);
+      expect(repo, isA<LessonRecapRepository>());
+    });
+
+    test('mentorLessonRecapRepositoryProvider is singleton', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final a = container.read(mentorLessonRecapRepositoryProvider);
+      final b = container.read(mentorLessonRecapRepositoryProvider);
+      expect(a, same(b));
+    });
+
+    test('mentorLessonRecapRepositoryProvider can be overridden', () {
+      final fakeRepo = LessonRecapRepository();
+      final container = ProviderContainer(
+        overrides: [
+          mentorLessonRecapRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final repo = container.read(mentorLessonRecapRepositoryProvider);
       expect(repo, same(fakeRepo));
     });
 

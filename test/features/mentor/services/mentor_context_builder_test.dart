@@ -23,6 +23,8 @@ import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/features/mentor/services/mentor_context_builder.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
+import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
@@ -216,6 +218,26 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 }
 
+/// Hand-written fake [LessonRecapRepository] for testing end-of-lesson recap
+/// injection into the mentor context (no Hive I/O).
+class _FakeLessonRecapRepository extends LessonRecapRepository {
+  List<LessonRecapModel> _recaps = [];
+  bool _fail = false;
+
+  void setRecaps(List<LessonRecapModel> recaps) => _recaps = recaps;
+  void setFailure(bool value) => _fail = value;
+
+  @override
+  Future<Result<List<LessonRecapModel>>> getStudentRecaps(
+    String studentId,
+  ) async {
+    if (_fail) return Result.failure('simulated recap read failure');
+    final matching = _recaps.where((r) => r.studentId == studentId).toList()
+      ..sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
+    return Result.success(matching);
+  }
+}
+
 MentorContextBuilder _createBuilder({
   StudyProgressTracker? progressTracker,
   MasteryGraphService? masteryService,
@@ -229,6 +251,7 @@ MentorContextBuilder _createBuilder({
   LlmConfiguration? llmConfig,
   ReadinessScorer? readinessScorer,
   AgentMemoryStore? agentMemoryStore,
+  LessonRecapRepository? lessonRecapRepository,
 }) {
   return MentorContextBuilder(
     progressTracker: progressTracker ?? _FakeProgressTracker(),
@@ -243,6 +266,7 @@ MentorContextBuilder _createBuilder({
     llmConfig: llmConfig,
     readinessScorer: readinessScorer,
     agentMemoryStore: agentMemoryStore,
+    lessonRecapRepository: lessonRecapRepository,
   );
 }
 
@@ -1118,6 +1142,118 @@ void main() {
         final result = await builder.buildContextPrompt();
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('algebra-101'));
+      });
+    });
+
+    group('recent lesson recaps', () {
+      LessonRecapModel recap({
+        required String id,
+        required String title,
+        required DateTime generatedAt,
+        List<String> struggles = const [],
+        List<String> homework = const [],
+        double accuracy = 0.6,
+      }) {
+        return LessonRecapModel(
+          id: id,
+          sessionId: 'session_$id',
+          studentId: 'test-student',
+          subjectId: 'bio',
+          topicId: 'photosynthesis',
+          topicTitle: title,
+          struggles: struggles,
+          homework: homework,
+          accuracy: accuracy,
+          generatedAt: generatedAt,
+        );
+      }
+
+      test('injects the recorded struggles and homework of the last lesson',
+          () async {
+        final recaps = _FakeLessonRecapRepository();
+        recaps.setRecaps([
+          recap(
+            id: 'r1',
+            title: 'Photosynthesis',
+            generatedAt: DateTime(2026, 3, 5, 18),
+            struggles: ['light-dependent reactions'],
+            homework: ['Read Chapter 4', 'Questions 1-5'],
+          ),
+        ]);
+
+        final builder = _createBuilder(lessonRecapRepository: recaps);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Recent lesson recaps'));
+        expect(result.data, contains('Photosynthesis'));
+        expect(result.data, contains('light-dependent reactions'));
+        expect(result.data, contains('Read Chapter 4'));
+        expect(result.data, contains('Questions 1-5'));
+      });
+
+      test('caps recaps to the two newest and bounds struggles', () async {
+        final recaps = _FakeLessonRecapRepository();
+        recaps.setRecaps([
+          recap(
+            id: 'old',
+            title: 'Cell Division',
+            generatedAt: DateTime(2026, 3, 1, 18),
+          ),
+          recap(
+            id: 'mid',
+            title: 'Respiration',
+            generatedAt: DateTime(2026, 3, 3, 18),
+            struggles: ['glycolysis', 'Krebs cycle', 'electron transport', 'ATP yield'],
+          ),
+          recap(
+            id: 'new',
+            title: 'Photosynthesis',
+            generatedAt: DateTime(2026, 3, 5, 18),
+          ),
+        ]);
+
+        final builder = _createBuilder(lessonRecapRepository: recaps);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Photosynthesis'));
+        expect(result.data, contains('Respiration'));
+        expect(result.data, isNot(contains('Cell Division')));
+        expect(result.data, contains('electron transport'));
+        expect(result.data, isNot(contains('ATP yield')));
+      });
+
+      test('leaves the prompt unchanged when no repository is wired', () async {
+        final emptyRecaps = _createBuilder(
+          lessonRecapRepository: _FakeLessonRecapRepository(),
+        );
+        final noRepo = _createBuilder();
+        final withResult = await emptyRecaps.buildContextPrompt();
+        final withoutResult = await noRepo.buildContextPrompt();
+
+        expect(withResult.isSuccess, isTrue);
+        expect(withoutResult.isSuccess, isTrue);
+        expect(withResult.data, isNot(contains('Recent lesson recaps')));
+        expect(withoutResult.data, isNot(contains('Recent lesson recaps')));
+      });
+
+      test('degrades silently when the recap read fails', () async {
+        final recaps = _FakeLessonRecapRepository();
+        recaps.setRecaps([
+          recap(
+            id: 'r1',
+            title: 'Photosynthesis',
+            generatedAt: DateTime(2026, 3, 5, 18),
+          ),
+        ]);
+        recaps.setFailure(true);
+
+        final builder = _createBuilder(lessonRecapRepository: recaps);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('Recent lesson recaps')));
       });
     });
 

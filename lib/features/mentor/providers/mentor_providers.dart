@@ -10,6 +10,7 @@ import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgent
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider, readinessScorerProvider;
 import 'package:studyking/features/questions/providers/question_providers.dart'
@@ -56,6 +57,14 @@ final mentorSessionRepositoryProvider = Provider<SessionRepository>((ref) {
   return SessionRepository();
 });
 
+/// Read-only access to persisted end-of-lesson recaps so the mentor's system
+/// prompt can include how recent classes actually went (vision §Mentor
+/// "persistent mentor that understands the student's history").
+final mentorLessonRecapRepositoryProvider =
+    Provider<LessonRecapRepository>((ref) {
+  return LessonRecapRepository();
+});
+
 final mentorModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.mentor);
 });
@@ -86,5 +95,6 @@ final mentorServiceProvider = Provider.family<MentorService, String>((ref, stude
     systemMonitor: ref.watch(systemMonitorServiceProvider),
     focusService: ref.watch(syllabusFocusServiceProvider),
     readinessScorer: ref.watch(readinessScorerProvider),
+    lessonRecapRepository: ref.watch(mentorLessonRecapRepositoryProvider),
   );
 });
