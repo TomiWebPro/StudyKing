@@ -55,14 +55,28 @@ void main() {
       expect(params['properties'],
           containsPair('targetHoursPerDay', isA<Map>()));
       expect(params['properties'], containsPair('syllabusCode', isA<Map>()));
+      expect(params['properties'],
+          containsPair('confirmationToken', isA<Map>()));
       expect(params['required'], contains('subjectId'));
     });
+
+    Future<Map<String, dynamic>> proposeAndConfirm(
+      AddSubjectToPlanTool tool,
+      Map<String, dynamic> args,
+    ) async {
+      final proposal = await tool.execute(args);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['success'], isFalse);
+      final token = proposal['confirmationToken'];
+      expect(token, isA<String>());
+      return tool.execute({...args, 'confirmationToken': token});
+    }
 
     test('builds a SyllabusGoal and calls addSubjectToPlan via the callback',
         () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'biology',
         'subjectTitle': 'Biology',
         'targetDays': 90,
@@ -88,11 +102,70 @@ void main() {
       expect(goal.syllabusCode, 'IB-0610');
     });
 
+    test('first call only proposes — the plan is untouched until confirmed',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'biology',
+        'subjectTitle': 'Biology',
+        'targetDays': 90,
+      });
+
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['success'], isFalse);
+      expect(proposal['confirmationToken'], isA<String>());
+      expect(fake.recordedAddSubjectGoals, isEmpty,
+          reason: 'no subject may be merged before explicit confirmation');
+    });
+
+    test('refuses a confirmation token when the proposal changed', () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+      final result = await tool.execute({
+        'subjectId': 'chemistry',
+        'targetDays': 90,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('confirmation token is single-use', () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+      final token = proposal['confirmationToken'];
+
+      final first = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+        'confirmationToken': token,
+      });
+      final second = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+        'confirmationToken': token,
+      });
+
+      expect(first['success'], isTrue);
+      expect(second['success'], isFalse);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
     test('applies defaults for targetDays and targetHoursPerDay when omitted',
         () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'biology',
         'subjectTitle': 'Biology',
       });
@@ -106,7 +179,7 @@ void main() {
     test('tolerates string-encoded integers from the LLM', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'math-hl',
         'targetDays': '90',
         'targetHoursPerDay': '2',
@@ -121,7 +194,8 @@ void main() {
         () async {
       final tool = buildTool();
 
-      final result = await tool.execute({'subjectId': '  Biology-HL  '});
+      final result =
+          await proposeAndConfirm(tool, {'subjectId': '  Biology-HL  '});
 
       expect(result['success'], isTrue);
       expect(result['subjectId'], 'biology-hl');
@@ -176,7 +250,7 @@ void main() {
       final tool = buildTool();
       fake.addSubjectToPlanShouldFail = true;
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'biology',
         'subjectTitle': 'Biology',
       });

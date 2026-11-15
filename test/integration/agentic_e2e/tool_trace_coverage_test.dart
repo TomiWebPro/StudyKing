@@ -397,9 +397,12 @@ void main() {
 
         final result = jsonDecode(response.toolCalls.first.result!);
         final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['success'], isTrue);
-        expect(resultMap['addedDays'], 30);
-        expect(resultMap['newTotalDays'], greaterThan(30));
+        // The plan change is only proposed: neither the callback nor the plan
+        // may be touched until the student confirms (vision §Mentor).
+        expect(resultMap['success'], isFalse);
+        expect(resultMap['requiresConfirmation'], isTrue);
+        expect(resultMap['confirmationToken'], isA<String>());
+        expect(resultMap['addedDays'], isNull);
       });
     });
 
@@ -1093,24 +1096,27 @@ void main() {
           feature: 'mentor',
         );
 
-        // The tool was invoked with the LLM-parsed arguments.
+        // The tool was invoked with the LLM-parsed arguments, but the merge is
+        // only proposed until the student confirms (vision §Mentor).
         expect(response.toolCalls, hasLength(1));
         expect(response.toolCalls.first.toolName, 'add_subject_to_plan');
         expect(response.toolCalls.first.arguments['subjectId'], 'biology');
         expect(response.toolCalls.first.arguments['subjectTitle'], 'Biology');
         expect(response.toolCalls.first.arguments['targetDays'], 90);
 
-        // The callback received the SyllabusGoal built from the parsed args.
-        expect(receivedGoal, isNotNull);
-        expect(receivedGoal!.subjectId, 'biology');
-        expect(receivedGoal!.subjectTitle, 'Biology');
-        expect(receivedGoal!.targetDays, 90);
-        expect(receivedGoal!.targetHoursPerDay, 2);
+        expect(receivedGoal, isNull,
+            reason: 'the plan merger must not run before confirmation');
 
         final result = jsonDecode(response.toolCalls.first.result!);
         final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['success'], isTrue);
-        expect(resultMap['subjectId'], 'biology');
+        expect(resultMap['success'], isFalse);
+        expect(resultMap['requiresConfirmation'], isTrue);
+        expect(resultMap['confirmationToken'], isA<String>());
+        expect(resultMap['proposal'], isA<Map<String, dynamic>>());
+        expect(
+          (resultMap['proposal'] as Map<String, dynamic>)['subjectId'],
+          'biology',
+        );
       });
     });
 

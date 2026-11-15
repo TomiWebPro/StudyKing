@@ -1,5 +1,6 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -24,6 +25,12 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 /// (by the provider) to load the active plan and call
 /// `PlannerService.addSubjectToPlan`; in tests it is a recording stub or a fake
 /// service. The returned map is LLM-facing (invariant English per AGENTS.md).
+///
+/// Adding a subject regenerates the whole plan, so — per `agent_must_read.md`
+/// §Mentor ("should NOT silently alter schedules or commitments without
+/// explicit user confirmation") — the first call only proposes and nothing is
+/// written; a second call with the same arguments plus the returned one-time
+/// `confirmationToken` performs the merge.
 class AddSubjectToPlanTool extends AgentTool {
   static final Logger _logger = const Logger('AddSubjectToPlanTool');
 
@@ -35,9 +42,12 @@ class AddSubjectToPlanTool extends AgentTool {
     required SyllabusGoal newGoal,
   }) onAddSubject;
 
+  final ConfirmationGate _gate;
+
   AddSubjectToPlanTool({
     required this.onAddSubject,
-  });
+    ConfirmationGate? confirmationGate,
+  }) : _gate = confirmationGate ?? ConfirmationGate();
 
   @override
   String get name => 'add_subject_to_plan';
@@ -49,7 +59,13 @@ class AddSubjectToPlanTool extends AgentTool {
       'prior plan fragments. The plan must already exist (use create_plan '
       'first if no plan has been made). Use this when the student says they '
       'want to study a new subject, e.g. "I want to study Biology instead '
-      'of Physics".';
+      'of Physics". '
+      'IMPORTANT: the first call only creates a proposal and returns '
+      'requiresConfirmation=true plus a confirmationToken; it does NOT change '
+      'the plan. Present the proposed new subject to the student and ask them '
+      'to explicitly confirm. Only after the student agrees, call this tool '
+      'again with the SAME arguments plus the returned confirmationToken. '
+      'Never claim the subject was added before the confirmation call succeeds.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -87,6 +103,13 @@ class AddSubjectToPlanTool extends AgentTool {
             'description':
                 'Optional syllabus code or exam-board identifier '
                 '(e.g. "IB-0610").',
+          },
+          'confirmationToken': {
+            'type': 'string',
+            'description':
+                'The confirmationToken returned by the first (proposal) call. '
+                'Provide it only after the student has explicitly confirmed the '
+                'exact proposal. Omit it to create a proposal.',
           },
         },
         'required': ['subjectId'],
@@ -127,6 +150,45 @@ class AddSubjectToPlanTool extends AgentTool {
         'error':
             'targetHoursPerDay must be a positive integer when provided',
         'subjectId': subjectId,
+      };
+    }
+
+    final token = args['confirmationToken']?.toString().trim() ?? '';
+    if (token.isEmpty) {
+      final newToken = _gate.propose(args);
+      return {
+        'success': false,
+        'requiresConfirmation': true,
+        'confirmationToken': newToken,
+        'proposal': {
+          'subjectId': subjectId,
+          'subjectTitle': subjectTitle ?? subjectId,
+          'targetDays': targetDays,
+          'targetHoursPerDay': targetHoursPerDay,
+          if (syllabusCode != null && syllabusCode.isNotEmpty)
+            'syllabusCode': syllabusCode,
+        },
+        // LLM-facing invariant English per AGENTS.md; the model paraphrases
+        // this for the student.
+        'message':
+            'No subject has been added yet. Present this proposal to the '
+            'student and ask them to explicitly confirm. Only after they '
+            'agree, call add_subject_to_plan again with the same arguments '
+            'plus confirmationToken "$newToken". In agent mode no automatic '
+            'confirmation dialog appears, so the chat message itself must ask '
+            'for confirmation.',
+      };
+    }
+
+    if (!_gate.consume(token, args)) {
+      return {
+        'success': false,
+        'requiresConfirmation': true,
+        'message':
+            'The confirmation token is unknown, expired, already used, or does '
+            'not match these arguments. Nothing was changed. Present the '
+            'proposal again (call add_subject_to_plan without a token) and ask '
+            'the student to confirm.',
       };
     }
 

@@ -225,7 +225,7 @@ class MentorService {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
       }
       final context = contextResult.data ?? '';
-      final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule';
+      final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
       final history = _memory.getHistory().map((m) => {
         'role': m.role == MessageRole.student ? 'user' : 'assistant',
         'content': m.content,
@@ -330,6 +330,15 @@ class MentorService {
       'student agrees, call schedule_lesson again with the same arguments plus '
       'the confirmationToken. In agent mode no automatic confirmation dialog '
       'appears, so the chat message itself must ask for confirmation.';
+
+  static const String _agentPlanMutationRule =
+      'AGENT PLAN-MUTATION RULE: modify_plan and add_subject_to_plan never '
+      'change the plan on their first call either. They return '
+      'requiresConfirmation=true and a confirmationToken. Present the proposed '
+      'pace/duration/subject change to the student and ask them to explicitly '
+      'confirm. Do NOT say the plan was changed yet. Only after the student '
+      'agrees, call the same tool again with the same arguments plus the '
+      'confirmationToken.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));

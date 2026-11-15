@@ -1,72 +1,162 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Agent tool that changes an existing study plan.
+///
+/// Vision contract (`agent_must_read.md` §Mentor):
+/// > "This mode should NOT silently alter schedules or commitments without
+/// > explicit user confirmation when important changes are involved."
+///
+/// Changing daily pace, extending the plan or redistributing missed workload
+/// rewrites the student's commitments, so the tool never commits on its first
+/// invocation:
+///
+/// 1. The first call validates the request and returns `requiresConfirmation`
+///    plus a one-time `confirmationToken`. Nothing is persisted.
+/// 2. The model presents the proposed change and asks the student to confirm.
+/// 3. Only a second call with the same arguments plus that token applies it.
+///
+/// The token is single-use and bound to the exact arguments, so a stale or
+/// edited proposal can never be applied with an earlier token.
 class ModifyPlanTool extends AgentTool {
   static final Logger _logger = const Logger('ModifyPlanTool');
+
+  static const Set<String> _actions = {
+    'adjust_pace',
+    'extend',
+    'redistribute',
+    'change_targets',
+  };
+
   final PlannerService _plannerService;
   final String _localeName;
+  final ConfirmationGate _gate;
 
-  ModifyPlanTool({required PlannerService plannerService, required String localeName})
-      : _plannerService = plannerService,
-        _localeName = localeName;
+  ModifyPlanTool({
+    required PlannerService plannerService,
+    required String localeName,
+    ConfirmationGate? confirmationGate,
+  })  : _plannerService = plannerService,
+        _localeName = localeName,
+        _gate = confirmationGate ?? ConfirmationGate();
 
   @override
   String get name => 'modify_plan';
 
   @override
   String get description =>
-      'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets.';
+      'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets. '
+      'IMPORTANT: the first call only creates a proposal and returns '
+      'requiresConfirmation=true plus a confirmationToken; it does NOT change '
+      'anything. Present the proposed change to the student and ask them to '
+      'explicitly confirm. Only after the student agrees, call this tool again '
+      'with the SAME arguments plus the returned confirmationToken. Never claim '
+      'the plan was changed before the confirmation call succeeds.';
 
   @override
   Map<String, dynamic> get parameters => {
-    'type': 'object',
-    'properties': {
-      'action': {
-        'type': 'string',
-        'enum': ['adjust_pace', 'extend', 'redistribute', 'change_targets'],
-        'description': 'What modification to perform',
-      },
-      'planId': {
-        'type': 'string',
-        'description': 'Plan ID (omit to use the current active plan)',
-      },
-      'newTargetMinutesPerDay': {
-        'type': 'integer',
-        'description': 'For adjust_pace: new daily target in minutes',
-      },
-      'extendDays': {
-        'type': 'integer',
-        'description': 'For extend: number of days to add',
-      },
-      'missedMinutes': {
-        'type': 'integer',
-        'description': 'For redistribute: total minutes of missed work to redistribute',
-      },
-      'redistributionStrategy': {
-        'type': 'string',
-        'enum': ['next_3_days', 'all_remaining'],
-        'default': 'next_3_days',
-        'description': 'For redistribute: how to spread the missed workload',
-      },
-      'newDailyQuestions': {
-        'type': 'integer',
-        'description': 'For change_targets: new daily question target',
-      },
-      'newDailyMinutes': {
-        'type': 'integer',
-        'description': 'For change_targets: new daily minute target',
-      },
-    },
-    'required': ['action'],
-  };
+        'type': 'object',
+        'properties': {
+          'action': {
+            'type': 'string',
+            'enum': ['adjust_pace', 'extend', 'redistribute', 'change_targets'],
+            'description': 'What modification to perform',
+          },
+          'planId': {
+            'type': 'string',
+            'description': 'Plan ID (omit to use the current active plan)',
+          },
+          'newTargetMinutesPerDay': {
+            'type': 'integer',
+            'description': 'For adjust_pace: new daily target in minutes',
+          },
+          'extendDays': {
+            'type': 'integer',
+            'description': 'For extend: number of days to add',
+          },
+          'missedMinutes': {
+            'type': 'integer',
+            'description':
+                'For redistribute: total minutes of missed work to redistribute',
+          },
+          'redistributionStrategy': {
+            'type': 'string',
+            'enum': ['next_3_days', 'all_remaining'],
+            'default': 'next_3_days',
+            'description': 'For redistribute: how to spread the missed workload',
+          },
+          'newDailyQuestions': {
+            'type': 'integer',
+            'description': 'For change_targets: new daily question target',
+          },
+          'newDailyMinutes': {
+            'type': 'integer',
+            'description': 'For change_targets: new daily minute target',
+          },
+          'confirmationToken': {
+            'type': 'string',
+            'description':
+                'The confirmationToken returned by the first (proposal) call. '
+                'Provide it only after the student has explicitly confirmed the '
+                'exact proposal. Omit it to create a proposal.',
+          },
+        },
+        'required': ['action'],
+      };
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final action = args['action'] as String;
+    final action = args['action']?.toString();
     final l10n = lookupAppLocalizations(Locale(_localeName));
+
+    if (action == null || !_actions.contains(action)) {
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanInvalidAction,
+      };
+    }
+
+    final validationFailure = _validateRequest(action, args, l10n);
+    if (validationFailure != null) {
+      return validationFailure;
+    }
+
+    final token = args['confirmationToken']?.toString().trim() ?? '';
+    if (token.isEmpty) {
+      final newToken = _gate.propose(args);
+      return {
+        'success': false,
+        'requiresConfirmation': true,
+        'confirmationToken': newToken,
+        'proposal': Map<String, dynamic>.from(args)
+          ..remove('confirmationToken'),
+        // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
+        // stay in `en`); the model paraphrases this for the student.
+        'message':
+            'No plan change has been applied. Present this proposed change to '
+            'the student and ask them to explicitly confirm. Only after they '
+            'agree, call modify_plan again with the same arguments plus '
+            'confirmationToken "$newToken". In agent mode no automatic '
+            'confirmation dialog appears, so the chat message itself must ask '
+            'for confirmation.',
+      };
+    }
+
+    if (!_gate.consume(token, args)) {
+      return {
+        'success': false,
+        'requiresConfirmation': true,
+        'message':
+            'The confirmation token is unknown, expired, already used, or does '
+            'not match these arguments. Nothing was changed. Present the '
+            'proposal again (call modify_plan without a token) and ask the '
+            'student to confirm.',
+      };
+    }
 
     try {
       switch (action) {
@@ -90,6 +180,52 @@ class ModifyPlanTool extends AgentTool {
         'success': false,
         'message': l10n.toolModifyPlanError,
       };
+    }
+  }
+
+  /// Rejects malformed requests before the student is asked to confirm a change
+  /// the tool could never apply.
+  Map<String, dynamic>? _validateRequest(
+    String action,
+    Map<String, dynamic> args,
+    AppLocalizations l10n,
+  ) {
+    Map<String, dynamic>? requirePositive(String key) {
+      final value = AgentTool.intArg(args, key);
+      if (value == null || value <= 0) {
+        return {
+          'success': false,
+          'message': l10n.toolModifyPlanMissingParam(key),
+        };
+      }
+      return null;
+    }
+
+    switch (action) {
+      case 'adjust_pace':
+        return requirePositive('newTargetMinutesPerDay');
+      case 'extend':
+        return requirePositive('extendDays');
+      case 'redistribute':
+        return requirePositive('missedMinutes');
+      case 'change_targets':
+        final minutes = AgentTool.intArg(args, 'newDailyMinutes');
+        final questions = AgentTool.intArg(args, 'newDailyQuestions');
+        if ((minutes == null || minutes <= 0) &&
+            (questions == null || questions <= 0)) {
+          return {
+            'success': false,
+            'message': l10n.toolModifyPlanMissingParam(
+              'newDailyMinutes or newDailyQuestions',
+            ),
+          };
+        }
+        return null;
+      default:
+        return {
+          'success': false,
+          'message': l10n.toolModifyPlanInvalidAction,
+        };
     }
   }
 
@@ -207,10 +343,13 @@ class ModifyPlanTool extends AgentTool {
     final newDailyMinutes = AgentTool.intArg(args, 'newDailyMinutes');
     final newDailyQuestions = AgentTool.intArg(args, 'newDailyQuestions');
 
-    if (newDailyMinutes == null && newDailyQuestions == null) {
+    if ((newDailyMinutes == null || newDailyMinutes <= 0) &&
+        (newDailyQuestions == null || newDailyQuestions <= 0)) {
       return {
         'success': false,
-        'message': l10n.toolModifyPlanMissingParam('newDailyMinutes or newDailyQuestions'),
+        'message': l10n.toolModifyPlanMissingParam(
+          'newDailyMinutes or newDailyQuestions',
+        ),
       };
     }
 
