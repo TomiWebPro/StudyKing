@@ -1940,8 +1940,7 @@ void main() {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: schedule_rest_day\n'
           'ARGUMENTS: {"date": "2026-02-20T10:00:00Z"}',
-          'I scheduled a rest day for you on 2026-02-20. This preserves your '
-          'streak while giving you a planned break — confirm or adjust if needed.',
+          'I propose a rest day on 2026-02-20. Confirm and I will apply it.',
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
@@ -1968,16 +1967,43 @@ void main() {
         expect(response.toolCalls.first.toolName, 'schedule_rest_day');
         expect(response.toolCalls.first.arguments['date'], '2026-02-20T10:00:00Z');
 
-        // The real PlannerService.markRestDay was invoked exactly once.
+        // Vision §Mentor: the first tool call is a proposal, never a silent
+        // plan mutation. Nothing has been applied yet.
+        final result = jsonDecode(response.toolCalls.first.result!);
+        final resultMap = result as Map<String, dynamic>;
+        expect(resultMap['success'], isFalse);
+        expect(resultMap['requiresConfirmation'], isTrue);
+        expect(resultMap['confirmationToken'], isA<String>());
+        expect(plannerService.markRestDayCallCount, 0);
+
+        // Step 2: the student explicitly confirms; echoing the one-time token
+        // is the only path that reaches PlannerService.markRestDay.
+        final token = resultMap['confirmationToken'] as String;
+        final confirmLlm = FakeAgentLlmService([
+          'TOOL_CALL: schedule_rest_day\n'
+          'ARGUMENTS: {"date": "2026-02-20T10:00:00Z", '
+          '"confirmationToken": "$token"}',
+          'Confirmed — your rest day is scheduled.',
+        ]);
+        final confirmLoop = AgentLoop(
+          llmService: confirmLlm,
+          modelId: 'test-model',
+          toolRegistry: registry,
+        );
+        final confirmResponse = await confirmLoop.run(
+          userMessage: 'Yes, please confirm the rest day.',
+          studentId: 'rest-day-student',
+          systemPrompt: 'You are a mentor that protects students from burnout.',
+          feature: 'mentor',
+        );
+
+        expect(confirmResponse.toolCalls, hasLength(1));
+        final confirmed = jsonDecode(confirmResponse.toolCalls.first.result!)
+            as Map<String, dynamic>;
+        expect(confirmed['success'], isTrue);
         expect(plannerService.markRestDayCallCount, 1);
         expect(plannerService.lastMarkRestDayDate,
             DateTime.parse('2026-02-20T10:00:00Z'));
-
-        final result = jsonDecode(response.toolCalls.first.result!);
-        final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['success'], isTrue);
-        // DateTime.toIso8601String() includes milliseconds.
-        expect(resultMap['date'], startsWith('2026-02-20T10:00:00'));
       });
 
       test('invalid date string returns failure without crashing', () async {

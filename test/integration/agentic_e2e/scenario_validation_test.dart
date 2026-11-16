@@ -464,14 +464,13 @@ void main() {
         () async {
       // Reproduces the trace from dry-run-test/scenario_overworked_student.md
       // Step 4: "The system should recommend an automatic rest day."
-      // The real ScheduleRestDayTool is wired through AgentLoop and delegates
-      // to PlannerService.markRestDay(). This proves the tool is reachable
-      // from a realistic student utterance, not just name-listed.
+      // Vision §Mentor: the first call must be a proposal; the plan is only
+      // mutated after the student explicitly confirms with the one-time token.
       final fakeLlm = FakeAgentLlmService([
         'TOOL_CALL: schedule_rest_day\n'
         'ARGUMENTS: {"date": "2026-03-01T08:00:00Z"}',
-        'I scheduled a rest day for 2026-03-01 to protect your wellbeing. '
-        'Your streak is preserved and tomorrow\'s lesson is moved.',
+        'I propose a rest day on 2026-03-01 to protect your wellbeing. '
+        'Confirm and I will apply it.',
       ]);
 
       final plannerService = tool_fakes.FakePlannerService();
@@ -497,11 +496,36 @@ void main() {
       expect(response.toolCalls, hasLength(1));
       expect(response.toolCalls.first.toolName, 'schedule_rest_day');
       expect(response.toolCalls.first.arguments['date'], '2026-03-01T08:00:00Z');
-      expect(plannerService.markRestDayCallCount, 1);
+      final proposal = jsonDecode(response.toolCalls.first.result!)
+          as Map<String, dynamic>;
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(plannerService.markRestDayCallCount, 0);
 
-      final result = jsonDecode(response.toolCalls.first.result!);
-      final resultMap = result as Map<String, dynamic>;
+      final token = proposal['confirmationToken'] as String;
+      final confirmLlm = FakeAgentLlmService([
+        'TOOL_CALL: schedule_rest_day\n'
+        'ARGUMENTS: {"date": "2026-03-01T08:00:00Z", '
+        '"confirmationToken": "$token"}',
+        'Confirmed — I scheduled the rest day for 2026-03-01.',
+      ]);
+      final confirmLoop = AgentLoop(
+        llmService: confirmLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+      final confirmed = await confirmLoop.run(
+        userMessage: 'Yes, confirm the rest day.',
+        studentId: 'overworked-trace-student',
+        systemPrompt: 'You are a mentor that protects students from burnout.',
+        feature: 'mentor',
+      );
+
+      expect(confirmed.toolCalls, hasLength(1));
+      final resultMap = jsonDecode(confirmed.toolCalls.first.result!)
+          as Map<String, dynamic>;
       expect(resultMap['success'], isTrue);
+      expect(plannerService.markRestDayCallCount, 1);
     });
 
     test('Step 4: wellbeing_adjust_schedule real-implementation trace through AgentLoop',
