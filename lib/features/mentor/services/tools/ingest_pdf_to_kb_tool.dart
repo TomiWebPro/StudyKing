@@ -1,12 +1,19 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Parse PDF / textbook / notes text into structured knowledge-base chunks
@@ -27,6 +34,12 @@ class IngestPdfToKbTool extends PrepTool {
   final PrepBudgetService? _budgetService;
   final SystemMonitorService? _systemMonitor;
 
+  /// Persists parsed chunks so the knowledge base actually grows. Optional for
+  /// backwards compatibility with callers that only wanted a dry parse, but
+  /// [llmAgentToolsProvider] always supplies it (Vision Next-Term §4.1/§4.3).
+  final SourceRepository? _sourceRepository;
+  final StudentIdService? _studentIdService;
+
   IngestPdfToKbTool({
     required LlmService llmService,
     required String modelId,
@@ -34,12 +47,16 @@ class IngestPdfToKbTool extends PrepTool {
     LlmUsageMeter? usageMeter,
     PrepBudgetService? budgetService,
     SystemMonitorService? systemMonitor,
+    SourceRepository? sourceRepository,
+    StudentIdService? studentIdService,
   })  : _llmService = llmService,
         _modelId = modelId,
         _taskManager = taskManager,
         _usageMeter = usageMeter,
         _budgetService = budgetService,
-        _systemMonitor = systemMonitor;
+        _systemMonitor = systemMonitor,
+        _sourceRepository = sourceRepository,
+        _studentIdService = studentIdService;
 
   @override
   String get name => 'ingest_pdf_to_kb';
@@ -57,6 +74,12 @@ class IngestPdfToKbTool extends PrepTool {
           'textContent': {
             'type': 'string',
             'description': 'Text content extracted from the PDF or document',
+          },
+          'title': {
+            'type': 'string',
+            'description':
+                'Optional document title. When omitted, the first section '
+                'heading or first line of the text is used.',
           },
           'subjectId': {
             'type': 'string',
@@ -93,6 +116,7 @@ class IngestPdfToKbTool extends PrepTool {
     final subjectId = args['subjectId'] as String? ?? '';
     final topicId = args['topicId'] as String? ?? '';
     final localeName = args['localeName'] as String? ?? 'en';
+    final title = (args['title'] as String?)?.trim() ?? '';
 
     if (textContent.trim().isEmpty) {
       return {'success': false, 'error': 'textContent is required'};
@@ -158,6 +182,42 @@ class IngestPdfToKbTool extends PrepTool {
 
     try {
       final result = await _parseText(textContent, subjectId, topicId, localeName);
+      final chunks = result.data ?? const <Map<String, String>>[];
+
+      // Vision Next-Term §4.1/§4.3: the parsed chunks must become a durable
+      // knowledge-base artefact, not just a token count. Without this, the
+      // mentor's `search_sources`/RAG can never retrieve what it just parsed.
+      var sourceId = '';
+      if (result.isSuccess && _sourceRepository != null && chunks.isNotEmpty) {
+        final persisted = await _persistKnowledgeBase(
+          chunks: chunks,
+          rawText: textContent,
+          title: title,
+          subjectId: subjectId,
+          topicId: topicId,
+          localeName: localeName,
+        );
+        if (persisted.isFailure) {
+          _logger.w(
+            'Failed to persist knowledge base for pdf_ingestion',
+            persisted.error,
+          );
+          if (taskId.isNotEmpty) {
+            _taskManager?.failTask(
+              taskId,
+              persisted.error ?? 'Knowledge-base persistence failed',
+            );
+          }
+          return {
+            'success': false,
+            'error': persisted.error ?? 'Knowledge-base persistence failed',
+            'chunkCount': chunks.length,
+            'subjectId': subjectId,
+            'topicId': topicId,
+          };
+        }
+        sourceId = persisted.data ?? '';
+      }
 
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
@@ -168,7 +228,8 @@ class IngestPdfToKbTool extends PrepTool {
 
       return {
         'success': result.isSuccess,
-        'chunkCount': result.data?.length ?? 0,
+        'chunkCount': chunks.length,
+        'sourceId': sourceId,
         'subjectId': subjectId,
         'topicId': topicId,
       };
@@ -177,6 +238,97 @@ class IngestPdfToKbTool extends PrepTool {
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     }
+  }
+
+  /// Persists parsed chunks as a student-owned [Source] so chunk search and
+  /// proactive mentor RAG can retrieve them. Returns the created source id, or
+  /// an empty string when nothing needed persisting (no repository injected).
+  Future<Result<String>> _persistKnowledgeBase({
+    required List<Map<String, String>> chunks,
+    required String rawText,
+    required String title,
+    required String subjectId,
+    required String topicId,
+    required String localeName,
+  }) async {
+    final repository = _sourceRepository;
+    if (repository == null) return Result.success('');
+
+    final studentId = _studentIdService?.getStudentId().data ?? '';
+    if (studentId.isEmpty) {
+      _logger.w('Cannot persist knowledge base: studentId unresolved');
+      return Result.failure('Unable to resolve studentId');
+    }
+
+    final sourceChunks = <SourceChunk>[];
+    for (final chunk in chunks) {
+      final heading = (chunk['heading'] ?? '').trim();
+      final content = (chunk['content'] ?? '').trim();
+      if (heading.isEmpty && content.isEmpty) continue;
+      sourceChunks.add(SourceChunk(
+        chunkIndex: sourceChunks.length,
+        heading: heading.isEmpty ? null : heading,
+        text: heading.isEmpty ? content : '$heading\n$content',
+      ));
+    }
+    if (sourceChunks.isEmpty) return Result.success('');
+
+    final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
+    final source = Source(
+      id: IdGenerator.generate('src'),
+      title: _resolveTitle(title, sourceChunks, rawText),
+      type: SourceType.textbook,
+      content: rawText,
+      subjectId: subjectId,
+      topicId: topicId,
+      studentId: studentId,
+      language: localeName,
+      processingStatus: ProcessingStatus.completed.name,
+      extractedText: body,
+      extractionMethod: 'agent_kb_parse',
+      chunks: jsonEncode(sourceChunks.map((chunk) => chunk.toJson()).toList()),
+      createdAt: DateTime.now(),
+      contentHash: sha256.convert(utf8.encode(rawText)).toString(),
+    );
+
+    final saved = await repository.create(source);
+    if (saved.isFailure) {
+      _logger.w(
+        'Failed to save knowledge-base source ${source.id}',
+        saved.error,
+      );
+      return Result.failure(saved.error ?? 'Failed to save knowledge base');
+    }
+    _logger.d(
+      'Knowledge base persisted: ${source.id} (${sourceChunks.length} chunks)',
+    );
+    return Result.success(source.id);
+  }
+
+  /// Prefers the caller-supplied document title, then the first section
+  /// heading, then the first non-empty line of the source text. Content-derived
+  /// so no hardcoded English title reaches the student's source library.
+  String _resolveTitle(
+    String title,
+    List<SourceChunk> chunks,
+    String rawText,
+  ) {
+    if (title.isNotEmpty) return _boundedTitle(title);
+    for (final chunk in chunks) {
+      final heading = chunk.heading?.trim() ?? '';
+      if (heading.isNotEmpty) return _boundedTitle(heading);
+    }
+    for (final line in rawText.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.isNotEmpty) return _boundedTitle(trimmed);
+    }
+    return '';
+  }
+
+  String _boundedTitle(String text) {
+    const maxLength = 80;
+    if (text.length <= maxLength) return text;
+    return '${text.substring(0, maxLength).trimRight()}…';
   }
 
   Future<Result<List<Map<String, String>>>> _parseText(

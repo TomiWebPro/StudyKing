@@ -274,6 +274,8 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
       usageMeter: usageMeter,
       budgetService: budgetService,
       systemMonitor: systemMonitor,
+      sourceRepository: sourceRepo,
+      studentIdService: studentIdService,
     ),
     EnqueueQuestionVariantsTool(
       variantService: questionVariantService,

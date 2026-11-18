@@ -1,11 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
@@ -82,6 +87,32 @@ class FakeSystemMonitorService extends SystemMonitorService {
 
   @override
   String? get networkType => null;
+}
+
+/// Hand-written fake repository that records persisted sources without touching
+/// Hive, so the persistence path is deterministic under `flutter test`.
+class FakeSourceRepository extends SourceRepository {
+  final Result<void> createResult;
+  final List<Source> saved = [];
+
+  FakeSourceRepository({Result<void>? createResult})
+      : createResult = createResult ?? Result.success(null);
+
+  @override
+  Future<Result<void>> create(Source source) async {
+    if (createResult.isSuccess) saved.add(source);
+    return createResult;
+  }
+}
+
+/// Hand-written fake student identity so tests never open the Hive student box.
+class FakeStudentIdService extends StudentIdService {
+  final Result<String> idResult;
+
+  FakeStudentIdService(this.idResult);
+
+  @override
+  Result<String> getStudentId() => idResult;
 }
 
 void main() {
@@ -406,6 +437,129 @@ void main() {
         final result = await tool.execute({'textContent': 'some content'});
         expect(result['success'], isTrue);
         expect(llm.lastFeature, 'pdf_ingestion');
+      });
+    });
+
+    // Vision Next-Term §4.1/§4.3: parsed chunks must become a durable,
+    // student-owned knowledge-base source so `search_sources`/mentor RAG can
+    // retrieve what the prep tool just parsed. Before this, `execute` returned
+    // only a chunk count and the parsed material was discarded.
+    group('knowledge-base persistence', () {
+      late FakeSourceRepository repo;
+      late FakeStudentIdService studentIds;
+
+      setUp(() {
+        repo = FakeSourceRepository();
+        studentIds = FakeStudentIdService(Result.success('student-1'));
+      });
+
+      test('persists chunks with subject/topic links and student ownership',
+          () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+          'topicId': 'reactions',
+          'title': 'Organic Chemistry',
+        });
+
+        expect(result['success'], isTrue);
+        expect(result['sourceId'], isNotEmpty);
+        expect(repo.saved, hasLength(1));
+
+        final source = repo.saved.single;
+        expect(source.id, result['sourceId']);
+        expect(source.title, 'Organic Chemistry');
+        expect(source.studentId, 'student-1');
+        expect(source.subjectId, 'chem');
+        expect(source.topicId, 'reactions');
+        expect(source.processingStatus, ProcessingStatus.completed.name);
+        expect(source.extractionMethod, 'agent_kb_parse');
+        expect(source.extractedText, contains('Content of section 1'));
+
+        final chunks = SourceChunk.parse(source.chunks);
+        expect(chunks, hasLength(2));
+        expect(chunks.first.heading, 'Section 1');
+        // `SourceRepository.searchChunks` matches chunk text by substring, so
+        // this proves the persisted material is retrievable by the mentor.
+        expect(chunks.first.text, contains('Content of section 1'));
+      });
+
+      test('derives the title from the first heading when none is supplied',
+          () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        await tool.execute({'textContent': 'Some notes'});
+
+        expect(repo.saved.single.title, 'Section 1');
+      });
+
+      test('returns failure instead of false success when save fails', () async {
+        final failingRepo = FakeSourceRepository(
+          createResult: Result.failure('disk full'),
+        );
+        final taskManager = LlmTaskManager();
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          taskManager: taskManager,
+          sourceRepository: failingRepo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({'textContent': 'Organic chemistry'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('disk full'));
+        expect(result['chunkCount'], 2);
+        expect(failingRepo.saved, isEmpty);
+        expect(
+          taskManager.tasks.any((t) => t.status == LlmTaskStatus.failed),
+          isTrue,
+        );
+      });
+
+      test('does not persist when student id cannot be resolved', () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: FakeStudentIdService(Result.failure('no box')),
+        );
+
+        final result = await tool.execute({'textContent': 'Organic chemistry'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('studentId'));
+        expect(repo.saved, isEmpty);
+      });
+
+      test('does not create a source when the LLM yields no chunks', () async {
+        final llm = FakeLlmService(Result.success('not valid json'));
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({'textContent': 'Organic chemistry'});
+
+        expect(result['success'], isTrue);
+        expect(result['chunkCount'], 0);
+        expect(result['sourceId'], '');
+        expect(repo.saved, isEmpty);
       });
     });
   });
