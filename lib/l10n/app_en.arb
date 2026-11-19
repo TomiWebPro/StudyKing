@@ -8751,5 +8751,87 @@
   "removeFile": "Remove",
   "@removeFile": {
     "description": "Tooltip for the remove-file icon in the multi-file list"
+  },
+  "flashcards": "Flashcards",
+  "@flashcards": {
+    "description": "Title of the flashcard review screen and its dashboard entry"
+  },
+  "flashcardsDescription": "Review cards generated from your materials",
+  "@flashcardsDescription": {
+    "description": "Subtitle of the dashboard flashcards entry"
+  },
+  "flashcardDueCount": "{count,plural,=1{1 card due} other{{count} cards due}}",
+  "@flashcardDueCount": {
+    "description": "Dashboard subtitle showing how many flashcards are due",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "flashcardShowAnswer": "Show answer",
+  "@flashcardShowAnswer": {
+    "description": "Button that reveals the back of a flashcard"
+  },
+  "flashcardTapToReveal": "Tap the card to reveal the answer",
+  "@flashcardTapToReveal": {
+    "description": "Hint shown on the front of a flashcard before it is revealed"
+  },
+  "flashcardAgain": "Again",
+  "@flashcardAgain": {
+    "description": "Recall grade meaning the student forgot the card"
+  },
+  "flashcardHard": "Hard",
+  "@flashcardHard": {
+    "description": "Recall grade meaning the student struggled"
+  },
+  "flashcardGood": "Good",
+  "@flashcardGood": {
+    "description": "Recall grade meaning the student recalled it correctly"
+  },
+  "flashcardEasy": "Easy",
+  "@flashcardEasy": {
+    "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "flashcardNoDue": "No flashcards due right now. Upload material with flashcard generation enabled to build your deck.",
+  "@flashcardNoDue": {
+    "description": "Empty state when no flashcards are due for review"
+  },
+  "flashcardReviewComplete": "{count,plural,=1{All caught up — you reviewed 1 card.} other{All caught up — you reviewed {count} cards.}}",
+  "@flashcardReviewComplete": {
+    "description": "Summary shown after finishing a flashcard review run",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "flashcardProgress": "{current} of {total}",
+  "@flashcardProgress": {
+    "description": "Position within the flashcard review queue",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "flashcardSaveFailed": "Could not save this review. Please try again.",
+  "@flashcardSaveFailed": {
+    "description": "Error shown when persisting a flashcard review fails"
+  },
+  "flashcardLoadFailed": "Could not load flashcards.",
+  "@flashcardLoadFailed": {
+    "description": "Error shown when the flashcard deck cannot be loaded"
+  },
+  "generateFlashcardsFromContent": "Generate flashcards from content",
+  "@generateFlashcardsFromContent": {
+    "description": "Upload option to generate flashcards from the uploaded material"
+  },
+  "generateFlashcardsFromContentHint": "Create flip cards for spaced-repetition review",
+  "@generateFlashcardsFromContentHint": {
+    "description": "Hint for the upload flashcard generation option"
   }
 }

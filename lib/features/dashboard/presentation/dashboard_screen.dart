@@ -32,6 +32,8 @@ import 'package:studyking/features/dashboard/presentation/widgets/next_up_card.d
 import 'package:studyking/features/dashboard/presentation/widgets/learning_insights_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/lessons_needing_review_card.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
+    show flashcardDueCountProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
@@ -207,6 +209,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 ),
               ] else ...[
                 _buildQuestionBankCard(context),
+                SizedBox(height: vs),
+                _buildFlashcardsCard(context),
                 SizedBox(height: vs),
                 _buildSessionHistoryCard(context),
                 SizedBox(height: vs),
@@ -667,6 +671,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       title: l10n.questionBank,
       subtitle: l10n.manageQuestions,
       onTap: () => Navigator.pushNamed(context, AppRoutes.questionBank),
+    );
+  }
+
+  /// Dashboard entry that makes generated flashcards discoverable. Before this
+  /// card existed, cards produced by ingestion had no student-facing surface and
+  /// the SM-2 review service was never reachable.
+  Widget _buildFlashcardsCard(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final dueAsync = ref.watch(flashcardDueCountProvider);
+    final due = dueAsync.valueOrNull ?? 0;
+    final subtitle = dueAsync.isLoading
+        ? l10n.loading
+        : due > 0
+            ? l10n.flashcardDueCount(due)
+            : l10n.flashcardsDescription;
+    return DashboardNavCard(
+      icon: Icons.style,
+      iconColor: Theme.of(context).colorScheme.primary,
+      title: l10n.flashcards,
+      subtitle: subtitle,
+      onTap: () => Navigator.pushNamed(context, AppRoutes.flashcards),
     );
   }
 

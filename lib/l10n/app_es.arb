@@ -8730,5 +8730,87 @@
   "removeFile": "Eliminar",
   "@removeFile": {
     "description": "Tooltip for the remove-file icon in the multi-file list"
+  },
+  "flashcards": "Tarjetas de repaso",
+  "@flashcards": {
+    "description": "Title of the flashcard review screen and its dashboard entry"
+  },
+  "flashcardsDescription": "Repase las tarjetas generadas a partir de sus materiales",
+  "@flashcardsDescription": {
+    "description": "Subtitle of the dashboard flashcards entry"
+  },
+  "flashcardDueCount": "{count,plural,=1{1 tarjeta pendiente} other{{count} tarjetas pendientes}}",
+  "@flashcardDueCount": {
+    "description": "Dashboard subtitle showing how many flashcards are due",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "flashcardShowAnswer": "Mostrar respuesta",
+  "@flashcardShowAnswer": {
+    "description": "Button that reveals the back of a flashcard"
+  },
+  "flashcardTapToReveal": "Toque la tarjeta para revelar la respuesta",
+  "@flashcardTapToReveal": {
+    "description": "Hint shown on the front of a flashcard before it is revealed"
+  },
+  "flashcardAgain": "Otra vez",
+  "@flashcardAgain": {
+    "description": "Recall grade meaning the student forgot the card"
+  },
+  "flashcardHard": "Difícil",
+  "@flashcardHard": {
+    "description": "Recall grade meaning the student struggled"
+  },
+  "flashcardGood": "Bien",
+  "@flashcardGood": {
+    "description": "Recall grade meaning the student recalled it correctly"
+  },
+  "flashcardEasy": "Fácil",
+  "@flashcardEasy": {
+    "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "flashcardNoDue": "No hay tarjetas pendientes en este momento. Suba material con la generación de tarjetas activada para crear su mazo.",
+  "@flashcardNoDue": {
+    "description": "Empty state when no flashcards are due for review"
+  },
+  "flashcardReviewComplete": "{count,plural,=1{Todo al día: repasó 1 tarjeta.} other{Todo al día: repasó {count} tarjetas.}}",
+  "@flashcardReviewComplete": {
+    "description": "Summary shown after finishing a flashcard review run",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "flashcardProgress": "{current} de {total}",
+  "@flashcardProgress": {
+    "description": "Position within the flashcard review queue",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "flashcardSaveFailed": "No se pudo guardar este repaso. Inténtelo de nuevo.",
+  "@flashcardSaveFailed": {
+    "description": "Error shown when persisting a flashcard review fails"
+  },
+  "flashcardLoadFailed": "No se pudieron cargar las tarjetas.",
+  "@flashcardLoadFailed": {
+    "description": "Error shown when the flashcard deck cannot be loaded"
+  },
+  "generateFlashcardsFromContent": "Generar tarjetas a partir del contenido",
+  "@generateFlashcardsFromContent": {
+    "description": "Upload option to generate flashcards from the uploaded material"
+  },
+  "generateFlashcardsFromContentHint": "Cree tarjetas de repaso espaciado",
+  "@generateFlashcardsFromContentHint": {
+    "description": "Hint for the upload flashcard generation option"
   }
 }

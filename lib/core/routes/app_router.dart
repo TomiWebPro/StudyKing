@@ -28,6 +28,7 @@ import 'package:studyking/features/subjects/presentation/subject_selection_scree
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
+import 'package:studyking/features/flashcards/presentation/flashcard_review_screen.dart';
 
 class AppRoutes {
   AppRoutes._();
@@ -56,6 +57,7 @@ class AppRoutes {
   static const String questionBank = '/question-bank';
   static const String topicList = '/topic-list';
   static const String topicDetail = '/topic-detail';
+  static const String flashcards = '/flashcards';
 }
 
 class PracticeSessionArgs {
@@ -313,6 +315,12 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       final initialQuestionId = routeSettings.arguments as String?;
       return _materialPageRoute(
         QuestionBankScreen(initialQuestionId: initialQuestionId),
+        routeSettings,
+      );
+    case AppRoutes.flashcards:
+      final subjectId = routeSettings.arguments as String?;
+      return _materialPageRoute(
+        FlashcardReviewScreen(subjectId: subjectId),
         routeSettings,
       );
     case AppRoutes.topicList:

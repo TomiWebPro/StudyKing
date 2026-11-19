@@ -11,11 +11,18 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   /// simulating a failed Hive write (e.g. box not open / disk full).
   String? saveFailure;
 
+  /// When non-null, [getAll] fails with this error without returning cards,
+  /// simulating an unavailable deck (e.g. box not open).
+  String? getAllFailure;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Flashcard>>> getAll() async {
+    if (getAllFailure != null) {
+      return Result.failure(getAllFailure);
+    }
     return Result.success(_storage.values.toList());
   }
 
@@ -114,14 +121,12 @@ void main() {
       });
 
       test('returns only due flashcards', () async {
-        await repo.create(_createFlashcard(
-          id: 'fc_1',
-          nextReview: DateTime(2020, 1, 1),
-        ));
-        await repo.create(_createFlashcard(
-          id: 'fc_2',
-          nextReview: DateTime(2099, 1, 1),
-        ));
+        await repo.create(
+          _createFlashcard(id: 'fc_1', nextReview: DateTime(2020, 1, 1)),
+        );
+        await repo.create(
+          _createFlashcard(id: 'fc_2', nextReview: DateTime(2099, 1, 1)),
+        );
 
         final result = await service.getDueFlashcards(
           asOf: DateTime(2026, 7, 23),
@@ -150,14 +155,12 @@ void main() {
       });
 
       test('sorts by nextReview ascending', () async {
-        await repo.create(_createFlashcard(
-          id: 'fc_1',
-          nextReview: DateTime(2026, 8, 1),
-        ));
-        await repo.create(_createFlashcard(
-          id: 'fc_2',
-          nextReview: DateTime(2026, 7, 1),
-        ));
+        await repo.create(
+          _createFlashcard(id: 'fc_1', nextReview: DateTime(2026, 8, 1)),
+        );
+        await repo.create(
+          _createFlashcard(id: 'fc_2', nextReview: DateTime(2026, 7, 1)),
+        );
 
         final result = await service.getDueFlashcards(
           asOf: DateTime(2026, 9, 1),
@@ -165,6 +168,23 @@ void main() {
         expect(result.data?.first.id, 'fc_2');
         expect(result.data?.last.id, 'fc_1');
       });
+
+      test(
+        'propagates a deck read failure instead of reporting no cards due',
+        () async {
+          repo.getAllFailure = 'Failed to open flashcards box';
+
+          final result = await service.getDueFlashcards();
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('box'));
+          expect(
+            result.data,
+            isNull,
+            reason: 'a broken deck must not look like an empty deck',
+          );
+        },
+      );
     });
 
     group('recordReview', () {
@@ -192,19 +212,21 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('propagates save failure instead of masking it as success',
-          () async {
-        await repo.create(_createFlashcard(id: 'fc_1'));
-        repo.saveFailure = 'Failed to put: box not open';
+      test(
+        'propagates save failure instead of masking it as success',
+        () async {
+          await repo.create(_createFlashcard(id: 'fc_1'));
+          repo.saveFailure = 'Failed to put: box not open';
 
-        final result = await service.recordReview(
-          flashcardId: 'fc_1',
-          grade: 4,
-        );
+          final result = await service.recordReview(
+            flashcardId: 'fc_1',
+            grade: 4,
+          );
 
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('box not open'));
-      });
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('box not open'));
+        },
+      );
 
       test('does not persist SR state when the save fails', () async {
         await repo.create(_createFlashcard(id: 'fc_1'));
@@ -250,16 +272,20 @@ void main() {
 
     group('getDueCount', () {
       test('returns correct count', () async {
-        await repo.create(_createFlashcard(
-          id: 'fc_1',
-          subjectId: 'sub_1',
-          nextReview: DateTime(2020, 1, 1),
-        ));
-        await repo.create(_createFlashcard(
-          id: 'fc_2',
-          subjectId: 'sub_1',
-          nextReview: DateTime(2099, 1, 1),
-        ));
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_1',
+            subjectId: 'sub_1',
+            nextReview: DateTime(2020, 1, 1),
+          ),
+        );
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_2',
+            subjectId: 'sub_1',
+            nextReview: DateTime(2099, 1, 1),
+          ),
+        );
 
         final result = await service.getDueCount(subjectId: 'sub_1');
         expect(result.isSuccess, isTrue);

@@ -13,8 +13,8 @@ class FlashcardReviewService {
   FlashcardReviewService({
     required FlashcardRepository flashcardRepository,
     SpacedRepetitionEngine? srEngine,
-  })  : _flashcardRepository = flashcardRepository,
-        _srEngine = srEngine ?? SpacedRepetitionEngine();
+  }) : _flashcardRepository = flashcardRepository,
+       _srEngine = srEngine ?? SpacedRepetitionEngine();
 
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
@@ -24,7 +24,13 @@ class FlashcardReviewService {
     try {
       final reviewDate = asOf ?? DateTime.now();
       final allResult = await _flashcardRepository.getAll();
-      final all = allResult.data ?? [];
+      // A failed read must not masquerade as "no cards due": that would show a
+      // cheerful empty state while the student's deck is actually unavailable.
+      if (allResult.isFailure) {
+        _logger.w('Failed to load flashcards for due review', allResult.error);
+        return Result.failure(allResult.error ?? 'Failed to load flashcards');
+      }
+      final all = allResult.data ?? const <Flashcard>[];
 
       final due = all.where((f) {
         final nextReview = f.nextReview;
@@ -34,8 +40,11 @@ class FlashcardReviewService {
         return isDue;
       }).toList();
 
-      due.sort((a, b) =>
-          (a.nextReview ?? DateTime(0)).compareTo(b.nextReview ?? DateTime(0)));
+      due.sort(
+        (a, b) => (a.nextReview ?? DateTime(0)).compareTo(
+          b.nextReview ?? DateTime(0),
+        ),
+      );
 
       return Result.success(due);
     } catch (e) {
@@ -83,10 +92,7 @@ class FlashcardReviewService {
     }
   }
 
-  Future<Result<int>> getDueCount({
-    String? subjectId,
-    String? topicId,
-  }) async {
+  Future<Result<int>> getDueCount({String? subjectId, String? topicId}) async {
     final result = await getDueFlashcards(
       subjectId: subjectId,
       topicId: topicId,
@@ -127,8 +133,10 @@ class FlashcardReviewService {
     return jsonEncode({
       'r': data.repetitions,
       'ef': data.easeFactor,
-      if (data.previousInterval != null) 'pi': data.previousInterval!.inMilliseconds,
-      if (data.lastReview != null) 'lr': data.lastReview!.millisecondsSinceEpoch,
+      if (data.previousInterval != null)
+        'pi': data.previousInterval!.inMilliseconds,
+      if (data.lastReview != null)
+        'lr': data.lastReview!.millisecondsSinceEpoch,
     });
   }
 }

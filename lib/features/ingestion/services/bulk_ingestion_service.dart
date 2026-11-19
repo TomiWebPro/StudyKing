@@ -22,6 +22,7 @@ class BulkUploadFile {
   final String subjectId;
   final bool generateQuestions;
   final bool generateLessons;
+  final bool generateFlashcards;
   final bool fullPipeline;
 
   const BulkUploadFile({
@@ -32,6 +33,7 @@ class BulkUploadFile {
     this.subjectId = '',
     this.generateQuestions = false,
     this.generateLessons = false,
+    this.generateFlashcards = false,
     this.fullPipeline = true,
   });
 }
@@ -72,6 +74,7 @@ class BulkIngestionJob {
   final String subjectId;
   final bool generateQuestions;
   final bool generateLessons;
+  final bool generateFlashcards;
   final bool fullPipeline;
   final String studentId;
   final String classificationModelId;
@@ -114,6 +117,7 @@ class BulkIngestionJob {
     this.subjectId = '',
     this.generateQuestions = false,
     this.generateLessons = false,
+    this.generateFlashcards = false,
     this.fullPipeline = true,
     this.possibleTopics = const [],
     DateTime? createdAt,
@@ -133,6 +137,7 @@ class BulkIngestionJob {
         'subjectId': subjectId,
         'generateQuestions': generateQuestions,
         'generateLessons': generateLessons,
+        'generateFlashcards': generateFlashcards,
         'fullPipeline': fullPipeline,
         'studentId': studentId,
         'classificationModelId': classificationModelId,
@@ -164,6 +169,7 @@ class BulkIngestionJob {
       subjectId: json['subjectId'] as String? ?? '',
       generateQuestions: json['generateQuestions'] as bool? ?? false,
       generateLessons: json['generateLessons'] as bool? ?? false,
+      generateFlashcards: json['generateFlashcards'] as bool? ?? false,
       fullPipeline: json['fullPipeline'] as bool? ?? true,
       possibleTopics: (json['possibleTopics'] as List<dynamic>?)
               ?.map((e) => e as String)
@@ -380,6 +386,7 @@ class BulkIngestionService extends ChangeNotifier {
         subjectId: file.subjectId,
         generateQuestions: file.generateQuestions,
         generateLessons: file.generateLessons,
+        generateFlashcards: file.generateFlashcards,
         fullPipeline: file.fullPipeline,
         studentId: studentId,
         classificationModelId: classificationModelId,
@@ -437,6 +444,7 @@ class BulkIngestionService extends ChangeNotifier {
           possibleTopics: job.possibleTopics,
           generateQuestions: job.generateQuestions,
           generateLessons: job.generateLessons,
+          generateFlashcards: job.generateFlashcards,
           onProgress: (status, description) {
             job.processingStage = status;
             job.description = description;

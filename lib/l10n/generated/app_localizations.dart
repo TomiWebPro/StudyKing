@@ -10904,6 +10904,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Remove'**
   String get removeFile;
+
+  /// Title of the flashcard review screen and its dashboard entry
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcards'**
+  String get flashcards;
+
+  /// Subtitle of the dashboard flashcards entry
+  ///
+  /// In en, this message translates to:
+  /// **'Review cards generated from your materials'**
+  String get flashcardsDescription;
+
+  /// Dashboard subtitle showing how many flashcards are due
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 card due} other{{count} cards due}}'**
+  String flashcardDueCount(int count);
+
+  /// Button that reveals the back of a flashcard
+  ///
+  /// In en, this message translates to:
+  /// **'Show answer'**
+  String get flashcardShowAnswer;
+
+  /// Hint shown on the front of a flashcard before it is revealed
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the card to reveal the answer'**
+  String get flashcardTapToReveal;
+
+  /// Recall grade meaning the student forgot the card
+  ///
+  /// In en, this message translates to:
+  /// **'Again'**
+  String get flashcardAgain;
+
+  /// Recall grade meaning the student struggled
+  ///
+  /// In en, this message translates to:
+  /// **'Hard'**
+  String get flashcardHard;
+
+  /// Recall grade meaning the student recalled it correctly
+  ///
+  /// In en, this message translates to:
+  /// **'Good'**
+  String get flashcardGood;
+
+  /// Recall grade meaning the student recalled it effortlessly
+  ///
+  /// In en, this message translates to:
+  /// **'Easy'**
+  String get flashcardEasy;
+
+  /// Empty state when no flashcards are due for review
+  ///
+  /// In en, this message translates to:
+  /// **'No flashcards due right now. Upload material with flashcard generation enabled to build your deck.'**
+  String get flashcardNoDue;
+
+  /// Summary shown after finishing a flashcard review run
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{All caught up — you reviewed 1 card.} other{All caught up — you reviewed {count} cards.}}'**
+  String flashcardReviewComplete(int count);
+
+  /// Position within the flashcard review queue
+  ///
+  /// In en, this message translates to:
+  /// **'{current} of {total}'**
+  String flashcardProgress(int current, int total);
+
+  /// Error shown when persisting a flashcard review fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save this review. Please try again.'**
+  String get flashcardSaveFailed;
+
+  /// Error shown when the flashcard deck cannot be loaded
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load flashcards.'**
+  String get flashcardLoadFailed;
+
+  /// Upload option to generate flashcards from the uploaded material
+  ///
+  /// In en, this message translates to:
+  /// **'Generate flashcards from content'**
+  String get generateFlashcardsFromContent;
+
+  /// Hint for the upload flashcard generation option
+  ///
+  /// In en, this message translates to:
+  /// **'Create flip cards for spaced-repetition review'**
+  String get generateFlashcardsFromContentHint;
 }
 
 class _AppLocalizationsDelegate

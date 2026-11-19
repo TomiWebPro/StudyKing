@@ -6650,4 +6650,75 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get removeFile => 'Remove';
+
+  @override
+  String get flashcards => 'Flashcards';
+
+  @override
+  String get flashcardsDescription =>
+      'Review cards generated from your materials';
+
+  @override
+  String flashcardDueCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count cards due',
+      one: '1 card due',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get flashcardShowAnswer => 'Show answer';
+
+  @override
+  String get flashcardTapToReveal => 'Tap the card to reveal the answer';
+
+  @override
+  String get flashcardAgain => 'Again';
+
+  @override
+  String get flashcardHard => 'Hard';
+
+  @override
+  String get flashcardGood => 'Good';
+
+  @override
+  String get flashcardEasy => 'Easy';
+
+  @override
+  String get flashcardNoDue =>
+      'No flashcards due right now. Upload material with flashcard generation enabled to build your deck.';
+
+  @override
+  String flashcardReviewComplete(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'All caught up — you reviewed $count cards.',
+      one: 'All caught up — you reviewed 1 card.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String flashcardProgress(int current, int total) {
+    return '$current of $total';
+  }
+
+  @override
+  String get flashcardSaveFailed =>
+      'Could not save this review. Please try again.';
+
+  @override
+  String get flashcardLoadFailed => 'Could not load flashcards.';
+
+  @override
+  String get generateFlashcardsFromContent =>
+      'Generate flashcards from content';
+
+  @override
+  String get generateFlashcardsFromContentHint =>
+      'Create flip cards for spaced-repetition review';
 }

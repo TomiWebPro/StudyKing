@@ -6723,4 +6723,76 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get removeFile => 'Eliminar';
+
+  @override
+  String get flashcards => 'Tarjetas de repaso';
+
+  @override
+  String get flashcardsDescription =>
+      'Repase las tarjetas generadas a partir de sus materiales';
+
+  @override
+  String flashcardDueCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tarjetas pendientes',
+      one: '1 tarjeta pendiente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get flashcardShowAnswer => 'Mostrar respuesta';
+
+  @override
+  String get flashcardTapToReveal =>
+      'Toque la tarjeta para revelar la respuesta';
+
+  @override
+  String get flashcardAgain => 'Otra vez';
+
+  @override
+  String get flashcardHard => 'Difícil';
+
+  @override
+  String get flashcardGood => 'Bien';
+
+  @override
+  String get flashcardEasy => 'Fácil';
+
+  @override
+  String get flashcardNoDue =>
+      'No hay tarjetas pendientes en este momento. Suba material con la generación de tarjetas activada para crear su mazo.';
+
+  @override
+  String flashcardReviewComplete(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Todo al día: repasó $count tarjetas.',
+      one: 'Todo al día: repasó 1 tarjeta.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String flashcardProgress(int current, int total) {
+    return '$current de $total';
+  }
+
+  @override
+  String get flashcardSaveFailed =>
+      'No se pudo guardar este repaso. Inténtelo de nuevo.';
+
+  @override
+  String get flashcardLoadFailed => 'No se pudieron cargar las tarjetas.';
+
+  @override
+  String get generateFlashcardsFromContent =>
+      'Generar tarjetas a partir del contenido';
+
+  @override
+  String get generateFlashcardsFromContentHint =>
+      'Cree tarjetas de repaso espaciado';
 }

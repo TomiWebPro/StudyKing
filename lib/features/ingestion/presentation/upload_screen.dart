@@ -57,6 +57,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   bool _useFilePicker = false;
   bool _generateQuestions = true;
   bool _generateLessons = false;
+  bool _generateFlashcards = true;
   bool _isSyllabus = false;
   List<XFile> _selectedFiles = [];
   ProcessingStatus? _processingStage;
@@ -263,6 +264,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         subjectId: _selectedSubjectId ?? '',
         generateQuestions: _generateQuestions,
         generateLessons: _generateLessons,
+        generateFlashcards: _generateFlashcards,
         fullPipeline: fullPipeline,
       );
     }).where((f) => f.filePath.isNotEmpty).toList();
@@ -401,7 +403,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               : SourceType.externalResource;
       final sourceType = _isSyllabus ? SourceType.syllabus : inferredType;
 
-      if (fullPipeline || _generateQuestions || _generateLessons) {
+      if (fullPipeline || _generateQuestions || _generateLessons || _generateFlashcards) {
         // Per-task model routing: classification, summarization and
         // generation each resolve through the model router (honoring
         // any per-task configuration) instead of always using the
@@ -415,7 +417,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             fixedModelId ?? router.resolve(LlmTaskType.summarization);
         final generationModelId =
             fixedModelId ?? router.resolve(LlmTaskType.generation);
-        if ((_generateQuestions || _generateLessons) &&
+        if ((_generateQuestions || _generateLessons || _generateFlashcards) &&
             (classificationModelId.isEmpty ||
                 summarizationModelId.isEmpty ||
                 generationModelId.isEmpty)) {
@@ -501,6 +503,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           possibleTopics: possibleTopics,
           generateQuestions: _generateQuestions,
           generateLessons: _generateLessons,
+          generateFlashcards: _generateFlashcards,
           onProgress: (status, description) {
             if (mounted) {
               setState(() {
@@ -900,6 +903,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 value: _generateLessons,
                 onChanged: (val) {
                   setState(() => _generateLessons = val ?? true);
+                },
+                controlAffinity: ListTileControlAffinity.platform,
+                contentPadding: EdgeInsets.zero,
+              ),
+              CheckboxListTile(
+                title: Text(l10n.generateFlashcardsFromContent),
+                subtitle: Text(l10n.generateFlashcardsFromContentHint),
+                value: _generateFlashcards,
+                onChanged: (val) {
+                  setState(() => _generateFlashcards = val ?? true);
                 },
                 controlAffinity: ListTileControlAffinity.platform,
                 contentPadding: EdgeInsets.zero,

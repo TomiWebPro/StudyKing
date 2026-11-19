@@ -6,7 +6,8 @@ import 'package:studyking/features/flashcards/services/flashcard_generator.dart'
 import 'package:studyking/features/flashcards/services/flashcard_review_service.dart';
 import 'package:studyking/features/flashcards/services/study_guide_generator.dart';
 import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
-import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart'
+    show llmServiceProvider;
 
 final flashcardRepoProvider = Provider<FlashcardRepository>((ref) {
   return FlashcardRepository();
@@ -32,6 +33,17 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
   final flashcardRepo = ref.watch(flashcardRepoProvider);
   return FlashcardReviewService(flashcardRepository: flashcardRepo);
+});
+
+/// Number of flashcards due for spaced-repetition review right now.
+///
+/// The dashboard reads this to make the generated deck discoverable. A
+/// repository failure degrades to `0` instead of surfacing an error card, so a
+/// broken deck never blocks the rest of the dashboard.
+final flashcardDueCountProvider = FutureProvider<int>((ref) async {
+  final service = ref.watch(flashcardReviewServiceProvider);
+  final result = await service.getDueCount();
+  return result.data ?? 0;
 });
 
 final studyGuideGeneratorProvider = Provider<StudyGuideGenerator>((ref) {

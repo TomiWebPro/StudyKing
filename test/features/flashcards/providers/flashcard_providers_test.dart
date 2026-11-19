@@ -54,6 +54,20 @@ class _RecordingFakeFlashcardRepository extends FlashcardRepository {
   bool get isOpen => true;
 }
 
+/// Repository whose reads always fail, used to prove the dashboard-facing due
+/// count degrades gracefully instead of propagating an error.
+class _FailingFakeFlashcardRepository extends FlashcardRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Future<Result<List<Flashcard>>> getAll() async =>
+      Result.failure('deck unavailable');
+}
+
 void main() {
   group('Flashcard Providers', () {
     test('flashcardRepoProvider returns a FlashcardRepository', () {
@@ -68,8 +82,7 @@ void main() {
       expect(repo, isA<FlashcardRepository>());
     });
 
-    test(
-        'flashcardReviewServiceProvider uses the injected repo when getting '
+    test('flashcardReviewServiceProvider uses the injected repo when getting '
         'due flashcards', () async {
       final fakeRepo = _RecordingFakeFlashcardRepository();
       await fakeRepo.create(
@@ -86,9 +99,7 @@ void main() {
       );
 
       final container = ProviderContainer(
-        overrides: [
-          flashcardRepoProvider.overrideWithValue(fakeRepo),
-        ],
+        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
       );
       final service = container.read(flashcardReviewServiceProvider);
 
@@ -97,12 +108,14 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data, hasLength(1));
-      expect(fakeRepo.getAllCalls, 1,
-          reason: 'service must invoke the injected repo getAll');
+      expect(
+        fakeRepo.getAllCalls,
+        1,
+        reason: 'service must invoke the injected repo getAll',
+      );
     });
 
-    test(
-        'flashcardReviewServiceProvider records a review through the injected '
+    test('flashcardReviewServiceProvider records a review through the injected '
         'repo save', () async {
       final fakeRepo = _RecordingFakeFlashcardRepository();
       await fakeRepo.create(
@@ -119,17 +132,12 @@ void main() {
       );
 
       final container = ProviderContainer(
-        overrides: [
-          flashcardRepoProvider.overrideWithValue(fakeRepo),
-        ],
+        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
       );
       final service = container.read(flashcardReviewServiceProvider);
 
       expect(fakeRepo.saveCalls, 0);
-      final result = await service.recordReview(
-        flashcardId: 'fc2',
-        grade: 5,
-      );
+      final result = await service.recordReview(flashcardId: 'fc2', grade: 5);
 
       expect(result.isSuccess, isTrue);
       expect(fakeRepo.getCalls, 1);
@@ -142,8 +150,11 @@ void main() {
       final container = ProviderContainer();
       final first = container.read(flashcardRepoProvider);
       final second = container.read(flashcardRepoProvider);
-      expect(identical(first, second), isTrue,
-          reason: 'reads of the same provider must return the same instance');
+      expect(
+        identical(first, second),
+        isTrue,
+        reason: 'reads of the same provider must return the same instance',
+      );
     });
 
     test('studyGuideRepoProvider returns StudyGuideRepository', () {
@@ -156,6 +167,67 @@ void main() {
       final container = ProviderContainer();
       final repo = container.read(conceptMapRepoProvider);
       expect(repo, isA<ConceptMapRepository>());
+    });
+
+    test('flashcardDueCountProvider counts only due cards through the injected '
+        'repository', () async {
+      final fakeRepo = _RecordingFakeFlashcardRepository();
+      await fakeRepo.create(
+        Flashcard(
+          id: 'due',
+          sourceId: 'src1',
+          topicId: 't1',
+          subjectId: 'sub1',
+          front: 'Q',
+          back: 'A',
+          createdAt: DateTime(2020),
+          updatedAt: DateTime(2020),
+        ),
+      );
+      await fakeRepo.create(
+        Flashcard(
+          id: 'scheduled',
+          sourceId: 'src1',
+          topicId: 't1',
+          subjectId: 'sub1',
+          front: 'Q2',
+          back: 'A2',
+          createdAt: DateTime(2020),
+          updatedAt: DateTime(2020),
+          nextReview: DateTime.now().add(const Duration(days: 7)),
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
+      );
+      addTearDown(container.dispose);
+
+      final count = await container.read(flashcardDueCountProvider.future);
+
+      expect(
+        count,
+        1,
+        reason: 'only the card with no next review date is due today',
+      );
+      expect(
+        fakeRepo.getAllCalls,
+        greaterThan(0),
+        reason: 'due count must read through the injected repository',
+      );
+    });
+
+    test('flashcardDueCountProvider degrades to 0 when the repository fails '
+        'instead of throwing into the dashboard', () async {
+      final fakeRepo = _FailingFakeFlashcardRepository();
+      final container = ProviderContainer(
+        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
+      );
+      addTearDown(container.dispose);
+
+      final count = await container.read(flashcardDueCountProvider.future);
+
+      expect(count, 0);
     });
   });
 }
