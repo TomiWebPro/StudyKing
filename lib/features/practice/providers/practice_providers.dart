@@ -67,8 +67,12 @@ final masteryGraphServiceProvider = Provider<MasteryGraphService>((ref) {
 
 final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
   final llmService = ref.watch(llmServiceProvider);
-  final modelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.evaluation);
+  // Rich answers include drawings/graphs, so the grading client must reach a
+  // model that can actually see the submission.
+  final router = ref.watch(modelRouterProvider);
+  final modelId = router.resolveMultimodal(
+    preferredModelId: router.resolve(LlmTaskType.evaluation),
+  );
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   return LlmAnswerEvaluator(
     llmClient: LlmGradingMultimodalClient(

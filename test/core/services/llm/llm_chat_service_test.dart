@@ -562,6 +562,80 @@ void main() {
       });
     });
 
+    group('chatWithImage', () {
+      test('sends OpenRouter an image_url content part, not base64 text',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final messages = body['messages'] as List;
+          final user = messages.last as Map<String, dynamic>;
+          final content = user['content'] as List;
+          expect(content.first['type'], 'text');
+          expect(content.first['text'], 'What is this?');
+          expect(content.last['type'], 'image_url');
+          expect(
+            content.last['image_url']['url'],
+            'data:image/png;base64,AAAA',
+          );
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'seen'}}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'vision',
+          imageDataUrl: 'data:image/png;base64,AAAA',
+        );
+        expect(result.data, 'seen');
+      });
+
+      test('sends Ollama raw base64 in the images array', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final messages = body['messages'] as List;
+          final user = messages.last as Map<String, dynamic>;
+          expect(user['content'], 'What is this?');
+          expect(user['images'], ['AAAA']);
+          return http.Response(
+            jsonEncode({
+              'message': {'content': 'seen'},
+              'prompt_eval_count': 1,
+              'eval_count': 1,
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+          baseUrl: 'http://localhost:11434',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'llava',
+          imageDataUrl: 'data:image/png;base64,AAAA',
+        );
+        expect(result.data, 'seen');
+      });
+    });
+
     group('chatStream', () {
       test('returns empty stream when apiKey is empty', () async {
         const config = LlmConfiguration(

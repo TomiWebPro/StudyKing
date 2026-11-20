@@ -258,6 +258,24 @@ class ModelRouter {
     return candidate;
   }
 
+  /// Resolves a model that is known to accept image content.
+  ///
+  /// Used by multimodal clients (image OCR, rich-answer grading) where a
+  /// text-only model would silently fail. Prefers [preferredModelId] when it
+  /// is multimodal, then the globally selected fallback model when that is
+  /// multimodal, and finally the provider's multimodal default. Unlike
+  /// [resolve], this never returns a text-only model.
+  String resolveMultimodal({String? preferredModelId}) {
+    final preferred = preferredModelId ?? '';
+    if (preferred.isNotEmpty && _isMultimodal(preferred)) {
+      return preferred;
+    }
+    if (fallbackModelId.isNotEmpty && _isMultimodal(fallbackModelId)) {
+      return fallbackModelId;
+    }
+    return _multimodalDefault();
+  }
+
   String _configuredFor(LlmTaskType taskType) {
     switch (taskType) {
       case LlmTaskType.tutor:

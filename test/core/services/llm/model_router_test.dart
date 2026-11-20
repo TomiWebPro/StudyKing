@@ -140,6 +140,32 @@ void main() {
       );
       expect(cloudRouter.resolve(LlmTaskType.background), equals('main-model'));
     });
+
+    test('resolveMultimodal prefers a multimodal configured model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolveMultimodal(preferredModelId: 'openai/gpt-4o-mini'),
+        equals('openai/gpt-4o-mini'),
+      );
+    });
+
+    test('resolveMultimodal never returns a text-only model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'some-text-only-model',
+        provider: LlmProvider.openRouter,
+      );
+      // Behavioral assertion: both a text-only preferred model and a
+      // text-only fallback are rejected in favour of the vision default.
+      expect(
+        router.resolveMultimodal(preferredModelId: 'some-text-only-model'),
+        equals('google/gemini-2.0-flash-001'),
+      );
+    });
   });
 
   group('LlmTaskType.fromFeature', () {

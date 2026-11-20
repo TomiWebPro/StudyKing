@@ -1,8 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show localeProvider, selectedModelProvider;
+    show localeProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/services/handwriting_recognition_service.dart';
@@ -26,7 +27,13 @@ final visionInterpretationServiceProvider =
     Provider<VisionInterpretationService>((ref) {
   final llmService = ref.watch(llmServiceProvider);
   final locale = ref.watch(localeProvider);
-  final modelId = ref.watch(selectedModelProvider);
+  // Image interpretation is multimodal work: resolve a model that is
+  // guaranteed to accept images so a text-only selected model can never
+  // silently receive student work.
+  final router = ref.watch(modelRouterProvider);
+  final modelId = router.resolveMultimodal(
+    preferredModelId: router.resolve(LlmTaskType.transcription),
+  );
   final ocrExtractor = OcrExtractor(
     llmService: llmService,
     modelId: modelId,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/logger.dart';
@@ -428,6 +429,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
     required Future<Result<String>> Function({
       required String message,
       required String modelId,
@@ -437,6 +439,7 @@ class LlmService {
       String feature,
       String? taskType,
       String? sessionId,
+      String? imageDataUrl,
     }) primaryCall,
     void Function()? onFallback,
   }) async {
@@ -455,6 +458,7 @@ class LlmService {
           feature: feature,
           taskType: taskType,
           sessionId: sessionId,
+          imageDataUrl: imageDataUrl,
         );
       } catch (e) {
         // Convert thrown exceptions (e.g. TimeoutException, SocketException)
@@ -501,6 +505,19 @@ class LlmService {
           );
           // Propagate the per-session token-usage callback for the fallback call.
           backupService.onTokenUsage = onTokenUsage;
+          if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
+            return await backupService.chatWithImage(
+              message: message,
+              modelId: config.backupModel ?? modelId,
+              imageDataUrl: imageDataUrl,
+              systemPrompt: systemPrompt,
+              memory: memory,
+              history: history,
+              feature: '$feature (fallback)',
+              taskType: taskType,
+              sessionId: sessionId,
+            );
+          }
           return await backupService.chat(
             message: message,
             modelId: config.backupModel ?? modelId,
@@ -537,6 +554,64 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+  }) {
+    return _chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+  }
+
+  /// Multimodal variant of [chat] that attaches an image to the user turn.
+  ///
+  /// [imageDataUrl] must be either an `http(s)` URL or a `data:<mime>;base64,…`
+  /// URL. OpenRouter/OpenAI receive an `image_url` content part and Ollama
+  /// receives an `images` entry, so the model actually sees the student's
+  /// work instead of a base64 blob in the prompt text (vision mandate in
+  /// `agent_must_read.md` §16-23).
+  Future<Result<String>> chatWithImage({
+    required String message,
+    required String modelId,
+    required String imageDataUrl,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    return _chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
+    );
+  }
+
+  Future<Result<String>> _chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
   }) async {
     // Keyless local providers (Ollama) need no API key: _callOllama sends
     // no Authorization header, so the fail-fast below applies only to cloud
@@ -552,8 +627,13 @@ class LlmService {
     }
 
     final effectiveSystemPrompt = systemPrompt ?? defaultSystemPromptForLocale(localeName);
+    // Images are part of the response identity: two different photos must
+    // never share a cached transcription even when the prompt text matches.
+    final cacheMessage = imageDataUrl == null || imageDataUrl.isEmpty
+        ? message
+        : '$message|image:${sha256.convert(utf8.encode(imageDataUrl))}';
 
-    final cached = _cache?.get(modelId, effectiveSystemPrompt, message);
+    final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
       return Result.success(cached);
@@ -569,6 +649,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
       onFallback: () => usedBackup = true,
       primaryCall: ({
         required String message,
@@ -579,16 +660,17 @@ class LlmService {
         String feature = 'general',
         String? taskType,
         String? sessionId,
+        String? imageDataUrl,
       }) async {
         switch (config.provider) {
           case LlmProvider.openRouter:
-            return await _callOpenRouter(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
+            return await _callOpenRouter(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
           case LlmProvider.ollama:
-            return await _callOllama(message, modelId, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
+            return await _callOllama(message, modelId, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
           case LlmProvider.openAI:
-            return await _callOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
+            return await _callOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
           case LlmProvider.custom:
-            return await _callOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
+            return await _callOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
         }
       },
     );
@@ -599,7 +681,7 @@ class LlmService {
     // attribute the backup's answer to the primary model.
     if (result.isSuccess && !usedBackup) {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
-      _cache?.set(modelId, effectiveSystemPrompt, message, result.data!, ttl: ttl);
+      _cache?.set(modelId, effectiveSystemPrompt, cacheMessage, result.data!, ttl: ttl);
     }
 
     return result;
@@ -691,13 +773,14 @@ class LlmService {
     );
   }
 
-  List<Map<String, String>> _buildMessages({
+  List<Map<String, dynamic>> _buildMessages({
     required String message,
     required String systemPrompt,
     ConversationMemory? memory,
     List<Map<String, String>>? history,
+    String? imageDataUrl,
   }) {
-    final messages = <Map<String, String>>[];
+    final messages = <Map<String, dynamic>>[];
     messages.add({'role': 'system', 'content': systemPrompt});
 
     if (memory != null) {
@@ -706,8 +789,36 @@ class LlmService {
       messages.addAll(history);
     }
 
-    messages.add({'role': 'user', 'content': message});
+    if (imageDataUrl == null || imageDataUrl.isEmpty) {
+      messages.add({'role': 'user', 'content': message});
+    } else {
+      // OpenAI-compatible multimodal content: the model receives the actual
+      // pixels, not a base64 blob embedded in the text prompt.
+      messages.add({
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': message},
+          {
+            'type': 'image_url',
+            'image_url': {'url': imageDataUrl},
+          },
+        ],
+      });
+    }
     return messages;
+  }
+
+  /// Extracts the base64 payload from a `data:<mime>;base64,…` URL.
+  ///
+  /// Returns `null` for remote URLs and malformed data URLs, so Ollama only
+  /// receives inline images it can actually decode.
+  static String? _inlineBase64FromDataUrl(String? dataUrl) {
+    if (dataUrl == null || !dataUrl.startsWith('data:')) return null;
+    const marker = ';base64,';
+    final markerIndex = dataUrl.indexOf(marker);
+    if (markerIndex < 0) return null;
+    final encoded = dataUrl.substring(markerIndex + marker.length);
+    return encoded.isEmpty ? null : encoded;
   }
 
   void _initTask(String taskId) {
@@ -787,6 +898,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async {
     final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
     _initTask(taskId);
@@ -797,6 +909,7 @@ class LlmService {
       systemPrompt: systemPrompt,
       memory: memory,
       history: history,
+      imageDataUrl: imageDataUrl,
     );
     final response = await _httpClient.post(
       Uri.parse('$url/chat/completions'),
@@ -926,18 +1039,26 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async {
     final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
     _initTask(taskId);
     await _throttle();
     final baseUrl = config.baseUrl.isNotEmpty ? config.baseUrl : ApiConfig.ollamaDefaultUrl;
-    var ollamaMessages = <Map<String, String>>[];
+    var ollamaMessages = <Map<String, dynamic>>[];
     if (memory != null) {
       ollamaMessages.addAll(ConversationMemory.fromConversationMessages(memory.getHistory()));
     } else if (history != null) {
       ollamaMessages.addAll(history);
     }
-    ollamaMessages.add({'role': 'user', 'content': message});
+    final userMessage = <String, dynamic>{'role': 'user', 'content': message};
+    // Ollama expects raw base64 in an `images` array on the message rather
+    // than OpenAI-style `image_url` content parts.
+    final inlineImage = _inlineBase64FromDataUrl(imageDataUrl);
+    if (inlineImage != null) {
+      userMessage['images'] = [inlineImage];
+    }
+    ollamaMessages.add(userMessage);
 
     final response = await _httpClient.post(
       Uri.parse('$baseUrl/api/chat'),
@@ -1070,6 +1191,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async {
     final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
     _initTask(taskId);
@@ -1080,6 +1202,7 @@ class LlmService {
       systemPrompt: systemPrompt,
       memory: memory,
       history: history,
+      imageDataUrl: imageDataUrl,
     );
     final response = await _httpClient.post(
       Uri.parse('$baseUrl/chat/completions'),

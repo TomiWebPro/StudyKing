@@ -369,6 +369,46 @@ void main() {
 
       expect(result.isFailure, isTrue);
     });
+
+    test('sends the submission as an image content part', () async {
+      final httpClient = _FakeChatHttpClient(
+        responseBody: _chatBody(jsonEncode({
+          'isCorrect': true,
+          'score': 1.0,
+          'feedback': 'ok',
+          'confidence': 1.0,
+        })),
+      );
+      final client = LlmGradingMultimodalClient(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: httpClient,
+        ),
+        modelId: 'vision',
+      );
+
+      final result = await client.evaluate(
+        prompt: 'Grade this graph',
+        mediaBase64: 'base64png',
+        mediaType: 'image/png',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final body = jsonDecode(httpClient.lastBody!) as Map<String, dynamic>;
+      final messages = body['messages'] as List;
+      final user = messages.last as Map<String, dynamic>;
+      final content = user['content'] as List;
+      expect(content.last['type'], 'image_url');
+      expect(
+        content.last['image_url']['url'],
+        'data:image/png;base64,base64png',
+      );
+      // The image must not be embedded as text in the prompt.
+      expect(content.first['text'], isNot(contains('base64png')));
+    });
   });
 
   group('parseGradingResponse', () {
@@ -466,11 +506,15 @@ void main() {
 class _FakeChatHttpClient extends http.BaseClient {
   final String responseBody;
   final int statusCode;
+  String? lastBody;
 
   _FakeChatHttpClient({required this.responseBody, this.statusCode = 200});
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request is http.Request) {
+      lastBody = request.body;
+    }
     return http.StreamedResponse(
       Stream.value(utf8.encode(responseBody)),
       statusCode,

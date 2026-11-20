@@ -53,14 +53,31 @@ class LlmOcrEngine implements OcrEngine {
 
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.ocrUserPrompt(_llmPayload(input));
+      final imageDataUrl = _imageDataUrl(input);
+      // Keep the text prompt small and point the model at the attached image;
+      // the pixels travel in a real multimodal content part (see
+      // [LlmService.chatWithImage]) instead of a base64 blob in the prompt.
+      final reference = imageDataUrl != null &&
+              (imageDataUrl.startsWith('http://') ||
+                  imageDataUrl.startsWith('https://'))
+          ? imageDataUrl
+          : 'attached image';
+      final prompt = l10n.ocrUserPrompt(reference);
 
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: _modelId,
-        systemPrompt: l10n.ocrSystemPrompt,
-        feature: 'ocr_extraction',
-      );
+      final result = imageDataUrl == null
+          ? await _llmService.chat(
+              message: prompt,
+              modelId: _modelId,
+              systemPrompt: l10n.ocrSystemPrompt,
+              feature: 'ocr_extraction',
+            )
+          : await _llmService.chatWithImage(
+              message: prompt,
+              modelId: _modelId,
+              imageDataUrl: imageDataUrl,
+              systemPrompt: l10n.ocrSystemPrompt,
+              feature: 'ocr_extraction',
+            );
 
       if (result.isFailure) {
         return Result.failure(result.error ?? 'llm_ocr_failed');
@@ -93,19 +110,54 @@ class LlmOcrEngine implements OcrEngine {
     }
   }
 
-  /// Builds the content payload forwarded to the LLM.
-  ///
-  /// URLs are passed through directly so the model can resolve them; raw bytes
-  /// (file or base64) are re-encoded as base64.
-  String _llmPayload(OcrImageInput input) {
+  /// Builds a data URL (or passes through a remote URL) that multimodal
+  /// providers can fetch. Returns `null` when no image bytes are available.
+  String? _imageDataUrl(OcrImageInput input) {
     final raw = input.rawContent;
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
       return raw;
     }
-    if (raw.startsWith('file://') && input.bytes != null) {
-      return base64Encode(input.bytes!);
+    if (raw.startsWith('data:')) {
+      return raw;
     }
-    if (input.bytes != null) return base64Encode(input.bytes!);
-    return raw;
+    final bytes = input.bytes;
+    if (bytes == null || bytes.isEmpty) return null;
+    return 'data:${_mimeTypeFor(bytes)};base64,${base64Encode(bytes)}';
+  }
+
+  /// Sniffs common image signatures so the data URL advertises a MIME type
+  /// the provider will accept. Falls back to JPEG, the usual camera format.
+  static String _mimeTypeFor(List<int> bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'image/gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    return 'image/jpeg';
   }
 }

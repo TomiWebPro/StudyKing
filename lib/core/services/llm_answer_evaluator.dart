@@ -114,13 +114,14 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
     if (mediaBase64.trim().isEmpty) {
       return Result.failure('No media provided for evaluation');
     }
+    final imageDataUrl = 'data:$mediaType;base64,$mediaBase64';
     final message = '$prompt\n\n'
-        'Student submission (media data URL): '
-        'data:$mediaType;base64,$mediaBase64';
+        'The student submission is attached as an image.';
     try {
-      final chatResult = await _llmService.chat(
+      final chatResult = await _llmService.chatWithImage(
         message: message,
         modelId: _modelId,
+        imageDataUrl: imageDataUrl,
         systemPrompt: gradingSystemPrompt,
         localeName: localeName,
         feature: 'evaluation',

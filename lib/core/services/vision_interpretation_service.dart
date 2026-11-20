@@ -9,9 +9,12 @@ import 'package:studyking/core/utils/logger.dart';
 /// extracting its text with the OCR-based [OcrExtractor] and returns the
 /// recognized text so it can be routed into the answer-validation pipeline.
 ///
-/// This is a text-only OCR path: it does not reason about diagrams, graphs,
-/// geometry, or math layout. Images without recognizable text (e.g. pure
-/// drawings) yield a failure.
+/// The on-device ML Kit engine handles plain handwriting offline on mobile.
+/// Elsewhere the LLM engine sends the actual image to a multimodal model
+/// (see `LlmService.chatWithImage`), so handwritten math layout can be
+/// transcribed. The prompt still asks for text, so a pure diagram with no
+/// text may yield a failure; graph/diagram grading uses the separate
+/// multimodal answer evaluator.
 class VisionInterpretationService {
   static final Logger _logger = const Logger('VisionInterpretationService');
 

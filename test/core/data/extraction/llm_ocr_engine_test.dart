@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/llm_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -6,6 +8,10 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
 class _FakeLlmService extends LlmService {
   final Future<Result<String>> Function()? onChat;
+
+  String? lastImageDataUrl;
+  String? lastMessage;
+  String? lastModelId;
 
   _FakeLlmService({this.onChat})
       : super(
@@ -16,9 +22,10 @@ class _FakeLlmService extends LlmService {
         );
 
   @override
-  Future<Result<String>> chat({
+  Future<Result<String>> chatWithImage({
     required String message,
     required String modelId,
+    required String imageDataUrl,
     String? systemPrompt,
     String localeName = 'en',
     ConversationMemory? memory,
@@ -27,6 +34,9 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    lastImageDataUrl = imageDataUrl;
+    lastMessage = message;
+    lastModelId = modelId;
     if (onChat != null) return onChat!();
     return Result.success('hello world');
   }
@@ -110,25 +120,45 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('forwards URLs directly and bytes as base64 to the LLM', () async {
-      String? capturedMessage;
+    test('sends actual image bytes as a data URL instead of base64 text',
+        () async {
+      final llm = _FakeLlmService(onChat: () async => Result.success('ok'));
       final engine = LlmOcrEngine(
-        llmService: _FakeLlmService(
-          onChat: () async {
-            capturedMessage = 'intercepted';
-            return Result.success('ok');
-          },
-        ),
-        modelId: 'm',
+        llmService: llm,
+        modelId: 'vision-model',
         localeName: 'en',
       );
-      // The prompt is built from the payload; we just assert it does not throw
-      // and the engine resolves a result.
-      final urlResult = await engine.recognize(
+      final png = <int>[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3,
+      ];
+
+      final result = await engine.recognize(
+        OcrImageInput(rawContent: 'ignored', bytes: png),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.lastModelId, 'vision-model');
+      expect(llm.lastImageDataUrl, startsWith('data:image/png;base64,'));
+      expect(llm.lastImageDataUrl, contains(base64Encode(png)));
+      // The image must not be duplicated inside the text prompt.
+      expect(llm.lastMessage, isNot(contains(base64Encode(png))));
+    });
+
+    test('passes remote image URLs through as the image source', () async {
+      final llm = _FakeLlmService(onChat: () async => Result.success('ok'));
+      final engine = LlmOcrEngine(
+        llmService: llm,
+        modelId: 'vision-model',
+        localeName: 'en',
+      );
+
+      final result = await engine.recognize(
         const OcrImageInput(rawContent: 'https://example.com/a.png'),
       );
-      expect(urlResult.isSuccess, isTrue);
-      expect(capturedMessage, 'intercepted');
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.lastImageDataUrl, 'https://example.com/a.png');
+      expect(llm.lastMessage, contains('https://example.com/a.png'));
     });
   });
 }
