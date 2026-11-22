@@ -35,6 +35,8 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
+import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'conversation_manager.dart';
 import 'exercise_evaluator.dart';
@@ -66,6 +68,12 @@ class TutorService {
   final LessonFeedbackRepository _feedbackRepository;
   final PlannerService? _plannerService;
   final PreGenerateLessonTool? _preGenerateLessonTool;
+  /// Records one `StudentAttempt` per in-lesson exercise so class answers
+  /// update SM-2, per-question mastery, and topic mastery exactly like
+  /// practice-screen answers (agent_must_read.md §14, §86-96). Null keeps the
+  /// legacy single aggregate attempt, used by tests that do not exercise the
+  /// attempt pipeline.
+  final MasteryRecorder? _masteryRecorder;
   late final FeedbackAnalyzer _feedbackAnalyzer;
   LlmAgent? _llmAgent;
   ConversationManager? _currentManager;
@@ -91,6 +99,7 @@ class TutorService {
     LessonFeedbackRepository? feedbackRepository,
     PlannerService? plannerService,
     PreGenerateLessonTool? preGenerateLessonTool,
+    MasteryRecorder? masteryRecorder,
     TopicRepository? topicRepository,
     Clock? clock,
   })  : _database = database,
@@ -114,6 +123,7 @@ class TutorService {
         _feedbackRepository = feedbackRepository ?? LessonFeedbackRepository(),
         _plannerService = plannerService,
         _preGenerateLessonTool = preGenerateLessonTool,
+        _masteryRecorder = masteryRecorder,
         _topicRepository = topicRepository ?? TopicRepository(),
         _clock = clock ?? SystemClock() {
     _attachLlmAgent(llmAgent);
@@ -483,8 +493,13 @@ class TutorService {
     );
 
     await _saveCurrentSession(session);
-    await _recordMasteryAttempt(session);
-    await _persistExercisesAsQuestions(session);
+    final recordedPerExercise =
+        await _persistAndRecordExerciseAttempts(session);
+    if (!recordedPerExercise) {
+      // No per-exercise history (or no recorder wired): fall back to the
+      // coarse session-level attempt so topic mastery still moves.
+      await _recordMasteryAttempt(session);
+    }
     await _markTopicsForPriorityReview(session);
     await _recordLessonActivity(session);
     await _saveAsSessionModel(session);
@@ -1042,22 +1057,113 @@ class TutorService {
     return end.difference(session.startTime).inMinutes;
   }
 
-  Future<void> _persistExercisesAsQuestions(TutorSession session) async {
+  /// Persists every exercise answered this lesson as a question and records a
+  /// real [StudentAttempt] for each through [MasteryRecorder], so in-class
+  /// answers update SM-2 next review, per-question mastery, and topic mastery
+  /// exactly like practice-screen answers (agent_must_read.md §14, §86-96).
+  ///
+  /// Returns true when at least one attempt was recorded. False means the
+  /// caller should keep the legacy session-level aggregate attempt.
+  Future<bool> _persistAndRecordExerciseAttempts(TutorSession session) async {
+    final manager = _currentManager;
+    if (manager == null || manager.exerciseCount == 0) return false;
+
+    final recorder = _masteryRecorder;
+    final exercises = manager.evaluatedExercises;
+    if (recorder == null || exercises.isEmpty) {
+      // Legacy path: keep at least the last exercise in the bank even when we
+      // cannot record attempts for it.
+      await _persistLastExerciseAsQuestion(session);
+      return false;
+    }
+
+    final elapsedMs = _elapsedMinutes(session).clamp(1, 480) * msPerMinute;
+    final perExerciseMs =
+        (elapsedMs ~/ exercises.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
+
+    var recorded = 0;
+    for (final exercise in exercises) {
+      final questionText = exercise.questionText.isNotEmpty
+          ? exercise.questionText
+          : _findExerciseQuestionFromMessages(manager, session.topicTitle);
+      final question = _buildExerciseQuestion(
+        session: session,
+        questionText: questionText,
+        evalResult: exercise.result,
+      );
+
+      final createResult =
+          await _database.questionRepository.create(question);
+      if (createResult.isFailure) {
+        _logger.w(
+          'Failed to persist lesson exercise question ${question.id}',
+          createResult.error,
+        );
+        continue;
+      }
+
+      final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
+      final attemptResult = await recorder.recordAttempt(
+        studentId: session.studentId,
+        questionId: question.id,
+        subjectId: session.subjectId,
+        topicId: session.topicId,
+        isCorrect: exercise.isCorrect,
+        timeSpentMs: perExerciseMs,
+        confidence: confidence,
+        userAnswer: exercise.studentAnswer,
+        timestamp: exercise.evaluatedAt,
+      );
+      if (attemptResult.isFailure) {
+        _logger.w(
+          'Failed to record lesson exercise attempt for ${question.id}',
+          attemptResult.error,
+        );
+        continue;
+      }
+      recorded++;
+    }
+
+    return recorded > 0;
+  }
+
+  /// Legacy fallback: persists only the most recent evaluated exercise.
+  Future<void> _persistLastExerciseAsQuestion(TutorSession session) async {
     final manager = _currentManager;
     if (manager == null || manager.exerciseCount == 0) return;
 
     final evalResult = manager.lastEvaluationResult;
     if (evalResult == null) return;
 
-    final now = _clock.now();
     final questionText = manager.capturedExerciseQuestion.isNotEmpty
         ? manager.capturedExerciseQuestion
         : _findExerciseQuestionFromMessages(manager, session.topicTitle);
+    final question = _buildExerciseQuestion(
+      session: session,
+      questionText: questionText,
+      evalResult: evalResult,
+    );
+
+    final createResult = await _database.questionRepository.create(question);
+    if (createResult.isFailure) {
+      _logger.w(
+        'Failed to persist last lesson exercise as question',
+        createResult.error,
+      );
+    }
+  }
+
+  Question _buildExerciseQuestion({
+    required TutorSession session,
+    required String questionText,
+    required EvaluationResult evalResult,
+  }) {
+    final now = _clock.now();
     final qId = const Uuid().v4();
     final questionType = _parseTutorQuestionType(evalResult.exerciseType);
     final options = evalResult.options ?? <String>[];
 
-    final question = Question(
+    return Question(
       id: qId,
       text: questionText,
       type: questionType,
@@ -1078,8 +1184,6 @@ class TutorService {
           : null,
       explanation: evalResult.explanation,
     );
-
-    await _database.questionRepository.create(question);
   }
 
   String _findExerciseQuestionFromMessages(

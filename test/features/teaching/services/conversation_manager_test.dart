@@ -564,6 +564,21 @@ void main() {
         expect(manager.lastEvaluationResult!.score, lessThanOrEqualTo(0.3));
       });
 
+      test('records every evaluated exercise for lesson-end attempts', () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('correct').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises.first.isCorrect, isTrue);
+        expect(manager.evaluatedExercises.first.studentAnswer, equals('correct'));
+        expect(manager.evaluatedExercises.last.isCorrect, isFalse);
+        expect(manager.evaluatedExercises.last.studentAnswer, equals('wrong'));
+        expect(manager.evaluatedExercises.last.result.explanation, isNotEmpty);
+      });
+
       test('evaluates neutral response as neither correct nor incorrect', () async {
         await manager.sendMessage('Hello').toList();
         manager.phase = ConversationPhase.exercise;

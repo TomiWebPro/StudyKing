@@ -25,6 +25,9 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
@@ -236,6 +239,71 @@ class FakeMasteryGraphService extends MasteryGraphService {
       'confidence': confidence,
       'timeSpentMs': timeSpentMs,
     });
+    return Result.success(null);
+  }
+}
+
+/// Hand-written fake of [MasteryRecorder] that records the calls lesson end
+/// makes for each in-class exercise answer without touching Hive boxes.
+class RecordedLessonAttempt {
+  final String studentId;
+  final String questionId;
+  final String subjectId;
+  final String topicId;
+  final bool isCorrect;
+  final int confidence;
+  final int timeSpentMs;
+  final String userAnswer;
+  final DateTime? timestamp;
+
+  const RecordedLessonAttempt({
+    required this.studentId,
+    required this.questionId,
+    required this.subjectId,
+    required this.topicId,
+    required this.isCorrect,
+    required this.confidence,
+    required this.timeSpentMs,
+    required this.userAnswer,
+    required this.timestamp,
+  });
+}
+
+class FakeMasteryRecorder extends MasteryRecorder {
+  FakeMasteryRecorder()
+      : super(
+          masteryGraphService: MasteryGraphService(),
+          srEngine: SpacedRepetitionEngine(),
+          attemptRepo: AttemptRepository(),
+          questionMasteryRepo: QuestionMasteryStateRepository(),
+          questionRepo: QuestionRepository(),
+        );
+
+  final List<RecordedLessonAttempt> recordedAttempts = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    recordedAttempts.add(RecordedLessonAttempt(
+      studentId: studentId,
+      questionId: questionId,
+      subjectId: subjectId,
+      topicId: topicId,
+      isCorrect: isCorrect,
+      confidence: confidence,
+      timeSpentMs: timeSpentMs,
+      userAnswer: userAnswer,
+      timestamp: timestamp,
+    ));
     return Result.success(null);
   }
 }
@@ -713,6 +781,7 @@ void main() {
     late DatabaseService database;
     late FakeLlmService llmService;
     late FakeMasteryGraphService masteryService;
+    late FakeMasteryRecorder masteryRecorder;
     late FakeExerciseEvaluator exerciseEvaluator;
     late TutorService tutorService;
 
@@ -735,6 +804,7 @@ void main() {
       );
       llmService = FakeLlmService();
       masteryService = FakeMasteryGraphService();
+      masteryRecorder = FakeMasteryRecorder();
       exerciseEvaluator = FakeExerciseEvaluator();
       final srService = FakeSpacedRepetitionService();
       tutorService = TutorService(
@@ -746,6 +816,7 @@ void main() {
         exerciseEvaluator: exerciseEvaluator,
         conversationRepository: conversationRepo,
         planOrchestrator: FakePlanAdherenceOrchestrator(),
+        masteryRecorder: masteryRecorder,
       );
     });
 
@@ -1347,6 +1418,52 @@ void main() {
         expect(masteryService.recordedAttempts.first['studentId'], equals('student-1'));
         expect(masteryService.recordedAttempts.first['topicId'], equals('topic-1'));
         expect(masteryService.recordedAttempts.first['isCorrect'], isTrue);
+      });
+
+      test(
+          'records one attempt per lesson exercise instead of one aggregate',
+          () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+        final questionsBefore = fakeQuestionRepo.createdQuestions.length;
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        exerciseEvaluator.score = 0.2;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+
+        await tutorService.endLesson();
+
+        // Both in-class answers persist as real questions, not just the last.
+        expect(fakeQuestionRepo.createdQuestions.length, questionsBefore + 2);
+        // Both answers record real attempts through the shared recorder.
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts[0].isCorrect, isTrue);
+        expect(attempts[0].userAnswer, equals('2x = 4'));
+        expect(attempts[0].timeSpentMs, greaterThan(0));
+        expect(attempts[1].isCorrect, isFalse);
+        expect(attempts[1].userAnswer, equals('x = 3'));
+        // The synthetic `tutor_<sessionId>` mastery record must not be written
+        // when per-exercise attempts exist: it pointed at a question that does
+        // not exist in the bank.
+        expect(
+          masteryService.recordedAttempts.where(
+            (attempt) =>
+                (attempt['questionId'] as String).startsWith('tutor_'),
+          ),
+          isEmpty,
+        );
       });
 
       test('preserves confidence rating correctly without overflow', () async {

@@ -18,6 +18,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import '../data/models/evaluation_result.dart';
+import '../data/models/evaluated_exercise_model.dart';
 import '../data/models/lesson_plan_model.dart';
 import 'conversation_phase.dart';
 import 'exercise_evaluator.dart';
@@ -135,6 +136,22 @@ class ConversationManager {
   LessonPlan? lessonPlan;
   EvaluationResult? lastEvaluationResult;
   String _lastExerciseQuestion = '';
+
+  /// Every exercise answered this lesson, oldest first, bounded by
+  /// [_maxRecordedExercises]. Lesson end persists one question + one
+  /// `StudentAttempt` per entry so in-class mistakes feed mastery, spaced
+  /// repetition, and adaptive practice instead of vanishing
+  /// (agent_must_read.md §14, §86-96).
+  final List<EvaluatedExercise> _evaluatedExercises = [];
+
+  /// Hard cap so a very long lesson cannot grow this list without bound; the
+  /// oldest entries are dropped first. Well above a realistic lesson's
+  /// exercise count (one every few minutes for a 90-minute class).
+  static const int _maxRecordedExercises = 60;
+
+  /// Snapshot of the exercises answered this lesson (oldest first).
+  List<EvaluatedExercise> get evaluatedExercises =>
+      List<EvaluatedExercise>.unmodifiable(_evaluatedExercises);
   bool _pendingExerciseQuestionCapture = false;
   String localeName;
   int totalTokensUsed = 0;
@@ -691,6 +708,7 @@ class ConversationManager {
     }
 
     lastEvaluationResult = result;
+    _recordEvaluatedExercise(content, result);
 
     if (result.score >= _masteryThreshold) {
       correctCount++;
@@ -713,6 +731,21 @@ class ConversationManager {
     }
 
     return result;
+  }
+
+  void _recordEvaluatedExercise(String studentAnswer, EvaluationResult result) {
+    _evaluatedExercises.add(EvaluatedExercise(
+      questionText: _lastExerciseQuestion,
+      studentAnswer: studentAnswer,
+      result: result,
+      evaluatedAt: _clock.now(),
+    ));
+    if (_evaluatedExercises.length > _maxRecordedExercises) {
+      _evaluatedExercises.removeRange(
+        0,
+        _evaluatedExercises.length - _maxRecordedExercises,
+      );
+    }
   }
 
   static const Map<String, List<String>> _continueKeywordsByLocale = {

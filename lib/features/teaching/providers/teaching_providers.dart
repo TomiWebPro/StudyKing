@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart' show databaseProvider, localeProvider, notificationServiceProvider, planOrchestratorProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider, masteryRecorderProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show longTermMemoryProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider, llmTaskManagerProvider, llmUsageMeterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
@@ -79,6 +79,7 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     feedbackRepository: ref.watch(lessonFeedbackRepositoryProvider),
     clock: ref.watch(clockProvider),
     preGenerateLessonTool: ref.watch(preGenerateLessonToolProvider),
+    masteryRecorder: ref.watch(masteryRecorderProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
   );
 });
