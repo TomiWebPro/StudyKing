@@ -7,7 +7,12 @@ import 'package:studyking/features/lessons/presentation/widgets/lesson_list_item
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
-  Lesson createLesson({String id = 'lesson-1', int blockCount = 3}) {
+  Lesson createLesson({
+    String id = 'lesson-1',
+    int blockCount = 3,
+    GeneratedBy generatedBy = GeneratedBy.manual,
+    ValidationStatus validationStatus = ValidationStatus.pending,
+  }) {
     return Lesson(
       id: id,
       subjectId: 'subj-1',
@@ -23,6 +28,8 @@ void main() {
           content: 'Content $i',
         ),
       ),
+      generatedBy: generatedBy,
+      validationStatus: validationStatus,
       createdAt: DateTime.now(),
     );
   }
@@ -114,6 +121,43 @@ void main() {
       ));
 
       expect(find.byIcon(Icons.book), findsOneWidget);
+    });
+
+    testWidgets('shows needs-review chip for unapproved AI lesson', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonListItem(
+          lesson: createLesson(generatedBy: GeneratedBy.ai),
+          topicTitle: 'Topic 1',
+        ),
+      ));
+
+      expect(find.text('Needs review'), findsOneWidget);
+      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
+    });
+
+    testWidgets('hides needs-review chip for approved AI lesson', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonListItem(
+          lesson: createLesson(
+            generatedBy: GeneratedBy.ai,
+            validationStatus: ValidationStatus.approved,
+          ),
+          topicTitle: 'Topic 1',
+        ),
+      ));
+
+      expect(find.text('Needs review'), findsNothing);
+    });
+
+    testWidgets('hides needs-review chip for manual lesson', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonListItem(
+          lesson: createLesson(generatedBy: GeneratedBy.manual),
+          topicTitle: 'Topic 1',
+        ),
+      ));
+
+      expect(find.text('Needs review'), findsNothing);
     });
 
     testWidgets('renders with custom card theme margin', (tester) async {

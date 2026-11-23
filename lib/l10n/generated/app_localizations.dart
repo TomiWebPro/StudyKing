@@ -8411,6 +8411,12 @@ abstract class AppLocalizations {
   /// **'Question approved'**
   String get questionApproved;
 
+  /// Confirmation shown after approving an AI-generated lesson
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson approved'**
+  String get lessonApproved;
+
   /// Marker shown during practice on unreviewed AI-generated questions
   ///
   /// In en, this message translates to:

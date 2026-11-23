@@ -5121,6 +5121,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get questionApproved => 'Pregunta aprobada';
 
   @override
+  String get lessonApproved => 'Lección aprobada';
+
+  @override
   String get aiGeneratedUnverified => 'Generado por IA · aún sin revisar';
 
   @override

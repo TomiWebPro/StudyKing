@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -19,6 +20,31 @@ class LessonRepository extends Repository<Lesson> {
       return Result.success(null);
     } catch (e) {
       _logger.w('Error creating lesson', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Marks an AI-generated lesson as reviewed ([ValidationStatus.approved]) or
+  /// returns it to the review queue ([ValidationStatus.pending]).
+  ///
+  /// Vision Next-Term §4.3: generated artefacts stay flagged until a
+  /// human/validator approves them. This is the only transition path.
+  Future<Result<void>> setValidationStatus(
+    String lessonId,
+    ValidationStatus status,
+  ) async {
+    try {
+      if (!box.isOpen) {
+        return Result.failure('Lesson_box_not_open');
+      }
+      final lesson = box.get(lessonId);
+      if (lesson == null) {
+        return Result.failure('Lesson_not_found');
+      }
+      final updated = lesson.copyWith(validationStatus: status);
+      return await save(lessonId, updated);
+    } catch (e) {
+      _logger.w('Error updating validation status for $lessonId', e);
       return Result.failure(e.toString());
     }
   }

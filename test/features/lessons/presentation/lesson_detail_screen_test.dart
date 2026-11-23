@@ -93,6 +93,17 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
+
+  @override
+  Future<Result<void>> setValidationStatus(
+    String lessonId,
+    ValidationStatus status,
+  ) async {
+    final index = _lessons.indexWhere((l) => l.id == lessonId);
+    if (index < 0) return Result.failure('Lesson_not_found');
+    _lessons[index] = _lessons[index].copyWith(validationStatus: status);
+    return Result.success(null);
+  }
 }
 
 Widget _buildTestApp({
@@ -101,12 +112,13 @@ Widget _buildTestApp({
   bool shouldThrow = false,
   LessonRecapModel? recap,
   TestNavigatorObserver? navigatorObserver,
+  _FakeLessonRepository? repo,
 }) {
-  final repo = _FakeLessonRepository(lessons: lessons);
-  repo.shouldThrow = shouldThrow;
+  final lessonRepo = repo ?? _FakeLessonRepository(lessons: lessons);
+  lessonRepo.shouldThrow = shouldThrow;
   return ProviderScope(
     overrides: [
-      lessonRepositoryProvider.overrideWithValue(repo),
+      lessonRepositoryProvider.overrideWithValue(lessonRepo),
       lessonRecapServiceProvider.overrideWithValue(_FakeLessonRecapService(recap)),
     ],
     child: MaterialApp(
@@ -137,6 +149,8 @@ Lesson _createLesson({
   String subjectId = 's1',
   String title = 'Algebra',
   List<LessonBlock>? blocks,
+  GeneratedBy generatedBy = GeneratedBy.manual,
+  ValidationStatus validationStatus = ValidationStatus.pending,
 }) {
   return Lesson(
     id: id,
@@ -147,6 +161,8 @@ Lesson _createLesson({
       LessonBlock(id: 'b1', subjectId: subjectId, lessonId: id,
           type: LessonBlockType.text, content: 'Content', order: 0),
     ],
+    generatedBy: generatedBy,
+    validationStatus: validationStatus,
     createdAt: DateTime.now(),
   );
 }
@@ -779,6 +795,75 @@ void main() {
 
       expect(capturedArgs, isNotNull);
       expect(capturedArgs!.subjectId, 'lesson-subject');
+    });
+    testWidgets('shows unreviewed marker and approve action for AI-generated lesson', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(generatedBy: GeneratedBy.ai),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI-generated · not yet reviewed'), findsOneWidget);
+      expect(find.text('Approve'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('approved AI-generated lesson shows no unreviewed marker', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(
+            generatedBy: GeneratedBy.ai,
+            validationStatus: ValidationStatus.approved,
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI-generated · not yet reviewed'), findsNothing);
+      expect(find.text('Approve'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('approving a lesson hides the marker and persists approved status', (tester) async {
+      final repo = _FakeLessonRepository(lessons: [
+        _createLesson(generatedBy: GeneratedBy.ai),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI-generated · not yet reviewed'), findsNothing);
+      expect(find.text('Lesson approved'), findsOneWidget);
+      final stored = await repo.get('l1');
+      expect(stored.data!.validationStatus, ValidationStatus.approved);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
   });
 

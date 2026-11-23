@@ -6718,6 +6718,10 @@
   "@questionApproved": {
     "description": "Confirmation shown after approving an AI-generated question"
   },
+  "lessonApproved": "Lesson approved",
+  "@lessonApproved": {
+    "description": "Confirmation shown after approving an AI-generated lesson"
+  },
   "aiGeneratedUnverified": "AI-generated · not yet reviewed",
   "@aiGeneratedUnverified": {
     "description": "Marker shown during practice on unreviewed AI-generated questions"

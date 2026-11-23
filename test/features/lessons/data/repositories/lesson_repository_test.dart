@@ -518,6 +518,64 @@ void main() {
         expect(stored.data?.title, 'Updated');
       });
     });
+
+    group('setValidationStatus', () {
+      test('approves a pending AI-generated lesson and persists it', () async {
+        await repo.create(Lesson(
+          id: 'review-me',
+          subjectId: 'math',
+          title: 'AI Lesson',
+          topicId: 'algebra',
+          generatedBy: GeneratedBy.ai,
+          createdAt: DateTime(2026, 5, 12),
+        ));
+        final before = await repo.get('review-me');
+        expect(before.data!.validationStatus, ValidationStatus.pending);
+
+        final result = await repo.setValidationStatus(
+          'review-me',
+          ValidationStatus.approved,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final after = await repo.get('review-me');
+        expect(after.data!.validationStatus, ValidationStatus.approved);
+        expect(after.data!.generatedBy, GeneratedBy.ai);
+      });
+
+      test('can return an approved lesson to the review queue', () async {
+        await repo.create(Lesson(
+          id: 're-flag',
+          subjectId: 'math',
+          title: 'AI Lesson',
+          topicId: 'algebra',
+          generatedBy: GeneratedBy.ai,
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2026, 5, 12),
+        ));
+
+        final result = await repo.setValidationStatus(
+          're-flag',
+          ValidationStatus.pending,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          (await repo.get('re-flag')).data!.validationStatus,
+          ValidationStatus.pending,
+        );
+      });
+
+      test('returns failure for a missing lesson', () async {
+        final result = await repo.setValidationStatus(
+          'nonexistent',
+          ValidationStatus.approved,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Lesson_not_found'));
+      });
+    });
   });
 
   group('LessonRepository error handling', () {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import '../../../core/routes/app_router.dart';
 import '../../../core/widgets/widgets.dart';
@@ -94,6 +95,78 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     }
   }
 
+  Future<void> _approveLesson() async {
+    final lesson = _lesson;
+    if (lesson == null) return;
+    try {
+      final repo = ref.read(lessonRepositoryProvider);
+      final result = await repo.setValidationStatus(
+        lesson.id,
+        ValidationStatus.approved,
+      );
+      if (!mounted) return;
+      if (result.isFailure) {
+        _logger.w('Failed to approve lesson ${lesson.id}', result.error);
+        AppErrorHandler.handleError(
+          context,
+          result.error ?? 'Lesson approval failed',
+          'Lesson Approve',
+          retry: true,
+          retryCallback: _approveLesson,
+        );
+        return;
+      }
+      final l10n = AppLocalizations.of(context)!;
+      setState(() {
+        _lesson = lesson.copyWith(
+          validationStatus: ValidationStatus.approved,
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.lessonApproved)),
+      );
+    } catch (e) {
+      _logger.w('Failed to approve lesson', e);
+    }
+  }
+
+  /// Trust surface for AI-generated lessons: marks the lesson as unreviewed and
+  /// offers the only path to approve it (vision_next_term.md §4.3).
+  Widget _buildReviewBanner(BuildContext context, AppLocalizations l10n) {
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      margin: ResponsiveUtils.listPadding(context),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.auto_awesome,
+            size: 20,
+            color: theme.colorScheme.onTertiaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l10n.aiGeneratedUnverified,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onTertiaryContainer,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _approveLesson,
+            child: Text(l10n.approve),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -172,6 +245,8 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       );
     }
     final lesson = _lesson!;
+    final needsReview = lesson.generatedBy == GeneratedBy.ai &&
+        lesson.validationStatus == ValidationStatus.pending;
 
     if (lesson.blocks.isEmpty) {
       return Scaffold(
@@ -246,18 +321,25 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
         ],
       ),
       body: FocusTraversalGroup(
-        child: ListView.builder(
-          padding: ResponsiveUtils.listPadding(context),
-          itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
-          itemBuilder: (context, i) {
-            if (i < lesson.blocks.length) {
-              return Semantics(
-                label: lesson.blocks[i].content,
-                child: LessonBlockCard(block: lesson.blocks[i]),
-              );
-            }
-            return _LessonRecapCard(recap: _recap!);
-          },
+        child: Column(
+          children: [
+            if (needsReview) _buildReviewBanner(context, l10n),
+            Expanded(
+              child: ListView.builder(
+                padding: ResponsiveUtils.listPadding(context),
+                itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
+                itemBuilder: (context, i) {
+                  if (i < lesson.blocks.length) {
+                    return Semantics(
+                      label: lesson.blocks[i].content,
+                      child: LessonBlockCard(block: lesson.blocks[i]),
+                    );
+                  }
+                  return _LessonRecapCard(recap: _recap!);
+                },
+              ),
+            ),
+          ],
         ),
       ),
       bottomNavigationBar: BottomAppBar(
