@@ -413,6 +413,123 @@ void main() {
           expect(entry.systemPrompt, isNot(contains('Current lesson plan')));
         });
       });
+      group('time budget injection', () {
+        test('injects remaining and total minutes for a normal-pace turn', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+            remainingMinutes: 30,
+            totalMinutes: 45,
+          );
+
+          expect(entry.systemPrompt, contains('TIME BUDGET'));
+          expect(entry.systemPrompt, contains('30 of 45 minutes'));
+          expect(
+            entry.systemPrompt,
+            contains('do not overrun the requested class hour'),
+          );
+        });
+
+        test('prioritises objective and planned practice inside the last quarter', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+            remainingMinutes: 8,
+            totalMinutes: 45,
+          );
+
+          expect(entry.systemPrompt, contains('8 of 45 minutes'));
+          expect(
+            entry.systemPrompt,
+            contains('Prioritise the lesson objective'),
+          );
+          expect(
+            entry.systemPrompt,
+            isNot(contains('Stop opening new sub-topics')),
+          );
+        });
+
+        test('stops new material when five minutes or fewer remain', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+            remainingMinutes: 4,
+            totalMinutes: 45,
+          );
+
+          expect(entry.systemPrompt, contains('only 4 of 45 minutes remain'));
+          expect(
+            entry.systemPrompt,
+            contains('Stop opening new sub-topics'),
+          );
+          expect(
+            entry.systemPrompt,
+            contains('assign a short practice/homework item'),
+          );
+        });
+
+        test('closes the lesson once the requested hour is spent', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+            remainingMinutes: 0,
+            totalMinutes: 45,
+          );
+
+          expect(entry.systemPrompt, contains('CLASS TIME IS UP'));
+          expect(
+            entry.systemPrompt,
+            contains('Do not introduce or continue new material'),
+          );
+        });
+
+        test('treats negative remaining time as an ended class', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+            remainingMinutes: -3,
+            totalMinutes: 45,
+          );
+
+          expect(entry.systemPrompt, contains('CLASS TIME IS UP'));
+        });
+
+        test('omits the budget when remaining time is not supplied', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+          );
+
+          expect(entry.systemPrompt, isNot(contains('TIME BUDGET')));
+          expect(entry.systemPrompt, isNot(contains('CLASS TIME IS UP')));
+        });
+
+        test('omits the budget for a non-positive total duration', () {
+          final entry = promptSet.tutorMessage(
+            subjectId: _testSubjectId,
+            topicTitle: _testTopicTitle,
+            adaptivePace: 1.0,
+            phase: ConversationPhase.teaching,
+            remainingMinutes: 0,
+            totalMinutes: 0,
+          );
+
+          expect(entry.systemPrompt, isNot(contains('TIME BUDGET')));
+          expect(entry.systemPrompt, isNot(contains('CLASS TIME IS UP')));
+        });
+      });
     });
 
     group('summary', () {

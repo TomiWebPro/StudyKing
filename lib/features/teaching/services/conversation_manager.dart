@@ -87,6 +87,26 @@ class ConversationManager {
   String? _currentSyllabusTitle;
   final List<SyllabusGoal> _availableSyllabi;
   final DateTime sessionStartTime;
+
+  /// Duration the student requested when starting this lesson, in minutes.
+  /// Drives [remainingMinutes], which is injected into every live tutor prompt
+  /// so the model can pace to the class hour (agent_must_read.md §32-47,
+  /// §100). Clamped/defaulted at construction so it is never negative.
+  final int plannedDurationMinutes;
+
+  /// Minutes remaining in the student-requested class hour, derived from the
+  /// injected [Clock] and [sessionStartTime]. Returns 0 once the budget is
+  /// spent (never negative), so the prompt can tell the tutor to close rather
+  /// than continue as if time were unbounded.
+  int get remainingMinutes {
+    if (plannedDurationMinutes <= 0) return 0;
+    final elapsed = _clock.now().difference(sessionStartTime).inMinutes;
+    final remaining = plannedDurationMinutes - elapsed;
+    if (remaining <= 0) return 0;
+    if (remaining >= plannedDurationMinutes) return plannedDurationMinutes;
+    return remaining;
+  }
+
   final LearningPreference? learningPreferences;
 
   /// Optional note built from the student's past lesson-quality feedback,
@@ -176,6 +196,7 @@ class ConversationManager {
     required this.topicId,
     this.scheduledSessionId,
     List<SyllabusGoal> availableSyllabi = const [],
+    this.plannedDurationMinutes = Timeouts.defaultLessonDurationMinutes,
     required ExerciseEvaluator exerciseEvaluator,
     ConversationRepository? persistenceRepo,
     ConversationPromptSet? prompts,
@@ -409,6 +430,8 @@ class ConversationManager {
       masteryContext: masteryContext,
       lessonPlanContext: lessonPlanContext,
       paceFeedback: paceFeedback,
+      remainingMinutes: remainingMinutes,
+      totalMinutes: plannedDurationMinutes,
     );
 
     // A [StreamIterator] (rather than `await for`) lets [requestStop] cancel
@@ -508,9 +531,19 @@ class ConversationManager {
     // If the student dynamically switched syllabi mid-lesson, make the image
     // analysis prompt aware so the tutor responds in the active syllabus
     // context (agent_must_read.md §100).
-    final imageSystemPrompt = _currentSyllabusTitle != null
+    final baseImageSystemPrompt = _currentSyllabusTitle != null
         ? '${l10n.tutorImageAnalysisSystemPrompt}\n\nActive syllabus focus: $_effectiveSubjectContext (student switched during this lesson).'
         : l10n.tutorImageAnalysisSystemPrompt;
+    // Image analysis is a live tutoring turn too: carry the same class-hour
+    // budget as text turns so the tutor does not spend the last minutes
+    // explaining a long handwritten answer instead of wrapping up
+    // (agent_must_read.md §32-47).
+    final imageSystemPrompt = plannedDurationMinutes > 0
+        ? '$baseImageSystemPrompt\n\n${_prompts.timeBudgetDirective(
+            remainingMinutes: remainingMinutes,
+            totalMinutes: plannedDurationMinutes,
+          )}'
+        : baseImageSystemPrompt;
     try {
       // Image analysis is live visual tutoring; attribute its tokens under the
       // tutor task type so the LLM task-manager portal reflects visual-tutoring

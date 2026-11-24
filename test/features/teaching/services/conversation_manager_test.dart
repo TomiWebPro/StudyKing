@@ -304,6 +304,18 @@ class FixedClock extends Clock {
   DateTime now() => fixedTime;
 }
 
+/// Clock whose time the test advances explicitly, so time-budget behaviour can
+/// be asserted without waiting real minutes.
+class AdvancingClock extends Clock {
+  DateTime current;
+  AdvancingClock(this.current);
+
+  void advance(Duration duration) => current = current.add(duration);
+
+  @override
+  DateTime now() => current;
+}
+
 void main() {
   group('ConversationManager', () {
     late FakeLlmService llmService;
@@ -338,6 +350,90 @@ void main() {
         expect(manager.subjectId, equals('math'));
         expect(manager.topicId, equals('topic-1'));
         expect(manager.topicTitle, equals('Algebra Basics'));
+      });
+    });
+
+    group('remaining class time', () {
+      ConversationManager buildWithClock({
+        required Clock clock,
+        int plannedDurationMinutes = 30,
+      }) {
+        return ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'test-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          clock: clock,
+          plannedDurationMinutes: plannedDurationMinutes,
+        );
+      }
+
+      test('reports the full requested duration before time elapses', () {
+        final clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        final timedManager = buildWithClock(clock: clock);
+
+        expect(timedManager.plannedDurationMinutes, equals(30));
+        expect(timedManager.remainingMinutes, equals(30));
+      });
+
+      test('decreases as the lesson clock advances', () {
+        final clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        final timedManager = buildWithClock(clock: clock);
+
+        clock.advance(const Duration(minutes: 12));
+
+        expect(timedManager.remainingMinutes, equals(18));
+      });
+
+      test('never reports negative remaining time after the hour is spent', () {
+        final clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        final timedManager = buildWithClock(clock: clock);
+
+        clock.advance(const Duration(minutes: 45));
+
+        expect(timedManager.remainingMinutes, equals(0));
+      });
+
+      test('injects the live remaining time into the tutor system prompt', () async {
+        final clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        final timedManager = buildWithClock(clock: clock);
+
+        clock.advance(const Duration(minutes: 10));
+        await timedManager.sendMessage('Explain the next step').toList();
+
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(llmService.lastSystemPrompt!, contains('TIME BUDGET'));
+        expect(llmService.lastSystemPrompt!, contains('20 of 30 minutes'));
+      });
+
+      test('tells the tutor to close once the class hour is spent', () async {
+        final clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        final timedManager = buildWithClock(clock: clock);
+
+        clock.advance(const Duration(minutes: 31));
+        await timedManager.sendMessage('What else should we cover?').toList();
+
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(llmService.lastSystemPrompt!, contains('CLASS TIME IS UP'));
+      });
+
+      test('image-analysis turns also respect the class-hour budget', () async {
+        final clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        final timedManager = buildWithClock(clock: clock);
+
+        clock.advance(const Duration(minutes: 27));
+        await timedManager.processImage('fakeBase64Data').toList();
+
+        expect(llmService.lastSystemPrompt, isNotNull);
+        expect(
+          llmService.lastSystemPrompt!,
+          contains('only 3 of 30 minutes remain'),
+        );
       });
     });
 

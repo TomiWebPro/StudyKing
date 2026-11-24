@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../conversation_phase.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -33,6 +35,19 @@ class ConversationPromptSet {
 
   static const ConversationPromptSet defaultTemplates = ConversationPromptSet(localeName: 'en');
 
+  /// Freeze new material this many minutes before the requested class hour
+  /// ends so the tutor can consolidate and assign practice instead of being
+  /// cut off mid-topic.
+  static const int _finalMinutesThreshold = 5;
+
+  /// Never start prioritising earlier than this many minutes remaining, even
+  /// for very short classes.
+  static const int _wrapUpMinutesFloor = 10;
+
+  /// Fraction of the requested class hour at which the tutor should switch
+  /// from normal pacing to prioritising the objective and planned practice.
+  static const double _wrapUpFraction = 0.25;
+
   String _languageInstruction(AppLocalizations l10n) {
     try {
       final instruction = l10n.languageInstruction(localeName);
@@ -67,6 +82,8 @@ class ConversationPromptSet {
     String? masteryContext,
     String? lessonPlanContext,
     PaceFeedback? paceFeedback,
+    int? remainingMinutes,
+    int? totalMinutes,
   }) {
     final l10n = lookupAppLocalizations(Locale(localeName));
     final paceContext = switch (adaptivePace) {
@@ -120,6 +137,16 @@ class ConversationPromptSet {
     // (capped to avoid prompt bloat). LLM-facing: invariant English OK.
     if (lessonPlanContext != null && lessonPlanContext.isNotEmpty) {
       systemPrompt = '$systemPrompt\n\n$lessonPlanContext';
+    }
+    // Tell the tutor how much of the student-requested class hour is left on
+    // every live turn, so it paces explanations/practice to the budget instead
+    // of teaching as if time were unbounded (agent_must_read.md §32-47
+    // "respect the requested class hour"; §100 duration specified by student).
+    if (remainingMinutes != null && totalMinutes != null && totalMinutes > 0) {
+      systemPrompt = '$systemPrompt\n\n${timeBudgetDirective(
+        remainingMinutes: remainingMinutes,
+        totalMinutes: totalMinutes,
+      )}';
     }
     final userPrompt = l10n.tutorInstructionPrompt(timeContext, paceContext);
     return PromptEntry(systemPrompt: systemPrompt, userPrompt: userPrompt);
@@ -185,6 +212,51 @@ class ConversationPromptSet {
             '- Keep the material correct and still end with a quick check '
             'question.';
     }
+  }
+
+  /// Builds the per-turn time-budget directive from the student-requested
+  /// class hour (agent_must_read.md §32-47, §100). LLM-facing prompt text stays
+  /// in invariant English per AGENTS.md.
+  ///
+  /// The thresholds make the tutor's behaviour change as the lesson clock runs
+  /// down instead of only after the final minute: normal pacing → prioritise
+  /// the objective and planned practice → stop opening new material and wrap
+  /// up → close the lesson once the budget is spent.
+  ///
+  /// Public because image-analysis turns bypass [tutorMessage] but are still
+  /// live tutoring turns that must respect the same class hour.
+  String timeBudgetDirective({
+    required int remainingMinutes,
+    required int totalMinutes,
+  }) {
+    final remaining = remainingMinutes < 0
+        ? 0
+        : (remainingMinutes > totalMinutes ? totalMinutes : remainingMinutes);
+    if (remaining <= 0) {
+      return 'CLASS TIME IS UP: the student-requested $totalMinutes-minute '
+          'class has ended. Do not introduce or continue new material. Give a '
+          'two-sentence recap of what was covered, state the homework or '
+          'practice assigned, and ask whether the student wants to stop here.';
+    }
+    if (remaining <= _finalMinutesThreshold) {
+      return 'TIME BUDGET: only $remaining of $totalMinutes minutes remain. '
+          'Stop opening new sub-topics. Finish the current idea in two '
+          'sentences, assign a short practice/homework item from the lesson '
+          'plan, and move into the wrap-up now.';
+    }
+    final wrapUpThreshold = math.max(
+      _wrapUpMinutesFloor,
+      (totalMinutes * _wrapUpFraction).ceil(),
+    );
+    if (remaining <= wrapUpThreshold) {
+      return 'TIME BUDGET: $remaining of $totalMinutes minutes remain. '
+          'Prioritise the lesson objective: close the current explanation, '
+          'run the planned exercise/check, and keep the recap ready before '
+          'time runs out. Do not start a new topic.';
+    }
+    return 'TIME BUDGET: $remaining of $totalMinutes minutes remain in this '
+        'class. Pace the lesson so the objective and planned practice finish '
+        'inside the budget; do not overrun the requested class hour.';
   }
 
   PromptEntry summary({

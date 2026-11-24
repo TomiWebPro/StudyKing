@@ -304,6 +304,7 @@ class TutorService {
       topicId: topicId,
       scheduledSessionId: scheduledSessionId,
       availableSyllabi: availableSyllabi,
+      plannedDurationMinutes: actualDuration,
       exerciseEvaluator: _exerciseEvaluator,
       persistenceRepo: _conversationRepository,
       clock: _clock,
