@@ -353,6 +353,20 @@ void main() {
       });
     });
 
+    group('slides usage tracking', () {
+      test('defaults to false and becomes true once marked', () {
+        expect(manager.slidesUsed, isFalse);
+        manager.markSlidesUsed();
+        expect(manager.slidesUsed, isTrue);
+      });
+
+      test('stays true when marked more than once', () {
+        manager.markSlidesUsed();
+        manager.markSlidesUsed();
+        expect(manager.slidesUsed, isTrue);
+      });
+    });
+
     group('remaining class time', () {
       ConversationManager buildWithClock({
         required Clock clock,

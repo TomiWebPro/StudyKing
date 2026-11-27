@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -13,6 +14,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
@@ -310,10 +312,14 @@ class _FakeVoiceService extends VoiceService {
 class _FakeTutorService extends TutorService {
   final bool shouldFail;
   final LlmService llm;
+  final List<LessonBlock>? lessonBlocks;
   ConversationManager? lastManager;
 
-  _FakeTutorService({this.shouldFail = false, LlmService? llmService})
-      : llm = llmService ?? _FakeLlmService(),
+  _FakeTutorService({
+    this.shouldFail = false,
+    LlmService? llmService,
+    this.lessonBlocks,
+  })  : llm = llmService ?? _FakeLlmService(),
         super(
           database: _createFakeDatabase(),
           llmService: llmService ?? _FakeLlmService(),
@@ -323,6 +329,9 @@ class _FakeTutorService extends TutorService {
           exerciseEvaluator: _FakeExerciseEvaluator(),
           conversationRepository: _NullConversationRepository(),
         );
+
+  @override
+  List<LessonBlock>? get currentLessonBlocks => lessonBlocks;
 
   @override
   Future<ConversationManager> startLesson({
@@ -572,6 +581,41 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       expect(find.byType(ListView), findsOneWidget);
+    });
+
+    testWidgets('opening the slide deck marks the lesson as visually taught',
+        (tester) async {
+      final tutorService = _FakeTutorService(
+        lessonBlocks: [
+          LessonBlock(
+            id: 'block-1',
+            subjectId: 'math',
+            lessonId: 'lesson-1',
+            type: LessonBlockType.text,
+            content: 'Quadratic equations',
+          ),
+        ],
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(tutorService.lastManager!.slidesUsed, isFalse);
+
+      await tester.tap(find.byTooltip('Slides'));
+      await tester.pump();
+
+      // The tutor UI path is what feeds the lesson-end learning-method record
+      // (agent_must_read.md §7).
+      expect(tutorService.lastManager!.slidesUsed, isTrue);
     });
 
     testWidgets('shows end lesson button after initialization', (tester) async {

@@ -13,6 +13,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -238,6 +239,28 @@ class _FakeLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Hand-written fake [LearningMethodAnalyticsService] returning fixed insights
+/// so the mentor learning-method context block can be asserted without Hive.
+class _FakeLearningMethodAnalyticsService
+    extends LearningMethodAnalyticsService {
+  Map<String, dynamic> insights;
+  int initCalls = 0;
+
+  _FakeLearningMethodAnalyticsService(this.insights);
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getLearningInsights(
+    String studentId,
+  ) async {
+    return Result.success(insights);
+  }
+}
+
 MentorContextBuilder _createBuilder({
   StudyProgressTracker? progressTracker,
   MasteryGraphService? masteryService,
@@ -252,6 +275,7 @@ MentorContextBuilder _createBuilder({
   ReadinessScorer? readinessScorer,
   AgentMemoryStore? agentMemoryStore,
   LessonRecapRepository? lessonRecapRepository,
+  LearningMethodAnalyticsService? learningAnalyticsService,
 }) {
   return MentorContextBuilder(
     progressTracker: progressTracker ?? _FakeProgressTracker(),
@@ -267,6 +291,7 @@ MentorContextBuilder _createBuilder({
     readinessScorer: readinessScorer,
     agentMemoryStore: agentMemoryStore,
     lessonRecapRepository: lessonRecapRepository,
+    learningAnalyticsService: learningAnalyticsService,
   );
 }
 
@@ -304,6 +329,42 @@ void main() {
         expect(result.data, contains('Topics studied: 3'));
         expect(result.data, contains('Weekly activity: 5'));
         expect(result.data, contains('Total study time: 2.5'));
+      });
+
+      test('includes learning method insights when analytics has data',
+          () async {
+        final analytics = _FakeLearningMethodAnalyticsService({
+          'hasData': true,
+          'preferredBlockType': 'visual',
+          'optimalSessionMinutes': 25,
+          'prefersVisual': true,
+          'srEffectiveness': 0.8,
+        });
+        final builder = _createBuilder(learningAnalyticsService: analytics);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(analytics.initCalls, greaterThan(0));
+        expect(result.data, contains('Learning Method Insights'));
+        expect(result.data, contains('Preferred content type: visual'));
+        expect(result.data, contains('Optimal session length: 25 minutes'));
+        expect(result.data, contains('Prefers visual explanations: true'));
+        expect(result.data, contains('Spaced repetition is highly effective'));
+      });
+
+      test('omits learning method insights while analytics has no data',
+          () async {
+        final analytics = _FakeLearningMethodAnalyticsService({
+          'hasData': false,
+          'preferredBlockType': 'exercise',
+        });
+        final builder = _createBuilder(learningAnalyticsService: analytics);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('Learning Method Insights')));
       });
 
       test('includes weak topics when present', () async {

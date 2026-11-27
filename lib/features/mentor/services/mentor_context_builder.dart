@@ -466,23 +466,30 @@ class MentorContextBuilder {
     }
 
     if (_learningAnalyticsService != null) {
-      final insightsResult = await _learningAnalyticsService.getLearningInsights(_plannerService.studentId);
-      if (insightsResult.isSuccess && insightsResult.data != null) {
-        final insights = insightsResult.data!;
-        final hasData = insights['hasData'] as bool? ?? false;
-        if (hasData) {
-          buffer.writeln('$bullet Learning Method Insights:');
-          final preferred = insights['preferredBlockType'] as String? ?? 'exercise';
-          buffer.writeln('  $bullet Preferred content type: $preferred');
-          final optimalMinutes = insights['optimalSessionMinutes'] as int? ?? 25;
-          buffer.writeln('  $bullet Optimal session length: $optimalMinutes minutes');
-          final prefersVisual = insights['prefersVisual'] as bool? ?? false;
-          buffer.writeln('  $bullet Prefers visual explanations: $prefersVisual');
-          final srEffectiveness = insights['srEffectiveness'] as double? ?? 0.0;
-          if (srEffectiveness > 0.5) {
-            buffer.writeln('  $bullet Spaced repetition is highly effective');
+      // Best-effort: a Hive hiccup must never sink the whole mentor context.
+      try {
+        await _learningAnalyticsService.init();
+        final insightsResult = await _learningAnalyticsService
+            .getLearningInsights(_plannerService.studentId);
+        if (insightsResult.isSuccess && insightsResult.data != null) {
+          final insights = insightsResult.data!;
+          final hasData = insights['hasData'] as bool? ?? false;
+          if (hasData) {
+            buffer.writeln('$bullet Learning Method Insights:');
+            final preferred = insights['preferredBlockType'] as String? ?? 'exercise';
+            buffer.writeln('  $bullet Preferred content type: $preferred');
+            final optimalMinutes = insights['optimalSessionMinutes'] as int? ?? 25;
+            buffer.writeln('  $bullet Optimal session length: $optimalMinutes minutes');
+            final prefersVisual = insights['prefersVisual'] as bool? ?? false;
+            buffer.writeln('  $bullet Prefers visual explanations: $prefersVisual');
+            final srEffectiveness = insights['srEffectiveness'] as double? ?? 0.0;
+            if (srEffectiveness > 0.5) {
+              buffer.writeln('  $bullet Spaced repetition is highly effective');
+            }
           }
         }
+      } catch (e) {
+        _logger.w('Failed to include learning method insights', e);
       }
     }
 

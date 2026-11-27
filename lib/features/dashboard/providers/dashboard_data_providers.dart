@@ -353,6 +353,10 @@ final dashboardLearningInsightsProvider =
   await ref.watch(dashboardInitProvider.future);
   try {
     final analyticsService = ref.watch(learningMethodAnalyticsServiceProvider);
+    // `init()` is idempotent, but the provider kicks it off without awaiting;
+    // opening the Hive box must finish before the first read or the card
+    // silently stays hidden on the first dashboard load after a lesson.
+    await analyticsService.init();
     final result = await analyticsService.getLearningInsights(studentId);
     if (result.isSuccess) {
       return result.data;

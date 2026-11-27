@@ -5,6 +5,7 @@ import 'package:studyking/core/data/repositories/engagement_nudge_repository.dar
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show l10nProvider, databaseProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider, systemMonitorServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -96,5 +97,6 @@ final mentorServiceProvider = Provider.family<MentorService, String>((ref, stude
     focusService: ref.watch(syllabusFocusServiceProvider),
     readinessScorer: ref.watch(readinessScorerProvider),
     lessonRecapRepository: ref.watch(mentorLessonRecapRepositoryProvider),
+    learningAnalyticsService: ref.watch(learningMethodAnalyticsServiceProvider),
   );
 });

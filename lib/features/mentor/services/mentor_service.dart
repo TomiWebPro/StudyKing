@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
@@ -90,6 +91,7 @@ class MentorService {
     SyllabusFocusService? focusService,
     ReadinessScorer? readinessScorer,
     LessonRecapRepository? lessonRecapRepository,
+    LearningMethodAnalyticsService? learningAnalyticsService,
   })  : _database = database,
         _llmService = llmService,
         _masteryService = masteryService,
@@ -127,6 +129,7 @@ class MentorService {
       readinessScorer: _readinessScorer,
       agentMemoryStore: _agent?.memory,
       lessonRecapRepository: lessonRecapRepository,
+      learningAnalyticsService: learningAnalyticsService,
     );
     _wellbeingService = MentorWellbeingService(
       sessionRepository: _sessionRepository,

@@ -172,6 +172,18 @@ class ConversationManager {
   /// Snapshot of the exercises answered this lesson (oldest first).
   List<EvaluatedExercise> get evaluatedExercises =>
       List<EvaluatedExercise>.unmodifiable(_evaluatedExercises);
+
+  /// Whether the student opened the visual slide deck at any point in this
+  /// lesson. Lesson end pairs this with exercise accuracy to record whether
+  /// visual or textual explanations work better for the student
+  /// (agent_must_read.md §7 "what learning methods work best for them").
+  bool slidesUsed = false;
+
+  /// Marks the visual slide deck as used for this lesson.
+  void markSlidesUsed() {
+    slidesUsed = true;
+  }
+
   bool _pendingExerciseQuestionCapture = false;
   String localeName;
   int totalTokensUsed = 0;

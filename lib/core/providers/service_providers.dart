@@ -52,9 +52,11 @@ final studentIdValueProvider = Provider<String>((ref) {
   return ref.watch(studentIdProvider).valueOrNull ?? '';
 });
 
+/// The analytics service is created lazily without touching Hive: every
+/// consumer (tutor start/end, mentor context, dashboard insights) awaits
+/// `init()` itself, so constructing the provider can never throw before
+/// `HiveInitializer` has run.
 final learningMethodAnalyticsServiceProvider =
     Provider<LearningMethodAnalyticsService>((ref) {
-  final service = LearningMethodAnalyticsService();
-  service.init();
-  return service;
+  return LearningMethodAnalyticsService();
 });

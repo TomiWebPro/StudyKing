@@ -30,7 +30,10 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show learningMethodAnalyticsServiceProvider;
 import 'package:studyking/core/services/instrumentation_service.dart';
+import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -234,6 +237,7 @@ ProviderContainer _createContainer({
   PlannerService? plannerServiceParam,
   SourceRepository? sourceRepo,
   EngagementNudgeRepository? nudgeRepo,
+  LearningMethodAnalyticsService? learningAnalytics,
   bool stubDashboardInit = true,
 }) {
   return ProviderContainer(
@@ -269,8 +273,35 @@ ProviderContainer _createContainer({
         engagementNudgeRepoProvider.overrideWithValue(nudgeRepo),
       if (plannerServiceParam != null)
         plannerServiceProvider.overrideWithValue(plannerServiceParam),
+      if (learningAnalytics != null)
+        learningMethodAnalyticsServiceProvider
+            .overrideWithValue(learningAnalytics),
     ],
   );
+}
+
+/// Hand-written fake analytics service so the dashboard insights provider can
+/// be asserted without opening the Hive box.
+class _FakeLearningMethodAnalyticsService
+    extends LearningMethodAnalyticsService {
+  Map<String, dynamic>? insights;
+  bool failInsights = false;
+  int initCalls = 0;
+
+  _FakeLearningMethodAnalyticsService({this.insights});
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getLearningInsights(
+    String studentId,
+  ) async {
+    if (failInsights) return Result.failure('insights unavailable');
+    return Result.success(insights ?? const {'hasData': false});
+  }
 }
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -449,6 +480,42 @@ void main() {
       addTearDown(container.dispose);
 
       final result = await container.read(dashboardMasterySnapshotProvider('s1').future);
+      expect(result, isNull);
+    });
+  });
+
+  group('dashboardLearningInsightsProvider', () {
+    test('initializes the analytics box and returns recorded insights', () async {
+      final analytics = _FakeLearningMethodAnalyticsService(
+        insights: const {
+          'hasData': true,
+          'preferredBlockType': 'visual',
+          'prefersVisual': true,
+        },
+      );
+      final container = _createContainer(learningAnalytics: analytics);
+      addTearDown(container.dispose);
+
+      final result = await container.read(
+        dashboardLearningInsightsProvider('s1').future,
+      );
+
+      expect(analytics.initCalls, greaterThan(0));
+      expect(result!['hasData'], isTrue);
+      expect(result['preferredBlockType'], 'visual');
+    });
+
+    test('returns null instead of throwing when insights cannot be read',
+        () async {
+      final analytics = _FakeLearningMethodAnalyticsService()
+        ..failInsights = true;
+      final container = _createContainer(learningAnalytics: analytics);
+      addTearDown(container.dispose);
+
+      final result = await container.read(
+        dashboardLearningInsightsProvider('s1').future,
+      );
+
       expect(result, isNull);
     });
   });

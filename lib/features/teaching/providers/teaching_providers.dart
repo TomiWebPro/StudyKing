@@ -80,6 +80,7 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     clock: ref.watch(clockProvider),
     preGenerateLessonTool: ref.watch(preGenerateLessonToolProvider),
     masteryRecorder: ref.watch(masteryRecorderProvider),
+    learningAnalytics: ref.watch(learningMethodAnalyticsServiceProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
   );
 });

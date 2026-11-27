@@ -22,6 +22,8 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/learning_method_analytics_service.dart';
+import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -304,6 +306,55 @@ class FakeMasteryRecorder extends MasteryRecorder {
       userAnswer: userAnswer,
       timestamp: timestamp,
     ));
+    return Result.success(null);
+  }
+}
+
+/// Hand-written fake [LearningMethodAnalyticsService] that captures method
+/// recordings in memory so TutorService's lesson-end learning-method loop can
+/// be asserted without Hive (agent_must_read.md §7).
+class FakeLearningMethodAnalyticsService
+    extends LearningMethodAnalyticsService {
+  LearningPreference? preference;
+  int initCalls = 0;
+  final List<Map<String, dynamic>> blockEngagements = [];
+  final List<Map<String, dynamic>> visualPreferences = [];
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+  }
+
+  @override
+  Future<Result<LearningPreference>> getPreference(String studentId) async {
+    return Result.success(preference ?? LearningPreference.empty(studentId));
+  }
+
+  @override
+  Future<Result<void>> recordBlockTypeEngagement({
+    required String studentId,
+    required String blockType,
+    required double quizScore,
+  }) async {
+    blockEngagements.add({
+      'studentId': studentId,
+      'blockType': blockType,
+      'quizScore': quizScore,
+    });
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> recordVisualPreference({
+    required String studentId,
+    required bool usedSlides,
+    required double quizScore,
+  }) async {
+    visualPreferences.add({
+      'studentId': studentId,
+      'usedSlides': usedSlides,
+      'quizScore': quizScore,
+    });
     return Result.success(null);
   }
 }
@@ -783,6 +834,7 @@ void main() {
     late FakeMasteryGraphService masteryService;
     late FakeMasteryRecorder masteryRecorder;
     late FakeExerciseEvaluator exerciseEvaluator;
+    late FakeLearningMethodAnalyticsService learningAnalytics;
     late TutorService tutorService;
 
     setUp(() async {
@@ -806,6 +858,7 @@ void main() {
       masteryService = FakeMasteryGraphService();
       masteryRecorder = FakeMasteryRecorder();
       exerciseEvaluator = FakeExerciseEvaluator();
+      learningAnalytics = FakeLearningMethodAnalyticsService();
       final srService = FakeSpacedRepetitionService();
       tutorService = TutorService(
         database: database,
@@ -817,6 +870,7 @@ void main() {
         conversationRepository: conversationRepo,
         planOrchestrator: FakePlanAdherenceOrchestrator(),
         masteryRecorder: masteryRecorder,
+        learningAnalytics: learningAnalytics,
       );
     });
 
@@ -855,6 +909,32 @@ void main() {
         expect(tutorService.currentManager, equals(manager));
         expect(manager.sessionId, startsWith('tutor_'));
         expect(manager.studentId, equals('student-1'));
+      });
+
+      test('injects persisted learning preference into the tutor prompt', () async {
+        learningAnalytics.preference = LearningPreference(
+          studentId: 'student-1',
+          preferredBlockType: 'visual',
+          prefersVisualExplanations: true,
+          methodEffectivenessScores: const {'visual': 0.9, 'text': 0.4},
+          methodObservationCounts: const {'visual': 1, 'text': 1},
+          lastUpdated: DateTime.now(),
+        );
+
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          localeName: 'en',
+        );
+
+        expect(learningAnalytics.initCalls, greaterThan(0));
+        expect(manager.learningPreferences, isNotNull);
+        expect(manager.learningPreferences!.preferredBlockType, equals('visual'));
+        expect(manager.learningPreferences!.methodEffectivenessScores['visual'],
+            equals(0.9));
       });
 
       test('saves session to repository', () async {
@@ -1524,6 +1604,97 @@ void main() {
           // student's performance, so it must not vary with the eval score.
           expect(question.difficulty, equals(3));
         }
+      });
+
+      test('records learning-method effectiveness for a lesson with exercises',
+          () async {
+        exerciseEvaluator.score = 0.8;
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+
+        await tutorService.endLesson();
+
+        expect(learningAnalytics.blockEngagements, hasLength(1));
+        final engagement = learningAnalytics.blockEngagements.single;
+        expect(engagement['studentId'], equals('student-1'));
+        // No slide deck was opened, so the session is attributed to text.
+        expect(engagement['blockType'], equals('text'));
+        expect(engagement['quizScore'], closeTo(0.8, 0.0001));
+
+        expect(learningAnalytics.visualPreferences, hasLength(1));
+        final visual = learningAnalytics.visualPreferences.single;
+        expect(visual['usedSlides'], isFalse);
+        expect(visual['quizScore'], closeTo(0.8, 0.0001));
+      });
+
+      test('attributes a slides lesson to the visual modality', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        manager.markSlidesUsed();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+
+        await tutorService.endLesson();
+
+        expect(learningAnalytics.blockEngagements, hasLength(1));
+        expect(learningAnalytics.blockEngagements.single['blockType'],
+            equals('visual'));
+        expect(learningAnalytics.visualPreferences.single['usedSlides'],
+            isTrue);
+      });
+
+      test('records the mean graded score, not pass/fail accuracy', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        exerciseEvaluator.score = 0.3;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+
+        await tutorService.endLesson();
+
+        // Binary accuracy would be 0.5 (one correct answer); the graded mean is
+        // 0.6, which is the signal that can actually tell teaching methods apart.
+        expect(
+          learningAnalytics.blockEngagements.single['quizScore'],
+          closeTo(0.6, 0.0001),
+        );
+      });
+
+      test('does not record learning method when no exercises were answered',
+          () async {
+        await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        await tutorService.endLesson();
+
+        expect(learningAnalytics.blockEngagements, isEmpty);
+        expect(learningAnalytics.visualPreferences, isEmpty);
       });
 
       test('clears current manager', () async {

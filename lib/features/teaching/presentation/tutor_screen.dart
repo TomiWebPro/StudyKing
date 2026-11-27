@@ -867,7 +867,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
                 IconButton(
                   icon: Icon(_showSlides ? Icons.chat_bubble_outline : Icons.slideshow),
                   tooltip: _showSlides ? l10n.chat : l10n.slides,
-                  onPressed: () => setState(() => _showSlides = !_showSlides),
+                  onPressed: () => setState(() {
+                    _showSlides = !_showSlides;
+                    if (_showSlides) _manager?.markSlidesUsed();
+                  }),
                 ),
               if (_isInitialized && _manager != null)
                 IconButton(

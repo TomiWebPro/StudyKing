@@ -30,8 +30,10 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart'
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/mentor/services/tools/pre_generate_lesson_tool.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -74,6 +76,12 @@ class TutorService {
   /// legacy single aggregate attempt, used by tests that do not exercise the
   /// attempt pipeline.
   final MasteryRecorder? _masteryRecorder;
+
+  /// Records which learning method (visual slides vs text) produced a lesson's
+  /// exercise outcome, and supplies the persisted preference to the tutor
+  /// prompt so teaching style adapts across lessons
+  /// (agent_must_read.md §7 "what learning methods work best for them").
+  final LearningMethodAnalyticsService? _learningAnalytics;
   late final FeedbackAnalyzer _feedbackAnalyzer;
   LlmAgent? _llmAgent;
   ConversationManager? _currentManager;
@@ -100,6 +108,7 @@ class TutorService {
     PlannerService? plannerService,
     PreGenerateLessonTool? preGenerateLessonTool,
     MasteryRecorder? masteryRecorder,
+    LearningMethodAnalyticsService? learningAnalytics,
     TopicRepository? topicRepository,
     Clock? clock,
   })  : _database = database,
@@ -124,6 +133,7 @@ class TutorService {
         _plannerService = plannerService,
         _preGenerateLessonTool = preGenerateLessonTool,
         _masteryRecorder = masteryRecorder,
+        _learningAnalytics = learningAnalytics,
         _topicRepository = topicRepository ?? TopicRepository(),
         _clock = clock ?? SystemClock() {
     _attachLlmAgent(llmAgent);
@@ -294,6 +304,13 @@ class TutorService {
     final availableSyllabi =
         (await _plannerService?.loadExistingPlan())?.data?.syllabusGoals ?? [];
 
+    // Load the persisted learning-method preference so the tutor can adapt its
+    // explanation style to what has actually worked for this student
+    // (agent_must_read.md §7). Null analytics (tests/offline) keeps the old
+    // behaviour and injects nothing.
+    final learningPreferences =
+        await _loadLearningPreference(studentId);
+
     final manager = ConversationManager(
       llmService: _llmService,
       modelId: _modelId,
@@ -316,6 +333,7 @@ class TutorService {
       // Sourced from the LlmAgent TutorScreen already injected via llmAgent;
       // null (no API key) keeps teaching working offline via direct chat.
       agentLoop: _llmAgent?.loop,
+      learningPreferences: learningPreferences,
     );
 
     String? lessonPlanError;
@@ -503,6 +521,7 @@ class TutorService {
     }
     await _markTopicsForPriorityReview(session);
     await _recordLessonActivity(session);
+    await _recordLearningMethodEffectiveness(session);
     await _saveAsSessionModel(session);
     await _updateScheduledSession(session);
     await _updateLessonRecord(session);
@@ -524,6 +543,91 @@ class TutorService {
     } catch (e) {
       _logger.w('Failed to generate lesson recap', e);
     }
+  }
+
+  /// Loads the student's persisted [LearningPreference] for the tutor prompt.
+  ///
+  /// Returns null when analytics is not wired or the read fails; the lesson
+  /// then starts exactly as before. Never throws.
+  Future<LearningPreference?> _loadLearningPreference(String studentId) async {
+    final analytics = _learningAnalytics;
+    if (analytics == null) return null;
+    try {
+      await analytics.init();
+      final result = await analytics.getPreference(studentId);
+      if (result.isSuccess) return result.data;
+      _logger.w('Failed to load learning preference: ${result.error}');
+      return null;
+    } catch (e) {
+      _logger.w('Failed to load learning preference', e);
+      return null;
+    }
+  }
+
+  /// Records which teaching modality produced this lesson's exercise outcome
+  /// so StudyKing can learn the student's most effective learning method
+  /// (agent_must_read.md §7). Only lessons with at least one answered exercise
+  /// carry a meaningful signal; empty lessons are skipped.
+  ///
+  /// The outcome is the mean graded score of the lesson's exercises rather than
+  /// the pass/fail session accuracy: a visual explanation that moves a student
+  /// from 0.70 to 0.85 must register as more effective, and binary accuracy
+  /// would flatten both to 1.0. Falls back to session accuracy when per-exercise
+  /// grades are unavailable.
+  ///
+  /// Public-facing behaviour is unchanged: every failure is logged with
+  /// [Logger.w] and the lesson end still completes.
+  Future<void> _recordLearningMethodEffectiveness(TutorSession session) async {
+    final analytics = _learningAnalytics;
+    final manager = _currentManager;
+    if (analytics == null || manager == null) return;
+    if (session.questionsAsked <= 0) return;
+
+    final outcome = _lessonOutcomeScore(session);
+    final usedSlides = manager.slidesUsed;
+
+    try {
+      final blockResult = await analytics.recordBlockTypeEngagement(
+        studentId: session.studentId,
+        blockType: usedSlides ? 'visual' : 'text',
+        quizScore: outcome,
+      );
+      if (blockResult.isFailure) {
+        _logger.w(
+          'Failed to record learning method engagement: ${blockResult.error}',
+        );
+      }
+
+      final visualResult = await analytics.recordVisualPreference(
+        studentId: session.studentId,
+        usedSlides: usedSlides,
+        quizScore: outcome,
+      );
+      if (visualResult.isFailure) {
+        _logger.w(
+          'Failed to record visual preference: ${visualResult.error}',
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to record learning method effectiveness', e);
+    }
+  }
+
+  /// Mean graded score of this lesson's evaluated exercises, clamped to 0–1.
+  ///
+  /// Falls back to the binary session accuracy when the manager has no
+  /// per-exercise grades (legacy/offline path), so the learning-method signal
+  /// still records something meaningful.
+  double _lessonOutcomeScore(TutorSession session) {
+    final exercises = _currentManager?.evaluatedExercises ?? const [];
+    if (exercises.isEmpty) {
+      return session.accuracy.clamp(0.0, 1.0).toDouble();
+    }
+    final total = exercises.fold<double>(
+      0.0,
+      (sum, exercise) => sum + exercise.result.score,
+    );
+    return (total / exercises.length).clamp(0.0, 1.0).toDouble();
   }
 
   Future<void> _saveCurrentSession(TutorSession session) async {
