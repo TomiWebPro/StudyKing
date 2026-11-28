@@ -569,6 +569,7 @@ void main() {
       expect(find.text('Algebra'), findsOneWidget);
 
       // Tapping a chunk expands it and reveals its text.
+      await tester.ensureVisible(find.text('Introduction'));
       await tester.tap(find.text('Introduction'));
       await tester.pumpAndSettle();
       expect(find.text('Intro content'), findsOneWidget);

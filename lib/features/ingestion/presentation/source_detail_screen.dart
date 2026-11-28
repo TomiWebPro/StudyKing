@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -22,7 +24,13 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/widgets.dart';
+import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
+import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
+    show studyGuideGeneratorProvider, studyGuideRepoProvider;
+import 'package:studyking/features/flashcards/services/study_guide_generator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class SourceDetailScreen extends ConsumerStatefulWidget {
@@ -31,6 +39,8 @@ class SourceDetailScreen extends ConsumerStatefulWidget {
   final SubjectRepository? subjectRepo;
   final TopicRepository? topicRepo;
   final QuestionRepository? questionRepo;
+  final StudyGuideRepository? studyGuideRepo;
+  final StudyGuideGenerator? studyGuideGenerator;
 
   const SourceDetailScreen({
     super.key,
@@ -39,6 +49,8 @@ class SourceDetailScreen extends ConsumerStatefulWidget {
     this.subjectRepo,
     this.topicRepo,
     this.questionRepo,
+    this.studyGuideRepo,
+    this.studyGuideGenerator,
   });
 
   @override
@@ -51,14 +63,20 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   late final SubjectRepository _subjectRepo = widget.subjectRepo ?? SubjectRepository();
   late final TopicRepository _topicRepo = widget.topicRepo ?? TopicRepository();
   late final QuestionRepository _questionRepo = widget.questionRepo ?? QuestionRepository();
+  late final StudyGuideRepository _studyGuideRepo =
+      widget.studyGuideRepo ?? ref.read(studyGuideRepoProvider);
+  late final StudyGuideGenerator _studyGuideGenerator =
+      widget.studyGuideGenerator ?? ref.read(studyGuideGeneratorProvider);
 
   Source? _source;
   Subject? _subject;
   List<Topic> _topics = [];
   List<Question> _questions = [];
+  List<StudyGuide> _studyGuides = [];
   bool _isLoading = true;
   _SourceLoadError? _error;
   bool _isReprocessing = false;
+  bool _isGeneratingGuide = false;
   String _reprocessingStage = '';
   bool _keepOldQuestions = false;
 
@@ -123,18 +141,122 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         questions = allQuestions.where((q) => source.generatedQuestionIds.contains(q.id)).toList();
       }
 
+      // Study guides are a best-effort addition to the source detail: a Hive
+      // hiccup here must not blank out the rest of the source (summary,
+      // chunks, questions) the student came to read.
+      final studyGuides = await _loadStudyGuides();
+
       if (mounted) {
         setState(() {
           _source = source;
           _subject = subject;
           _topics = topics;
           _questions = questions;
+          _studyGuides = studyGuides;
           _isLoading = false;
         });
       }
     } catch (e) {
       _logger.w('_load failed', e);
       if (mounted) setState(() { _error = _SourceLoadError.somethingWentWrong; _isLoading = false; });
+    }
+  }
+
+  /// Loads the study guides generated from this source, newest first.
+  ///
+  /// The app opens every Hive box in `HiveInitializer` before the first
+  /// screen, so the box is normally already available. Widget tests that do
+  /// not initialize Hive must not trigger an `openBox` from build (it never
+  /// completes there), so reads are skipped unless the box is open or a
+  /// repository was injected.
+  Future<List<StudyGuide>> _loadStudyGuides() async {
+    if (widget.studyGuideRepo == null &&
+        !Hive.isBoxOpen(HiveBoxNames.studyGuides)) {
+      return const [];
+    }
+    try {
+      final initResult = await _studyGuideRepo.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to init study guides box: ${initResult.error}');
+        return const [];
+      }
+      final guidesResult = await _studyGuideRepo.getBySource(widget.sourceId);
+      if (guidesResult.isFailure) {
+        _logger.w('Failed to load study guides for ${widget.sourceId}: ${guidesResult.error}');
+        return const [];
+      }
+      final guides = guidesResult.data ?? const <StudyGuide>[];
+      guides.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return guides.take(3).toList();
+    } catch (e) {
+      _logger.w('Failed to load study guides for ${widget.sourceId}', e);
+      return const [];
+    }
+  }
+
+  /// Generates a condensed study guide from the source's extracted text,
+  /// persists it through [StudyGuideGenerator], and links it back to the
+  /// source so it is shown again on the next visit (agent_must_read.md
+  /// "generated learning materials").
+  Future<void> _generateStudyGuide() async {
+    final source = _source;
+    if (source == null || _isGeneratingGuide) return;
+
+    if (source.extractedText.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideNoContent)),
+      );
+      return;
+    }
+
+    final localeName = AppLocalizations.of(context)!.localeName;
+    setState(() => _isGeneratingGuide = true);
+    try {
+      final modelId = ref.read(modelRouterProvider).resolve(LlmTaskType.summarization);
+      final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
+      final result = await _studyGuideGenerator.generateStudyGuide(
+        content: source.extractedText,
+        sourceId: source.id,
+        topicId: source.topicId,
+        subjectId: source.subjectId,
+        topicTitle: topic?.title ?? source.title,
+        modelId: modelId,
+        localeName: localeName,
+      );
+
+      if (!mounted) return;
+      final guide = result.data;
+      if (result.isFailure || guide == null) {
+        _logger.w('Study guide generation failed for ${source.id}: ${result.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideGenerationFailed)),
+        );
+        return;
+      }
+
+      final updated = source.copyWith(generatedStudyGuideId: guide.id);
+      final saveResult = await _sourceRepo.save(source.id, updated);
+      if (saveResult.isFailure) {
+        // The guide itself is already persisted; only the back-link failed.
+        _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+      }
+      if (!mounted) return;
+      setState(() {
+        _source = updated;
+        _studyGuides = [guide, ..._studyGuides].take(3).toList();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideReady)),
+      );
+    } catch (e) {
+      _logger.w('Study guide generation failed for ${source.id}', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideGenerationFailed)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isGeneratingGuide = false);
     }
   }
 
@@ -490,6 +612,62 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                       style: TextStyle(
                         color: source.summary.isEmpty ? theme.colorScheme.onSurfaceVariant : null,
                       ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+                _SectionHeader(title: l10n.studyGuideSection),
+                if (_studyGuides.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        l10n.noStudyGuideYet,
+                        style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                  )
+                else
+                  ..._studyGuides.map((guide) => Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                guide.title,
+                                style: theme.textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 8),
+                              RichContentRenderer(
+                                content: guide.content,
+                                textStyle: theme.textTheme.bodyMedium,
+                              ),
+                            ],
+                          ),
+                        ),
+                      )),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _isGeneratingGuide ? null : _generateStudyGuide,
+                    icon: _isGeneratingGuide
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_stories_outlined),
+                    label: Text(
+                      _isGeneratingGuide
+                          ? l10n.studyGuideGenerating
+                          : (_studyGuides.isEmpty
+                              ? l10n.generateStudyGuide
+                              : l10n.regenerateStudyGuide),
                     ),
                   ),
                 ),

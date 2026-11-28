@@ -6552,6 +6552,38 @@
   "@noSummaryAvailable": {
     "description": "Placeholder when no summary exists"
   },
+  "studyGuideSection": "Guía de estudio",
+  "@studyGuideSection": {
+    "description": "Section header for the generated study guide of a source"
+  },
+  "noStudyGuideYet": "Aún no hay guía de estudio.",
+  "@noStudyGuideYet": {
+    "description": "Placeholder when a source has no generated study guide"
+  },
+  "generateStudyGuide": "Generar guía de estudio",
+  "@generateStudyGuide": {
+    "description": "Button that generates a condensed study guide from the source"
+  },
+  "regenerateStudyGuide": "Regenerar guía de estudio",
+  "@regenerateStudyGuide": {
+    "description": "Button that replaces the study guide with a freshly generated one"
+  },
+  "studyGuideGenerating": "Generando guía de estudio…",
+  "@studyGuideGenerating": {
+    "description": "Progress label while the LLM builds a study guide"
+  },
+  "studyGuideReady": "Guía de estudio lista",
+  "@studyGuideReady": {
+    "description": "Confirmation when a study guide was generated and saved"
+  },
+  "studyGuideGenerationFailed": "No se pudo generar una guía de estudio. Inténtalo de nuevo.",
+  "@studyGuideGenerationFailed": {
+    "description": "Error when study guide generation fails"
+  },
+  "studyGuideNoContent": "Esta fuente aún no tiene texto extraído, así que no se puede generar una guía de estudio.",
+  "@studyGuideNoContent": {
+    "description": "Guard message when a source has no text to build a study guide from"
+  },
   "extractedText": "Texto Extraído",
   "@extractedText": {
     "description": "Section header for extracted text"

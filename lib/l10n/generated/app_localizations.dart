@@ -8273,6 +8273,54 @@ abstract class AppLocalizations {
   /// **'No summary available'**
   String get noSummaryAvailable;
 
+  /// Section header for the generated study guide of a source
+  ///
+  /// In en, this message translates to:
+  /// **'Study Guide'**
+  String get studyGuideSection;
+
+  /// Placeholder when a source has no generated study guide
+  ///
+  /// In en, this message translates to:
+  /// **'No study guide yet.'**
+  String get noStudyGuideYet;
+
+  /// Button that generates a condensed study guide from the source
+  ///
+  /// In en, this message translates to:
+  /// **'Generate study guide'**
+  String get generateStudyGuide;
+
+  /// Button that replaces the study guide with a freshly generated one
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate study guide'**
+  String get regenerateStudyGuide;
+
+  /// Progress label while the LLM builds a study guide
+  ///
+  /// In en, this message translates to:
+  /// **'Generating study guide…'**
+  String get studyGuideGenerating;
+
+  /// Confirmation when a study guide was generated and saved
+  ///
+  /// In en, this message translates to:
+  /// **'Study guide ready'**
+  String get studyGuideReady;
+
+  /// Error when study guide generation fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not generate a study guide. Please try again.'**
+  String get studyGuideGenerationFailed;
+
+  /// Guard message when a source has no text to build a study guide from
+  ///
+  /// In en, this message translates to:
+  /// **'This source has no extracted text yet, so a study guide cannot be generated.'**
+  String get studyGuideNoContent;
+
   /// Section header for extracted text
   ///
   /// In en, this message translates to:

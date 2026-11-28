@@ -6578,6 +6578,38 @@
   "@noSummaryAvailable": {
     "description": "Placeholder when no summary exists"
   },
+  "studyGuideSection": "Study Guide",
+  "@studyGuideSection": {
+    "description": "Section header for the generated study guide of a source"
+  },
+  "noStudyGuideYet": "No study guide yet.",
+  "@noStudyGuideYet": {
+    "description": "Placeholder when a source has no generated study guide"
+  },
+  "generateStudyGuide": "Generate study guide",
+  "@generateStudyGuide": {
+    "description": "Button that generates a condensed study guide from the source"
+  },
+  "regenerateStudyGuide": "Regenerate study guide",
+  "@regenerateStudyGuide": {
+    "description": "Button that replaces the study guide with a freshly generated one"
+  },
+  "studyGuideGenerating": "Generating study guide…",
+  "@studyGuideGenerating": {
+    "description": "Progress label while the LLM builds a study guide"
+  },
+  "studyGuideReady": "Study guide ready",
+  "@studyGuideReady": {
+    "description": "Confirmation when a study guide was generated and saved"
+  },
+  "studyGuideGenerationFailed": "Could not generate a study guide. Please try again.",
+  "@studyGuideGenerationFailed": {
+    "description": "Error when study guide generation fails"
+  },
+  "studyGuideNoContent": "This source has no extracted text yet, so a study guide cannot be generated.",
+  "@studyGuideNoContent": {
+    "description": "Guard message when a source has no text to build a study guide from"
+  },
   "extractedText": "Extracted Text",
   "@extractedText": {
     "description": "Section header for extracted text"

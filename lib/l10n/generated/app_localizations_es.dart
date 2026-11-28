@@ -5033,6 +5033,32 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noSummaryAvailable => 'No hay resumen disponible';
 
   @override
+  String get studyGuideSection => 'Guía de estudio';
+
+  @override
+  String get noStudyGuideYet => 'Aún no hay guía de estudio.';
+
+  @override
+  String get generateStudyGuide => 'Generar guía de estudio';
+
+  @override
+  String get regenerateStudyGuide => 'Regenerar guía de estudio';
+
+  @override
+  String get studyGuideGenerating => 'Generando guía de estudio…';
+
+  @override
+  String get studyGuideReady => 'Guía de estudio lista';
+
+  @override
+  String get studyGuideGenerationFailed =>
+      'No se pudo generar una guía de estudio. Inténtalo de nuevo.';
+
+  @override
+  String get studyGuideNoContent =>
+      'Esta fuente aún no tiene texto extraído, así que no se puede generar una guía de estudio.';
+
+  @override
   String get extractedText => 'Texto Extraído';
 
   @override
