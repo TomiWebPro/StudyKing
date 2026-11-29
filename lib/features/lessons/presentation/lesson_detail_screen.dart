@@ -192,6 +192,27 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     );
   }
 
+  /// Turns the recap's assigned homework into an actionable next step: start
+  /// adaptive practice scoped to the lesson's topic, so the off-period half of
+  /// the teaching loop does not dead-end on inert homework text.
+  void _practiceFromRecap() {
+    if (!mounted) return;
+    final argsSubjectId = widget.args.subjectId ?? '';
+    final subjectId = argsSubjectId.isNotEmpty
+        ? argsSubjectId
+        : _lesson?.subjectId ?? '';
+    if (subjectId.isEmpty) return;
+    Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: subjectId,
+        topicId: widget.args.topicId,
+        isSpacedRepetition: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -335,7 +356,10 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                       child: LessonBlockCard(block: lesson.blocks[i]),
                     );
                   }
-                  return _LessonRecapCard(recap: _recap!);
+                  return _LessonRecapCard(
+                    recap: _recap!,
+                    onPractice: _practiceFromRecap,
+                  );
                 },
               ),
             ),
@@ -373,8 +397,9 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
 class _LessonRecapCard extends StatelessWidget {
   final LessonRecapModel recap;
+  final VoidCallback? onPractice;
 
-  const _LessonRecapCard({required this.recap});
+  const _LessonRecapCard({required this.recap, this.onPractice});
 
   @override
   Widget build(BuildContext context) {
@@ -444,6 +469,17 @@ class _LessonRecapCard extends StatelessWidget {
             ],
             if (recap.homework.isNotEmpty) ...[
               _RecapList(label: l10n.recapHomework, items: recap.homework),
+            ],
+            if (onPractice != null) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton.tonalIcon(
+                  onPressed: onPractice,
+                  icon: const Icon(Icons.quiz_outlined, size: 18),
+                  label: Text(l10n.recapPracticeCta),
+                ),
+              ),
             ],
           ],
         ),

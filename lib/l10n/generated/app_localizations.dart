@@ -6900,6 +6900,12 @@ abstract class AppLocalizations {
   /// **'Homework & practice'**
   String get recapHomework;
 
+  /// Action on the lesson recap that starts adaptive practice for the lesson topic
+  ///
+  /// In en, this message translates to:
+  /// **'Practise this topic'**
+  String get recapPracticeCta;
+
   /// Label for the narrative summary in the recap
   ///
   /// In en, this message translates to:

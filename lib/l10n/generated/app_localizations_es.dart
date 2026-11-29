@@ -4188,6 +4188,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get recapHomework => 'Tarea y práctica';
 
   @override
+  String get recapPracticeCta => 'Practicar este tema';
+
+  @override
   String get recapSummary => 'Resumen';
 
   @override

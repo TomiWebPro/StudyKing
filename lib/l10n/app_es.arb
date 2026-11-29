@@ -5521,6 +5521,10 @@
   "@recapHomework": {
     "description": "Label for homework and practice in the recap"
   },
+  "recapPracticeCta": "Practicar este tema",
+  "@recapPracticeCta": {
+    "description": "Action on the lesson recap that starts adaptive practice for the lesson topic"
+  },
   "recapSummary": "Resumen",
   "@recapSummary": {
     "description": "Label for the narrative summary in the recap"

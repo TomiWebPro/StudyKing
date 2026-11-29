@@ -113,6 +113,7 @@ Widget _buildTestApp({
   LessonRecapModel? recap,
   TestNavigatorObserver? navigatorObserver,
   _FakeLessonRepository? repo,
+  void Function(PracticeSessionArgs)? onPracticeArgs,
 }) {
   final lessonRepo = repo ?? _FakeLessonRepository(lessons: lessons);
   lessonRepo.shouldThrow = shouldThrow;
@@ -136,6 +137,16 @@ Widget _buildTestApp({
           return MaterialPageRoute(
             settings: settings,
             builder: (_) => const Scaffold(body: Text('Tutor')),
+          );
+        }
+        if (settings.name == AppRoutes.practiceSession) {
+          final practiceArgs = settings.arguments;
+          if (practiceArgs is PracticeSessionArgs) {
+            onPracticeArgs?.call(practiceArgs);
+          }
+          return MaterialPageRoute(
+            settings: settings,
+            builder: (_) => const Scaffold(body: Text('Practice')),
           );
         }
         return null;
@@ -166,6 +177,26 @@ Lesson _createLesson({
     createdAt: DateTime.now(),
   );
 }
+
+LessonRecapModel _recap() => LessonRecapModel(
+      id: 'r1',
+      sessionId: 's1',
+      lessonId: 'l1',
+      studentId: 'st',
+      subjectId: 's1',
+      topicId: 't1',
+      topicTitle: 'Algebra',
+      topicsCovered: const ['linear equations'],
+      struggles: const ['fractions'],
+      homework: const ['practice set 3'],
+      summary: 'We covered the basics of algebra step by step.',
+      accuracy: 0.8,
+      questionCount: 5,
+      correctCount: 4,
+      confidenceRating: 4,
+      participationMessages: 12,
+      generatedAt: DateTime(2026, 1, 1),
+    );
 
 void main() {
   group('LessonDetailScreen', () {
@@ -443,6 +474,58 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('How the class went'), findsNothing);
+    });
+
+    testWidgets('recap card offers a practice action for assigned homework',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recap: _recap(),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practise this topic'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('recap practice action starts topic-scoped spaced repetition practice',
+        (tester) async {
+      PracticeSessionArgs? captured;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+          subjectId: '',
+        ),
+        lessons: [_createLesson(subjectId: 'lesson-subject')],
+        recap: _recap(),
+        onPracticeArgs: (args) => captured = args,
+      ));
+      await tester.pumpAndSettle();
+
+      final cta = find.text('Practise this topic');
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practice'), findsOneWidget);
+      expect(captured, isNotNull);
+      expect(captured!.subjectId, 'lesson-subject');
+      expect(captured!.topicId, 't1');
+      expect(captured!.isSpacedRepetition, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
 
     testWidgets('shows teaching mode icon button in app bar', (tester) async {
