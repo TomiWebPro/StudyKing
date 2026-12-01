@@ -28,7 +28,6 @@ max run timeout) may be taken over; the takeover is recorded on the line.
 $SK_ISSUES_DIR overrides the issues dir (used for tests).
 """
 
-import fcntl
 import os
 import re
 import socket
@@ -36,6 +35,50 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+# Cross-platform file locking: msvcrt on Windows, fcntl on Unix
+if os.name == "nt":
+    import msvcrt
+
+    class FileLock:
+        def __init__(self, f, shared=False):
+            self.f = f
+            self.shared = shared
+
+        def __enter__(self):
+            self.f.seek(0, os.SEEK_END)
+            if self.f.tell() == 0:
+                self.f.write("\n")
+                self.f.flush()
+            self.f.seek(0)
+            try:
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                time.sleep(0.05)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_LOCK, 1)
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            self.f.seek(0)
+            try:
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+else:
+    import fcntl
+
+    class FileLock:
+        def __init__(self, f, shared=False):
+            self.f = f
+            self.shared = shared
+
+        def __enter__(self):
+            op = fcntl.LOCK_SH if self.shared else fcntl.LOCK_EX
+            fcntl.flock(self.f, op)
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            fcntl.flock(self.f, fcntl.LOCK_UN)
 
 STALE_AFTER = 2 * 3600  # seconds; exceeds the 90min max agent run timeout
 
@@ -98,17 +141,15 @@ def fail(code: int, msg: str):
 
 
 def cmd_list() -> int:
+    OPEN_DIR.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in OPEN_DIR.glob("*.md") if p.is_file())
     if not files:
         print("no open issues")
         return 0
     for fp in files:
-        with open(fp) as f:
-            fcntl.flock(f, fcntl.LOCK_SH)
-            try:
+        with open(fp, "r+", encoding="utf-8") as f:
+            with FileLock(f, shared=True):
                 state, owner, ts = parse_status(f.read())
-            finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
         if state == "claimed":
             age = status_age(ts)
             stale = " STALE" if age > STALE_AFTER else ""
@@ -120,13 +161,13 @@ def cmd_list() -> int:
 
 def _transact(slug: str, owner: str, action: str) -> int:
     """action: claim | release | close. All mutations happen under LOCK_EX."""
+    OPEN_DIR.mkdir(parents=True, exist_ok=True)
     ip = OPEN_DIR / norm_slug(slug)
     if not ip.is_file():
         fail(2, f"no such open issue: {ip.name}")
     now = utcnow_iso()
-    with open(ip, "r+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        try:
+    with open(ip, "r+", encoding="utf-8") as f:
+        with FileLock(f, shared=False):
             text = f.read()
             state, holder, ts = parse_status(text)
             fresh_claim = state == "claimed" and status_age(ts) <= STALE_AFTER
@@ -155,13 +196,13 @@ def _transact(slug: str, owner: str, action: str) -> int:
                 f.truncate()
                 print(f"released{stale_note}: {ip.name}")
                 return 0
-            # close: rename while still holding the lock, then release
-            CLOSED_DIR.mkdir(parents=True, exist_ok=True)
-            ip.rename(CLOSED_DIR / ip.name)  # plain local move, never git mv
-            print(f"closed{stale_note}: {ip.name}")
-            return 0
-        finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
+
+    # close: file handle is now closed so rename succeeds on Windows (NTFS) and Unix
+    if action == "close":
+        CLOSED_DIR.mkdir(parents=True, exist_ok=True)
+        ip.rename(CLOSED_DIR / ip.name)  # plain local move, never git mv
+        print(f"closed{stale_note}: {ip.name}")
+        return 0
 
 
 def main(argv) -> int:
