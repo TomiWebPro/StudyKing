@@ -218,7 +218,7 @@ class StudyProgressTracker {
   Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(int weeks,
       {String? studentId, DateTime? now}) async {
     try {
-      studentId ??= StudentIdService().getStudentId().data ?? '';
+      studentId ??= StudentIdService.shared.getStudentId().data ?? '';
       final allAttemptsResult = await _attemptRepo.getByStudent(studentId);
       if (allAttemptsResult.isFailure) {
         _logger.w('getWeeklyTrend failed', allAttemptsResult.error);
@@ -312,7 +312,7 @@ class StudyProgressTracker {
   Future<Result<List<Map<String, dynamic>>>> getDailyTrend(int days,
       {String? studentId, DateTime? now}) async {
     try {
-      studentId ??= StudentIdService().getStudentId().data ?? '';
+      studentId ??= StudentIdService.shared.getStudentId().data ?? '';
       final allAttemptsResult = await _attemptRepo.getByStudent(studentId);
       if (allAttemptsResult.isFailure) {
         _logger.w('getDailyTrend failed', allAttemptsResult.error);
@@ -557,7 +557,7 @@ class StudyProgressTracker {
 
   Future<Result<MasteryLevel>> getTopicMasteryLevelEnum(String topicId, {String? studentId}) async {
     try {
-      studentId ??= StudentIdService().getStudentId().data ?? '';
+      studentId ??= StudentIdService.shared.getStudentId().data ?? '';
       final result = await _masteryService.getTopicMastery(studentId, topicId);
       if (result.isSuccess && result.data != null) {
         return Result.success(result.data!.masteryLevel);

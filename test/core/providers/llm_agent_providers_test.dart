@@ -18,7 +18,6 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/mentor/services/tools/get_syllabus_structure_tool.dart';

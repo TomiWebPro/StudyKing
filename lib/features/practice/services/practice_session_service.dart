@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -18,7 +19,7 @@ class PracticeSessionService {
   final Clock _clock;
   final String subjectId;
   Timer? _timer;
-  DateTime _sessionStartTime = DateTime.now();
+  late DateTime _sessionStartTime;
   final ValueNotifier<Duration> elapsedNotifier = ValueNotifier(Duration.zero);
 
   PracticeSessionService({
@@ -27,10 +28,12 @@ class PracticeSessionService {
     required StudentIdService studentIdService,
     Clock? clock,
     required this.subjectId,
-  })  : _sessionRepo = sessionRepo,
-        _srService = srService,
-        _studentIdService = studentIdService,
-        _clock = clock ?? SystemClock();
+  }) : _sessionRepo = sessionRepo,
+       _srService = srService,
+       _studentIdService = studentIdService,
+       _clock = clock ?? SystemClock() {
+    _sessionStartTime = _clock.now();
+  }
 
   DateTime get sessionStartTime => _sessionStartTime;
 
@@ -50,11 +53,13 @@ class PracticeSessionService {
   /// Deprecated: [MasteryRecorder.recordAttempt] is the single source of truth
   /// for SM-2 scheduling. This binary (0.8/0.2) path discards confidence data.
   @Deprecated('Use MasteryRecorder.recordAttempt instead')
-  Future<Result<void>> updateNextReview(String questionId, bool isCorrect) async {
+  Future<Result<void>> updateNextReview(
+    String questionId,
+    bool isCorrect,
+  ) async {
     try {
       final masteryLevel = isCorrect ? 0.8 : 0.2;
-      await _srService.updateNextReviewDate(questionId, masteryLevel);
-      return Result.success(null);
+      return await _srService.updateNextReviewDate(questionId, masteryLevel);
     } catch (e) {
       _logger.w('Error updating next review date', e);
       return Result.failure(e.toString());
@@ -66,13 +71,15 @@ class PracticeSessionService {
     required int correctAnswers,
   }) async {
     try {
-      final endTime = _clock.now();
-      final duration = endTime.difference(_sessionStartTime).inMilliseconds;
-      final id = '${endTime.millisecondsSinceEpoch}_${DateTime.now().microsecondsSinceEpoch % 99999}';
+      final startTime = _sessionStartTime;
+      final now = _clock.now();
+      final endTime = now.isBefore(startTime) ? startTime : now;
+      final duration = endTime.difference(startTime).inMilliseconds;
+      final id = const Uuid().v4();
 
       final session = Session(
         id: id,
-        startTime: _sessionStartTime,
+        startTime: startTime,
         endTime: endTime,
         actualDurationMs: duration,
         questionsAnswered: questionsAnswered,
@@ -81,8 +88,7 @@ class PracticeSessionService {
         subjectId: subjectId,
         type: SessionType.practice,
       );
-      final saveResult =
-          await _sessionRepo.save(session.id, session);
+      final saveResult = await _sessionRepo.save(session.id, session);
       if (saveResult.isFailure) {
         _logger.w('Failed to auto-save practice session', saveResult.error);
         return Result.failure(saveResult.error);

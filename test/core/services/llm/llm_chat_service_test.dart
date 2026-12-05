@@ -318,9 +318,11 @@ void main() {
           expect(request.url.path, '/api/chat');
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expect(body['model'], 'ollama-model');
+          expect(body['stream'], isFalse);
+          expect(body['messages'].first['role'], 'system');
           return http.Response(
             jsonEncode({
-              'message': {'content': 'Ollama response'}
+              'message': {'content': 'Ollama response'},
             }),
             200,
             headers: {'Content-Type': 'application/json'},
@@ -689,7 +691,7 @@ void main() {
 
       test('marks task as failed on error', () async {
         final client = _FakeHttpClient();
-        client.handler = (_) async => http.Response('Error', 500);
+        client.handler = (_) async => http.Response('Error', 400);
 
         final taskManager = LlmTaskManager();
         await taskManager.init();
@@ -1146,11 +1148,12 @@ void main() {
         client.handler = (request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'user');
-          expect(messages[0]['content'], 'Previous');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
           expect(messages[1]['role'], 'user');
-          expect(messages[1]['content'], 'Current');
+          expect(messages[1]['content'], 'Previous');
+          expect(messages[2]['role'], 'user');
+          expect(messages[2]['content'], 'Current');
           return http.Response(
             jsonEncode({'message': {'content': 'Ollama memory response'}}),
             200,
@@ -1215,9 +1218,10 @@ void main() {
         client.handler = (request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'assistant');
-          expect(messages[0]['content'], 'Previous response');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
+          expect(messages[1]['role'], 'assistant');
+          expect(messages[1]['content'], 'Previous response');
           return http.Response(
             jsonEncode({'message': {'content': 'Ollama history response'}}),
             200,
@@ -1444,48 +1448,61 @@ void main() {
         expect(callCount, 2);
       });
 
-      test('does not cache the backup response under the primary model',
-          () async {
-        final client = _FakeHttpClient();
-        int callCount = 0;
-        client.handler = (request) async {
-          callCount++;
-          if (callCount.isOdd) {
-            return http.Response('Server Error', 500);
-          }
-          return http.Response(
-            jsonEncode({
-              'choices': [
-                {'message': {'content': 'Backup response'}}
-              ],
-              'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
-            }),
-            200,
-            headers: {'Content-Type': 'application/json'},
-          );
-        };
+      test(
+        'does not cache the backup response under the primary model',
+        () async {
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (request) async {
+            callCount++;
+            if (callCount.isOdd) {
+              return http.Response('Server Error', 500);
+            }
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': 'Backup response'},
+                  },
+                ],
+                'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
+              }),
+              200,
+              headers: {'Content-Type': 'application/json'},
+            );
+          };
 
-        final cache = LlmResponseCache();
-        await cache.init();
-        final config = LlmConfiguration(
-          provider: LlmProvider.openRouter,
-          apiKey: 'primary-key',
-          backupProvider: LlmProvider.openAI,
-          backupApiKey: 'backup-key',
-          backupModel: 'backup-model',
-        );
-        final service =
-            LlmService(config: config, httpClient: client, cache: cache);
-        final first = await service.chat(message: 'Hi', modelId: 'primary-model');
-        expect(first.data, 'Backup response');
-        // A repeat must reach the providers again instead of being
-        // served from the primary model's cache entry, which would
-        // attribute the backup's answer to the primary model.
-        final repeat =
-            await service.chat(message: 'Hi', modelId: 'primary-model');
-        expect(repeat.data, 'Backup response');
-        expect(callCount, 3);
-      });
+          final cache = LlmResponseCache();
+          await cache.init();
+          final config = LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'primary-key',
+            backupProvider: LlmProvider.openAI,
+            backupApiKey: 'backup-key',
+            backupModel: 'backup-model',
+          );
+          final service = LlmService(
+            config: config,
+            httpClient: client,
+            cache: cache,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+          final first = await service.chat(
+            message: 'Hi',
+            modelId: 'primary-model',
+          );
+          expect(first.data, 'Backup response');
+          // A repeat must reach the providers again instead of being
+          // served from the primary model's cache entry, which would
+          // attribute the backup's answer to the primary model.
+          final repeat = await service.chat(
+            message: 'Hi',
+            modelId: 'primary-model',
+          );
+          expect(repeat.data, 'Backup response');
+          expect(callCount, 3);
+        },
+      );
 
       test('does not use backup on non-server error', () async {
         final client = _FakeHttpClient();
@@ -1523,10 +1540,16 @@ void main() {
         client.handler = (request) async {
           callCount++;
           if (callCount == 1) {
-            throw Exception('HTTP 500 Internal Server Error');
+            return http.Response('Server Error', 500);
           }
           return http.Response(
-            'data: ${jsonEncode({"choices": [{"delta": {"content": "Backup stream"}}]})}\n'
+            'data: ${jsonEncode({
+              "choices": [
+                {
+                  "delta": {"content": "Backup stream"},
+                },
+              ],
+            })}\n'
             'data: [DONE]\n'
             '\n',
             200,
@@ -1540,12 +1563,19 @@ void main() {
           backupApiKey: 'backup-key',
           backupModel: 'backup-model',
         );
-        final service = LlmService(config: config, httpClient: client);
-        final stream = service.chatStream(message: 'Hi', modelId: 'primary-model');
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final stream = service.chatStream(
+          message: 'Hi',
+          modelId: 'primary-model',
+        );
         await expectLater(
           stream,
           emitsInOrder([
-            '\n\n[Primary provider failed. Trying backup provider...]\n\n',
+            '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
             'Backup stream',
             emitsDone,
           ]),
@@ -1553,56 +1583,68 @@ void main() {
         expect(callCount, 2);
       });
 
-      test('does not cache the backup stream under the primary model',
-          () async {
-        final client = _FakeHttpClient();
-        int callCount = 0;
-        client.handler = (request) async {
-          callCount++;
-          if (callCount.isOdd) {
-            throw Exception('HTTP 500 Internal Server Error');
-          }
-          return http.Response(
-            'data: ${jsonEncode({"choices": [{"delta": {"content": "Backup stream"}}]})}\n'
-            'data: [DONE]\n'
-            '\n',
-            200,
-          );
-        };
+      test(
+        'does not cache the backup stream under the primary model',
+        () async {
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (request) async {
+            callCount++;
+            if (callCount.isOdd) {
+              return http.Response('Server Error', 500);
+            }
+            return http.Response(
+              'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Backup stream"},
+                  },
+                ],
+              })}\n'
+              'data: [DONE]\n'
+              '\n',
+              200,
+            );
+          };
 
-        final cache = LlmResponseCache();
-        await cache.init();
-        final config = LlmConfiguration(
-          provider: LlmProvider.openRouter,
-          apiKey: 'primary-key',
-          backupProvider: LlmProvider.openAI,
-          backupApiKey: 'backup-key',
-          backupModel: 'backup-model',
-        );
-        final service =
-            LlmService(config: config, httpClient: client, cache: cache);
-        await expectLater(
-          service.chatStream(message: 'Hello', modelId: 'primary-model'),
-          emitsInOrder([
-            '\n\n[Primary provider failed. Trying backup provider...]\n\n',
-            'Backup stream',
-            emitsDone,
-          ]),
-        );
-        // A repeat must reach the providers again instead of being
-        // served from the primary model's cache entry, which would
-        // attribute the backup's answer to the primary model and
-        // bake the failover notice into the cached content.
-        await expectLater(
-          service.chatStream(message: 'Hello', modelId: 'primary-model'),
-          emitsInOrder([
-            '\n\n[Primary provider failed. Trying backup provider...]\n\n',
-            'Backup stream',
-            emitsDone,
-          ]),
-        );
-        expect(callCount, 3);
-      });
+          final cache = LlmResponseCache();
+          await cache.init();
+          final config = LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'primary-key',
+            backupProvider: LlmProvider.openAI,
+            backupApiKey: 'backup-key',
+            backupModel: 'backup-model',
+          );
+          final service = LlmService(
+            config: config,
+            httpClient: client,
+            cache: cache,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+          await expectLater(
+            service.chatStream(message: 'Hello', modelId: 'primary-model'),
+            emitsInOrder([
+              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
+              'Backup stream',
+              emitsDone,
+            ]),
+          );
+          // A repeat must reach the providers again instead of being
+          // served from the primary model's cache entry, which would
+          // attribute the backup's answer to the primary model and
+          // bake the failover notice into the cached content.
+          await expectLater(
+            service.chatStream(message: 'Hello', modelId: 'primary-model'),
+            emitsInOrder([
+              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
+              'Backup stream',
+              emitsDone,
+            ]),
+          );
+          expect(callCount, 3);
+        },
+      );
 
       test('does not use backup on non-server error', () async {
         final client = _FakeHttpClient();
@@ -1620,8 +1662,137 @@ void main() {
       });
     });
 
+    group('LLM response cache isolation', () {
+      test('includes conversation history and provider endpoint', () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        client.handler = (request) async => http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content': '${request.url.host} response ${client.callCount}',
+                },
+              },
+            ],
+          }),
+          200,
+        );
+        LlmService at(String host) => LlmService(
+          config: LlmConfiguration(
+            provider: LlmProvider.custom,
+            apiKey: 'key',
+            baseUrl: 'https://$host/v1',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+        final first = at('first.example');
+        const history = [
+          {'role': 'user', 'content': 'Algebra'},
+        ];
+        const otherHistory = [
+          {'role': 'user', 'content': 'History'},
+        ];
+        expect(
+          (await first.chat(
+            message: 'Continue',
+            modelId: 'same-model',
+            history: history,
+          )).data,
+          'first.example response 1',
+        );
+        expect(
+          (await first.chat(
+            message: 'Continue',
+            modelId: 'same-model',
+            history: history,
+          )).data,
+          'first.example response 1',
+        );
+        expect(
+          (await first.chat(
+            message: 'Continue',
+            modelId: 'same-model',
+            history: otherHistory,
+          )).data,
+          'first.example response 2',
+        );
+        expect(
+          (await at('second.example').chat(
+            message: 'Continue',
+            modelId: 'same-model',
+            history: history,
+          )).data,
+          'second.example response 3',
+        );
+      });
+
+      test(
+        'a rejected request cannot poison later streaming replies',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          client.handler = (_) async {
+            if (client.callCount == 1) {
+              return http.Response('Unauthorized', 401);
+            }
+            return http.Response(
+              'data: {"choices":[{"delta":{"content":"Recovered"}}]}\n'
+              'data: [DONE]\n',
+              200,
+            );
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          Stream<String> chat() => service.chatStream(
+            message: 'check-stream-error-cache',
+            modelId: 'test-model',
+          );
+          await expectLater(chat(), emitsError(isA<Exception>()));
+          expect(await chat().join(), 'Recovered');
+          expect(await chat().join(), 'Recovered');
+          expect(client.callCount, 2);
+        },
+      );
+
+      test('network failure closes each failed non-streaming task', () async {
+        final taskManager = LlmTaskManager();
+        final client = _FakeHttpClient();
+        client.handler = (_) async =>
+            throw const SocketException('disconnected');
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openAI,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          taskManager: taskManager,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 1,
+            initialDelay: Duration.zero,
+          ),
+        );
+        final result = await service.chat(message: 'Hi', modelId: 'test-model');
+        expect(result.isFailure, isTrue);
+        expect(taskManager.activeTasks, isEmpty);
+        expect(taskManager.tasks.map((task) => task.status), [
+          LlmTaskStatus.failed,
+          LlmTaskStatus.failed,
+        ]);
+      });
+    });
+
     group('chatStream non-200 status', () {
-      test('OpenRouter non-200 yields error message', () async {
+      test('OpenRouter non-200 emits a stream error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Unauthorized', 401);
 
@@ -1633,11 +1804,17 @@ void main() {
         final stream = service.chatStream(message: 'Hi', modelId: 'm');
         await expectLater(
           stream,
-          emits('\n\n[API key is invalid or expired. Update in Settings.]\n\n'),
+          emitsError(
+            predicate<Exception>(
+              (error) =>
+                  error.toString() ==
+                  'API key is invalid or expired. Update in Settings.',
+            ),
+          ),
         );
       });
 
-      test('Ollama non-200 yields error message', () async {
+      test('Ollama non-200 emits a stream error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Not Found', 404);
 
@@ -1649,11 +1826,17 @@ void main() {
         final stream = service.chatStream(message: 'Hi', modelId: 'm');
         await expectLater(
           stream,
-          emits('\n\n[Model not found. Check model name in Settings.]\n\n'),
+          emitsError(
+            predicate<Exception>(
+              (error) =>
+                  error.toString() ==
+                  'Model not found. Check model name in Settings.',
+            ),
+          ),
         );
       });
 
-      test('OpenAI non-200 yields error message', () async {
+      test('OpenAI non-200 emits a stream error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Too Many Requests', 429);
 
@@ -1665,7 +1848,12 @@ void main() {
         final stream = service.chatStream(message: 'Hi', modelId: 'gpt-4');
         await expectLater(
           stream,
-          emits('\n\n[Too many requests. Wait and try again.]\n\n'),
+          emitsError(
+            predicate<Exception>(
+              (error) =>
+                  error.toString() == 'Too many requests. Wait and try again.',
+            ),
+          ),
         );
       });
     });
@@ -1777,9 +1965,10 @@ void main() {
         client.handler = (request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'assistant');
-          expect(messages[0]['content'], 'Prior');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
+          expect(messages[1]['role'], 'assistant');
+          expect(messages[1]['content'], 'Prior');
           return http.Response(
             '${jsonEncode({"message": {"content": "Answer"}, "done": false})}\n'
             '${jsonEncode({"message": {"content": ""}, "done": true})}\n',
@@ -1807,9 +1996,10 @@ void main() {
         client.handler = (request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'user');
-          expect(messages[0]['content'], 'Prev');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
+          expect(messages[1]['role'], 'user');
+          expect(messages[1]['content'], 'Prev');
           return http.Response(
             '${jsonEncode({"message": {"content": "Reply"}, "done": false})}\n'
             '${jsonEncode({"message": {"content": ""}, "done": true})}\n',

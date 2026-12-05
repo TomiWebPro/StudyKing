@@ -153,7 +153,9 @@ class PlatformSystemMonitorService extends SystemMonitorService {
   String? get networkType => _sample().networkType;
 
   _Sample _sample() {
-    if (kIsWeb) return _Sample.healthy;
+    if (kIsWeb || (!Platform.isLinux && !Platform.isAndroid)) {
+      return _Sample.healthy;
+    }
     final now = DateTime.now();
     if (_cached != null && _cachedAt != null && now.difference(_cachedAt!) < _cacheTtl) {
       return _cached!;

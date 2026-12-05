@@ -497,22 +497,16 @@ class NotificationService {
       final targetTime = startTime.subtract(Duration(minutes: lead));
 
       final location = await _resolveLocalLocation();
-      final scheduledDate = tz.TZDateTime(
-        location,
-        targetTime.year,
-        targetTime.month,
-        targetTime.day,
-        targetTime.hour,
-        targetTime.minute,
-        targetTime.second,
-      );
+      final scheduledDate = tz.TZDateTime.from(targetTime, location);
 
       final now = tz.TZDateTime.now(location);
       final fireDate =
           scheduledDate.isBefore(now) ? now.add(const Duration(seconds: 1)) : scheduledDate;
 
       final localeName = l10n.localeName;
-      final timeStr = DateFormat.jm(localeName).format(startTime);
+      final timeStr = DateFormat.jm(localeName).format(
+        tz.TZDateTime.from(startTime, location),
+      );
 
       final androidDetails = AndroidNotificationDetails(
         NotificationChannelIds.lessons,

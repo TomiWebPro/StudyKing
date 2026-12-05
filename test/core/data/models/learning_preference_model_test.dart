@@ -41,7 +41,7 @@ void main() {
     });
 
     test('copyWith overrides provided fields and refreshes lastUpdated', () {
-      final pref = LearningPreference.empty('stu1');
+      final pref = LearningPreference(studentId: 'stu1', lastUpdated: DateTime(2020));
       final updated = pref.copyWith(
         preferredBlockType: 'exercise',
         optimalSessionDurationMinutes: 50,

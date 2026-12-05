@@ -15,7 +15,7 @@ final voiceServiceProvider = Provider<VoiceService>((ref) {
 });
 
 final studentIdServiceProvider = Provider<StudentIdService>((ref) {
-  return StudentIdService();
+  return StudentIdService.shared;
 });
 
 final handwritingRecognitionServiceProvider =

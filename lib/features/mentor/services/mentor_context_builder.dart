@@ -171,7 +171,7 @@ class MentorContextBuilder {
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
     final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
-    final daysSinceLastActivity = StudentIdService().getDaysSinceLastActivity();
+    final daysSinceLastActivity = StudentIdService.shared.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
 

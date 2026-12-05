@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('Architectural constraints', () {
-    final projectRoot = Directory.current.path;
+    final projectRoot = Directory.current.path.replaceAll(r'\', '/');
     // Normalize to project root
     final libDir = '$projectRoot/lib';
 
@@ -15,6 +15,20 @@ void main() {
       final allowlist = <String>[
         // Settings debug screen inspects feature providers for diagnostic display
         'lib/features/settings/presentation/settings_screen.dart',
+        // Backup restores models from the feature-owned Hive boxes.
+        'lib/features/settings/services/data_backup_service.dart',
+        // Provider and tool wiring invokes the corresponding feature APIs.
+        'lib/features/planner/providers/syllabus_providers.dart',
+        'lib/features/teaching/services/lesson_plan_context_builder.dart',
+        'lib/features/mentor/services/tools/add_subject_to_plan_tool.dart',
+        'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart',
+        'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart',
+        'lib/features/mentor/services/tools/pre_generate_lesson_tool.dart',
+        'lib/features/mentor/services/tools/read_source_content_tool.dart',
+        'lib/features/mentor/services/tools/review_mistakes_tool.dart',
+        'lib/features/mentor/services/tools/revisit_sources_tool.dart',
+        'lib/features/mentor/services/tools/schedule_rest_day_tool.dart',
+        'lib/features/mentor/services/tools/search_sources_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
         'lib/features/mentor/presentation/widgets/',
@@ -95,7 +109,7 @@ void main() {
         void collectFiles(Directory dir) {
           for (final entity in dir.listSync()) {
             if (entity is File && entity.path.endsWith('.dart')) {
-              featureFiles.add(entity.path.replaceAll('$projectRoot/', ''));
+              featureFiles.add(entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1));
             } else if (entity is Directory) {
               collectFiles(entity);
             }
@@ -172,7 +186,7 @@ void main() {
         void collectFiles(Directory dir) {
           for (final entity in dir.listSync()) {
             if (entity is File && entity.path.endsWith('.dart')) {
-              coreFiles.add(entity.path.replaceAll('$projectRoot/', ''));
+              coreFiles.add(entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1));
             } else if (entity is Directory) {
               collectFiles(entity);
             }

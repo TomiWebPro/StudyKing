@@ -7,7 +7,6 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 
 class AgentLoop {

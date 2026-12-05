@@ -639,7 +639,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               _buildBreakView(theme, cs, l10n)
             else if (_service.hasActiveSession)
               _buildActiveSessionView(theme, l10n)
-            else if (_inlinePracticeActive && _inlinePracticeSubject != null)
+            else if (_inlinePracticeActive)
               _buildInlinePracticeView(theme, cs, l10n)
             else if (!_studyMode)
               _buildSetupView(theme, l10n)

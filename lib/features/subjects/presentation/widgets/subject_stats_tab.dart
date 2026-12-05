@@ -62,7 +62,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
 
       if (allTopics.isEmpty) return const _SyllabusProgressData(totalTopics: 0, masteredCount: 0);
 
-      final studentIdService = widget.studentIdService ?? StudentIdService();
+      final studentIdService = widget.studentIdService ?? StudentIdService.shared;
       if (widget.studentIdService == null) {
         await studentIdService.init();
       }

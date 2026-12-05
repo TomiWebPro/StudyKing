@@ -136,12 +136,22 @@ void main() {
       });
     });
 
-    test('sessionStartTime returns the start time', () {
-      final before = DateTime.now().subtract(const Duration(milliseconds: 1));
-      final startTime = service.sessionStartTime;
-      final after = DateTime.now().add(const Duration(milliseconds: 1));
-      expect(startTime.compareTo(before), greaterThanOrEqualTo(0));
-      expect(startTime.compareTo(after), lessThanOrEqualTo(0));
+    test('sessionStartTime follows the injected clock', () {
+      final start = DateTime(2026, 1, 1, 10);
+      final clock = _FakeClock(start);
+      final session = PracticeSessionService(
+        sessionRepo: sessionRepo,
+        srService: srService,
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        subjectId: 'subj-1',
+      );
+      addTearDown(session.dispose);
+
+      expect(session.sessionStartTime, start);
+      clock.advance(const Duration(minutes: 2));
+      session.startTimer();
+      expect(session.sessionStartTime, clock.now());
     });
 
     test('elapsedNotifier updates after timer ticks', () {
@@ -180,7 +190,8 @@ void main() {
 
       test('handles errors gracefully when SR service fails', () async {
         srService.shouldThrow = true;
-        await service.updateNextReview('q1', true);
+        final result = await service.updateNextReview('q1', true);
+        expect(result.error, 'SR service error');
         expect(srService.updateCalls, isEmpty);
       });
     });

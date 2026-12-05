@@ -49,6 +49,25 @@ void main() {
       scraper.dispose();
     });
 
+    test('does not send requests for unsupported URL schemes or missing hosts', () async {
+      final client = MockClient((_) async => throw StateError('unexpected fetch'));
+      final scraper = WebScraper(httpClient: client);
+      addTearDown(scraper.dispose);
+      for (final url in ['mailto:student@example.com', 'https:/missing-host']) {
+        final result = await scraper.fetchPageContent(url);
+        expect(result.error, contains('Invalid URL'));
+      }
+    });
+
+    test('rejects a response that exceeds the download size limit', () async {
+      final client = MockClient((_) async =>
+          http.Response.bytes(List<int>.filled(8 * 1024 * 1024 + 1, 0), 200));
+      final scraper = WebScraper(httpClient: client);
+      addTearDown(scraper.dispose);
+      final result = await scraper.fetchPageContent('https://example.com');
+      expect(result.error, contains('download size limit'));
+    });
+
     test('returns failure for a non-200 response', () async {
       final client = MockClient((_) async => http.Response('err', 404));
       final scraper = WebScraper(httpClient: client);

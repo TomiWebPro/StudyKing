@@ -1,4 +1,5 @@
 import 'dart:convert' show Encoding, utf8;
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
@@ -12,6 +13,7 @@ class WebScraper {
   final http.Client _httpClient;
   final ScrapeCache? _cache;
   final Duration politenessDelay;
+  static const _maxResponseBytes = 8 * 1024 * 1024;
   static final Logger _logger = const Logger('WebScraper');
 
   DateTime? _lastFetch;
@@ -30,36 +32,46 @@ class WebScraper {
   Future<Result<ScrapedPage>> fetchPageContent(String url) async {
     try {
       final uri = Uri.parse(url);
-      if (!uri.hasScheme) {
-        return Result.failure(
-          'Invalid URL: a scheme (http:// or https://) is required',
-        );
+      if ((uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        return Result.failure('Invalid URL: enter an HTTP or HTTPS web address');
       }
 
       if (_cache != null) {
         final cached = await _cache.get(url);
         if (cached != null) {
-          _logger.i('Cache hit for $url');
+          _logger.i('Scrape cache hit for ${uri.host}');
           return Result.success(cached.copyWith(fromCache: true));
         }
       }
 
       await _enforcePoliteness();
 
-      final response = await _httpClient.get(
-        uri,
-        headers: {
-          'User-Agent': ApiConfig.userAgent,
-        },
-      );
-
+      final request = http.Request('GET', uri);
+      request.headers['User-Agent'] = ApiConfig.userAgent;
+      final response = await _httpClient.send(request).timeout(Timeouts.apiCall);
       if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
         return Result.failure(
           'Failed to fetch page (status code: ${response.statusCode})',
         );
       }
-
-      final body = _decodeBody(response);
+      if ((response.contentLength ?? 0) > _maxResponseBytes) {
+        await response.stream.listen(null).cancel();
+        return Result.failure('Web page exceeds the download size limit');
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
+        if (bytes.length + chunk.length > _maxResponseBytes) {
+          return Result.failure('Web page exceeds the download size limit');
+        }
+        bytes.add(chunk);
+      }
+      final body = _decodeBody(
+        bytes.takeBytes(),
+        response.headers['content-type'],
+      );
       final extracted = DocumentExtractor.stripHtmlToText(body);
       if (extracted.isEmpty) {
         return Result.failure(
@@ -84,8 +96,7 @@ class WebScraper {
   /// Decodes the response body respecting any charset declared in the
   /// Content-Type header (e.g. ISO-8859-1, windows-1252). Falls back to UTF-8
   /// so non-UTF8 pages render correctly instead of producing mojibake.
-  String _decodeBody(http.Response response) {
-    final contentType = response.headers['content-type'];
+  String _decodeBody(List<int> bytes, String? contentType) {
     Encoding encoding = utf8;
     if (contentType != null) {
       try {
@@ -99,7 +110,9 @@ class WebScraper {
         _logger.w('Could not parse Content-Type charset; using UTF-8', e);
       }
     }
-    return encoding.decode(response.bodyBytes);
+    return encoding == utf8
+        ? utf8.decode(bytes, allowMalformed: true)
+        : encoding.decode(bytes);
   }
 
   /// Simple politeness delay between successive fetches to avoid hammering a

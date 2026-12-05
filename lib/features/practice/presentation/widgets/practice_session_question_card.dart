@@ -134,7 +134,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -153,7 +155,6 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
               // Never let an unreviewed AI-generated question look like a
               // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
               if (question.validationStatus == ValidationStatus.pending) ...[
-                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                   decoration: BoxDecoration(

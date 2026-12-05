@@ -72,7 +72,7 @@ class PlanAdherenceOrchestrator {
       await _adherenceRepository.init();
       await _planRepository.init();
 
-      final studentIdService = _studentIdService ?? StudentIdService();
+      final studentIdService = _studentIdService ?? StudentIdService.shared;
       await studentIdService.init();
       final daysSinceLastActivity = studentIdService.getDaysSinceLastActivity();
 

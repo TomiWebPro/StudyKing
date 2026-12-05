@@ -8100,6 +8100,7 @@
     "@profileDeleted": {
       "description": "Snackbar message after profile deletion"
     },
+    "restoreBackupPassword": "Backup password",
     "backupEncryptionPassword": "Encryption password (optional)",
     "@backupEncryptionPassword": {
       "description": "Label for optional encryption password field in backup dialog"

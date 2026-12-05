@@ -44,10 +44,7 @@ type, invalid time format).
 | Battery level and charging status | YES | `lib/features/mentor/services/mentor_context_builder.dart:211-234` — `_buildDeviceStatusLine` injects battery/CPU/network status. |
 | Student self-reported wellbeing (fatigue level) | YES | `lib/features/mentor/services/mentor_context_builder.dart` — `_buildWellbeingLine()` recalls `wellbeing_fatigue_level` fact from `AgentMemoryStore` and injects via `mentorContextWellbeing` L10n. |
 
-**Gap:** Self-reported wellbeing (fatigue level) is now injected into the mentor
-agent's context via `AgentMemoryStore` (`wellbeing_fatigue_level` fact).
-Streak-at-risk and device status ARE injected.
-→ File `issues/open/scenario-overworked-wellbeing-not-injected.md`
+The mentor context includes self-reported fatigue from `AgentMemoryStore`, streak risk, and device status.
 
 ## Comprehension rubric
 

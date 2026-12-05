@@ -117,7 +117,7 @@ class InMemoryScrapeCache implements ScrapeCache {
   Future<ScrapedPage?> get(String url) async {
     final entry = _entries[url];
     if (entry == null) return null;
-    if (DateTime.now().isAfter(entry.expiresAt)) {
+    if (!DateTime.now().isBefore(entry.expiresAt)) {
       _entries.remove(url);
       return null;
     }
@@ -174,7 +174,7 @@ class HiveScrapeCache implements ScrapeCache {
       if (raw is! Map) return null;
       final expiresAt = raw['expiresAt'] as int?;
       if (expiresAt != null &&
-          DateTime.now().millisecondsSinceEpoch > expiresAt) {
+          DateTime.now().millisecondsSinceEpoch >= expiresAt) {
         await box.delete(url);
         return null;
       }

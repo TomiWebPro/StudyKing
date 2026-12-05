@@ -372,7 +372,11 @@ void main() {
         'without network',
         () async {
           final dir = await Directory.systemTemp.createTemp();
-          addTearDown(() async => dir.delete(recursive: true));
+          addTearDown(() async {
+            final cacheName = HiveScrapeCache().boxName;
+            if (Hive.isBoxOpen(cacheName)) await Hive.box(cacheName).close();
+            await dir.delete(recursive: true);
+          });
           Hive.init(dir.path);
           final container = ProviderContainer();
           addTearDown(container.dispose);

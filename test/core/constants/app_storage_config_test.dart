@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:studyking/core/constants/app_storage_config.dart';
 
 void main() {
@@ -28,44 +31,47 @@ void main() {
   group('StorageConfig async path methods', () {
     const channel = MethodChannel('plugins.flutter.io/path_provider');
 
-    setUp(() {
+    late Directory testDirectory;
+    setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
+      testDirectory = await Directory.systemTemp.createTemp('studyking_storage_');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
         switch (methodCall.method) {
           case 'getApplicationDocumentsDirectory':
-            return '/tmp/test_docs';
+            return p.join(testDirectory.path, 'docs');
           case 'getTemporaryDirectory':
-            return '/tmp/test_temp_dir';
+            return p.join(testDirectory.path, 'temporary');
           case 'getApplicationCacheDirectory':
-            return '/tmp/test_cache_dir';
+            return p.join(testDirectory.path, 'app_cache');
           default:
             return null;
         }
       });
     });
 
-    tearDown(() {
+    tearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
+      await testDirectory.delete(recursive: true);
     });
 
     test('appStoragePath creates and returns studyking directory under documents',
         () async {
       final path = await StorageConfig.appStoragePath();
-      expect(path, contains('/tmp/test_docs'));
+      expect(path, contains(p.join(testDirectory.path, 'docs')));
       expect(path, contains('studyking'));
     });
 
     test('tempDirectoryPath creates and returns temp directory', () async {
       final path = await StorageConfig.tempDirectoryPath();
-      expect(path, contains('/tmp/test_temp_dir'));
+      expect(path, contains(p.join(testDirectory.path, 'temporary')));
       expect(path, contains('temp'));
     });
 
     test('cacheDirectoryPath creates and returns cache directory', () async {
       final path = await StorageConfig.cacheDirectoryPath();
-      expect(path, contains('/tmp/test_cache_dir'));
+      expect(path, contains(p.join(testDirectory.path, 'app_cache')));
       expect(path, contains('cache'));
     });
   });

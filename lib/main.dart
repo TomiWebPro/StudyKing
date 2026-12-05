@@ -112,7 +112,6 @@ Future<void> _runAutoBackupCheck() async {
 /// constructing the [MentorService] used by the [EngagementScheduler].
 LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
   final apiKey = _effectiveApiKey.isNotEmpty ? _effectiveApiKey : settings.apiKey;
-  if (apiKey.isEmpty) return null;
   final providerName = settings.llmProviderName.isNotEmpty
       ? settings.llmProviderName
       : 'openRouter';
@@ -120,6 +119,7 @@ LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
     (p) => p.name == providerName,
     orElse: () => LlmProvider.openRouter,
   );
+  if (apiKey.isEmpty && provider != LlmProvider.ollama) return null;
   final modelId = settings.selectedModel;
   LlmProvider? backupProvider;
   String? backupApiKey;
@@ -141,6 +141,7 @@ LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
     apiKey: apiKey,
     baseUrl: settings.apiBaseUrl,
     model: modelId,
+    requestTimeout: Duration(seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt()),
     backupProvider: backupProvider,
     backupApiKey: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
     backupBaseUrl: backupBaseUrl?.isNotEmpty == true ? backupBaseUrl : null,
@@ -161,7 +162,7 @@ void main() async {
   SecurityConfig.enforceStartupGuards();
   AppConstants.initialize();
 
-  Hive.initFlutter();
+  await Hive.initFlutter();
 
   Hive.registerAdapter(AccessibilityPreferencesAdapter());
   Hive.registerAdapter(UserProfileAdapter());
@@ -233,7 +234,7 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
     }
 
     // Initialize student ID service
-    final studentIdService = StudentIdService();
+    final studentIdService = StudentIdService.shared;
     await studentIdService.init();
     await studentIdService.updateLastActivity();
 
@@ -645,13 +646,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService().getDaysSinceLastActivity();
+      final daysSinceLastActivity = StudentIdService.shared.getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
       if (l10n == null) return;
 
-      final studentId = StudentIdService().getStudentId().data ?? '';
+      final studentId = StudentIdService.shared.getStudentId().data ?? '';
       final plannerService = PlannerService();
       final planResult = await plannerService.loadExistingPlan();
       final plan = planResult.data;
@@ -729,7 +730,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(studentId: StudentIdService().getStudentId().data ?? ''),
+        rootScreen: DashboardScreen(studentId: StudentIdService.shared.getStudentId().data ?? ''),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(

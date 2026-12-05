@@ -143,7 +143,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final isFirstRun = !checklistProgress.isComplete && !hasAnyData;
 
-    final daysSinceLastActivity = StudentIdService().getDaysSinceLastActivity();
+    final daysSinceLastActivity = StudentIdService.shared.getDaysSinceLastActivity();
 
     final asyncSnapshot =
         ref.watch(dashboardSourceCountProvider(studentId));

@@ -795,7 +795,7 @@ class PersonalLearningPlanService {
       }
 
       final daysSinceLastActivity =
-          (_studentIdService ?? StudentIdService()).getDaysSinceLastActivity();
+          (_studentIdService ?? StudentIdService.shared).getDaysSinceLastActivity();
       if (daysSinceLastActivity > 0) {
         redistributeDays = daysSinceLastActivity.clamp(1, remainingDays);
       }
@@ -1115,7 +1115,7 @@ class PersonalLearningPlanService {
     }
   }
 
-  String _getStudentId() => StudentIdService().getStudentId().data ?? '';
+  String _getStudentId() => StudentIdService.shared.getStudentId().data ?? '';
 
   String _generateFocus(List<PlannedTopic> topics, {String courseName = ''}) {
     final l10n = _l10n;
