@@ -8,6 +8,7 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show localeProvider, l10nProvider;
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, notificationServiceProvider;
+import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
 import '../../../core/services/plan_adherence_orchestrator.dart';
 import '../../../core/utils/study_utils.dart';
@@ -24,6 +25,7 @@ final plannerServiceProvider = Provider<PlannerService>((ref) {
   final l10n = ref.watch(l10nProvider);
   return PlannerService(
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
+    idleExecutor: ref.watch(idleExecutorProvider),
     localeName: locale.languageCode,
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,

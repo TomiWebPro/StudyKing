@@ -6,6 +6,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -388,6 +389,7 @@ PlannerService createPlannerService({
   PlanAdherenceRepository? adherenceRepo,
   PlanContextRepository? planContextRepo,
   LessonAgentService? lessonAgentService,
+  IdleExecutor? idleExecutor,
   NotificationService? notificationService,
   String? fixedStudentId,
   Clock? clock,
@@ -406,10 +408,77 @@ PlannerService createPlannerService({
     adherenceRepo: adherenceRepo,
     planContextRepo: planContextRepo,
     lessonAgentService: lessonAgentService,
+    idleExecutor: idleExecutor,
     fixedStudentId: fixedStudentId ?? 'test-student',
     clock: clock,
     notificationService: notificationService,
   );
+}
+
+/// Hand-written [IdleExecutor] that records prep tasks instead of running them,
+/// so scheduling tests can prove lesson generation was deferred off-period and
+/// then execute the captured closure deterministically.
+class RecordingIdleExecutor extends IdleExecutor {
+  final List<RecordedPrepTask> prepTasks = [];
+
+  RecordingIdleExecutor() : super();
+
+  @override
+  Future<void> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    prepTasks.add(
+      RecordedPrepTask(
+        description: description,
+        task: task,
+        requiresHeavy: requiresHeavy,
+        feature: feature,
+        taskType: taskType,
+        subjectId: subjectId,
+        estimatedInputTokens: estimatedInputTokens,
+        estimatedOutputTokens: estimatedOutputTokens,
+        jobId: jobId,
+        payload: payload,
+      ),
+    );
+  }
+}
+
+class RecordedPrepTask {
+  final String description;
+  final Future<Map<String, dynamic>> Function() task;
+  final bool requiresHeavy;
+  final String feature;
+  final String taskType;
+  final String? subjectId;
+  final int estimatedInputTokens;
+  final int estimatedOutputTokens;
+  final String? jobId;
+  final String? payload;
+
+  const RecordedPrepTask({
+    required this.description,
+    required this.task,
+    required this.requiresHeavy,
+    required this.feature,
+    required this.taskType,
+    this.subjectId,
+    required this.estimatedInputTokens,
+    required this.estimatedOutputTokens,
+    this.jobId,
+    this.payload,
+  });
+
+  Future<Map<String, dynamic>> run() => task();
 }
 
 /// Notification service stub that records lesson-reminder arm/cancel

@@ -506,6 +506,170 @@ void main() {
     });
   });
 
+  group('scheduleLesson defers lesson prep to IdleExecutor', () {
+    late FakeSessionRepository repo;
+    late RecordingIdleExecutor executor;
+
+    setUp(() {
+      repo = FakeSessionRepository();
+      executor = RecordingIdleExecutor();
+    });
+
+    Lesson buildLesson() => Lesson(
+      id: 'lesson-1',
+      subjectId: 'sub_physics',
+      title: 'Kinematics Lesson',
+      topicId: 'topic-1',
+      createdAt: DateTime.now(),
+    );
+
+    test('returns before generating and enqueues one lesson_prep task', () async {
+      var generationCalls = 0;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
+          generationCalls++;
+          return buildLesson();
+        }),
+        idleExecutor: executor,
+      );
+
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(result.data, isTrue);
+      expect(generationCalls, 0, reason: 'booking must not block on generation');
+      final saved = (await repo.getAll()).data!.single;
+      expect(saved.lessonReady, isFalse);
+      expect(executor.prepTasks, hasLength(1));
+      final task = executor.prepTasks.single;
+      expect(task.feature, 'lesson_prep');
+      expect(task.taskType, 'lesson_prep');
+      expect(task.requiresHeavy, isTrue);
+      expect(task.subjectId, 'sub_physics');
+      expect(task.jobId, saved.id);
+      expect(task.estimatedInputTokens, greaterThan(0));
+    });
+
+    test('enqueued task links the lesson and marks the session ready', () async {
+      String? recordedFeature;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
+          recordedFeature = f;
+          return buildLesson();
+        }),
+        idleExecutor: executor,
+      );
+
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final result = await executor.prepTasks.single.run();
+
+      expect(result['success'], isTrue);
+      expect(recordedFeature, 'lesson_prep');
+      final saved = (await repo.getAll()).data!.single;
+      expect(saved.lessonIds, contains('lesson-1'));
+      expect(saved.lessonReady, isTrue);
+    });
+
+    test('task reports failure and leaves session not ready when generation returns null', () async {
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        idleExecutor: executor,
+      );
+
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final result = await executor.prepTasks.single.run();
+
+      expect(result['success'], isFalse);
+      final saved = (await repo.getAll()).data!.single;
+      expect(saved.lessonIds, isEmpty);
+      expect(saved.lessonReady, isFalse);
+    });
+
+    test('does not enqueue prep when topicId is empty', () async {
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => buildLesson()),
+        idleExecutor: executor,
+      );
+
+      await svc.scheduleLesson(
+        topicId: '',
+        topicTitle: 'No Topic',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(executor.prepTasks, isEmpty);
+    });
+
+    test('inline fallback stamps lesson_prep so tokens are not misclassified as live', () async {
+      String? recordedFeature;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
+          recordedFeature = f;
+          return buildLesson();
+        }),
+      );
+
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(recordedFeature, 'lesson_prep');
+    });
+  });
+
   group('hasSchedulingConflict', () {
     test('returns false with no sessions', () async {
       final conflict = await service.hasSchedulingConflict(

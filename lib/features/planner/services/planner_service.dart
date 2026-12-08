@@ -14,6 +14,8 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import '../../../core/services/notification_service.dart';
@@ -70,6 +72,14 @@ class PlannerService {
   final PlanAdherenceRepository adherenceRepo;
   final PlanContextRepository planContextRepo;
   final LessonAgentService? lessonAgentService;
+
+  /// Shared off-period preparation queue (Vision Next-Term §4.1). When wired,
+  /// [scheduleLesson] enqueues lesson pre-generation here instead of awaiting
+  /// it during the live booking turn, so prep runs off-period, respects the
+  /// prep budget / quiet hours / per-subject opt-in, and is visible in the
+  /// task-manager portal. When null (degraded/test path) scheduling falls back
+  /// to inline generation.
+  final IdleExecutor? idleExecutor;
   final PlannerAdvisorStrategy? advisor;
   final String? fixedStudentId;
   final Clock _clock;
@@ -97,6 +107,7 @@ class PlannerService {
     PlanContextRepository? planContextRepo,
     ActionExecutor? actionExecutor,
     this.lessonAgentService,
+    this.idleExecutor,
     this.advisor,
     this.fixedStudentId,
     String localeName = 'en',
@@ -618,30 +629,53 @@ class PlannerService {
       var lessonStateSaved = true;
       Session finalSession = session;
       if (lessonAgentService != null && topicId.isNotEmpty) {
-        try {
-          final lesson = await lessonAgentService!.generateLesson(
-            subjectId: subjectId,
-            topicId: topicId,
-            topicTitle: topicTitle,
-            localeName: _localeName,
-          );
-          finalSession = lesson != null
-              ? session.copyWith(
-                  lessonIds: [lesson.id],
-                  lessonReady: true,
-                )
-              : session.copyWith(lessonReady: false);
-          lessonStateSaved = await _persistLessonState(
-            session.id,
-            finalSession,
-          );
-        } catch (e) {
-          _logger.w('Lesson generation failed', e);
+        final executor = idleExecutor;
+        if (executor != null) {
+          // Vision Next-Term §4.1: lesson pre-generation is preparation and
+          // must run off-period through the shared IdleExecutor, not block the
+          // live booking turn. Mark the session not-ready until the prep task
+          // links the generated lesson back; TutorService already falls back to
+          // live generation when a lesson is not ready by class time.
           finalSession = session.copyWith(lessonReady: false);
           lessonStateSaved = await _persistLessonState(
             session.id,
             finalSession,
           );
+          if (lessonStateSaved) {
+            await _enqueueLessonPrep(executor, finalSession);
+          }
+        } else {
+          try {
+            final lesson = await lessonAgentService!.generateLesson(
+              subjectId: subjectId,
+              topicId: topicId,
+              topicTitle: topicTitle,
+              localeName: _localeName,
+              // Vision Next-Term §0/§4.1: even the degraded inline path is
+              // lesson preparation. Stamp the prep category explicitly so the
+              // tokens are not recorded under the live `generation` bucket
+              // (`lesson_agent` would otherwise resolve to it).
+              feature: PrepCategory.lessonPrep.taskTypeKey,
+              taskType: PrepCategory.lessonPrep.taskTypeKey,
+            );
+            finalSession = lesson != null
+                ? session.copyWith(
+                    lessonIds: [lesson.id],
+                    lessonReady: true,
+                  )
+                : session.copyWith(lessonReady: false);
+            lessonStateSaved = await _persistLessonState(
+              session.id,
+              finalSession,
+            );
+          } catch (e) {
+            _logger.w('Lesson generation failed', e);
+            finalSession = session.copyWith(lessonReady: false);
+            lessonStateSaved = await _persistLessonState(
+              session.id,
+              finalSession,
+            );
+          }
         }
       }
 
@@ -653,6 +687,95 @@ class PlannerService {
     } catch (e) {
       _logger.w('Failed to schedule lesson', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Enqueues off-period lesson pre-generation for [session] on the shared
+  /// [IdleExecutor] (Vision Next-Term §4.1). The task is a visible `lesson_prep`
+  /// job subject to budget / quiet-hours / per-subject gates, and links the
+  /// generated lesson back to the session when it finishes.
+  ///
+  /// A queue failure must never fail the booking itself: the session is already
+  /// saved as not-ready and the tutor falls back to live generation at class
+  /// time, so the failure is logged and swallowed here.
+  Future<void> _enqueueLessonPrep(IdleExecutor executor, Session session) async {
+    final topicTitle =
+        session.tutorMetadata?.topicTitle ?? session.topicId ?? 'Lesson';
+    try {
+      await executor.enqueuePrepTool(
+        'Pre-generate lesson: $topicTitle',
+        () => _generateAndLinkLesson(session, topicTitle),
+        requiresHeavy: true,
+        feature: PrepCategory.lessonPrep.taskTypeKey,
+        taskType: PrepCategory.lessonPrep.taskTypeKey,
+        subjectId: session.subjectId,
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 3000,
+        jobId: session.id,
+      );
+    } catch (e) {
+      _logger.w('Failed to enqueue lesson prep for session ${session.id}', e);
+    }
+  }
+
+  /// Generates the lesson as a prep task and links it to [session], preserving
+  /// any state written concurrently (e.g. the `reminderScheduled` flag armed by
+  /// [_armLessonReminder]) by re-reading the session before saving.
+  Future<Map<String, dynamic>> _generateAndLinkLesson(
+    Session session,
+    String topicTitle,
+  ) async {
+    try {
+      final lesson = await lessonAgentService!.generateLesson(
+        subjectId: session.subjectId ?? '',
+        topicId: session.topicId ?? '',
+        topicTitle: topicTitle,
+        localeName: _localeName,
+        feature: PrepCategory.lessonPrep.taskTypeKey,
+        taskType: PrepCategory.lessonPrep.taskTypeKey,
+      );
+      if (lesson == null) {
+        return {
+          'success': false,
+          'error': 'Lesson generation returned no lesson',
+        };
+      }
+
+      final currentResult = await sessionRepo.get(session.id);
+      final current = currentResult.data ?? session;
+      final lessonIds = [...current.lessonIds];
+      if (!lessonIds.contains(lesson.id)) lessonIds.add(lesson.id);
+      final linked = current.copyWith(
+        lessonIds: lessonIds,
+        lessonReady: true,
+      );
+      final saveResult = await sessionRepo.save(linked.id, linked);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to link prepared lesson ${lesson.id} to session ${session.id}',
+          saveResult.error,
+        );
+        return {'success': false, 'error': saveResult.error};
+      }
+
+      final ns = _notificationService;
+      if (ns != null) {
+        final notifResult = await ns.showLessonReady(
+          id: NotificationService.lessonReadyNotificationId(lesson.id),
+          topicTitle: topicTitle,
+          lessonId: lesson.id,
+        );
+        if (notifResult.isFailure) {
+          _logger.w(
+            'Failed to show lesson-ready notification for ${lesson.id}',
+            notifResult.error,
+          );
+        }
+      }
+      return {'success': true, 'lessonId': lesson.id};
+    } catch (e) {
+      _logger.w('Scheduled lesson prep failed for session ${session.id}', e);
+      return {'success': false, 'error': e.toString()};
     }
   }
 
@@ -684,7 +807,11 @@ class PlannerService {
       startTime: session.startTime,
     );
     if (result.isSuccess) {
-      final updated = session.copyWith(reminderScheduled: true);
+      // Re-read before writing so a concurrent prep task that linked a lesson
+      // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
+      final currentResult = await sessionRepo.get(session.id);
+      final current = currentResult.data ?? session;
+      final updated = current.copyWith(reminderScheduled: true);
       final saveResult = await sessionRepo.save(updated.id, updated);
       if (saveResult.isFailure) {
         _logger.w(
