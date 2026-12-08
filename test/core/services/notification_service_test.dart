@@ -841,7 +841,7 @@ void main() {
 
         final args = zonedCalls.single.arguments as Map<Object?, Object?>;
 
-        final scheduled = DateTime.parse(args['scheduledDateTime'] as String);
+        final scheduled = DateTime.parse(args['scheduledDateTimeISO8601'] as String);
         expect(scheduled.isAfter(DateTime.now()), isTrue,
             reason: 'the alarm must be scheduled for the future');
 
@@ -905,7 +905,7 @@ void main() {
         expect(zonedCalls, hasLength(1));
 
         final args = zonedCalls.single.arguments as Map<Object?, Object?>;
-        final scheduled = DateTime.parse(args['scheduledDateTime'] as String);
+        final scheduled = DateTime.parse(args['scheduledDateTimeISO8601'] as String);
         expect(scheduled.isAfter(DateTime.now()), isTrue);
         expect(
           scheduled.difference(DateTime.now()).abs() <

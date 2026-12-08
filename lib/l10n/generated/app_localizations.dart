@@ -10089,6 +10089,12 @@ abstract class AppLocalizations {
   /// **'Profile deleted successfully'**
   String get profileDeleted;
 
+  /// No description provided for @restoreBackupPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup password'**
+  String get restoreBackupPassword;
+
   /// Label for optional encryption password field in backup dialog
   ///
   /// In en, this message translates to:

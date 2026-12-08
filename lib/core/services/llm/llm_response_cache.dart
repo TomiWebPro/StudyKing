@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_runtime_config.dart';
@@ -11,11 +13,32 @@ class LlmResponseCache {
   Box<Map>? _box;
 
   Future<void> init() async {
-    _box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+    try {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final expired = box.toMap().entries.where((entry) {
+        final expiresAt = entry.value['expiresAt'];
+        return expiresAt is! int || expiresAt <= now;
+      }).map((entry) => entry.key).toList();
+      await box.deleteAll(expired);
+      _box = box;
+    } catch (e, stackTrace) {
+      _logger.w('Could not initialize response cache', e, stackTrace);
+    }
+  }
+
+  Future<void> _write(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e, stackTrace) {
+      _logger.w('Could not update response cache', e, stackTrace);
+    }
   }
 
   String buildKey(String modelId, String systemPrompt, String message) {
-    final hash = sha256.convert(utf8.encode('$modelId|$systemPrompt|$message'));
+    final hash = sha256.convert(
+      utf8.encode(jsonEncode([modelId, systemPrompt, message])),
+    );
     return hash.toString();
   }
 
@@ -25,12 +48,15 @@ class LlmResponseCache {
     final entry = _box!.get(key);
     if (entry == null) return null;
 
-    final expiresAt = entry['expiresAt'] as int?;
-    if (expiresAt != null && DateTime.now().millisecondsSinceEpoch > expiresAt) {
-      _box!.delete(key);
+    final expiresAt = entry['expiresAt'];
+    final response = entry['response'];
+    if (expiresAt is! int ||
+        expiresAt <= DateTime.now().millisecondsSinceEpoch ||
+        response is! String) {
+      unawaited(_write(() => _box!.delete(key)));
       return null;
     }
-    return entry['response'] as String?;
+    return response;
   }
 
   void set(
@@ -43,12 +69,12 @@ class LlmResponseCache {
     if (_box == null || !_box!.isOpen) return;
     final key = buildKey(modelId, systemPrompt, message);
     final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
-    _box!.put(key, {
+    unawaited(_write(() => _box!.put(key, {
       'response': response,
       'expiresAt': expiresAt,
       'createdAt': DateTime.now().millisecondsSinceEpoch,
       'modelId': modelId,
-    });
+    })));
   }
 
   void invalidate(String modelId) {
@@ -60,23 +86,25 @@ class LlmResponseCache {
         keysToDelete.add(key);
       }
     }
-    _box!.deleteAll(keysToDelete);
-    _logger.w('Invalidated ${keysToDelete.length} cache entries for model $modelId');
+    unawaited(_write(() => _box!.deleteAll(keysToDelete)));
+    _logger.w(
+      'Invalidated ${keysToDelete.length} cache entries for model $modelId',
+    );
   }
 
   void clear() {
     if (_box == null || !_box!.isOpen) return;
-    _box!.deleteAll(_box!.keys.toList());
+    unawaited(_write(() => _box!.deleteAll(_box!.keys.toList())));
   }
 
-  int get size => _box?.length ?? 0;
+  int get size => _box == null || !_box!.isOpen ? 0 : _box!.length;
 
   Duration ttlForFeature(String feature) {
     final normalized = feature.normalized;
     return switch (normalized) {
       // Classification results are stable per source document.
-      'classification' || 'content_classification' =>
-        CacheConfig.classificationCacheTtl,
+      'classification' ||
+      'content_classification' => CacheConfig.classificationCacheTtl,
       // Bulk PDF ingestion pipeline calls share the pdf_ingestion feature
       // so they are attributed to the background prep bucket in the meter.
       // Pipeline artifacts (per-chunk classify/summarize/generate) are stable

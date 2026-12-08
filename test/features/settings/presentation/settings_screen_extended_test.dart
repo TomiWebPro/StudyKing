@@ -1,8 +1,35 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show apiKeyProvider, selectedModelProvider;
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
+
+class _FailingSignOutBackup extends FakeDataBackupService {
+  bool clearCalled = false;
+
+  @override
+  Future<Result<String>> exportAllData({
+    required Map<String, List<Map<String, dynamic>>> boxData,
+    String? filename,
+    String? outputDir,
+    bool compress = true,
+    String? encryptionPassword,
+  }) async {
+    exportAllDataCalled = true;
+    return Result.failure('Backup destination unavailable');
+  }
+
+  @override
+  Future<Result<void>> clearStudyData() async {
+    clearCalled = true;
+    return Result.success(null);
+  }
+}
 
 void main() {
   setUp(() {
@@ -38,7 +65,10 @@ void main() {
       await tester.tap(find.text('Font Size'));
       await tester.pumpAndSettle();
 
-      final slider = find.byType(Slider);
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
       expect(slider, findsOneWidget);
 
       await tester.drag(slider, const Offset(100, 0));
@@ -123,7 +153,10 @@ void main() {
       await tester.tap(find.text('Request Timeout'));
       await tester.pumpAndSettle();
 
-      final slider = find.byType(Slider);
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
       await tester.drag(slider, const Offset(50, 0));
       await tester.pumpAndSettle();
 
@@ -159,7 +192,10 @@ void main() {
       await tester.tap(find.text('Request Timeout'));
       await tester.pumpAndSettle();
 
-      final slider = find.byType(Slider);
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
       final sliderWidget = tester.widget<Slider>(slider);
 
       expect(sliderWidget.min, equals(30));
@@ -174,7 +210,10 @@ void main() {
       await tester.tap(find.text('Font Size'));
       await tester.pumpAndSettle();
 
-      final slider = find.byType(Slider);
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
       final sliderWidget = tester.widget<Slider>(slider);
 
       expect(sliderWidget.min, equals(10));
@@ -201,9 +240,11 @@ void main() {
 
   group('SettingsScreen - Sign Out Flow', () {
     testWidgets('sign out clears API key and model providers', (tester) async {
+      final secureStorage = FakeSecureApiKeyService();
       await pumpWithSettings(tester,
         apiKey: 'sk-to-be-cleared',
         selectedModel: 'test-model',
+        secureApiKeyService: secureStorage,
       );
 
       await scrollToWidget(tester, find.text('Sign Out'));
@@ -213,7 +254,12 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Not configured'), findsOneWidget);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsScreen)),
+      );
+      expect(secureStorage.clearAllCalled, isTrue);
+      expect(container.read(apiKeyProvider), isEmpty);
+      expect(container.read(selectedModelProvider), isEmpty);
     });
   });
 
@@ -473,6 +519,7 @@ void main() {
     testWidgets('renders total tokens tile with correct count', (tester) async {
       await pumpWithSettings(tester);
 
+      await scrollToWidget(tester, find.text('Total Tokens'));
       expect(find.text('Total Tokens'), findsOneWidget);
       expect(find.text('0 tokens'), findsOneWidget);
     });
@@ -480,6 +527,7 @@ void main() {
     testWidgets('renders total cost tile', (tester) async {
       await pumpWithSettings(tester);
 
+      await scrollToWidget(tester, find.text('Total Cost'));
       expect(find.text('Total Cost'), findsOneWidget);
     });
 
@@ -563,6 +611,30 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Back up before signing out'), findsOneWidget);
+    });
+
+    testWidgets('a failed backup preserves study data and credentials', (tester) async {
+      final backup = _FailingSignOutBackup();
+      final secureStorage = FakeSecureApiKeyService();
+      await pumpWithSettings(
+        tester,
+        apiKey: 'test-key',
+        secureApiKeyService: secureStorage,
+        backupService: backup,
+      );
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Back up before signing out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
+
+      expect(backup.exportAllDataCalled, isTrue);
+      expect(backup.clearCalled, isFalse);
+      expect(secureStorage.clearAllCalled, isFalse);
     });
 
     testWidgets('sign out clears api key and model providers', (tester) async {

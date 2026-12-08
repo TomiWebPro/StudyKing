@@ -7,7 +7,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Generate concept-preserving, value-varying question variants as an
 /// off-period prep task (Vision Next-Term §4.1, §4.3).

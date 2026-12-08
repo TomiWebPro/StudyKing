@@ -1,18 +1,78 @@
 import 'dart:convert';
-import 'dart:io' show File;
+import 'dart:io' show File, FileSystemException;
 import 'dart:typed_data';
+
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
+import 'package:path/path.dart' as path;
+import 'package:pointycastle/export.dart'
+    show HMac, Pbkdf2Parameters, PBKDF2KeyDerivator, SHA256Digest;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:studyking/core/data/models/learning_preference_model.dart'
+    show LearningPreference;
+import 'package:studyking/core/data/models/mastery_state_model.dart'
+    show MasteryState;
+import 'package:studyking/core/data/models/question_mastery_state_model.dart'
+    show QuestionMasteryState;
+import 'package:studyking/core/data/models/question_model.dart' show Question;
+import 'package:studyking/core/data/models/session_model.dart' show Session;
+import 'package:studyking/core/data/models/source_model.dart' show Source;
+import 'package:studyking/core/data/models/student_attempt_model.dart'
+    show StudentAttempt;
+import 'package:studyking/core/data/models/subject_model.dart' show Subject;
+import 'package:studyking/core/data/models/topic_model.dart' show Topic;
+import 'package:studyking/features/dashboard/data/models/badge_model.dart'
+    show BadgeModel;
+import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
+    show ConceptMap;
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
+    show Flashcard;
+import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
+    show StudyGuide;
+import 'package:studyking/features/lessons/data/models/lesson_model.dart'
+    show Lesson;
+import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart'
+    show EngagementNudgeModel;
+import 'package:studyking/features/planner/data/models/pending_action_model.dart'
+    show PendingActionModel;
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart'
+    show PersonalLearningPlan;
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart'
+    show PlanAdherenceModel;
+import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart'
+    show PlanAdvisorSuggestionModel;
+import 'package:studyking/features/planner/data/models/roadmap_model.dart'
+    show RoadmapModel;
+import 'package:studyking/features/planner/data/models/student_availability_model.dart'
+    show StudentAvailabilityModel;
+import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
+    show QuestionEvaluation;
+import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart'
+    show TopicDependency;
+import 'package:studyking/features/teaching/data/models/conversation_message_model.dart'
+    show ConversationMessage;
+import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart'
+    show LessonFeedbackModel;
+import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart'
+    show LessonRecapModel;
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart'
+    show TutorSession;
+
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 
 class DataBackupService {
   static final Logger _logger = const Logger('DataBackupService');
+  static const _encryptedMagic = [0x53, 0x4b, 0x42, 0x33]; // SKB3
+  static const _saltLength = 16;
+  static const _nonceLength = 12;
+  static const _tagLength = 16;
+  static const passwordRequired = 'Backup_password_required';
+  static const decryptionFailed = 'Decryption_failed';
 
   /// Collects data from all open Hive boxes into a map of box name → records.
   Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
@@ -20,25 +80,196 @@ class DataBackupService {
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
       if (!Hive.isBoxOpen(boxName)) continue;
-      final box = Hive.box(boxName);
+      final box = _openBackupBox(boxName).box;
       final records = <Map<String, dynamic>>[];
-      for (final value in box.values) {
-        final map = _toMap(value);
-        if (map != null) records.add(map);
+      for (final entry in box.toMap().entries) {
+        final value = entry.value;
+        final Map<String, dynamic> record;
+        if (value is Map) {
+          record = Map<String, dynamic>.from(value);
+        } else if (value is LearningPreference) {
+          record = value.toMap();
+        } else if (value is DateTime) {
+          // Hive stores DateTime natively, but JSON does not. Keep the type
+          // marker so restoring a box does not silently turn timestamps into
+          // strings.
+          record = {
+            '_backupValue': value.toIso8601String(),
+            '_backupValueType': 'DateTime',
+          };
+        } else if (value is String ||
+            value is num ||
+            value is bool ||
+            value == null ||
+            value is List) {
+          record = {'_backupValue': value};
+        } else {
+          record = value.toJson() as Map<String, dynamic>;
+        }
+        records.add({...record, '_backupKey': entry.key});
       }
       if (records.isNotEmpty) data[boxName] = records;
     }
     return data;
   }
 
-  Map<String, dynamic>? _toMap(dynamic value) {
-    if (value == null) return null;
-    if (value is Map<String, dynamic>) return value;
+  /// Validates all selected boxes and records before applying any changes.
+  Future<Result<void>> applyRestore(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required bool merge,
+    required Object? Function(String, Map<String, dynamic>) deserialize,
+  }) async {
+    final writes = <(_BackupBox<dynamic>, Map<dynamic, dynamic>)>[];
     try {
-      return (value as dynamic).toJson() as Map<String, dynamic>;
-    } catch (e) {
-      _logger.w('Failed to convert value to map', e);
-      return null;
+      for (final entry in data.entries) {
+        if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
+            !Hive.isBoxOpen(entry.key)) {
+          return Result.failure('Unsupported backup box: ${entry.key}');
+        }
+        final backupBox = _openBackupBox(entry.key);
+        final records = <dynamic, dynamic>{};
+        for (final source in entry.value) {
+          final record = Map<String, dynamic>.of(source);
+          final storedKey = record.remove('_backupKey');
+          final key = switch ((
+            entry.key,
+            record['studentId'],
+            record['topicId'],
+            record['questionId'],
+          )) {
+            (HiveBoxNames.masteryStates, String student, String topic, _) =>
+              '${student}_$topic',
+            (HiveBoxNames.questionMasteryStates, String student, _, String question) =>
+              '${student}_$question',
+            (HiveBoxNames.learningPreferences, String student, _, _) => student,
+            (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
+            _ => storedKey ?? record['id'],
+          };
+          if (key is! String && key is! int) {
+            // Old backups did not retain the storage key for these records.
+            // There is no reliable way to restore them to their original place.
+            if (merge) continue;
+            return Result.failure('Missing backup key in ${entry.key}');
+          }
+          if ((key is String && key.length > 255) ||
+              (key is int && (key < 0 || key > 0xffffffff))) {
+            return Result.failure('Invalid backup key in ${entry.key}');
+          }
+          if (merge && backupBox.box.containsKey(key)) continue;
+          if (records.containsKey(key)) {
+            return Result.failure('Duplicate backup key in ${entry.key}');
+          }
+          final value = record.containsKey('_backupValue')
+              ? _decodeBackupValue(record)
+              : deserialize(entry.key, record);
+          if (!backupBox.accepts(value)) {
+            return Result.failure('Invalid backup record in ${entry.key}');
+          }
+          records[key] = value;
+        }
+        writes.add((backupBox, records));
+      }
+      // Write all replacement records before removing any stale records.
+      for (final (box, records) in writes) {
+        await box.putAll(records);
+      }
+      if (!merge) {
+        for (final (box, records) in writes) {
+          await box.box.deleteAll(
+            box.box.keys.where((key) => !records.containsKey(key)).toList(),
+          );
+        }
+      }
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not apply backup', e, stackTrace);
+      return Result.failure('Could not apply backup: $e');
+    }
+  }
+
+  Future<Result<void>> clearStudyData() async {
+    try {
+      final boxes = [
+        for (final name in HiveBoxNames.allStudyDataBoxes)
+          if (Hive.isBoxOpen(name)) _openBackupBox(name).box,
+      ];
+      for (final box in boxes) {
+        await box.clear();
+      }
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not clear study data', e, stackTrace);
+      return Result.failure('Could not clear study data');
+    }
+  }
+
+  _BackupBox<dynamic> _openBackupBox(String name) {
+    try {
+      return _BackupBox(Hive.box<dynamic>(name));
+    } on HiveError catch (e) {
+      // Hive requires the exact declared type for boxes opened by repositories.
+      final typed = switch (name) {
+        HiveBoxNames.attempts => _BackupBox(Hive.box<StudentAttempt>(name)),
+        HiveBoxNames.badges => _BackupBox(Hive.box<BadgeModel>(name)),
+        HiveBoxNames.conversations => _BackupBox(
+          Hive.box<ConversationMessage>(name),
+        ),
+        HiveBoxNames.engagementNudges => _BackupBox(
+          Hive.box<EngagementNudgeModel>(name),
+        ),
+        HiveBoxNames.focusSessions => _BackupBox(Hive.box<String>(name)),
+        HiveBoxNames.learningPlans => _BackupBox(
+          Hive.box<PersonalLearningPlan>(name),
+        ),
+        HiveBoxNames.learningPreferences => _BackupBox(
+          Hive.box<LearningPreference>(name),
+        ),
+        HiveBoxNames.lessonFeedback => _BackupBox(
+          Hive.box<LessonFeedbackModel>(name),
+        ),
+        HiveBoxNames.lessonRecaps => _BackupBox(
+          Hive.box<LessonRecapModel>(name),
+        ),
+        HiveBoxNames.lessons => _BackupBox(Hive.box<Lesson>(name)),
+        HiveBoxNames.masteryStates => _BackupBox(Hive.box<MasteryState>(name)),
+        HiveBoxNames.pendingActions => _BackupBox(
+          Hive.box<PendingActionModel>(name),
+        ),
+        HiveBoxNames.planAdherence => _BackupBox(
+          Hive.box<PlanAdherenceModel>(name),
+        ),
+        HiveBoxNames.planAdvisorSuggestions => _BackupBox(
+          Hive.box<PlanAdvisorSuggestionModel>(name),
+        ),
+        HiveBoxNames.questionEvaluations => _BackupBox(
+          Hive.box<QuestionEvaluation>(name),
+        ),
+        HiveBoxNames.questionMasteryStates => _BackupBox(
+          Hive.box<QuestionMasteryState>(name),
+        ),
+        HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
+        HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
+        HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
+        HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
+        HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),
+        HiveBoxNames.sources => _BackupBox(Hive.box<Source>(name)),
+        HiveBoxNames.studentAvailability => _BackupBox(
+          Hive.box<StudentAvailabilityModel>(name),
+        ),
+        HiveBoxNames.subjects => _BackupBox(Hive.box<Subject>(name)),
+        HiveBoxNames.topicDependencies => _BackupBox(
+          Hive.box<TopicDependency>(name),
+        ),
+        HiveBoxNames.topics => _BackupBox(Hive.box<Topic>(name)),
+        HiveBoxNames.tutorSessions => _BackupBox(Hive.box<TutorSession>(name)),
+        HiveBoxNames.flashcards => _BackupBox(Hive.box<Flashcard>(name)),
+        HiveBoxNames.studyGuides => _BackupBox(Hive.box<StudyGuide>(name)),
+        HiveBoxNames.conceptMaps => _BackupBox(Hive.box<ConceptMap>(name)),
+        _ => null,
+      };
+      if (typed != null) return typed;
+      _logger.w('Could not open backup box $name', e);
+      rethrow;
     }
   }
 
@@ -52,9 +283,22 @@ class DataBackupService {
     if (kIsWeb) {
       return Result.failure('Backup/restore is not supported on web');
     }
+    final password = encryptionPassword;
+    final encrypted = password != null && password.isNotEmpty;
+    if (encrypted && !compress) {
+      return Result.failure('Encryption requires a compressed backup');
+    }
+    if (filename != null &&
+        (filename.isEmpty ||
+            path.basename(filename) != filename ||
+            path.windows.basename(filename) != filename ||
+            path.windows.isAbsolute(filename) ||
+            filename.contains(':'))) {
+      return Result.failure('Invalid backup filename');
+    }
     try {
       final backup = {
-        'version': compress ? 2 : 1,
+        'version': encrypted ? 3 : (compress ? 2 : 1),
         'exportedAt': DateTime.now().toIso8601String(),
         'boxes': boxData,
       };
@@ -64,23 +308,34 @@ class DataBackupService {
           ? await getApplicationDocumentsDirectory()
           : await getTemporaryDirectory();
       final ext = compress ? '.skbak' : '.json';
-      final file = File('${dir.path}/${filename ?? 'studyking_backup'}$ext');
+      final file = File(
+        path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
+      );
 
-      if (compress) {
-        var data = GZipEncoder().encode(utf8.encode(json)) as Uint8List;
-
-        if (encryptionPassword != null && encryptionPassword.isNotEmpty) {
-          data = _encryptData(data, encryptionPassword);
+      // The completed file replaces the previous backup only after the new
+      // payload has been encoded and written.
+      final stagingDir = await dir.createTemp('.studyking-backup-');
+      final stagingFile = File(path.join(stagingDir.path, 'backup'));
+      try {
+        if (compress) {
+          var data = Uint8List.fromList(
+            GZipEncoder().encode(utf8.encode(json))!,
+          );
+          if (encrypted) {
+            data = await compute(_encryptData, (data, password));
+          }
+          await stagingFile.writeAsBytes(data, flush: true);
+        } else {
+          await stagingFile.writeAsString(json, flush: true);
         }
-
-        await file.writeAsBytes(data);
-        _logger.i('Backup exported to ${file.path} (${data.length} bytes, gzip${encryptionPassword != null ? ', encrypted' : ''})');
-      } else {
-        if (encryptionPassword != null && encryptionPassword.isNotEmpty) {
-          _logger.w('Encryption not supported for uncompressed backups; saving without encryption');
+        await stagingFile.rename(file.path);
+      } finally {
+        try {
+          if (await stagingFile.exists()) await stagingFile.delete();
+          await stagingDir.delete();
+        } on FileSystemException catch (e) {
+          _logger.w('Could not remove backup staging directory', e);
         }
-        await file.writeAsString(json);
-        _logger.i('Backup exported to ${file.path} (${json.length} bytes)');
       }
       return Result.success(file.path);
     } catch (e) {
@@ -89,26 +344,72 @@ class DataBackupService {
     }
   }
 
-  Uint8List _encryptData(Uint8List data, String password) {
-    final key = encrypt.Key.fromUtf8(sha256.convert(utf8.encode(password)).toString().substring(0, 32));
-    final iv = encrypt.IV.fromLength(16);
-    final encrypter = encrypt.Encrypter(encrypt.AES(key, mode: encrypt.AESMode.cbc));
-    final encrypted = encrypter.encryptBytes(data, iv: iv);
-    final combined = Uint8List(16 + encrypted.bytes.length);
-    combined.setRange(0, 16, iv.bytes);
-    combined.setRange(16, combined.length, encrypted.bytes);
-    return combined;
+  static encrypt.Key _deriveKey(String password, Uint8List salt) {
+    final derivation = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64))
+      ..init(Pbkdf2Parameters(salt, 600000, 32));
+    return encrypt.Key(
+      derivation.process(Uint8List.fromList(utf8.encode(password))),
+    );
   }
 
-  Uint8List _decryptData(Uint8List data, String password) {
+  static Uint8List _encryptData((Uint8List, String) input) {
+    final (data, password) = input;
+    final salt = encrypt.IV.fromSecureRandom(_saltLength).bytes;
+    final nonce = encrypt.IV.fromSecureRandom(_nonceLength);
+    final encrypter = encrypt.Encrypter(
+      encrypt.AES(_deriveKey(password, salt), mode: encrypt.AESMode.gcm),
+    );
+    final encrypted = encrypter.encryptBytes(data, iv: nonce);
+    final output = BytesBuilder(copy: false)
+      ..add(_encryptedMagic)
+      ..add(salt)
+      ..add(nonce.bytes)
+      ..add(encrypted.bytes);
+    return output.takeBytes();
+  }
+
+  static bool _isEncryptedV3(Uint8List data) =>
+      data.length >= _encryptedMagic.length &&
+      Iterable<int>.generate(_encryptedMagic.length)
+          .every((i) => data[i] == _encryptedMagic[i]);
+
+  static Uint8List _decryptData((Uint8List, String) input) {
+    final (data, password) = input;
+    if (!_isEncryptedV3(data)) return _decryptLegacyData(data, password);
+    final saltStart = _encryptedMagic.length;
+    final nonceStart = saltStart + _saltLength;
+    final ciphertextStart = nonceStart + _nonceLength;
+    if (data.length < ciphertextStart + _tagLength) {
+      throw const FormatException('Encrypted backup is incomplete');
+    }
+    final salt = data.sublist(saltStart, nonceStart);
+    final nonce = encrypt.IV(data.sublist(nonceStart, ciphertextStart));
+    final encrypter = encrypt.Encrypter(
+      encrypt.AES(_deriveKey(password, salt), mode: encrypt.AESMode.gcm),
+    );
+    return Uint8List.fromList(
+      encrypter.decryptBytes(
+        encrypt.Encrypted(data.sublist(ciphertextStart)),
+        iv: nonce,
+      ),
+    );
+  }
+
+  static Uint8List _decryptLegacyData(Uint8List data, String password) {
     if (data.length < 16) {
       throw ArgumentError('Encrypted data too short');
     }
     final iv = encrypt.IV(data.sublist(0, 16));
     final ciphertext = data.sublist(16);
-    final key = encrypt.Key.fromUtf8(sha256.convert(utf8.encode(password)).toString().substring(0, 32));
-    final encrypter = encrypt.Encrypter(encrypt.AES(key, mode: encrypt.AESMode.cbc));
-    return Uint8List.fromList(encrypter.decryptBytes(encrypt.Encrypted(ciphertext), iv: iv));
+    final key = encrypt.Key.fromUtf8(
+      sha256.convert(utf8.encode(password)).toString().substring(0, 32),
+    );
+    final encrypter = encrypt.Encrypter(
+      encrypt.AES(key, mode: encrypt.AESMode.cbc),
+    );
+    return Uint8List.fromList(
+      encrypter.decryptBytes(encrypt.Encrypted(ciphertext), iv: iv),
+    );
   }
 
   Future<Result<String>> exportSingleBox({
@@ -135,16 +436,20 @@ class DataBackupService {
       }
 
       late Map<String, dynamic> data;
-      if (filePath.endsWith('.skbak')) {
+      if (filePath.toLowerCase().endsWith('.skbak')) {
         var bytes = await file.readAsBytes();
-
-        // Try to decrypt if password provided or if data looks encrypted
-        if (encryptionPassword != null && encryptionPassword.isNotEmpty) {
+        final isGzip =
+            bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+        if (_isEncryptedV3(bytes) || !isGzip) {
+          final password = encryptionPassword;
+          if (password == null || password.isEmpty) {
+            return Result.failure(passwordRequired);
+          }
           try {
-            bytes = _decryptData(bytes, encryptionPassword);
+            bytes = await compute(_decryptData, (bytes, password));
           } catch (e, stackTrace) {
             _logger.w('Failed to decrypt backup data', e, stackTrace);
-            return Result.failure('Decryption_failed: ${e.toString()}');
+            return Result.failure(decryptionFailed);
           }
         }
 
@@ -156,9 +461,9 @@ class DataBackupService {
         data = jsonDecode(json) as Map<String, dynamic>;
       }
 
-      if (!data.containsKey('version') ||
-          !data.containsKey('exportedAt') ||
-          !data.containsKey('boxes')) {
+      if (!const [1, 2, 3].contains(data['version']) ||
+          data['exportedAt'] is! String ||
+          data['boxes'] is! Map<String, dynamic>) {
         return Result.failure('Invalid_backup_format');
       }
 
@@ -166,11 +471,10 @@ class DataBackupService {
       final result = <String, List<Map<String, dynamic>>>{};
       for (final entry in boxes.entries) {
         final list = entry.value as List;
-        result[entry.key] = list.cast<Map<String, dynamic>>();
+        result[entry.key] = List<Map<String, dynamic>>.from(list);
       }
 
-      final totalRecords =
-          result.values.fold(0, (int s, l) => s + l.length);
+      final totalRecords = result.values.fold(0, (int s, l) => s + l.length);
       _logger.i(
         'Backup loaded from $filePath (${result.length} boxes, $totalRecords records)',
       );
@@ -180,4 +484,23 @@ class DataBackupService {
       return Result.failure(e.toString());
     }
   }
+
+  static Object? _decodeBackupValue(Map<String, dynamic> record) {
+    final value = record['_backupValue'];
+    if (record['_backupValueType'] == 'DateTime' && value is String) {
+      return DateTime.tryParse(value) ?? value;
+    }
+    return value;
+  }
+}
+
+class _BackupBox<T> {
+  const _BackupBox(this.box);
+
+  final Box<T> box;
+
+  bool accepts(Object? value) => value is T;
+
+  Future<void> putAll(Map<dynamic, dynamic> records) =>
+      box.putAll(Map<dynamic, T>.from(records));
 }

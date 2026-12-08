@@ -4,6 +4,10 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 
 void main() {
@@ -11,14 +15,20 @@ void main() {
   // Expected plugin: path_provider ^2.0 (channel: plugins.flutter.io/path_provider)
   const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
 
-  setUp(() {
+  setUp(() async {
+    final directory = await Directory.systemTemp.createTemp('studyking_backup_test_');
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    Hive.init(directory.path);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathChannel, (MethodCall methodCall) async {
       if (methodCall.method == 'getTemporaryDirectory') {
-        return Directory.systemTemp.path;
+        return directory.path;
       }
       if (methodCall.method == 'getApplicationDocumentsDirectory') {
-        return Directory.systemTemp.path;
+        return directory.path;
       }
       return null;
     });
@@ -176,6 +186,140 @@ void main() {
         expect(boxes.containsKey('testBox'), isTrue);
         final boxData = boxes['testBox'] as List;
         expect(boxData.length, equals(1));
+      });
+    });
+
+    group('authenticated backup', () {
+      test('requires a password and rejects modified ciphertext', () async {
+        const name = 'encrypted-roundtrip';
+        const password = 'correct password';
+        final data = {
+          'attempts': [{'id': 'a1'}],
+        };
+        final first = await service.exportAllData(
+          boxData: data,
+          filename: name,
+          encryptionPassword: password,
+        );
+        expect(first.error, isNull);
+        final file = File(first.data!);
+        final firstBytes = await file.readAsBytes();
+        expect((await service.restoreData(file.path)).error,
+            DataBackupService.passwordRequired);
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+        expect(restored.error, isNull);
+        expect(restored.data, data);
+
+        final second = await service.exportAllData(
+          boxData: data,
+          filename: name,
+          encryptionPassword: password,
+        );
+        expect(second.error, isNull);
+        final secondBytes = await file.readAsBytes();
+        expect(secondBytes, isNot(firstBytes));
+
+        secondBytes[secondBytes.length - 1] ^= 1;
+        await file.writeAsBytes(secondBytes);
+        final corrupt = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+        expect(corrupt.error, DataBackupService.decryptionFailed);
+      });
+
+      test('does not silently write a plaintext password-protected backup', () async {
+        final result = await service.exportAllData(
+          boxData: {},
+          compress: false,
+          encryptionPassword: 'a password',
+        );
+        expect(result.isFailure, isTrue);
+      });
+    });
+
+    group('applying backup records', () {
+      test('round trips typed Hive boxes with their original keys', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put(42, '{"id":"session-1","duration":120}');
+        final data = service.collectAllBoxData();
+        expect(data[HiveBoxNames.sessions], hasLength(1));
+
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+        await sessions.delete(42);
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: (_, record) => record,
+        );
+        expect(applied.error, isNull);
+        expect(sessions.get(42), '{"id":"session-1","duration":120}');
+      });
+
+      test('round trips DateTime values without turning them into strings', () async {
+        final box = await Hive.openBox(HiveBoxNames.dashboardLayoutPrefs);
+        final timestamp = DateTime.utc(2026, 1, 2, 3, 4, 5);
+        await box.put('lastOpened', timestamp);
+
+        final data = service.collectAllBoxData();
+        final record = data[HiveBoxNames.dashboardLayoutPrefs]!.single;
+        expect(record['_backupValueType'], 'DateTime');
+
+        await box.clear();
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.dashboardLayoutPrefs: [record],
+          },
+          merge: false,
+          deserialize: (_, value) => value,
+        );
+
+        expect(applied.error, isNull);
+        expect(box.get('lastOpened'), isA<DateTime>());
+        expect(
+          (box.get('lastOpened') as DateTime).millisecondsSinceEpoch,
+          timestamp.millisecondsSinceEpoch,
+        );
+      });
+
+      test('uses the reconciled student key for restored learning preferences', () async {
+        if (!Hive.isAdapterRegistered(43)) {
+          Hive.registerAdapter(LearningPreferenceAdapter());
+        }
+        final preferences = await Hive.openBox<LearningPreference>(
+          HiveBoxNames.learningPreferences,
+        );
+        final result = await service.applyRestore({
+          HiveBoxNames.learningPreferences: [
+            {'_backupKey': 'old-student', 'studentId': 'current-student'},
+          ],
+        }, merge: false, deserialize: (_, record) => LearningPreference.fromMap(record));
+
+        expect(result.error, isNull);
+        expect(preferences.get('current-student')?.studentId, 'current-student');
+        expect(preferences.get('old-student'), isNull);
+      });
+
+      test('validates all selected boxes before applying an overwrite', () async {
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await attempts.put('old', 'keep attempt');
+        await sessions.put('existing', 'keep session');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.attempts: [{'id': 'new'}],
+          HiveBoxNames.sessions: [{'id': 'invalid-type'}],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isFailure, isTrue);
+        expect(attempts.toMap(), {'old': 'keep attempt'});
+        expect(sessions.toMap(), {'existing': 'keep session'});
       });
     });
 

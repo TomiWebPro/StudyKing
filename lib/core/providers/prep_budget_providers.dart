@@ -60,6 +60,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     if (_initialized) return;
     _initialized = true;
     final initResult = await _repository.init();
+    if (!mounted) return;
     if (initResult.isFailure) {
       _logger.w('Prep budget repository init failed: ${initResult.error}');
     }

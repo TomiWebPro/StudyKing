@@ -42,12 +42,11 @@ missing materials, so it cannot proactively ask the student to upload them.
 | Context needed | Injected? | File |
 |---|---|---|
 | Student profile (grade level, goals, subjects) | PARTIAL | `lib/features/llm_agent/agent_memory.dart` — AgentMemoryStore exists but is not populated on first launch. |
-| Uploaded materials list (syllabus, textbooks, notes) | NO | No context-builder for ingestion state. MentorContextBuilder (`lib/features/mentor/services/mentor_context_builder.dart`) does not query ingestion state. |
+| Uploaded materials list (syllabus, textbooks, notes) | YES | `MentorContextBuilder._getSourceInventory()` reads the student’s sources and adds available material to the mentor context. |
 | Mastery graph weak topics | YES (when API key set) | `lib/features/mentor/services/mentor_context_builder.dart` — calls `_masteryService.getWeakTopics`. |
 | Existing plan / roadmap status | PARTIAL | `lib/features/mentor/services/mentor_context_builder.dart` — loads upcoming lessons and plan context but not ingestion state. |
 
-**Gap:** AgentLoop system prompt does not inject a "missing materials" check.
-Context audit: missing "uploaded materials" context injection → `issues/open/scenario-new-user-materials-not-injected.md`.
+The mentor context includes the student’s material inventory and an explicit message when the inventory is empty.
 
 ## Comprehension rubric
 

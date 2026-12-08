@@ -221,11 +221,33 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       return const Center(child: CircularProgressIndicator());
     }
 
-    return SingleChildScrollView(
-      padding: ResponsiveUtils.screenPadding(context),
-      physics: const AlwaysScrollableScrollPhysics(),
-      child: FocusTraversalGroup(
-        child: Column(
+    final padding = ResponsiveUtils.screenPadding(context);
+    return FocusTraversalGroup(
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: padding,
+            sliver: SliverToBoxAdapter(child: _buildPlanHeader(context, state, l10n)),
+          ),
+          SliverPadding(
+            padding: padding.copyWith(top: 0),
+            sliver: DailyPlansSection(
+              onStartTutoring: _openTutorMode,
+              onScheduleLesson: _openLessonBooking,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlanHeader(
+    BuildContext context,
+    PlannerState state,
+    AppLocalizations l10n,
+  ) {
+    return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (state.isGenerating)
@@ -462,14 +484,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               ],
               const PaceAdjustmentCard(),
               SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-              DailyPlansSection(
-                onStartTutoring: _openTutorMode,
-                onScheduleLesson: _openLessonBooking,
-              ),
             ],
           ],
-        ),
-      ),
     );
   }
 

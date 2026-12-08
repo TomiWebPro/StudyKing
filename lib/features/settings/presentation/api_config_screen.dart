@@ -14,6 +14,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/constants/llm_defaults.dart';
 
 class ApiConfigScreen extends ConsumerStatefulWidget {
   const ApiConfigScreen({super.key});
@@ -230,7 +231,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final apiKey = _apiKeyController.text.trim();
     final baseUrl = _baseUrlController.text.trim();
 
-    if (apiKey.isEmpty) {
+    final provider = _selectedProvider;
+    final isOllama = provider == LlmProvider.ollama;
+    if (apiKey.isEmpty && !isOllama) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
       );
@@ -241,23 +244,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final chatUrl = baseUrl.isNotEmpty
-          ? '$baseUrl/chat/completions'
-          : '${ApiConfig.openRouterBaseUrlString}/chat/completions';
+      final defaultUrl = switch (provider) {
+        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
+        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
+        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
+      };
+      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
+          .replaceFirst(RegExp(r'/+$'), '');
+      final model = ref.read(selectedModelProvider);
       final response = await http.post(
-        Uri.parse(chatUrl),
+        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
         },
         body: jsonEncode({
-          'model': ref.read(selectedModelProvider).isNotEmpty
-              ? ref.read(selectedModelProvider)
-              : 'gpt-4o-mini',
+          'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
           'messages': [
             {'role': 'user', 'content': 'Reply with exactly: OK'},
           ],
-          'max_tokens': 10,
+          if (isOllama) ...{
+            'stream': false,
+            'options': {'num_predict': 10},
+          } else
+            'max_tokens': 10,
         }),
       ).timeout(Timeouts.apiCall);
       stopwatch.stop();

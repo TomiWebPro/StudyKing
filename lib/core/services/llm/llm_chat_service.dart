@@ -22,6 +22,7 @@ class LlmConfiguration {
   final String apiKey;
   final String baseUrl;
   final String model;
+  final Duration? requestTimeout;
 
   // Backup provider fields (B4: provider fallback/failover)
   final LlmProvider? backupProvider;
@@ -36,6 +37,7 @@ class LlmConfiguration {
     required this.apiKey,
     this.baseUrl = '',
     this.model = '',
+    this.requestTimeout,
     this.backupProvider,
     this.backupApiKey,
     this.backupBaseUrl,
@@ -43,7 +45,10 @@ class LlmConfiguration {
     this.onTokenUsage,
   });
 
-  bool get hasBackup => backupProvider != null && (backupApiKey != null && backupApiKey!.isNotEmpty);
+  bool get hasBackup =>
+      backupProvider != null &&
+      (backupProvider == LlmProvider.ollama ||
+          backupApiKey?.isNotEmpty == true);
 
   LlmConfiguration copyWithBackup({
     LlmProvider? backupProvider,
@@ -56,6 +61,7 @@ class LlmConfiguration {
       apiKey: apiKey,
       baseUrl: baseUrl,
       model: model,
+      requestTimeout: requestTimeout,
       backupProvider: backupProvider ?? this.backupProvider,
       backupApiKey: backupApiKey ?? this.backupApiKey,
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
@@ -136,6 +142,16 @@ class TokenBucket {
   }
 }
 
+class _ProviderHttpError implements Exception {
+  final int statusCode;
+  final String message;
+
+  const _ProviderHttpError(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
+
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
   static String defaultSystemPromptForLocale(String localeName) {
@@ -164,7 +180,8 @@ class LlmService {
   void Function(int inputTokens, int outputTokens, String model)? onTokenUsage;
 
   /// Client-side throttling: minimum 500ms between calls (B3)
-  DateTime _lastCallTime = DateTime.now().subtract(const Duration(seconds: 1));
+  final Stopwatch _callClock = Stopwatch()..start();
+  Duration _nextCallAt = Duration.zero;
   static const Duration _minCallInterval = Duration(milliseconds: 500);
 
   /// Per-user token-bucket rate limiter (B3 enhancement)
@@ -199,7 +216,17 @@ class LlmService {
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig();
 
-  Uri get _openRouterUrl => ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl;
+  String _baseUrl(String defaultUrl) =>
+      (config.baseUrl.isEmpty ? defaultUrl : config.baseUrl)
+          .replaceFirst(RegExp(r'/+$'), '');
+
+  String get _openRouterUrl => _baseUrl(
+        ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl.toString(),
+      );
+
+  Duration get _requestTimeout =>
+      config.requestTimeout ??
+      ApiConfig.forEnvironment(BuildConfig.environment).openRouterRequestTimeout;
 
   /// Status code to typed error mapping (B2)
   static String _errorForStatusCode(int code, String providerName) {
@@ -215,13 +242,13 @@ class LlmService {
 
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
   Future<void> _throttle() async {
-    _lastThrottleWasActive = false;
-    final elapsed = DateTime.now().difference(_lastCallTime);
-    if (elapsed < _minCallInterval) {
-      _lastThrottleWasActive = true;
-      await Future.delayed(_minCallInterval - elapsed);
+    final now = _callClock.elapsed;
+    final startAt = now >= _nextCallAt ? now : _nextCallAt;
+    _nextCallAt = startAt + _minCallInterval;
+    _lastThrottleWasActive = startAt > now;
+    if (_lastThrottleWasActive) {
+      await Future<void>.delayed(startAt - now);
     }
-    _lastCallTime = DateTime.now();
     if (_studentId.isNotEmpty) {
       final bucket = _userBuckets[_studentId];
       if (bucket != null) {
@@ -238,12 +265,12 @@ class LlmService {
   /// Extracted from the inline checks that previously lived in
   /// [_streamWithFallback] and [_callWithFallback] (B5 retry-with-backoff).
   static bool _isTransientError(String errorStr) {
-    return errorStr.contains('500') ||
-        errorStr.contains('502') ||
-        errorStr.contains('503') ||
+    return RegExp(r'\bHTTP 5\d{2}\b').hasMatch(errorStr) ||
+        errorStr.contains('TimeoutException') ||
         errorStr.contains('timed out') ||
         errorStr.contains('ConnectionFailedError') ||
-        errorStr.contains('SocketException');
+        errorStr.contains('SocketException') ||
+        errorStr.contains('ClientException');
   }
 
   /// Computes the exponential backoff delay for the [retryIndex]-th retry
@@ -277,7 +304,8 @@ class LlmService {
       String feature,
       String? taskType,
       String? sessionId,
-    }) primaryStream,
+    })
+    primaryStream,
     void Function()? onFallback,
   }) async* {
     var retryCount = 0;
@@ -306,7 +334,9 @@ class LlmService {
         return;
       } catch (e) {
         final errorStr = e.toString();
-        final isTransient = _isTransientError(errorStr);
+        final isTransient = e is _ProviderHttpError
+            ? e.statusCode >= 500 && e.statusCode <= 599
+            : _isTransientError(errorStr);
 
         // Non-transient errors (auth, quota, model-not-found) are not retried.
         if (!isTransient) {
@@ -321,21 +351,6 @@ class LlmService {
             'Transient error after partial stream response ($errorStr) — '
             'cannot retry without duplicating content.',
           );
-          if (config.hasBackup) {
-            onFallback?.call();
-            yield '\n\n[Primary provider failed mid-stream. Trying backup provider...]\n\n';
-            yield* _streamBackup(
-              message: message,
-              modelId: config.backupModel ?? modelId,
-              systemPrompt: systemPrompt,
-              memory: memory,
-              history: history,
-              feature: feature,
-              taskType: taskType,
-              sessionId: sessionId,
-            );
-            return;
-          }
           rethrow;
         }
 
@@ -387,9 +402,11 @@ class LlmService {
   }) async* {
     final backupConfig = LlmConfiguration(
       provider: config.backupProvider!,
-      apiKey: config.backupApiKey!,
+      apiKey: config.backupApiKey ?? '',
       baseUrl: config.backupBaseUrl ?? '',
       model: config.backupModel ?? modelId,
+      requestTimeout: config.requestTimeout,
+      onTokenUsage: config.onTokenUsage,
     );
     final backupService = LlmService(
       config: backupConfig,
@@ -402,6 +419,7 @@ class LlmService {
     // Propagate the per-session token-usage callback so fallback calls are
     // also reflected in ConversationManager.totalTokensUsed.
     backupService.onTokenUsage = onTokenUsage;
+    backupService.setStudentId(_studentId);
     yield* backupService.chatStream(
       message: message,
       modelId: modelId,
@@ -440,7 +458,8 @@ class LlmService {
       String? taskType,
       String? sessionId,
       String? imageDataUrl,
-    }) primaryCall,
+    })
+    primaryCall,
     void Function()? onFallback,
   }) async {
     Result<String> result;
@@ -491,9 +510,11 @@ class LlmService {
           onFallback?.call();
           final backupConfig = LlmConfiguration(
             provider: config.backupProvider!,
-            apiKey: config.backupApiKey!,
+            apiKey: config.backupApiKey ?? '',
             baseUrl: config.backupBaseUrl ?? '',
             model: config.backupModel ?? modelId,
+            requestTimeout: config.requestTimeout,
+            onTokenUsage: config.onTokenUsage,
           );
           final backupService = LlmService(
             config: backupConfig,
@@ -505,6 +526,7 @@ class LlmService {
           );
           // Propagate the per-session token-usage callback for the fallback call.
           backupService.onTokenUsage = onTokenUsage;
+          backupService.setStudentId(_studentId);
           if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
             return await backupService.chatWithImage(
               message: message,
@@ -626,12 +648,9 @@ class LlmService {
       );
     }
 
-    final effectiveSystemPrompt = systemPrompt ?? defaultSystemPromptForLocale(localeName);
-    // Images are part of the response identity: two different photos must
-    // never share a cached transcription even when the prompt text matches.
-    final cacheMessage = imageDataUrl == null || imageDataUrl.isEmpty
-        ? message
-        : '$message|image:${sha256.convert(utf8.encode(imageDataUrl))}';
+    final effectiveSystemPrompt =
+        systemPrompt ?? defaultSystemPromptForLocale(localeName);
+    final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
 
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null) {
@@ -651,28 +670,69 @@ class LlmService {
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
       onFallback: () => usedBackup = true,
-      primaryCall: ({
-        required String message,
-        required String modelId,
-        required String systemPrompt,
-        ConversationMemory? memory,
-        List<Map<String, String>>? history,
-        String feature = 'general',
-        String? taskType,
-        String? sessionId,
-        String? imageDataUrl,
-      }) async {
-        switch (config.provider) {
-          case LlmProvider.openRouter:
-            return await _callOpenRouter(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
-          case LlmProvider.ollama:
-            return await _callOllama(message, modelId, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
-          case LlmProvider.openAI:
-            return await _callOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
-          case LlmProvider.custom:
-            return await _callOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId, imageDataUrl: imageDataUrl);
-        }
-      },
+      primaryCall:
+          ({
+            required String message,
+            required String modelId,
+            required String systemPrompt,
+            ConversationMemory? memory,
+            List<Map<String, String>>? history,
+            String feature = 'general',
+            String? taskType,
+            String? sessionId,
+            String? imageDataUrl,
+          }) async {
+            switch (config.provider) {
+              case LlmProvider.openRouter:
+                return await _callOpenRouter(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
+                );
+              case LlmProvider.ollama:
+                return await _callOllama(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
+                );
+              case LlmProvider.openAI:
+                return await _callOpenAI(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
+                );
+              case LlmProvider.custom:
+                return await _callOpenAI(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
+                );
+            }
+          },
     );
 
     // Cache only responses produced by the primary provider under the
@@ -681,7 +741,13 @@ class LlmService {
     // attribute the backup's answer to the primary model.
     if (result.isSuccess && !usedBackup) {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
-      _cache?.set(modelId, effectiveSystemPrompt, cacheMessage, result.data!, ttl: ttl);
+      _cache?.set(
+        modelId,
+        effectiveSystemPrompt,
+        cacheMessage,
+        result.data!,
+        ttl: ttl,
+      );
     }
 
     return result;
@@ -709,18 +775,20 @@ class LlmService {
       return;
     }
 
-    final effectiveSystemPrompt = systemPrompt ?? defaultSystemPromptForLocale(localeName);
+    final effectiveSystemPrompt =
+        systemPrompt ?? defaultSystemPromptForLocale(localeName);
 
-    final cached = _cache?.get(modelId, effectiveSystemPrompt, message);
+    final cacheMessage = _cacheInput(message, memory, history, null);
+    final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
       yield cached;
       return;
     }
 
-    String fullContent = '';
-    bool usedBackup = false;
-    yield* _streamWithFallback(
+    final fullContent = StringBuffer();
+    var usedBackup = false;
+    await for (final chunk in _streamWithFallback(
       message: message,
       modelId: modelId,
       systemPrompt: effectiveSystemPrompt,
@@ -730,47 +798,99 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       onFallback: () => usedBackup = true,
-      primaryStream: ({
-        required String message,
-        required String modelId,
-        required String systemPrompt,
-        ConversationMemory? memory,
-        List<Map<String, String>>? history,
-        String feature = 'general',
-        String? taskType,
-        String? sessionId,
-      }) {
-        switch (config.provider) {
-          case LlmProvider.openRouter:
-            return _streamOpenRouter(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
-          case LlmProvider.ollama:
-            return _streamOllama(message, modelId, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
-          case LlmProvider.openAI:
-            return _streamOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
-          case LlmProvider.custom:
-            return _streamOpenAI(message, modelId, systemPrompt, memory: memory, history: history, feature: feature, taskType: taskType, sessionId: sessionId);
-        }
-      },
-    ).transform(
-      StreamTransformer<String, String>.fromHandlers(
-        handleData: (data, sink) {
-          fullContent += data;
-          sink.add(data);
-        },
-        handleDone: (sink) {
-          // Cache only responses produced by the primary provider under
-          // the primary model id. A fallback response is already cached
-          // by the backup service under the backup model id, and caching
-          // it here would attribute it to the primary model and bake
-          // the failover notice into the cached content.
-          if (fullContent.isNotEmpty && !usedBackup) {
-            final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
-            _cache?.set(modelId, effectiveSystemPrompt, message, fullContent, ttl: ttl);
-          }
-          sink.close();
-        },
-      ),
-    );
+      primaryStream:
+          ({
+            required String message,
+            required String modelId,
+            required String systemPrompt,
+            ConversationMemory? memory,
+            List<Map<String, String>>? history,
+            String feature = 'general',
+            String? taskType,
+            String? sessionId,
+          }) {
+            switch (config.provider) {
+              case LlmProvider.openRouter:
+                return _streamOpenRouter(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                );
+              case LlmProvider.ollama:
+                return _streamOllama(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                );
+              case LlmProvider.openAI:
+                return _streamOpenAI(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                );
+              case LlmProvider.custom:
+                return _streamOpenAI(
+                  message,
+                  modelId,
+                  systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: feature,
+                  taskType: taskType,
+                  sessionId: sessionId,
+                );
+            }
+          },
+    )) {
+      fullContent.write(chunk);
+      yield chunk;
+    }
+    if (fullContent.isNotEmpty && !usedBackup) {
+      final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
+      _cache?.set(
+        modelId,
+        effectiveSystemPrompt,
+        cacheMessage,
+        fullContent.toString(),
+        ttl: ttl,
+      );
+    }
+  }
+
+  String _cacheInput(
+    String message,
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+  ) {
+    return jsonEncode([
+      config.provider.name,
+      config.baseUrl,
+      sha256.convert(utf8.encode(config.apiKey)).toString(),
+      _studentId,
+      message,
+      memory == null
+          ? history
+          : ConversationMemory.fromConversationMessages(memory.getHistory()),
+      imageDataUrl == null || imageDataUrl.isEmpty
+          ? null
+          : sha256.convert(utf8.encode(imageDataUrl)).toString(),
+    ]);
   }
 
   List<Map<String, dynamic>> _buildMessages({
@@ -784,7 +904,9 @@ class LlmService {
     messages.add({'role': 'system', 'content': systemPrompt});
 
     if (memory != null) {
-      messages.addAll(ConversationMemory.fromConversationMessages(memory.getHistory()));
+      messages.addAll(
+        ConversationMemory.fromConversationMessages(memory.getHistory()),
+      );
     } else if (history != null) {
       messages.addAll(history);
     }
@@ -865,7 +987,9 @@ class LlmService {
       outputTokens: outputTokens,
     );
     _usageMeter?.recordUsage(
-      id: taskId.isNotEmpty ? taskId : 'usage_${DateTime.now().millisecondsSinceEpoch}',
+      id: taskId.isNotEmpty
+          ? taskId
+          : 'usage_${DateTime.now().millisecondsSinceEpoch}',
       feature: feature,
       modelId: modelId,
       inputTokens: inputTokens,
@@ -900,39 +1024,58 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
   }) async {
-    final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
+    final taskId =
+        _taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+          sessionId: sessionId,
+        ) ??
+        '';
     _initTask(taskId);
-    await _throttle();
-    final url = _openRouterUrl;
-    final messages = _buildMessages(
-      message: message,
-      systemPrompt: systemPrompt,
-      memory: memory,
-      history: history,
-      imageDataUrl: imageDataUrl,
-    );
-    final response = await _httpClient.post(
-      Uri.parse('$url/chat/completions'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-        'HTTP-Referer': BuildConfig.appName,
-      },
-      body: jsonEncode({
-        'model': modelId,
-        'messages': messages,
-      }),
-    ).timeout(Timeouts.openRouterTimeoutProduction);
+    try {
+      await _throttle();
+      final url = _openRouterUrl;
+      final messages = _buildMessages(
+        message: message,
+        systemPrompt: systemPrompt,
+        memory: memory,
+        history: history,
+        imageDataUrl: imageDataUrl,
+      );
+      final response = await _httpClient
+          .post(
+            Uri.parse('$url/chat/completions'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+              'HTTP-Referer': BuildConfig.appName,
+            },
+            body: jsonEncode({'model': modelId, 'messages': messages}),
+          )
+          .timeout(_requestTimeout);
 
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final content = data['choices'][0]['message']['content'] as String;
-      _trackUsage(data, modelId, feature, taskId: taskId, taskType: taskType, sessionId: sessionId);
-      return Result.success(content);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final content = data['choices'][0]['message']['content'] as String;
+        _trackUsage(
+          data,
+          modelId,
+          feature,
+          taskId: taskId,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+        return Result.success(content);
+      }
+      final errorMsg = _errorForStatusCode(response.statusCode, 'OpenRouter');
+      _failTask(taskId, errorMsg);
+      return Result.failure(errorMsg);
+    } catch (e) {
+      _logger.w('LLM provider request failed', e);
+      _failTask(taskId, e.toString());
+      rethrow;
     }
-    final errorMsg = _errorForStatusCode(response.statusCode, 'OpenRouter');
-    _failTask(taskId, errorMsg);
-    return Result.failure(errorMsg);
   }
 
   Stream<String> _streamOpenRouter(
@@ -945,7 +1088,14 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
+    final taskId =
+        _taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+          sessionId: sessionId,
+        ) ??
+        '';
     _initTask(taskId);
     await _throttle();
     final url = _openRouterUrl;
@@ -970,14 +1120,19 @@ class LlmService {
     });
 
     try {
-      final streamedResponse = await _httpClient.send(request).timeout(Timeouts.openRouterTimeoutProduction);
+      final streamedResponse = await _httpClient
+          .send(request)
+          .timeout(_requestTimeout);
       if (streamedResponse.statusCode != 200) {
-        final errorMsg = _errorForStatusCode(streamedResponse.statusCode, 'OpenRouter');
-        _failTask(taskId, errorMsg);
-        yield '\n\n[$errorMsg]\n\n';
-        return;
+        final errorMsg = _errorForStatusCode(
+          streamedResponse.statusCode,
+          'OpenRouter',
+        );
+        await streamedResponse.stream.listen(null).cancel();
+        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
       }
       final lines = streamedResponse.stream
+          .timeout(_requestTimeout)
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
@@ -1028,12 +1183,15 @@ class LlmService {
     } catch (e) {
       _failTask(taskId, e.toString());
       rethrow;
+    } finally {
+      if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
 
   Future<Result<String>> _callOllama(
     String message,
-    String modelId, {
+    String modelId,
+    String systemPrompt, {
     ConversationMemory? memory,
     List<Map<String, String>>? history,
     String feature = 'general',
@@ -1041,71 +1199,105 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
   }) async {
-    final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
+    final taskId =
+        _taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+          sessionId: sessionId,
+        ) ??
+        '';
     _initTask(taskId);
-    await _throttle();
-    final baseUrl = config.baseUrl.isNotEmpty ? config.baseUrl : ApiConfig.ollamaDefaultUrl;
-    var ollamaMessages = <Map<String, dynamic>>[];
-    if (memory != null) {
-      ollamaMessages.addAll(ConversationMemory.fromConversationMessages(memory.getHistory()));
-    } else if (history != null) {
-      ollamaMessages.addAll(history);
-    }
-    final userMessage = <String, dynamic>{'role': 'user', 'content': message};
-    // Ollama expects raw base64 in an `images` array on the message rather
-    // than OpenAI-style `image_url` content parts.
-    final inlineImage = _inlineBase64FromDataUrl(imageDataUrl);
-    if (inlineImage != null) {
-      userMessage['images'] = [inlineImage];
-    }
-    ollamaMessages.add(userMessage);
+    try {
+      await _throttle();
+      final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
+      final ollamaMessages = <Map<String, dynamic>>[
+        {'role': 'system', 'content': systemPrompt},
+      ];
+      if (memory != null) {
+        ollamaMessages.addAll(
+          ConversationMemory.fromConversationMessages(memory.getHistory()),
+        );
+      } else if (history != null) {
+        ollamaMessages.addAll(history);
+      }
+      final userMessage = <String, dynamic>{'role': 'user', 'content': message};
+      // Ollama expects raw base64 in an `images` array on the message rather
+      // than OpenAI-style `image_url` content parts.
+      final inlineImage = _inlineBase64FromDataUrl(imageDataUrl);
+      if (inlineImage != null) {
+        userMessage['images'] = [inlineImage];
+      }
+      ollamaMessages.add(userMessage);
 
-    final response = await _httpClient.post(
-      Uri.parse('$baseUrl/api/chat'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'model': modelId,
-        'messages': ollamaMessages,
-      }),
-    ).timeout(Timeouts.openRouterTimeoutProduction);
+      final response = await _httpClient
+          .post(
+            Uri.parse('$baseUrl/api/chat'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'model': modelId,
+              'messages': ollamaMessages,
+              'stream': false,
+            }),
+          )
+          .timeout(_requestTimeout);
 
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final content = data['message']['content'] as String;
-      final inputTokens = data['prompt_eval_count'] as int? ?? _estimateInputTokens(message, '');
-      final outputTokens = data['eval_count'] as int? ?? content.length ~/ 4;
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-      return Result.success(content);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final content = data['message']['content'] as String;
+        final inputTokens =
+            data['prompt_eval_count'] as int? ??
+            _estimateInputTokens(message, systemPrompt);
+        final outputTokens = data['eval_count'] as int? ?? content.length ~/ 4;
+        _recordCompletion(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+        return Result.success(content);
+      }
+      final errorMsg = _errorForStatusCode(response.statusCode, 'Ollama');
+      _failTask(taskId, errorMsg);
+      return Result.failure(errorMsg);
+    } catch (e) {
+      _logger.w('LLM provider request failed', e);
+      _failTask(taskId, e.toString());
+      rethrow;
     }
-    final errorMsg = _errorForStatusCode(response.statusCode, 'Ollama');
-    _failTask(taskId, errorMsg);
-    return Result.failure(errorMsg);
   }
 
   Stream<String> _streamOllama(
     String message,
-    String modelId, {
+    String modelId,
+    String systemPrompt, {
     ConversationMemory? memory,
     List<Map<String, String>>? history,
     String feature = 'general',
     String? taskType,
     String? sessionId,
   }) async* {
-    final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
+    final taskId =
+        _taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+          sessionId: sessionId,
+        ) ??
+        '';
     _initTask(taskId);
     await _throttle();
-    final baseUrl = config.baseUrl.isNotEmpty ? config.baseUrl : ApiConfig.ollamaDefaultUrl;
-    var ollamaMessages = <Map<String, String>>[];
+    final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
+    final ollamaMessages = <Map<String, String>>[
+      {'role': 'system', 'content': systemPrompt},
+    ];
     if (memory != null) {
-      ollamaMessages.addAll(ConversationMemory.fromConversationMessages(memory.getHistory()));
+      ollamaMessages.addAll(
+        ConversationMemory.fromConversationMessages(memory.getHistory()),
+      );
     } else if (history != null) {
       ollamaMessages.addAll(history);
     }
@@ -1120,14 +1312,19 @@ class LlmService {
     });
 
     try {
-      final streamedResponse = await _httpClient.send(request).timeout(Timeouts.openRouterTimeoutProduction);
+      final streamedResponse = await _httpClient
+          .send(request)
+          .timeout(_requestTimeout);
       if (streamedResponse.statusCode != 200) {
-        final errorMsg = _errorForStatusCode(streamedResponse.statusCode, 'Ollama');
-        _failTask(taskId, errorMsg);
-        yield '\n\n[$errorMsg]\n\n';
-        return;
+        final errorMsg = _errorForStatusCode(
+          streamedResponse.statusCode,
+          'Ollama',
+        );
+        await streamedResponse.stream.listen(null).cancel();
+        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
       }
       final lines = streamedResponse.stream
+          .timeout(_requestTimeout)
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
@@ -1164,7 +1361,8 @@ class LlmService {
         inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
         outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
       } else {
-        inputTokens = promptEvalCount ?? _estimateInputTokens(message, '');
+        inputTokens =
+            promptEvalCount ?? _estimateInputTokens(message, systemPrompt);
         outputTokens = evalCount ?? fullContent.length ~/ 4;
       }
       _recordCompletion(
@@ -1179,6 +1377,8 @@ class LlmService {
     } catch (e) {
       _failTask(taskId, e.toString());
       rethrow;
+    } finally {
+      if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
 
@@ -1193,38 +1393,57 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
   }) async {
-    final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
+    final taskId =
+        _taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+          sessionId: sessionId,
+        ) ??
+        '';
     _initTask(taskId);
-    await _throttle();
-    final baseUrl = config.baseUrl.isNotEmpty ? config.baseUrl : ApiConfig.openAIDefaultUrl;
-    final messages = _buildMessages(
-      message: message,
-      systemPrompt: systemPrompt,
-      memory: memory,
-      history: history,
-      imageDataUrl: imageDataUrl,
-    );
-    final response = await _httpClient.post(
-      Uri.parse('$baseUrl/chat/completions'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-      },
-      body: jsonEncode({
-        'model': modelId,
-        'messages': messages,
-      }),
-    ).timeout(Timeouts.openRouterTimeoutProduction);
+    try {
+      await _throttle();
+      final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
+      final messages = _buildMessages(
+        message: message,
+        systemPrompt: systemPrompt,
+        memory: memory,
+        history: history,
+        imageDataUrl: imageDataUrl,
+      );
+      final response = await _httpClient
+          .post(
+            Uri.parse('$baseUrl/chat/completions'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+            },
+            body: jsonEncode({'model': modelId, 'messages': messages}),
+          )
+          .timeout(_requestTimeout);
 
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final content = data['choices'][0]['message']['content'] as String;
-      _trackUsage(data, modelId, feature, taskId: taskId, taskType: taskType, sessionId: sessionId);
-      return Result.success(content);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final content = data['choices'][0]['message']['content'] as String;
+        _trackUsage(
+          data,
+          modelId,
+          feature,
+          taskId: taskId,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+        return Result.success(content);
+      }
+      final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
+      _failTask(taskId, errorMsg);
+      return Result.failure(errorMsg);
+    } catch (e) {
+      _logger.w('LLM provider request failed', e);
+      _failTask(taskId, e.toString());
+      rethrow;
     }
-    final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
-    _failTask(taskId, errorMsg);
-    return Result.failure(errorMsg);
   }
 
   Stream<String> _streamOpenAI(
@@ -1237,10 +1456,17 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    final taskId = _taskManager?.createTask(feature: feature, modelId: modelId, taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name, sessionId: sessionId) ?? '';
+    final taskId =
+        _taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+          sessionId: sessionId,
+        ) ??
+        '';
     _initTask(taskId);
     await _throttle();
-    final baseUrl = config.baseUrl.isNotEmpty ? config.baseUrl : ApiConfig.openAIDefaultUrl;
+    final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
     final messages = _buildMessages(
       message: message,
       systemPrompt: systemPrompt,
@@ -1248,7 +1474,10 @@ class LlmService {
       history: history,
     );
 
-    final request = http.Request('POST', Uri.parse('$baseUrl/chat/completions'));
+    final request = http.Request(
+      'POST',
+      Uri.parse('$baseUrl/chat/completions'),
+    );
     request.headers.addAll({
       'Content-Type': 'application/json',
       'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
@@ -1261,14 +1490,19 @@ class LlmService {
     });
 
     try {
-      final streamedResponse = await _httpClient.send(request).timeout(Timeouts.openRouterTimeoutProduction);
+      final streamedResponse = await _httpClient
+          .send(request)
+          .timeout(_requestTimeout);
       if (streamedResponse.statusCode != 200) {
-        final errorMsg = _errorForStatusCode(streamedResponse.statusCode, 'OpenAI');
-        _failTask(taskId, errorMsg);
-        yield '\n\n[$errorMsg]\n\n';
-        return;
+        final errorMsg = _errorForStatusCode(
+          streamedResponse.statusCode,
+          'OpenAI',
+        );
+        await streamedResponse.stream.listen(null).cancel();
+        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
       }
       final lines = streamedResponse.stream
+          .timeout(_requestTimeout)
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
@@ -1319,6 +1553,8 @@ class LlmService {
     } catch (e) {
       _failTask(taskId, e.toString());
       rethrow;
+    } finally {
+      if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
 
@@ -1326,7 +1562,14 @@ class LlmService {
     return (systemPrompt.length + message.length) ~/ 4;
   }
 
-  void _trackUsage(Map<String, dynamic> responseData, String modelId, String feature, {String taskId = '', String? taskType, String? sessionId}) {
+  void _trackUsage(
+    Map<String, dynamic> responseData,
+    String modelId,
+    String feature, {
+    String taskId = '',
+    String? taskType,
+    String? sessionId,
+  }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
     if (usage != null) {
       final inputTokens = usage['prompt_tokens'] as int? ?? 0;
@@ -1347,5 +1590,4 @@ class LlmService {
       _completeTask(taskId);
     }
   }
-
 }

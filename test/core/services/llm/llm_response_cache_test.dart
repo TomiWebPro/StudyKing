@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 
 void main() {
@@ -50,6 +51,11 @@ void main() {
       final key1 = cache.buildKey('model-a', 'system prompt', 'message 1');
       final key2 = cache.buildKey('model-a', 'system prompt', 'message 2');
       expect(key1, isNot(equals(key2)));
+    });
+
+    test('separates cache fields without delimiter collisions', () {
+      expect(cache.buildKey('m', 'a|b', 'c'),
+          isNot(cache.buildKey('m', 'a', 'b|c')));
     });
 
     test('different modelId produces different key', () {
@@ -111,6 +117,18 @@ void main() {
       final uninitCache = LlmResponseCache();
       uninitCache.set('m', 's', 'msg', 'resp');
       expect(uninitCache.size, equals(0));
+    });
+
+    test('get and size are safe after the underlying box is closed', () async {
+      cache.set('model-a', 'sp', 'msg', 'resp');
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      await box.close();
+
+      expect(cache.get('model-a', 'sp', 'msg'), isNull);
+      expect(cache.size, equals(0));
+      cache.set('model-a', 'sp', 'msg', 'resp');
+      cache.clear();
+      cache.invalidate('model-a');
     });
 
     test('ttlForFeature returns correct TTLs', () {

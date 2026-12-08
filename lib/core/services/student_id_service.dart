@@ -18,6 +18,8 @@ int _calendarDayDiff(DateTime a, DateTime b) {
 class StudentIdService {
   StudentIdService({Clock? clock}) : _clock = clock ?? SystemClock();
 
+  static final StudentIdService shared = StudentIdService();
+
   static const _boxName = HiveBoxNames.studentId;
   static const _idKey = 'id';
   static const _lastActivityKey = 'lastActivityAt';
@@ -26,52 +28,53 @@ class StudentIdService {
   String? _cachedId;
   int? _capturedDaysSinceLastActivity;
 
+  Box? get _activeBox {
+    if (_box?.isOpen == true) return _box;
+    if (_box != null) {
+      _box = null;
+      _cachedId = null;
+      _capturedDaysSinceLastActivity = null;
+    }
+    if (Hive.isBoxOpen(_boxName)) _box = Hive.box(_boxName);
+    return _box;
+  }
+
   Future<void> init() async {
+    if (_activeBox != null) return;
     _box = await Hive.openBox(_boxName);
-    _cachedId = null;
   }
 
   Result<String> getStudentId() {
     return Result.captureSync(() {
-      if (_cachedId != null && _cachedId!.isNotEmpty) return _cachedId!;
-      if (_box != null && _box!.isOpen) {
-        final existing = _box!.get(_idKey) as String?;
-        if (existing != null && existing.isNotEmpty) {
-          _cachedId = existing;
-          return existing;
-        }
+      final box = _activeBox;
+      final existing = box?.get(_idKey);
+      if (existing is String && existing.isNotEmpty) {
+        return _cachedId = existing;
       }
-      final newId = const Uuid().v4();
-      _cachedId = newId;
-      if (_box != null && _box!.isOpen) {
-        _box!.put(_idKey, newId);
-      }
-      return newId;
+      final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
+      _cachedId = id;
+      box?.put(_idKey, id);
+      return id;
     }, context: 'getStudentId');
   }
 
   void setStudentId(String id) {
+    final box = _activeBox;
     _cachedId = id;
-    if (_box != null && _box!.isOpen) {
-      _box!.put(_idKey, id);
-    }
+    box?.put(_idKey, id);
   }
 
   DateTime? getLastActivityAt() {
-    if (_box != null && _box!.isOpen) {
-      final raw = _box!.get(_lastActivityKey);
-      if (raw is String) return DateTime.tryParse(raw);
-      if (raw is DateTime) return raw;
-    }
+    final raw = _activeBox?.get(_lastActivityKey);
+    if (raw is String) return DateTime.tryParse(raw);
+    if (raw is DateTime) return raw;
     return null;
   }
 
   Future<void> updateLastActivity() async {
     _capturedDaysSinceLastActivity = getDaysSinceLastActivity();
     final now = _clock.now();
-    if (_box != null && _box!.isOpen) {
-      await _box!.put(_lastActivityKey, now.toIso8601String());
-    }
+    await _activeBox?.put(_lastActivityKey, now.toIso8601String());
   }
 
   int getDaysSinceLastActivity() {

@@ -6160,6 +6160,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileDeleted => 'Profile deleted successfully';
 
   @override
+  String get restoreBackupPassword => 'Backup password';
+
+  @override
   String get backupEncryptionPassword => 'Encryption password (optional)';
 
   @override

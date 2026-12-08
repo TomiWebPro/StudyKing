@@ -293,25 +293,28 @@ void main() {
     });
 
     group('transcribeAudio with file://', () {
-      test('returns file_read_error for restricted file', () async {
+      test('returns file_read_error when access to a local recording fails', () async {
         final dir = Directory.systemTemp.createTempSync('audio_perm_test_');
-        try {
-          final file = File('${dir.path}/restricted.mp3');
-          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
-          await Process.run('chmod', ['000', file.path]);
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/restricted.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (path) async =>
+                throw FileSystemException('Access denied', path),
+          ),
+        );
+        addTearDown(extractor.dispose);
 
-          final extractor = TranscriptionExtractor(modelId: 'test-model', localeName: 'en');
-          final result = await extractor.transcribeAudio(
-            rawContent: 'file://${file.path}',
-            sourceUrl: null,
-          );
-          expect(result.text, '');
-          expect(result.extractionMethod, 'file_read_error');
-          extractor.dispose();
-        } finally {
-          await Process.run('chmod', ['-R', '777', dir.path]);
-          dir.deleteSync(recursive: true);
-        }
+        final result = await extractor.transcribeAudio(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+        expect(result.text, '');
+        expect(result.extractionMethod, 'file_read_error');
       });
 
       test('returns file_no_llm for existing file without LLM', () async {

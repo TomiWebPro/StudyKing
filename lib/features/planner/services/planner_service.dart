@@ -137,7 +137,7 @@ class PlannerService {
         _clock = clock ?? SystemClock();
 
   String get studentId =>
-      fixedStudentId ?? (StudentIdService().getStudentId().data ?? '');
+      fixedStudentId ?? (StudentIdService.shared.getStudentId().data ?? '');
 
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
     try {

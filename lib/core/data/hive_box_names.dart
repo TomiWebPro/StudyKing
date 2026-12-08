@@ -59,10 +59,12 @@ class HiveBoxNames {
         bulkIngestionJobs,
         conversations,
         dashboardLayoutPrefs,
-        dbVersion,
         engagementNudges,
         examResults,
         focusSessions,
+        flashcards,
+        conceptMaps,
+        studyGuides,
         idleTasks,
         learningPlans,
         lessonBlocks,
@@ -84,7 +86,6 @@ class HiveBoxNames {
         settings,
         sources,
         studentAvailability,
-        studentId,
         subjects,
         tasks,
         topicDependencies,
@@ -94,6 +95,7 @@ class HiveBoxNames {
         llmUsageRecords,
         learningPreferences,
         lessonRecaps,
+        lessonFeedback,
       ];
 
   /// All boxes containing study data (excluding settings, profile, and internal metadata).
@@ -107,6 +109,9 @@ class HiveBoxNames {
         engagementNudges,
         examResults,
         focusSessions,
+        flashcards,
+        conceptMaps,
+        studyGuides,
         idleTasks,
         learningPlans,
         lessonBlocks,
@@ -137,5 +142,6 @@ class HiveBoxNames {
         learningPreferences,
         lessonFeedback,
         lessonRecaps,
+        llmResponseCache,
       ];
 }

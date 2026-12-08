@@ -18,49 +18,42 @@ class DailyPlansSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final state = ref.watch(plannerProvider);
+    final days = ref.watch(plannerProvider).plan?.dailyPlans;
+    if (days == null) return const SliverToBoxAdapter();
 
-    if (state.plan == null) return const SizedBox.shrink();
-
-    return FocusTraversalGroup(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(l10n.yourStudySchedule,
-              style: Theme.of(context).textTheme.titleLarge),
-          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-          // NOTE: this section lives inside the study-plan tab's scrollable
-          // Column (unbounded height), so it must NOT use Expanded. The
-          // list shrink-wraps and the parent scrolls instead.
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: state.plan!.dailyPlans.length,
-            itemBuilder: (context, index) {
-              final day = state.plan!.dailyPlans[index];
-              return DailyPlanCard(
-                key: ValueKey('daily_plan_${day.dayNumber}'),
-                day: day,
-                onStartTutoring: (topicId, topicTitle, subjectId) {
-                  onStartTutoring(
-                    topicId, topicTitle, subjectId,
-                  );
-                },
-                onScheduleLesson: onScheduleLesson,
-                onCatchUp: !day.isCompleted && day.date.isBefore(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))
-                    ? () => _showCatchUpSheet(context, ref, l10n, state)
-                    : null,
-              );
-            },
-          ),
-        ],
-      ),
+    final today = DateUtils.dateOnly(DateTime.now());
+    final missedDays = days
+        .where((day) => !day.isRestDay && !day.isCompleted && day.date.isBefore(today))
+        .length;
+    return SliverList.builder(
+      itemCount: days.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Padding(
+            padding: EdgeInsets.only(bottom: ResponsiveUtils.verticalSpacing(context)),
+            child: Text(
+              l10n.yourStudySchedule,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          );
+        }
+        final day = days[index - 1];
+        return DailyPlanCard(
+          key: ValueKey('daily_plan_${day.dayNumber}'),
+          day: day,
+          onStartTutoring: onStartTutoring,
+          onScheduleLesson: onScheduleLesson,
+          onCatchUp: !day.isRestDay && !day.isCompleted && day.date.isBefore(today)
+              ? () => _showCatchUpSheet(context, ref, l10n, missedDays)
+              : null,
+        );
+      },
     );
   }
 
-  void _showCatchUpSheet(BuildContext context, WidgetRef ref, AppLocalizations l10n, PlannerState state) {
-    final daysAway = 3;
+  void _showCatchUpSheet(
+    BuildContext context, WidgetRef ref, AppLocalizations l10n, int daysAway,
+  ) {
     final notifier = ref.read(plannerProvider.notifier);
 
     showModalBottomSheet(

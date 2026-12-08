@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -982,10 +984,11 @@ void main() {
     });
 
     group('SubjectRepository.init() with Hive', () {
-      const testPath = '/tmp/opencode/studyking_subjects_init_test';
+      late Directory directory;
 
       setUp(() async {
-        Hive.init(testPath);
+        directory = await Directory.systemTemp.createTemp('studyking_subjects_');
+        Hive.init(directory.path);
         if (!Hive.isAdapterRegistered(11)) {
           Hive.registerAdapter(TestSubjectAdapter());
         }
@@ -995,6 +998,7 @@ void main() {
 
       tearDown(() async {
         await Hive.close();
+        await directory.delete(recursive: true);
       });
 
       test('initializes and returns empty list', () async {

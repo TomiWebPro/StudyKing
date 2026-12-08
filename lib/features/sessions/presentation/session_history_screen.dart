@@ -183,7 +183,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               masteryService: masteryService,
               tracker: tracker,
             );
-            final sidService = StudentIdService();
+            final sidService = StudentIdService.shared;
             final studentId = sidService.getStudentId().data ?? '';
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {

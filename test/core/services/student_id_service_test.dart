@@ -82,6 +82,16 @@ void main() {
       expect(service2.getStudentId().data ?? '', 'persistent-id');
     });
 
+    test('reads the persisted identity from a service that did not open the box', () async {
+      final first = StudentIdService();
+      await first.init();
+      first.setStudentId('persisted-student');
+      final second = StudentIdService();
+      expect(second.getStudentId().data, 'persisted-student');
+      first.setStudentId('updated-student');
+      expect(second.getStudentId().data, 'updated-student');
+    });
+
     test('Hive-stored value is loaded on init', () async {
       final box = await Hive.openBox('student_id');
       await box.put('id', 'hive-stored-id');

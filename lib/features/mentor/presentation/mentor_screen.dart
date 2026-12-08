@@ -34,7 +34,7 @@ class MentorScreen extends ConsumerStatefulWidget {
 
 class _MentorScreenState extends ConsumerState<MentorScreen> {
   static final _logger = const Logger('MentorScreen');
-  late final MentorService _mentorService;
+  late MentorService _mentorService;
   late final TextEditingController _textController;
   late final ScrollController _scrollController;
   late final FocusNode _inputFocusNode;
@@ -151,7 +151,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
       final history = _mentorService.memory.getHistory();
       final loadedMessages = history
-          .where((m) => m.role == MessageRole.mentor || m.role == MessageRole.student || m.role == MessageRole.system)
+          .where((m) => m.role == MessageRole.mentor || m.role == MessageRole.tutor || m.role == MessageRole.student || m.role == MessageRole.system)
           .map((m) => ChatMessageData(message: m, isComplete: true))
           .toList();
 
@@ -282,7 +282,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
-    if (text.isEmpty || _isSending) return;
+    if (text.isEmpty || _isSending || !_isInitialized) return;
 
     _textController.clear();
 
@@ -305,6 +305,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       isStreaming: true,
     );
 
+    final replyIndex = _messages.length + 1;
     setState(() {
       _messages.add(ChatMessageData(message: userMsg, isComplete: true));
       _messages.add(ChatMessageData(message: mentorMsg, isComplete: false));
@@ -314,10 +315,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     if (!_mentorService.hasApiKey) {
       final l10n = AppLocalizations.of(context)!;
-      final idx = _messages.length - 1;
       setState(() {
-        _messages[idx] = ChatMessageData(
-          message: _messages[idx].message.copyWith(
+        _messages[replyIndex] = ChatMessageData(
+          message: _messages[replyIndex].message.copyWith(
             content: '${l10n.mentorApiKeyMissing} ${l10n.goToSettings}',
             isStreaming: false,
           ),
@@ -335,10 +335,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       await for (final chunk in _mentorService.chat(text)) {
         buffer.write(chunk);
         if (!mounted) return;
-        final idx = _messages.length - 1;
         setState(() {
-          _messages[idx] = ChatMessageData(
-            message: _messages[idx].message.copyWith(
+          _messages[replyIndex] = ChatMessageData(
+            message: _messages[replyIndex].message.copyWith(
               content: buffer.toString(),
               isStreaming: true,
             ),
@@ -349,10 +348,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       }
 
       if (!mounted) return;
-      final idx = _messages.length - 1;
       setState(() {
-        _messages[idx] = ChatMessageData(
-          message: _messages[idx].message.copyWith(
+        _messages[replyIndex] = ChatMessageData(
+          message: _messages[replyIndex].message.copyWith(
             content: buffer.toString(),
             isStreaming: false,
           ),
@@ -364,11 +362,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       _logger.w('Failed to send mentor message', e);
       if (!mounted) return;
       final l10n = AppLocalizations.of(context)!;
-      final idx = _messages.length - 1;
       _pendingRetryText = text;
       setState(() {
-        _messages[idx] = ChatMessageData(
-          message: _messages[idx].message.copyWith(
+        _messages[replyIndex] = ChatMessageData(
+          message: _messages[replyIndex].message.copyWith(
             content: l10n.errorWithResponse,
             isStreaming: false,
           ),
@@ -736,7 +733,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           if (_isInitialized)
             IconButton(
               icon: Icon(_voiceOutputEnabled ? Icons.volume_up : Icons.volume_off),
-              tooltip: l10n.voiceInput,
+              tooltip: l10n.readAloud,
+              isSelected: _voiceOutputEnabled,
               onPressed: () {
                 setState(() {
                   _voiceOutputEnabled = !_voiceOutputEnabled;
@@ -757,6 +755,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             itemBuilder: (context) => [
               PopupMenuItem(
                 value: 'clear',
+                enabled: _isInitialized && !_isSending,
                 child: ListTile(
                   leading: const Icon(Icons.refresh),
                   title: Text(l10n.clearConversation),
@@ -1229,7 +1228,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _dismissMessage(int index) {
-    if (index < 0 || index >= _messages.length) return;
+    if (_isSending || index < 0 || index >= _messages.length) return;
     setState(() {
       _messages.removeAt(index);
     });

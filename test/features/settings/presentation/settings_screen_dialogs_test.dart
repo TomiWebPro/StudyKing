@@ -56,7 +56,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Font Size'), findsWidgets);
-      expect(find.byType(Slider), findsOneWidget);
+      expect(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      ), findsOneWidget);
     });
 
     testWidgets('tapping session duration opens duration dialog', (tester) async {
@@ -133,7 +136,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Request Timeout'), findsWidgets);
-      expect(find.byType(Slider), findsOneWidget);
+      expect(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      ), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
       expect(find.text('Save'), findsOneWidget);
     });
@@ -158,7 +164,10 @@ void main() {
       await tester.tap(find.text('Request Timeout'));
       await tester.pumpAndSettle();
 
-      final slider = find.byType(Slider);
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
       expect(slider, findsOneWidget);
 
       final saveButton = find.widgetWithText(FilledButton, 'Save');

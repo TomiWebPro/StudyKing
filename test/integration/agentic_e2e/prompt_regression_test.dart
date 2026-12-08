@@ -135,7 +135,7 @@ Future<void> assertMatchesGolden(
     return;
   }
 
-  final expected = await file.readAsString();
+  final expected = (await file.readAsString()).replaceAll('\r\n', '\n');
   if (actual != expected) {
     final diff = _diffStrings(expected, actual);
     fail(

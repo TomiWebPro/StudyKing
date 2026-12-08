@@ -24,7 +24,7 @@ import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -77,7 +77,13 @@ class _FakeQuestionMasteryRepo extends QuestionMasteryStateRepository {
 
 class _FakeSourceRepo extends SourceRepository {
   final List<Source> _all;
-  _FakeSourceRepo([this._all = const []]);
+  _FakeSourceRepo([List<Source> initial = const []]) : _all = List.of(initial);
+
+  @override
+  Future<Result<void>> create(Source source) async {
+    _all.add(source);
+    return Result.success(null);
+  }
   @override Future<Result<void>> init() async => Result.success(null);
   @override Future<Result<Source?>> get(String key) async =>
       Result.success(_all.where((s) => s.id == key).firstOrNull);
@@ -92,12 +98,7 @@ class _FakeQuestionVariantService extends QuestionVariantService {
   _FakeQuestionVariantService()
       : super(
           questionRepo: tool_fakes.FakeQuestionRepository(),
-          llmService: LlmService(
-            config: const LlmConfiguration(
-              provider: LlmProvider.openAI,
-              apiKey: 'test',
-            ),
-          ),
+          llmService: FakeAgentLlmService([]),
           modelId: 'test',
         );
 
@@ -273,6 +274,7 @@ Future<ScenarioResult> runScenario({
 
 void main() {
   setUpAll(() async {
+    AppConstants.initialize();
     await initializeHiveForIntegrationTests();
   });
 
@@ -444,12 +446,9 @@ void main() {
   group('Dry-run scenario: teacher feedback loop (unified trace)', () {
     test('student says too fast → adapt explanation flow', () async {
       final explainTool = ExplainDifferentlyTool(
-        llmService: LlmService(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'fake-for-explain',
-          ),
-        ),
+        llmService: FakeAgentLlmService([
+          "Think of Newton's first law like a car coasting.",
+        ]),
         modelId: 'test-model',
       );
 
@@ -473,8 +472,6 @@ void main() {
         script: [
           'TOOL_CALL: explain_differently\n'
               r'ARGUMENTS: {"concept": "Newton laws", "style": "analogy"}',
-          'Think of Newton\'s first law like a car coasting.',
-          'Here\'s a simpler way to think about it.',
           'TOOL_CALL: suggest_practice\nARGUMENTS: {"subjectId": "physics"}',
           'I recommend a short practice session.',
         ],
@@ -491,7 +488,10 @@ void main() {
       );
 
       expect(result.trace, contains('PARTIAL'));
-      expect(result.toolCalls.any((t) => t.toolName == 'explain_differently'), isTrue);
+      expect(
+        result.toolCalls.map((call) => call.toolName),
+        containsAllInOrder(['explain_differently', 'suggest_practice']),
+      );
     });
   });
 
@@ -595,17 +595,15 @@ void main() {
         ),
       ]);
 
+      final idSvc = FakeStudentIdService()..setStudentId('ingest-student');
       final ingestTool = IngestPdfToKbTool(
-        llmService: LlmService(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'fake-for-ingest',
-          ),
-        ),
+        llmService: FakeAgentLlmService([
+          '[{"heading":"Aldol","content":"Reaction between carbonyls."}]',
+        ]),
+        sourceRepository: sourceRepo,
+        studentIdService: idSvc,
         modelId: 'test-model',
       );
-
-      final idSvc = FakeStudentIdService()..setStudentId('ingest-student');
 
       final searchTool = SearchSourcesTool(
         sourceRepo: sourceRepo,
@@ -631,7 +629,6 @@ void main() {
         script: [
           'TOOL_CALL: ingest_pdf_to_kb\n'
               r'ARGUMENTS: {"textContent": "Organic Chemistry textbook.", "subjectId": "chem"}',
-          '[{"heading":"Aldol","content":"Reaction between carbonyls."}]',
           'TOOL_CALL: search_sources\nARGUMENTS: {"query": "aldol", "subjectId": "chem"}',
           'TOOL_CALL: read_source_content\n'
               r'ARGUMENTS: {"sourceKey": "org-chem-textbook", "chunkIndex": 0}',
@@ -652,7 +649,17 @@ void main() {
       );
 
       expect(result.trace, contains('PARTIAL'));
-      expect(result.toolCalls.any((t) => t.toolName == 'ingest_pdf_to_kb'), isTrue);
+      expect(
+        result.toolCalls.map((call) => call.toolName),
+        containsAllInOrder([
+          'ingest_pdf_to_kb',
+          'search_sources',
+          'read_source_content',
+          'revisit_sources',
+        ]),
+      );
+      final sources = (await sourceRepo.getByStudent('ingest-student')).data!;
+      expect(sources.any((source) => source.chunks.contains('Aldol')), isTrue);
       expect(result.toolAudit, contains('ingest_pdf_to_kb -> HAD'));
     });
   });

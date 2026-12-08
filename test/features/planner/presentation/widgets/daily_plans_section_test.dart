@@ -109,14 +109,14 @@ Widget buildApp(Widget widget) {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      home: Scaffold(body: widget),
+      home: Scaffold(body: CustomScrollView(slivers: [widget])),
     ),
   );
 }
 
 void main() {
   group('DailyPlansSection', () {
-    testWidgets('returns SizedBox.shrink when plan is null', (tester) async {
+    testWidgets('lays out an empty sliver when plan is null', (tester) async {
       await tester.pumpWidget(buildApp(
         DailyPlansSection(
           onStartTutoring: (_, __, ___) {},
@@ -124,7 +124,9 @@ void main() {
         ),
       ));
 
-      expect(find.byType(SizedBox), findsOneWidget);
+      expect(find.text('Your Study Schedule'), findsNothing);
+      expect(find.byType(DailyPlanCard), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('renders without error', (tester) async {
@@ -138,7 +140,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('renders large plan via virtualized ListView not eager Column spread', (tester) async {
+    testWidgets('renders large plan with a sliver list', (tester) async {
       final plan = _buildLargePlan(365, 'student1');
       final notifier = PlannerNotifier(_FakePlannerService());
       notifier.currentState = PlannerState(plan: plan);
@@ -154,10 +156,12 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             locale: const Locale('en'),
             home: Scaffold(
-              body: DailyPlansSection(
-                onStartTutoring: (_, __, ___) {},
-                onScheduleLesson: (_, __, ___) {},
-              ),
+              body: CustomScrollView(slivers: [
+                DailyPlansSection(
+                  onStartTutoring: (_, __, ___) {},
+                  onScheduleLesson: (_, __, ___) {},
+                ),
+              ]),
             ),
           ),
         ),
@@ -166,7 +170,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.byType(ListView), findsOneWidget);
+      expect(find.byType(SliverList), findsOneWidget);
       expect(find.byType(DailyPlanCard), findsWidgets);
     });
 
@@ -186,10 +190,12 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             locale: const Locale('en'),
             home: Scaffold(
-              body: DailyPlansSection(
-                onStartTutoring: (_, __, ___) {},
-                onScheduleLesson: (_, __, ___) {},
-              ),
+              body: CustomScrollView(slivers: [
+                DailyPlansSection(
+                  onStartTutoring: (_, __, ___) {},
+                  onScheduleLesson: (_, __, ___) {},
+                ),
+              ]),
             ),
           ),
         ),

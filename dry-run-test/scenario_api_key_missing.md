@@ -67,9 +67,9 @@ Traced against code at:
 - Step 3: PASS — Ollama works without API key.
 - Step 4: PASS — B4 failover + timeouts handle network issues.
 - Step 5: PASS — SystemMonitorService implemented at `system_monitor_service.dart:20` with `canRunHeavyPrepNow`, consulted by `IdleExecutor` before heavy tasks.
-- Step 6: PARTIAL — `mentorNoSubjects` guides but doesn't suggest creating a plan inline (`→ issues/open/scenario-new-user-materials-not-injected.md`).
+- Step 6: PASS — `MentorService._buildEmptyStartContext()` directs the mentor to offer a plan to new students. When the agent is unavailable, the guided reply offers plan, curriculum, and upload options.
 
-Context audit: provider config + device status + network type now injected (resolved); new-user guidance gap still present → `issues/open/scenario-new-user-materials-not-injected.md`.
+The context includes provider configuration, device state, network type, and material inventory.
 **Last re-traced:** 2026-10-20 against commit `dc19534` (`scenario_validation_test.dart` Steps 1–6, `system_monitor_service.dart:20`, `mentor_context_builder.dart:211-234,358-366`).
 Tool audit: no missing tools for this scenario.
 RESULT: all needed tools available (0 missing).

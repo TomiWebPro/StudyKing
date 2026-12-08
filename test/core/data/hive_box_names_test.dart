@@ -72,6 +72,17 @@ void main() {
       }
     });
 
+    test('backup and study-data box lists contain no duplicates', () {
+      expect(
+        HiveBoxNames.allBackupBoxes.toSet(),
+        hasLength(HiveBoxNames.allBackupBoxes.length),
+      );
+      expect(
+        HiveBoxNames.allStudyDataBoxes.toSet(),
+        hasLength(HiveBoxNames.allStudyDataBoxes.length),
+      );
+    });
+
     test('constructor is private', () {
       expect(HiveBoxNames, isA<Type>());
     });

@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -10,7 +13,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider;
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, PlannerNotifier;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
@@ -24,7 +27,8 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, readinessScorerProvider;
+import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -275,9 +279,31 @@ class FakeMasteryGraphService extends MasteryGraphService {
   }
 }
 
+class _FakeMentorSourceRepository extends SourceRepository {
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async =>
+      Result.success([]);
+}
+
 class FakeLongTermMemory extends LongTermMemory {
   @override
   Future<void> init() async {}
+
+  @override
+  Future<String> buildMemoryContext(String studentId) async => '';
+
+  @override
+  Future<String> generateAndStoreSummary({
+    required LlmService llmService,
+    required String modelId,
+    required String studentId,
+    required String sessionId,
+    required List<Map<String, String>> conversationMessages,
+    String? topicTitle,
+    int exerciseCount = 0,
+    int correctCount = 0,
+    double confidenceRating = 0.0,
+  }) async => '';
 }
 
 class FakeProgressTracker extends StudyProgressTracker {
@@ -317,6 +343,8 @@ class FakeProgressTracker extends StudyProgressTracker {
 
 Widget buildMentorTestApp({
   LlmService? llmService,
+  SettingsController? settingsController,
+  PlannerNotifier? plannerNotifier,
   FakeMasteryGraphService? masteryGraph,
   FakeProgressTracker? progressTracker,
   EngagementNudgeRepository? nudgeRepo,
@@ -329,9 +357,11 @@ Widget buildMentorTestApp({
         llmService ?? FakeLlmService(),
       ),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(FakeSettingsRepo()),
+        (ref) => settingsController ?? SettingsController(FakeSettingsRepo()),
       ),
       plannerServiceProvider.overrideWithValue(FakePlannerService()),
+      if (plannerNotifier != null)
+        plannerProvider.overrideWith((ref) => plannerNotifier),
       mentorEngagementNudgeRepoProvider.overrideWithValue(
         nudgeRepo ?? FakeNudgeRepo(),
       ),
@@ -344,6 +374,8 @@ Widget buildMentorTestApp({
       ),
       llmAgentProvider.overrideWith((ref, studentId) => null),
       longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
+      sourceRepositoryProvider.overrideWithValue(_FakeMentorSourceRepository()),
+      readinessScorerProvider.overrideWithValue(ReadinessScorer(topicMasteryMap: {})),
       if (voiceService != null)
         voiceServiceProvider.overrideWithValue(voiceService),
     ],

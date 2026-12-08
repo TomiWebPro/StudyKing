@@ -75,11 +75,15 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   final backupApiKey = ref.watch(backupApiKeyProvider);
   final backupBaseUrl = ref.watch(backupBaseUrlProvider);
   final backupModel = ref.watch(backupModelProvider);
+  final requestTimeoutSeconds = ref.watch(
+    settingsProvider.select((settings) => settings.requestTimeoutSeconds),
+  );
   return LlmService(
     config: LlmConfiguration(
       provider: llmProvider,
       apiKey: apiKey,
       baseUrl: apiBaseUrl,
+      requestTimeout: Duration(seconds: requestTimeoutSeconds.clamp(30, 300).toInt()),
       backupProvider: backupProvider,
       backupApiKey: backupApiKey,
       backupBaseUrl: backupBaseUrl,

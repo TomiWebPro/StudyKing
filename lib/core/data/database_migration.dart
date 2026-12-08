@@ -31,7 +31,7 @@ class DatabaseMigration {
       final missingBoxes = <String>[];
       for (final boxName in boxes) {
         try {
-          await Hive.openBox(boxName);
+          if (!Hive.isBoxOpen(boxName)) await Hive.openBox(boxName);
         } catch (e) {
           _logger.w('Failed to open box "$boxName"', e);
           missingBoxes.add(boxName);

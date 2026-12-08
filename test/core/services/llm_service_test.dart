@@ -423,7 +423,7 @@ void main() {
 
       test('marks task as failed on error', () async {
         final mockClient = MockClient((_) async {
-          return http.Response('Error', 500);
+          return http.Response('Error', 400);
         });
 
         final taskManager = LlmTaskManager();
@@ -764,11 +764,12 @@ void main() {
         final mockClient = MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'user');
-          expect(messages[0]['content'], 'Previous');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
           expect(messages[1]['role'], 'user');
-          expect(messages[1]['content'], 'Current');
+          expect(messages[1]['content'], 'Previous');
+          expect(messages[2]['role'], 'user');
+          expect(messages[2]['content'], 'Current');
           return http.Response(
             jsonEncode({'message': {'content': 'Ollama memory response'}}),
             200,
@@ -833,9 +834,10 @@ void main() {
         final mockClient = MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'assistant');
-          expect(messages[0]['content'], 'Previous response');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
+          expect(messages[1]['role'], 'assistant');
+          expect(messages[1]['content'], 'Previous response');
           return http.Response(
             jsonEncode({'message': {'content': 'Ollama history response'}}),
             200,
@@ -1010,9 +1012,10 @@ void main() {
         final mockClient = MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'assistant');
-          expect(messages[0]['content'], 'Prior');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
+          expect(messages[1]['role'], 'assistant');
+          expect(messages[1]['content'], 'Prior');
           return http.Response(
             '${jsonEncode({"message": {"content": "Answer"}, "done": false})}\n'
             '${jsonEncode({"message": {"content": ""}, "done": true})}\n',
@@ -1039,9 +1042,10 @@ void main() {
         final mockClient = MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 2);
-          expect(messages[0]['role'], 'user');
-          expect(messages[0]['content'], 'Prev');
+          expect(messages.length, 3);
+          expect(messages.first['role'], 'system');
+          expect(messages[1]['role'], 'user');
+          expect(messages[1]['content'], 'Prev');
           return http.Response(
             '${jsonEncode({"message": {"content": "Reply"}, "done": false})}\n'
             '${jsonEncode({"message": {"content": ""}, "done": true})}\n',

@@ -285,27 +285,7 @@ void main() {
       await ctrl.updateSettings(const SettingsUpdate(reduceMotion: true));
       await tester.pump();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            llmServiceProvider.overrideWithValue(FakeLlmService()),
-            settingsProvider.overrideWith((ref) => ctrl),
-            plannerServiceProvider.overrideWithValue(FakePlannerService()),
-            mentorEngagementNudgeRepoProvider.overrideWithValue(FakeNudgeRepo()),
-            mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
-            masteryGraphServiceProvider.overrideWithValue(FakeMasteryGraphService()),
-            mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
-            llmAgentProvider.overrideWith((ref, studentId) => null),
-            longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
-          ],
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('en'),
-            home: const MentorScreen(),
-          ),
-        ),
-      );
+      await tester.pumpWidget(buildMentorTestApp(settingsController: ctrl));
       await tester.pump();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -456,29 +436,7 @@ void main() {
 
       expect(find.byType(MentorScreen), findsOneWidget);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: <Override>[
-            llmServiceProvider.overrideWithValue(FakeLlmService()),
-            settingsProvider.overrideWith(
-              (ref) => SettingsController(FakeSettingsRepo()),
-            ),
-            plannerServiceProvider.overrideWithValue(FakePlannerService()),
-            mentorEngagementNudgeRepoProvider.overrideWithValue(FakeNudgeRepo()),
-            mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
-            masteryGraphServiceProvider.overrideWithValue(FakeMasteryGraphService()),
-            mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
-            llmAgentProvider.overrideWith((ref, studentId) => null),
-            longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
-          ],
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('en'),
-            home: const SizedBox.shrink(),
-          ),
-        ),
-      );
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
 
       controllableRepo.completeInit();

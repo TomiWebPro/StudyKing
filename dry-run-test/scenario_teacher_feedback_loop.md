@@ -37,9 +37,7 @@
 `explain_differently` and `suggest_practice` tools CAN be invoked during lessons.
 The e2e test at `scenario_validation_test.dart` Step 3-4 proves the tool-call trace:
 student gets a question wrong → `TOOL_CALL: get_weak_topics`, then "I still don't get
-it" → `TOOL_CALL: suggest_practice` invoked through AgentLoop. Remaining gap: active
-lesson block info is not injected into the teaching context prompt.
-→ File `issues/open/scenario-practice-readiness-not-injected.md`
+it" → `TOOL_CALL: suggest_practice` invoked through AgentLoop.
 
 ### Context the LLM needs vs. what AgentLoop injects
 
@@ -56,7 +54,6 @@ via `LessonPlanContextBuilder` (lesson_plan_context_builder.dart) →
 `prompts.tutorMessage` (prompts.dart:100-107), so the live tutor reads pre-built
 artefacts instead of synthesising from scratch. The remaining gap is readiness
 scores not yet injected into the teaching prompt.
-→ File `issues/open/scenario-practice-readiness-not-injected.md`
 
 ## Comprehension rubric
 
@@ -87,5 +84,5 @@ Traced against code at:
 
 Tool audit: 5 of 5 needed tools exist (`explain_differently` and `suggest_practice` registered).
 RESULT: all needed tools available (0 missing).
-Context audit: active lesson block info now injected into the teaching prompt via `LessonPlanContextBuilder` (lesson_plan_context_builder.dart) → `ConversationManager.lessonPlanContext` (conversation_manager.dart:93) → `prompts.tutorMessage` (prompts.dart:100-107). Readiness scores still not injected → open issue (`scenario-practice-readiness-not-injected.md`). Modality options resolved.
+Context audit: active lesson block info now injected into the teaching prompt via `LessonPlanContextBuilder` (lesson_plan_context_builder.dart) → `ConversationManager.lessonPlanContext` (conversation_manager.dart:93) → `prompts.tutorMessage` (prompts.dart:100-107). Readiness scores remain a gap in the teaching prompt. Modality guidance is injected.
 **Last re-traced:** 2026-10-20 against commit `dc19534` (`scenario_validation_test.dart` Steps 1–5, `prompts.dart:89-92,100-107`, `enums.dart:48-49`, `llm_agent_providers.dart:90-95`, `conversation_manager.dart:93,343,446-459`, `tutor_service.dart:306,399,439-445`, `lesson_plan_context_builder.dart`).

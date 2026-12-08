@@ -162,7 +162,7 @@ class FocusTimerScreenArgs {
 }
 
 Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? studentIdService]) {
-  final service = studentIdService ?? StudentIdService();
+  final service = studentIdService ?? StudentIdService.shared;
   switch (routeSettings.name) {
     case AppRoutes.settings:
       return _materialPageRoute(const SettingsScreen(), routeSettings);

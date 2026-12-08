@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
@@ -32,7 +33,6 @@ import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
-import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
@@ -62,12 +62,20 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, backupApiKeyProvider, backupModelProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
-import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/data/models/learning_preference_model.dart';
+import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
+import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
+import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart';
+import 'package:studyking/features/planner/data/models/roadmap_model.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
+import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
@@ -91,7 +99,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     super.dispose();
   }
 
-  Future<void> _performAutoBackup() async {
+  Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
       var boxData = _collectAllBoxData();
@@ -103,11 +111,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         outputDir: 'persistent',
       );
       if (result.isSuccess) {
-        if (!mounted) return;
+        if (!mounted) return true;
         final box = Hive.box(HiveBoxNames.settings);
         final filePath = result.data!;
-        box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-        box.put('lastAutoBackupPath', filePath);
+        await box.putAll({
+          'lastAutoBackupDate': DateTime.now().toIso8601String(),
+          'lastAutoBackupPath': filePath,
+        });
+        if (!mounted) return true;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.backupCompleted),
@@ -124,10 +135,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ),
           ),
         );
+        return true;
       }
+      _logger.w('Auto-backup failed', result.error);
     } catch (e) {
       _logger.w('Auto-backup failed', e);
     }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(l10n.backupExportFailedWithError(l10n.somethingWentWrong)),
+      ));
+    }
+    return false;
   }
 
   @override
@@ -654,7 +673,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showTimeoutDialog(int currentTimeout) {
     final l10n = AppLocalizations.of(context)!;
-    double selected = currentTimeout.toDouble();
+    double selected = currentTimeout.clamp(30, 300).toDouble();
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -1072,35 +1091,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     // null = cancelled, false = full export, true = exclude sensitive
     if (includeSensitive == null || !mounted) return;
 
-    var boxData = _collectAllBoxData();
-
-    // If user chose to exclude sensitive data
-    if (includeSensitive == true) {
-      boxData.remove(HiveBoxNames.settings);
-    } else {
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.exportBackup),
-          content: Text(l10n.backupContainsSensitiveData),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.exportBackup),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true || !mounted) return;
-      boxData = _collectAllBoxData();
-    }
-
-    final backupService = ref.read(dataBackupServiceProvider);
     try {
+      var boxData = _collectAllBoxData();
+
+      // If user chose to exclude sensitive data
+      if (includeSensitive == true) {
+        boxData.remove(HiveBoxNames.settings);
+      } else {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupContainsSensitiveData),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+        boxData = _collectAllBoxData();
+      }
+
+      final backupService = ref.read(dataBackupServiceProvider);
       int totalRecords = 0;
       for (final records in boxData.values) {
         totalRecords += records.length;
@@ -1316,7 +1335,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (filePath == null) return;
 
       final backupService = ref.read(dataBackupServiceProvider);
-      final result = await backupService.restoreData(filePath);
+      var result = await backupService.restoreData(filePath);
+      if (result.error == DataBackupService.passwordRequired) {
+        if (!mounted) return;
+        var password = '';
+        final enteredPassword = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.importBackup),
+            content: TextField(
+              autofocus: true,
+              obscureText: true,
+              decoration: InputDecoration(labelText: l10n.restoreBackupPassword),
+              onChanged: (value) => password = value,
+              onSubmitted: (value) => Navigator.pop(ctx, value),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, password),
+                child: Text(l10n.importBackup),
+              ),
+            ],
+          ),
+        );
+        if (enteredPassword == null || !mounted) return;
+        result = await backupService.restoreData(
+          filePath,
+          encryptionPassword: enteredPassword,
+        );
+      }
       if (result.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1326,8 +1377,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
 
-      final data = result.data!;
+      final data = result.data!
+        ..removeWhere((name, _) =>
+            !HiveBoxNames.allBackupBoxes.contains(name) ||
+            !Hive.isBoxOpen(name));
       if (!mounted) return;
+      if (data.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.invalidBackupFileWithError(l10n.somethingWentWrong)),
+        ));
+        return;
+      }
 
       // Show selective restore dialog
       final selectedBoxes = await _showSelectiveRestoreDialog(l10n, data);
@@ -1417,10 +1477,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
       }
 
-      if (restoreMethod == 'merge') {
-        await _writeBoxDataMerge(filteredData);
-      } else {
-        await _writeBoxData(filteredData);
+      final restore = await backupService.applyRestore(
+        filteredData,
+        merge: restoreMethod == 'merge',
+        deserialize: _deserializeRecord,
+      );
+      if (restore.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.importFailedWithError(restore.error!)),
+          ));
+        }
+        return;
       }
       if (mounted) {
         ref.invalidate(settingsProvider);
@@ -1428,7 +1496,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ref.invalidate(subjectListProvider);
         ref.invalidate(masteryGraphServiceProvider);
         ref.invalidate(studyProgressTrackerProvider);
-        ref.invalidate(mentorServiceProvider(StudentIdService().getStudentId().data ?? ''));
+        ref.invalidate(mentorServiceProvider(currentStudentId));
         ref.invalidate(engagementSchedulerProvider);
         showDialog(
           context: context,
@@ -1439,7 +1507,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(l10n.importPreview(1, 1)),
+                Text(l10n.importPreview(
+                  filteredData.length,
+                  filteredData.values.fold(0, (total, records) => total + records.length),
+                )),
                 const SizedBox(height: 12),
                 Text(
                   l10n.importRestartHint,
@@ -1540,39 +1611,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     return service.collectAllBoxData();
   }
 
-  Future<void> _writeBoxData(
-      Map<String, List<Map<String, dynamic>>> data) async {
-    for (final entry in data.entries) {
-      final boxName = entry.key;
-      final records = entry.value;
-      if (!Hive.isBoxOpen(boxName)) continue;
-      final box = Hive.box(boxName);
-      await box.clear();
-      for (final record in records) {
-        final obj = _deserializeRecord(boxName, record);
-        final key = record['id'] ?? DateTime.now().millisecondsSinceEpoch.toString();
-        await box.put(key, obj);
-      }
-    }
-  }
-
-  Future<void> _writeBoxDataMerge(
-      Map<String, List<Map<String, dynamic>>> data) async {
-    for (final entry in data.entries) {
-      final boxName = entry.key;
-      final records = entry.value;
-      if (!Hive.isBoxOpen(boxName)) continue;
-      final box = Hive.box(boxName);
-      for (final record in records) {
-        final key = record['id'] as String?;
-        if (key != null && box.containsKey(key)) continue;
-        if (key == null) continue;
-        final obj = _deserializeRecord(boxName, record);
-        await box.put(key, obj);
-      }
-    }
-  }
-
   dynamic _deserializeRecord(String boxName, Map<String, dynamic> json) {
     switch (boxName) {
       case HiveBoxNames.subjects:
@@ -1618,30 +1656,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       case HiveBoxNames.engagementNudges:
         return EngagementNudgeModel.fromJson(json);
       case HiveBoxNames.focusSessions:
-        return FocusSession.fromJson(json);
+      case HiveBoxNames.sessions:
+        return jsonEncode(json);
       case HiveBoxNames.pendingActions:
         return PendingActionModel.fromJson(json);
       case HiveBoxNames.tasks:
         return TaskModel.fromJson(json);
       case HiveBoxNames.settings:
-        return SettingsBox.fromJson(json);
+        return SettingsBox.fromJson(json).toJson();
       case HiveBoxNames.profile:
         return UserProfile.fromJson(json);
       case HiveBoxNames.studentAvailability:
         return StudentAvailabilityModel.fromJson(json);
       case HiveBoxNames.llmTasks:
-        return LlmTask.fromJson(json);
+        return LlmTask.fromJson(json).toJson();
       case HiveBoxNames.llmUsageRecords:
-        return LlmUsageRecord.fromJson(json);
+        return LlmUsageRecord.fromJson(json).toJson();
       case HiveBoxNames.answers:
         // Answers are stored as raw Map<String, dynamic>
         return json;
       case HiveBoxNames.progress:
         // Progress stats stored as raw Map<String, dynamic>
         return json;
-      case HiveBoxNames.sessions:
-        // Legacy sessions stored as raw Map<String, dynamic>
-        return json;
+      case HiveBoxNames.flashcards:
+        return Flashcard.fromJson(json);
+      case HiveBoxNames.studyGuides:
+        return StudyGuide.fromJson(json);
+      case HiveBoxNames.conceptMaps:
+        return ConceptMap.fromJson(json);
+      case HiveBoxNames.learningPreferences:
+        return LearningPreference.fromMap(json);
+      case HiveBoxNames.lessonRecaps:
+        return LessonRecapModel.fromJson(json);
+      case HiveBoxNames.lessonFeedback:
+        return LessonFeedbackModel.fromJson(json);
+      case HiveBoxNames.roadmaps:
+        return RoadmapModel.fromJson(json);
+      case HiveBoxNames.planAdvisorSuggestions:
+        return PlanAdvisorSuggestionModel.fromJson(json);
       default:
         return json;
     }
@@ -1811,27 +1863,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
     if (result == null || result == _SignOutResult.cancelled) return;
 
-    // Backup first if requested
-    if (result == _SignOutResult.signOutBackupAndClear) {
-      await _performAutoBackup();
+    if (!mounted) return;
+    if (result == _SignOutResult.signOutBackupAndClear &&
+        !await _performAutoBackup()) {
+      return;
     }
+    if (!mounted) return;
 
-    // Clear all study data if requested
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
-      final boxNames = HiveBoxNames.allStudyDataBoxes;
-      for (final boxName in boxNames) {
-        if (Hive.isBoxOpen(boxName)) {
-          await Hive.box(boxName).clear();
-        }
+      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
+      if (!mounted) return;
+      if (cleared.isFailure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
       }
     }
 
+    final keysCleared = await ref.read(secureApiKeyServiceProvider).clearAll();
+    if (!mounted) return;
+    if (keysCleared.isFailure) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
+
+    await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
+      apiKey: '',
+      selectedModel: '',
+      backupApiKey: '',
+      backupModel: '',
+    ));
+    if (!mounted) return;
     ref.read(apiKeyProvider.notifier).state = '';
     ref.read(selectedModelProvider.notifier).state = '';
-    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(apiKey: '', selectedModel: ''));
-    await ref.read(secureApiKeyServiceProvider).clearAll();
-    if (!mounted) return;
+    ref.read(backupApiKeyProvider.notifier).state = '';
+    ref.read(backupModelProvider.notifier).state = '';
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
