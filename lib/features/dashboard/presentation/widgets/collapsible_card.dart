@@ -64,9 +64,12 @@ class DashboardCard extends StatelessWidget {
     }
 
     return Card(
-      child: Padding(
-        padding: ResponsiveUtils.cardPadding(context),
-        child: content,
+      child: SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: ResponsiveUtils.cardPadding(context),
+          child: content,
+        ),
       ),
     );
   }

@@ -6830,4 +6830,30 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Cree tarjetas de repaso espaciado';
+
+  @override
+  String get aiProvider => 'Proveedor de IA';
+
+  @override
+  String get apiConfigDescription =>
+      'Elija el servicio que impulsa sus funciones de IA y luego introduzca sus credenciales. Se recomienda OpenRouter si no está seguro.';
+
+  @override
+  String apiKeyForProvider(String provider) {
+    return 'Clave de API de $provider';
+  }
+
+  @override
+  String localProviderNoKeyNeeded(String provider) {
+    return '$provider se ejecuta localmente: no se necesita clave de API.';
+  }
+
+  @override
+  String get refreshModels => 'Actualizar modelos disponibles';
+
+  @override
+  String get customModelEllipsis => 'Modelo personalizado…';
+
+  @override
+  String get enterModelId => 'Introduzca el ID del modelo';
 }

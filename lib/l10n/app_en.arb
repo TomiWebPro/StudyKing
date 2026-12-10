@@ -8874,5 +8874,39 @@
   "generateFlashcardsFromContentHint": "Create flip cards for spaced-repetition review",
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
+  },
+  "aiProvider": "AI Provider",
+  "@aiProvider": {
+    "description": "Label for the AI provider picker on the API configuration screen"
+  },
+  "apiConfigDescription": "Pick the service that powers your AI features, then enter its credentials. OpenRouter is recommended if you are unsure.",
+  "@apiConfigDescription": {
+    "description": "Provider-neutral intro on the API configuration screen"
+  },
+  "apiKeyForProvider": "{provider} API Key",
+  "@apiKeyForProvider": {
+    "description": "API key field title, prefixed with the selected provider name",
+    "placeholders": {
+      "provider": { "type": "String" }
+    }
+  },
+  "localProviderNoKeyNeeded": "{provider} runs locally - no API key is needed.",
+  "@localProviderNoKeyNeeded": {
+    "description": "Explains that a local provider needs no API key",
+    "placeholders": {
+      "provider": { "type": "String" }
+    }
+  },
+  "refreshModels": "Refresh available models",
+  "@refreshModels": {
+    "description": "Tooltip for reloading the model list from the provider"
+  },
+  "customModelEllipsis": "Custom model…",
+  "@customModelEllipsis": {
+    "description": "Dropdown option to type a model ID manually"
+  },
+  "enterModelId": "Enter model ID",
+  "@enterModelId": {
+    "description": "Hint for the model ID input"
   }
 }

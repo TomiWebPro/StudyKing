@@ -32,9 +32,11 @@ class LessonsNeedingReviewCard extends ConsumerWidget {
     final asyncItems = ref.watch(lessonsNeedingReviewProvider(studentId));
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: asyncItems.when(
+      child: SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: asyncItems.when(
           loading: () => const LinearProgressIndicator(minHeight: 4),
           error: (_, __) => Text(l10n.errorOccurred),
           data: (items) {
@@ -75,6 +77,7 @@ class LessonsNeedingReviewCard extends ConsumerWidget {
               ],
             );
           },
+          ),
         ),
       ),
     );

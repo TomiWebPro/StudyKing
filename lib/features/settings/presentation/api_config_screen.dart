@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -50,11 +51,88 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   String _initialSelectedModel = '';
   bool _hasUnsavedChanges = false;
 
+  List<AiModel> _availableModels = const [];
+  bool _isLoadingModels = false;
+  String? _modelLoadError;
+
   static final _knownDefaultUrls = [
     ApiConfig.openRouterBaseUrlString,
     ApiConfig.ollamaDefaultUrl,
     ApiConfig.openAIDefaultUrl,
   ];
+
+  static String _providerLabel(LlmProvider provider) {
+    switch (provider) {
+      case LlmProvider.openRouter:
+        return 'OpenRouter';
+      case LlmProvider.openAI:
+        return 'OpenAI';
+      case LlmProvider.ollama:
+        return 'Ollama';
+      case LlmProvider.custom:
+        return 'Custom';
+    }
+  }
+
+  static bool _requiresApiKey(LlmProvider provider) =>
+      provider != LlmProvider.ollama;
+
+  static String _defaultUrlFor(LlmProvider provider) {
+    switch (provider) {
+      case LlmProvider.openRouter:
+        return ApiConfig.openRouterBaseUrlString;
+      case LlmProvider.ollama:
+        return ApiConfig.ollamaDefaultUrl;
+      case LlmProvider.openAI:
+        return ApiConfig.openAIDefaultUrl;
+      case LlmProvider.custom:
+        return '';
+    }
+  }
+
+  static String _keyHintFor(LlmProvider provider) {
+    switch (provider) {
+      case LlmProvider.openRouter:
+        return 'sk-or-v1-...';
+      case LlmProvider.openAI:
+        return 'sk-...';
+      case LlmProvider.ollama:
+        return 'Not required for local Ollama';
+      case LlmProvider.custom:
+        return 'your-api-key';
+    }
+  }
+
+  String _keyDescriptionFor(LlmProvider provider, AppLocalizations l10n) {
+    switch (provider) {
+      case LlmProvider.openRouter:
+        return l10n.apiKeyDescription;
+      case LlmProvider.openAI:
+        return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+      case LlmProvider.ollama:
+        return l10n.localProviderNoKeyNeeded('Ollama');
+      case LlmProvider.custom:
+        return 'Sent as a Bearer token to your custom endpoint.';
+    }
+  }
+
+  String _urlHintFor(LlmProvider provider) {
+    final url = _defaultUrlFor(provider);
+    return url.isEmpty ? 'https://your-endpoint/v1' : url;
+  }
+
+  String _setupGuideFor(LlmProvider provider, AppLocalizations l10n) {
+    switch (provider) {
+      case LlmProvider.openRouter:
+        return l10n.openRouterSetupGuide;
+      case LlmProvider.openAI:
+        return l10n.openAiSetupGuide;
+      case LlmProvider.ollama:
+        return l10n.ollamaSetupGuide;
+      case LlmProvider.custom:
+        return l10n.apiBaseUrlDescription;
+    }
+  }
 
   @override
   void initState() {
@@ -133,7 +211,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
     final successColor = Theme.of(context).colorScheme.primary;
-    if (_apiKeyController.text.trim().isEmpty && _selectedProvider != LlmProvider.ollama) {
+    if (_apiKeyController.text.trim().isEmpty && _requiresApiKey(_selectedProvider)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeyCannotBeEmpty),
@@ -143,7 +221,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
-    final model = ref.read(selectedModelProvider);
+    final model = _selectedModel;
     if (model.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -233,7 +311,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     final provider = _selectedProvider;
     final isOllama = provider == LlmProvider.ollama;
-    if (apiKey.isEmpty && !isOllama) {
+    if (apiKey.isEmpty && _requiresApiKey(provider)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
       );
@@ -251,7 +329,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
-      final model = ref.read(selectedModelProvider);
+      final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
         headers: {
@@ -304,6 +382,70 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     } finally {
       if (mounted) setState(() => _isTesting = false);
     }
+  }
+
+  Future<void> _loadModels() async {
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      _isLoadingModels = true;
+      _modelLoadError = null;
+    });
+    try {
+      final service = ModelListingService(
+        apiKey: _apiKeyController.text.trim(),
+        baseUrl: _baseUrlController.text.trim(),
+        provider: _selectedProvider,
+      );
+      final result =
+          await service.fetchAvailableModels().timeout(Timeouts.apiCall);
+      if (!mounted) return;
+      if (result.isFailure) {
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+        return;
+      }
+      final models = List<AiModel>.from(result.data ?? [])
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      setState(() => _availableModels = models);
+    } catch (e) {
+      _logger.w('Failed to load models', e);
+      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+    } finally {
+      if (mounted) setState(() => _isLoadingModels = false);
+    }
+  }
+
+  Future<void> _showCustomModelDialog() async {
+    final l10n = AppLocalizations.of(context)!;
+    final controller = TextEditingController(text: _selectedModel);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.aiModel),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: l10n.enterModelId,
+            border: const OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(l10n.ok),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null || value.isEmpty || !mounted) return;
+    setState(() => _selectedModel = value);
+    _updateUnsavedChanges();
   }
 
   Future<bool> _onWillPop() async {
@@ -364,29 +506,31 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               ),
             ),
             Text(
-              l10n.configureApiKeysDescription,
+              l10n.apiConfigDescription,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 24),
+            _buildProviderSection(),
+            const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.openRouterApiKey,
+              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider)),
               controller: _apiKeyController,
-              hint: l10n.apiKeyHint,
-              description: l10n.apiKeyDescription,
+              hint: _keyHintFor(_selectedProvider),
+              description: _keyDescriptionFor(_selectedProvider, l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
                 _obscureApiKey = !_obscureApiKey;
               }),
             ),
-            const SizedBox(height: 24),
-            _buildProviderSection(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             _buildApiSection(
               title: l10n.apiBaseUrl,
               controller: _baseUrlController,
-              hint: l10n.apiBaseUrlHint,
+              hint: _urlHintFor(_selectedProvider),
               description: l10n.apiBaseUrlDescription,
             ),
+            const SizedBox(height: 16),
+            _buildModelSelector(l10n),
             const Divider(height: 48),
             Semantics(
               header: true,
@@ -403,25 +547,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             ),
             const SizedBox(height: 24),
             _buildBackupProviderSection(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: l10n.apiKeyHint,
+              hint: _keyHintFor(_selectedBackupProvider),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
                 _obscureBackupApiKey = !_obscureBackupApiKey;
               }),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             _buildApiSection(
               title: l10n.backupBaseUrl,
               controller: _backupBaseUrlController,
-              hint: l10n.apiBaseUrlHint,
+              hint: _urlHintFor(_selectedBackupProvider),
               description: l10n.apiBaseUrlDescription,
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             _buildApiSection(
               title: l10n.backupModel,
               controller: _backupModelController,
@@ -518,7 +662,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               child: Semantics(
                 header: true,
                 child: Text(
-                  l10n.aiModel,
+                  l10n.aiProvider,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
@@ -549,21 +693,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             border: OutlineInputBorder(),
           ),
           items: LlmProvider.values.map((provider) {
-            String label;
-            switch (provider) {
-              case LlmProvider.openRouter:
-                label = 'OpenRouter';
-                break;
-              case LlmProvider.ollama:
-                label = 'Ollama';
-                break;
-              case LlmProvider.openAI:
-                label = 'OpenAI';
-                break;
-              case LlmProvider.custom:
-                label = 'Custom';
-                break;
-            }
+            final label = _providerLabel(provider);
             return DropdownMenuItem(
               value: provider,
               child: Row(
@@ -615,20 +745,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
               final currentUrl = _baseUrlController.text;
               if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                switch (value) {
-                  case LlmProvider.openRouter:
-                    _baseUrlController.text = ApiConfig.openRouterBaseUrlString;
-                    break;
-                  case LlmProvider.ollama:
-                    _baseUrlController.text = ApiConfig.ollamaDefaultUrl;
-                    break;
-                  case LlmProvider.openAI:
-                    _baseUrlController.text = ApiConfig.openAIDefaultUrl;
-                    break;
-                  case LlmProvider.custom:
-                    break;
-                }
+                _baseUrlController.text = _defaultUrlFor(value);
               }
+              _availableModels = const [];
             });
             _updateUnsavedChanges();
           },
@@ -659,15 +778,110 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           Icon(Icons.help_outline, size: 16, color: theme.colorScheme.primary),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              l10n.providerSetupGuide(_selectedProvider.name),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.providerSetupGuide(_providerLabel(_selectedProvider)),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _setupGuideFor(_selectedProvider, l10n),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildModelSelector(AppLocalizations l10n) {
+    final theme = Theme.of(context);
+    final current = _selectedModel;
+    final ids = <String>{
+      if (current.isNotEmpty) current,
+      ..._availableModels.map((m) => m.id),
+    }.toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  l10n.aiModel,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+            if (_isLoadingModels)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                child: SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            else
+              IconButton(
+                icon: const Icon(Icons.refresh, size: 20),
+                tooltip: l10n.refreshModels,
+                onPressed: _loadModels,
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          initialValue: ids.contains(current) ? current : null,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+          ),
+          hint: Text(l10n.enterModelId),
+          items: [
+            ...ids.map((id) => DropdownMenuItem(
+                  value: id,
+                  child: Text(id, overflow: TextOverflow.ellipsis),
+                )),
+            DropdownMenuItem(
+              value: '__custom__',
+              child: Text(l10n.customModelEllipsis),
+            ),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            if (value == '__custom__') {
+              _showCustomModelDialog();
+              return;
+            }
+            setState(() => _selectedModel = value);
+            _updateUnsavedChanges();
+          },
+        ),
+        if (_modelLoadError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              _modelLoadError!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -693,21 +907,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             border: OutlineInputBorder(),
           ),
           items: LlmProvider.values.map((provider) {
-            String label;
-            switch (provider) {
-              case LlmProvider.openRouter:
-                label = 'OpenRouter';
-                break;
-              case LlmProvider.ollama:
-                label = 'Ollama';
-                break;
-              case LlmProvider.openAI:
-                label = 'OpenAI';
-                break;
-              case LlmProvider.custom:
-                label = 'Custom';
-                break;
-            }
+            final label = _providerLabel(provider);
             return DropdownMenuItem(
               value: provider,
               child: Text(label),
@@ -719,19 +919,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               _selectedBackupProvider = value;
               final currentUrl = _backupBaseUrlController.text;
               if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                switch (value) {
-                  case LlmProvider.openRouter:
-                    _backupBaseUrlController.text = ApiConfig.openRouterBaseUrlString;
-                    break;
-                  case LlmProvider.ollama:
-                    _backupBaseUrlController.text = ApiConfig.ollamaDefaultUrl;
-                    break;
-                  case LlmProvider.openAI:
-                    _backupBaseUrlController.text = ApiConfig.openAIDefaultUrl;
-                    break;
-                  case LlmProvider.custom:
-                    break;
-                }
+                _backupBaseUrlController.text = _defaultUrlFor(value);
               }
             });
             _updateUnsavedChanges();
@@ -763,11 +951,23 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           Icon(Icons.help_outline, size: 16, color: theme.colorScheme.primary),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              l10n.providerSetupGuide(_selectedBackupProvider.name),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider)),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _setupGuideFor(_selectedBackupProvider, l10n),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
         ],

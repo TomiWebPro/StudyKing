@@ -11066,6 +11066,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Create flip cards for spaced-repetition review'**
   String get generateFlashcardsFromContentHint;
+
+  /// Label for the AI provider picker on the API configuration screen
+  ///
+  /// In en, this message translates to:
+  /// **'AI Provider'**
+  String get aiProvider;
+
+  /// Provider-neutral intro on the API configuration screen
+  ///
+  /// In en, this message translates to:
+  /// **'Pick the service that powers your AI features, then enter its credentials. OpenRouter is recommended if you are unsure.'**
+  String get apiConfigDescription;
+
+  /// API key field title, prefixed with the selected provider name
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} API Key'**
+  String apiKeyForProvider(String provider);
+
+  /// Explains that a local provider needs no API key
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} runs locally - no API key is needed.'**
+  String localProviderNoKeyNeeded(String provider);
+
+  /// Tooltip for reloading the model list from the provider
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh available models'**
+  String get refreshModels;
+
+  /// Dropdown option to type a model ID manually
+  ///
+  /// In en, this message translates to:
+  /// **'Custom model…'**
+  String get customModelEllipsis;
+
+  /// Hint for the model ID input
+  ///
+  /// In en, this message translates to:
+  /// **'Enter model ID'**
+  String get enterModelId;
 }
 
 class _AppLocalizationsDelegate

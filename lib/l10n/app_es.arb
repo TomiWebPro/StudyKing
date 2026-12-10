@@ -8853,5 +8853,39 @@
   "generateFlashcardsFromContentHint": "Cree tarjetas de repaso espaciado",
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
+  },
+  "aiProvider": "Proveedor de IA",
+  "@aiProvider": {
+    "description": "Label for the AI provider picker on the API configuration screen"
+  },
+  "apiConfigDescription": "Elija el servicio que impulsa sus funciones de IA y luego introduzca sus credenciales. Se recomienda OpenRouter si no está seguro.",
+  "@apiConfigDescription": {
+    "description": "Provider-neutral intro on the API configuration screen"
+  },
+  "apiKeyForProvider": "Clave de API de {provider}",
+  "@apiKeyForProvider": {
+    "description": "API key field title, prefixed with the selected provider name",
+    "placeholders": {
+      "provider": { "type": "String" }
+    }
+  },
+  "localProviderNoKeyNeeded": "{provider} se ejecuta localmente: no se necesita clave de API.",
+  "@localProviderNoKeyNeeded": {
+    "description": "Explains that a local provider needs no API key",
+    "placeholders": {
+      "provider": { "type": "String" }
+    }
+  },
+  "refreshModels": "Actualizar modelos disponibles",
+  "@refreshModels": {
+    "description": "Tooltip for reloading the model list from the provider"
+  },
+  "customModelEllipsis": "Modelo personalizado…",
+  "@customModelEllipsis": {
+    "description": "Dropdown option to type a model ID manually"
+  },
+  "enterModelId": "Introduzca el ID del modelo",
+  "@enterModelId": {
+    "description": "Hint for the model ID input"
   }
 }

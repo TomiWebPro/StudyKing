@@ -40,22 +40,6 @@ class DailyActivityHeatmap extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
-    if (dailyTrend.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildHeader(l10n, theme),
-          const SizedBox(height: 12),
-          Text(
-            l10n.heatmapNoActivity,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      );
-    }
-
     final sorted = List<DailyTrendEntry>.from(dailyTrend)
       ..sort((a, b) => a.date.compareTo(b.date));
 
@@ -66,21 +50,20 @@ class DailyActivityHeatmap extends StatelessWidget {
 
     final today = (now ?? DateTime.now()).dateOnly;
     final endDate = today;
-    // Align the grid to the start of the week (Monday) containing the
-    // first activity so the fixed row labels (row 0 = Monday) match the
-    // actual weekday of every row, GitHub-style. Cells before the first
-    // activity have no entry and render empty.
-    final firstActivity = sorted.first.date.dateOnly;
-    // Calendar-day arithmetic, not 24h Duration arithmetic: across a
-    // DST transition a local midnight is 23h/25h from the next one, so
-    // subtract/add(Duration(days: ...)) lands an hour off midnight and
-    // difference().inDays truncates a day — which drops the transition
-    // day's cell and shortens the grid. Constructing the date directly
-    // (the local DateTime constructor normalizes day overflow) and
-    // differencing UTC-normalized midnights keeps every cell on the
-    // correct calendar day in every timezone.
-    final startDate = DateTime(firstActivity.year, firstActivity.month,
-        firstActivity.day - (firstActivity.weekday - DateTime.monday));
+    // GitHub-style grid: always span at least the trailing year, aligned
+    // to the start of the week (Monday) so the fixed row labels
+    // (row 0 = Monday) match the actual weekday of every row. Days with
+    // no recorded activity still render as grey cells instead of
+    // leaving gaps.
+    final daysSinceMonday = today.weekday - DateTime.monday;
+    final startDate = sorted.isEmpty
+        ? DateTime(today.year, today.month,
+            today.day - daysSinceMonday - 52 * 7)
+        : () {
+            final firstActivity = sorted.first.date.dateOnly;
+            return DateTime(firstActivity.year, firstActivity.month,
+                firstActivity.day - (firstActivity.weekday - DateTime.monday));
+          }();
 
     final totalDays = _calendarDaysBetween(startDate, endDate) + 1;
     final weeksCount = (totalDays / 7).ceil();
@@ -95,7 +78,10 @@ class DailyActivityHeatmap extends StatelessWidget {
         if (date.isAfter(endDate)) {
           column.add(null);
         } else {
-          column.add(dateMap[date.dateOnly]);
+          // In-range day without activity: a zero entry renders the grey
+          // "no activity" cell (and its semantics label) like GitHub.
+          column.add(dateMap[date.dateOnly] ??
+              DailyTrendEntry(date: date, attempts: 0));
         }
       }
       columns.add(column);
@@ -163,19 +149,23 @@ class DailyActivityHeatmap extends StatelessWidget {
                           }
                           final color =
                               _colorForScore(context, entry.compositeScore);
-                          return Tooltip(
-                            message: _tooltipText(entry, l10n),
-                            child: Semantics(
-                              label: _semanticLabel(entry, l10n),
-                              child: Container(
-                                width: _cellSize,
-                                height: _cellSize,
-                                decoration: BoxDecoration(
-                                  color: color,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
+                          final cell = Semantics(
+                            label: _semanticLabel(entry, l10n),
+                            child: Container(
+                              width: _cellSize,
+                              height: _cellSize,
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: BorderRadius.circular(2),
                               ),
                             ),
+                          );
+                          // Empty days render the grey cell only; the
+                          // tooltip stays reserved for real activity.
+                          if (entry.attempts == 0) return cell;
+                          return Tooltip(
+                            message: _tooltipText(entry, l10n),
+                            child: cell,
                           );
                         }),
                       ),
@@ -243,14 +233,18 @@ class DailyActivityHeatmap extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        ...List.generate(4, (i) {
+        ...List.generate(5, (i) {
           return Padding(
             padding: const EdgeInsets.only(left: 2),
             child: Container(
               width: 10,
               height: 10,
               decoration: BoxDecoration(
-                color: _legendColor(i),
+                // Level 0 is the "off" (no activity) square, then the
+                // four activity levels - same scale as the cells.
+                color: i == 0
+                    ? theme.colorScheme.surfaceContainerHighest
+                    : _legendColor(i - 1),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),

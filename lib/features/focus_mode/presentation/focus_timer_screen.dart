@@ -5,6 +5,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider, badgeServiceProvider;
 import 'package:studyking/core/utils/responsive.dart';
@@ -599,7 +600,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       body: SingleChildScrollView(
         padding: ResponsiveUtils.screenPadding(context),
         physics: const AlwaysScrollableScrollPhysics(),
-        child: Column(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1100),
+            child: Column(
           children: [
             if (_showOnboarding) ...[
               _buildOnboardingCard(l10n),
@@ -656,6 +660,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 lastPracticeSession: _lastFocusSession,
               ),
           ],
+            ),
+          ),
         ),
       ),
     ),
@@ -822,6 +828,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             child: Row(
               children: [
                 Expanded(child: _buildStatItem(theme, Icons.schedule, '$totalDue', l10n.dueForReview)),
+                Container(
+                  width: 1,
+                  height: 56,
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
                 Expanded(child: _buildStatItem(theme, Icons.book, '${_subjects.length}', l10n.subjects)),
               ],
             ),
@@ -848,9 +859,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             ),
           ),
         const SizedBox(height: 8),
-        _buildSessionTypeSelector(theme, l10n),
-        const SizedBox(height: 8),
-        _buildQuestionCountSelector(theme, l10n),
+        _buildPracticeOptionsCard(theme, l10n),
         const SizedBox(height: 8),
         Text(l10n.yourSubjects, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
@@ -922,16 +931,24 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Widget _buildStatItem(ThemeData theme, IconData icon, String value, String label) {
+    final cs = theme.colorScheme;
     return MergeSemantics(
       child: Column(children: [
         Semantics(
           label: label,
-          child: Icon(icon, color: theme.colorScheme.primary),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: cs.primaryContainer.withValues(alpha: 0.45),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: cs.primary, size: 22),
+          ),
         ),
-        const SizedBox(height: 4),
-        Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
         Text(label, style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant)),
+            color: cs.onSurfaceVariant)),
       ]),
     );
   }
@@ -949,7 +966,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Icon(Icons.menu_book, color: cs.primary, size: 28),
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: ColorUtils.stringToColor(subject.color)
+                      .withValues(alpha: 0.18),
+                  child: Icon(Icons.menu_book,
+                      color: ColorUtils.stringToColor(subject.color), size: 22),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -966,6 +989,24 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     ],
                   ),
                 ),
+                if (due > 0) ...[
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '$due',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onPrimaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right, color: cs.onSurfaceVariant),
               ],
             ),
@@ -1346,43 +1387,75 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
-  Widget _buildSessionTypeSelector(ThemeData theme, AppLocalizations l10n) {
-    final types = FocusSessionType.values;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _sectionLabel(ThemeData theme, IconData icon, String text) {
+    return Row(
       children: [
+        Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 6),
         Text(
-          l10n.sessionType,
+          text,
           style: theme.textTheme.titleSmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: types.map((type) {
-            final selected = _sessionType == type;
-            return Semantics(
-              button: true,
-              selected: selected,
-              child: ChoiceChip(
-                label: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_iconForSessionType(type), size: 16),
-                    const SizedBox(width: 6),
-                    Text(_labelForSessionType(type, l10n)),
-                  ],
-                ),
-                selected: selected,
-                onSelected: (v) => setState(() => _sessionType = type),
-                visualDensity: VisualDensity.adaptivePlatformDensity,
-              ),
-            );
-          }).toList(),
-        ),
       ],
+    );
+  }
+
+  Widget _buildPracticeOptionsCard(ThemeData theme, AppLocalizations l10n) {
+    final counts = [5, 10, 15, 20, 30, 50];
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionLabel(theme, Icons.tune, l10n.sessionType),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: FocusSessionType.values.map((type) {
+                final selected = _sessionType == type;
+                return Semantics(
+                  button: true,
+                  selected: selected,
+                  child: ChoiceChip(
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(_iconForSessionType(type), size: 16),
+                        const SizedBox(width: 6),
+                        Text(_labelForSessionType(type, l10n)),
+                      ],
+                    ),
+                    selected: selected,
+                    onSelected: (v) => setState(() => _sessionType = type),
+                    visualDensity: VisualDensity.adaptivePlatformDensity,
+                  ),
+                );
+              }).toList(),
+            ),
+            const Divider(height: 24),
+            _sectionLabel(theme, Icons.quiz_outlined, l10n.questionsLabel),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: counts.map((n) {
+                final selected = _inlinePracticeQuestionCount == n;
+                return ChoiceChip(
+                  label: Text('$n'),
+                  selected: selected,
+                  onSelected: (_) => setState(() => _inlinePracticeQuestionCount = n),
+                  visualDensity: VisualDensity.compact,
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1410,41 +1483,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       case FocusSessionType.freeFocus:
         return l10n.focus;
     }
-  }
-
-  Widget _buildQuestionCountSelector(ThemeData theme, AppLocalizations l10n) {
-    final counts = [5, 10, 15, 20, 30, 50];
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.questionsLabel,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: counts.map((n) {
-                final selected = _inlinePracticeQuestionCount == n;
-                return ChoiceChip(
-                  label: Text('$n'),
-                  selected: selected,
-                  onSelected: (_) => setState(() => _inlinePracticeQuestionCount = n),
-                  visualDensity: VisualDensity.compact,
-                );
-              }).toList(),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _buildSubjectPicker() {

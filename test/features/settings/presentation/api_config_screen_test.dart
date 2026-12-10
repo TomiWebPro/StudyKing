@@ -787,11 +787,16 @@ void main() {
       expect(find.text('Configure API Keys'), findsOneWidget);
     });
 
-    testWidgets('shows description about OpenRouter', (tester) async {
+    testWidgets('shows provider-neutral description', (tester) async {
       await tester.pumpWidget(buildApiConfigScreen());
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('OpenRouter API credentials'), findsOneWidget);
+      // The intro must not assume OpenRouter: the provider picker drives
+      // the labels, so the copy is provider-neutral.
+      expect(
+        find.textContaining('Pick the service that powers your AI features'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows API key section with correct title', (tester) async {
@@ -1335,7 +1340,13 @@ void main() {
         await tester.tap(find.text('Ollama').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('http://localhost:11434'), findsOneWidget);
+        // Assert the field value itself: the provider-aware hint text
+        // also renders (invisibly) when the field is filled, so
+        // find.text would match two widgets.
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'http://localhost:11434',
+        );
       });
 
       testWidgets('selecting Ollama does not change non-empty base URL', (tester) async {
@@ -1363,7 +1374,10 @@ void main() {
         await tester.tap(find.text('OpenAI').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('https://api.openai.com/v1'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'https://api.openai.com/v1',
+        );
       });
     });
 
@@ -1502,7 +1516,13 @@ void main() {
         await tester.tap(find.text('Ollama').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('http://localhost:11434'), findsOneWidget);
+        // Assert the field value itself: the provider-aware hint text
+        // also renders (invisibly) when the field is filled, so
+        // find.text would match two widgets.
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'http://localhost:11434',
+        );
       });
 
       testWidgets('switching to OpenAI auto-fills empty base URL', (tester) async {
@@ -1514,7 +1534,10 @@ void main() {
         await tester.tap(find.text('OpenAI').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('https://api.openai.com/v1'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'https://api.openai.com/v1',
+        );
       });
 
       testWidgets('switching provider preserves non-default base URL', (tester) async {

@@ -164,7 +164,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final vs = ResponsiveUtils.verticalSpacing(context);
 
-    return RefreshIndicator(
+    return Scaffold(
+      body: RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(dashboardInitProvider);
       },
@@ -545,6 +546,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               ],
             ],
           ),
+        ),
       ),
     );
   }

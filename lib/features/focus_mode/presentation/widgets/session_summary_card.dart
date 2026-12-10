@@ -57,37 +57,49 @@ class SessionSummaryCard extends StatelessWidget {
             LayoutBuilder(
               builder: (context, constraints) {
                 final narrow = constraints.maxWidth < 400;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
+                final cards = <Widget>[
+                  MetricCard(
+                    icon: Icons.access_time,
+                    value: formatDurationFromContext(context, Duration(milliseconds: todayMs)),
+                    label: l10n.today,
+                    accent: cs.primary,
+                  ),
+                  MetricCard(
+                    icon: Icons.date_range,
+                    value: formatDurationFromContext(context, Duration(milliseconds: weeklyMs)),
+                    label: l10n.thisWeek,
+                    accent: cs.tertiary,
+                  ),
+                  MetricCard(
+                    icon: Icons.check_circle,
+                    value: '${formatDecimal(completed.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
+                    label: l10n.sessionsLabel,
+                    accent: cs.primary,
+                  ),
+                ];
+                if (narrow) {
+                  return Column(
+                    children: [
+                      Row(children: [
+                        Expanded(child: cards[0]),
+                        const SizedBox(width: 12),
+                        Expanded(child: cards[1]),
+                      ]),
+                      const SizedBox(height: 12),
+                      SizedBox(width: double.infinity, child: cards[2]),
+                    ],
+                  );
+                }
+                // Equal-width tiles: a Wrap lets each tile shrink to its
+                // content, which made the row look ragged.
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: narrow ? (constraints.maxWidth - 12) / 2 : 140),
-                      child: MetricCard(
-                        icon: Icons.access_time,
-                        value: formatDurationFromContext(context, Duration(milliseconds: todayMs)),
-                        label: l10n.today,
-                        accent: cs.primary,
-                      ),
-                    ),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: narrow ? (constraints.maxWidth - 12) / 2 : 140),
-                      child: MetricCard(
-                        icon: Icons.date_range,
-                        value: formatDurationFromContext(context, Duration(milliseconds: weeklyMs)),
-                        label: l10n.thisWeek,
-                        accent: cs.tertiary,
-                      ),
-                    ),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: narrow ? (constraints.maxWidth - 12) / 2 : 140),
-                      child: MetricCard(
-                        icon: Icons.check_circle,
-                        value: '${formatDecimal(completed.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
-                        label: l10n.sessionsLabel,
-                        accent: cs.primary,
-                      ),
-                    ),
+                    Expanded(child: cards[0]),
+                    const SizedBox(width: 12),
+                    Expanded(child: cards[1]),
+                    const SizedBox(width: 12),
+                    Expanded(child: cards[2]),
                   ],
                 );
               },

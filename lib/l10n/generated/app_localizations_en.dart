@@ -6756,4 +6756,30 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Create flip cards for spaced-repetition review';
+
+  @override
+  String get aiProvider => 'AI Provider';
+
+  @override
+  String get apiConfigDescription =>
+      'Pick the service that powers your AI features, then enter its credentials. OpenRouter is recommended if you are unsure.';
+
+  @override
+  String apiKeyForProvider(String provider) {
+    return '$provider API Key';
+  }
+
+  @override
+  String localProviderNoKeyNeeded(String provider) {
+    return '$provider runs locally - no API key is needed.';
+  }
+
+  @override
+  String get refreshModels => 'Refresh available models';
+
+  @override
+  String get customModelEllipsis => 'Custom model…';
+
+  @override
+  String get enterModelId => 'Enter model ID';
 }

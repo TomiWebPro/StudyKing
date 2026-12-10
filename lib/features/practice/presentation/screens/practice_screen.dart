@@ -1201,9 +1201,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildNoQuestionsBanner() {
     final l10n = AppLocalizations.of(context)!;
     return Card(
-      child: Padding(
-        padding: ResponsiveUtils.cardPadding(context),
-        child: Column(children: [
+      child: SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: ResponsiveUtils.cardPadding(context),
+          child: Column(children: [
           Icon(Icons.quiz_outlined, size: 48,
               color: Theme.of(context).colorScheme.primaryContainer),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
@@ -1216,6 +1218,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             label: Text(l10n.uploadMaterials),
           ),
         ]),
+        ),
       ),
     );
   }
@@ -1239,7 +1242,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return RefreshIndicator(
       onRefresh: _loadSubjects,
       child: SingleChildScrollView(
-        padding: ResponsiveUtils.listPadding(context),
+        // Extra bottom room so the floating action button never covers
+        // the last card (e.g. the subject practice card).
+        padding: ResponsiveUtils.listPadding(context)
+            .add(const EdgeInsets.only(bottom: 88)),
         physics: const AlwaysScrollableScrollPhysics(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
