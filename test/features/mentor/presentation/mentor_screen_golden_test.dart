@@ -8,8 +8,6 @@
 // tests in `mentor_screen_basic_test.dart` etc. cannot.
 //
 // See: docs/development/visual-testing.md
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,37 +23,7 @@ import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgent
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'mentor_screen_test_helpers.dart';
-
-/// Locates the StudyKing project root by walking up from the current working
-/// directory to the nearest ancestor containing a `pubspec.yaml`.
-String _projectRoot() {
-  var dir = Directory.current;
-  while (dir.path != dir.parent.path) {
-    if (File('${dir.path}/pubspec.yaml').existsSync()) {
-      return dir.path;
-    }
-    dir = dir.parent;
-  }
-  return Directory.current.path;
-}
-
-/// Asserts that [pngBytes] matches the golden file at [relativePath].
-///
-/// `matchesGoldenFile` decodes the PNG bytes (real engine work) to compare
-/// pixels. Under `flutter test` the FakeAsync clock cannot drive that work, so
-/// the comparison runs inside the test binding's `runAsync` — the same idiom
-/// the `flutter_to_image` package uses for `toImage`/`toByteData`.
-Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
-  final binding = TestWidgetsFlutterBinding.instance;
-  final uri = goldenFileComparator.getTestUri(Uri.parse(relativePath), null);
-  await binding.runAsync<void>(() async {
-    if (autoUpdateGoldenFiles) {
-      await goldenFileComparator.update(uri, pngBytes);
-    } else {
-      await goldenFileComparator.compare(pngBytes, uri);
-    }
-  });
-}
+import '../../../helpers/visual_goldens.dart';
 
 /// Builds `MentorScreen` wrapped in `MaterialApp` + `ProviderScope` with the
 /// same hand-written fakes from `mentor_screen_test_helpers.dart`.
@@ -72,6 +40,7 @@ Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
 Widget _buildMentorScreen(Locale locale, ThemeMode theme, double textScale) {
   final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
   return MaterialApp(
+    debugShowCheckedModeBanner: !exportingScreenshots,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -105,6 +74,7 @@ Widget _buildMentorScreen(Locale locale, ThemeMode theme, double textScale) {
 void Function(FlutterErrorDetails)? _originalOnError;
 
 void main() {
+  setUpAll(loadScreenshotFonts);
   // Golden tests compare pixels, not layout overflow. If a matrix item overflows
   // at narrow phone widths, the overflow is visible in the golden itself.
   // Suppress the framework's error reporting so the test can still capture pixels.
@@ -113,10 +83,6 @@ void main() {
     FlutterError.onError = (FlutterErrorDetails details) {
       FlutterError.dumpErrorToConsole(details);
     };
-    final root = _projectRoot();
-    goldenFileComparator = LocalFileComparator(
-      Uri.file('$root/.goldens_root_placeholder'),
-    );
   });
 
   tearDown(() {
@@ -129,7 +95,10 @@ void main() {
     // own MaterialApp widget tree.
     testWidgets('matches goldens across locale x width x theme', (tester) async {
       const locales = [Locale('en'), Locale('es')];
-      const sizes = [Size(375, 800), Size(1200, 800)];
+      final sizes = screenshotScreenSizes(const [
+        Size(375, 800),
+        Size(1200, 800),
+      ]);
       const themes = [ThemeMode.light, ThemeMode.dark];
 
       for (final locale in locales) {
@@ -142,7 +111,7 @@ void main() {
             );
             expect(png, isNotEmpty);
             final path = buildGoldenPath('mentor_screen', locale, size, theme);
-            await _expectGolden(png, path);
+            await expectVisualGolden(png, path);
           }
         }
       }
@@ -168,7 +137,7 @@ void main() {
         final path = buildGoldenPathWithTextScale(
           'mentor_screen', const Locale('en'), size, textScale, ThemeMode.light,
         );
-        await _expectGolden(png, path);
+        await expectVisualGolden(png, path);
       }
     });
   });

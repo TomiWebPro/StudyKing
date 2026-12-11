@@ -18,8 +18,6 @@
 //
 // See: docs/development/visual-testing.md
 // See: AGENTS.md — hand-written fakes, ProviderScope overrides, no Hive I/O.
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -78,37 +76,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart' sho
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
-/// Locates the StudyKing project root by walking up from the current working
-/// directory to the nearest ancestor containing a `pubspec.yaml`.
-String _projectRoot() {
-  var dir = Directory.current;
-  while (dir.path != dir.parent.path) {
-    if (File('${dir.path}/pubspec.yaml').existsSync()) {
-      return dir.path;
-    }
-    dir = dir.parent;
-  }
-  return Directory.current.path;
-}
-
-/// Asserts that [pngBytes] matches the golden file at [relativePath].
-///
-/// `matchesGoldenFile` decodes the PNG bytes (real engine work) to compare
-/// pixels. Under `flutter test` the FakeAsync clock cannot drive that work, so
-/// the comparison runs inside the test binding's `runAsync` — the same idiom
-/// the `flutter_to_image` package uses for `toImage`/`toByteData`.
-Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
-  final binding = TestWidgetsFlutterBinding.instance;
-  final uri = goldenFileComparator.getTestUri(Uri.parse(relativePath), null);
-  await binding.runAsync<void>(() async {
-    if (autoUpdateGoldenFiles) {
-      await goldenFileComparator.update(uri, pngBytes);
-    } else {
-      await goldenFileComparator.compare(pngBytes, uri);
-    }
-  });
-}
+import '../../../helpers/visual_goldens.dart';
 
 // ---------------------------------------------------------------------------
 // Hand-written fakes (no mockito/mocktail) — mirror the fakes already proven
@@ -552,6 +520,7 @@ Widget _buildDashboardApp({
       subjectListProvider.overrideWith((ref) async => <Subject>[]),
     ],
     child: MaterialApp(
+      debugShowCheckedModeBanner: !exportingScreenshots,
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -572,18 +541,13 @@ Widget _buildDashboardApp({
 }
 
 void main() {
+  setUpAll(loadScreenshotFonts);
   // Ensure the binding exists before setUp so that FlutterError.onError
   // is available to override. Note: TestWidgetsFlutterBinding's _runTest
   // overwrites FlutterError.onError *inside* each test body (after setUp),
   // so the no-op override must be applied inside the test body itself.
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    final root = _projectRoot();
-    goldenFileComparator = LocalFileComparator(
-      Uri.file('$root/.goldens_root_placeholder'),
-    );
-  });
 
   group('DashboardScreen goldens', () {
     // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
@@ -606,7 +570,10 @@ void main() {
 
       try {
         const locales = [Locale('en'), Locale('es')];
-        const sizes = [Size(375, 800), Size(1200, 800)];
+        final sizes = screenshotScreenSizes(const [
+          Size(375, 800),
+          Size(1200, 800),
+        ]);
         const themes = [ThemeMode.light, ThemeMode.dark];
 
         for (final locale in locales) {
@@ -623,7 +590,7 @@ void main() {
               );
               expect(png, isNotEmpty);
               final path = buildGoldenPath('dashboard_screen', locale, size, theme);
-              await _expectGolden(png, path);
+              await expectVisualGolden(png, path);
             }
           }
         }

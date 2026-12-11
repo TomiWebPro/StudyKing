@@ -8,8 +8,6 @@
 // widget tests in `summary_row_test.dart` cannot.
 //
 // See: docs/development/visual-testing.md
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,50 +15,15 @@ import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/summary_row.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
-/// Locates the StudyKing project root by walking up from the current working
-/// directory to the nearest ancestor containing a `pubspec.yaml`.
-String _projectRoot() {
-  var dir = Directory.current;
-  while (dir.path != dir.parent.path) {
-    if (File('${dir.path}/pubspec.yaml').existsSync()) {
-      return dir.path;
-    }
-    dir = dir.parent;
-  }
-  return Directory.current.path;
-}
-
-/// Asserts that [pngBytes] matches the golden file at [relativePath].
-///
-/// `matchesGoldenFile` decodes the PNG bytes (real engine work) to compare
-/// pixels. Under `flutter test` the FakeAsync clock cannot drive that work, so
-/// the comparison runs inside the test binding's `runAsync` — the same idiom
-/// the `flutter_to_image` package uses for `toImage`/`toByteData`.
-Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
-  final binding = TestWidgetsFlutterBinding.instance;
-  final uri = goldenFileComparator.getTestUri(Uri.parse(relativePath), null);
-  await binding.runAsync<void>(() async {
-    if (autoUpdateGoldenFiles) {
-      await goldenFileComparator.update(uri, pngBytes);
-    } else {
-      await goldenFileComparator.compare(pngBytes, uri);
-    }
-  });
-}
+import '../../../../helpers/visual_goldens.dart';
 
 void main() {
+  setUpAll(loadScreenshotFonts);
   // The package's `buildGoldenPath` produces root-relative paths such as
   // `test/goldens/summary_row_en_375_light.png`. The default
   // `GoldenFileComparator` roots relative golden keys at the *test file's*
   // directory, so from `test/features/dashboard/.../widgets/` that would look
   // in the wrong place. Override it to root lookups at the project root.
-  setUp(() {
-    final root = _projectRoot();
-    goldenFileComparator = LocalFileComparator(
-      Uri.file('$root/.goldens_root_placeholder'),
-    );
-  });
 
   /// Non-zero stats so the golden images are visually meaningful and locale
   /// differences (e.g. `85.0%` vs `85,0%`) are clearly visible.
@@ -94,7 +57,7 @@ void main() {
       expect(matrix.length, locales.length * sizes.length * themes.length);
       for (final entry in matrix.entries) {
         expect(entry.value, isNotEmpty);
-        await _expectGolden(entry.value, entry.key);
+        await expectVisualGolden(entry.value, entry.key);
       }
     });
 
@@ -118,7 +81,7 @@ void main() {
       expect(sweep.length, 3);
       for (final entry in sweep.entries) {
         expect(entry.value, isNotEmpty);
-        await _expectGolden(entry.value, entry.key);
+        await expectVisualGolden(entry.value, entry.key);
       }
     });
   });

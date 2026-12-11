@@ -4,8 +4,6 @@
 // labels in Spanish vs English, text-scale readability).
 //
 // See: docs/development/visual-testing.md
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,32 +11,7 @@ import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
-/// Locates the StudyKing project root by walking up from the current working
-/// directory to the nearest ancestor containing a `pubspec.yaml`.
-String _projectRoot() {
-  var dir = Directory.current;
-  while (dir.path != dir.parent.path) {
-    if (File('${dir.path}/pubspec.yaml').existsSync()) {
-      return dir.path;
-    }
-    dir = dir.parent;
-  }
-  return Directory.current.path;
-}
-
-/// Asserts that [pngBytes] matches the golden file at [relativePath].
-Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
-  final binding = TestWidgetsFlutterBinding.instance;
-  final uri = goldenFileComparator.getTestUri(Uri.parse(relativePath), null);
-  await binding.runAsync<void>(() async {
-    if (autoUpdateGoldenFiles) {
-      await goldenFileComparator.update(uri, pngBytes);
-    } else {
-      await goldenFileComparator.compare(pngBytes, uri);
-    }
-  });
-}
+import '../../../../helpers/visual_goldens.dart';
 
 /// Builds a deterministic set of daily-trend entries anchored to a fixed date
 /// so goldens are reproducible regardless of when the test runs.
@@ -57,19 +30,10 @@ List<DailyTrendEntry> _buildFixedTrend(DateTime anchorDate) {
 }
 
 void main() {
+  setUpAll(loadScreenshotFonts);
   // A fixed "today" value so goldens are reproducible regardless of when
   // the test runs — the heatmap anchors its grid from 7 days before this date.
   final kAnchorDate = DateTime(2026, 10, 20);
-
-  setUp(() {
-    // Override the default LocalFileComparator so golden keys that start with
-    // `test/goldens/…` resolve relative to the project root rather than the
-    // test file's directory.
-    final root = _projectRoot();
-    goldenFileComparator = LocalFileComparator(
-      Uri.file('$root/.goldens_root_placeholder'),
-    );
-  });
 
   group('DailyActivityHeatmap goldens', () {
     /// Widget-under-test factory: wraps the heatmap in MaterialApp scaffolding
@@ -78,6 +42,7 @@ void main() {
       final trend = _buildFixedTrend(kAnchorDate);
 
       return MaterialApp(
+        debugShowCheckedModeBanner: !exportingScreenshots,
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -111,7 +76,7 @@ void main() {
         );
 
         expect(lightPng, isNotEmpty);
-        await _expectGolden(
+        await expectVisualGolden(
           lightPng,
           buildGoldenPath(
             'daily_activity_heatmap',
@@ -132,7 +97,7 @@ void main() {
         );
 
         expect(darkPng, isNotEmpty);
-        await _expectGolden(
+        await expectVisualGolden(
           darkPng,
           buildGoldenPath(
             'daily_activity_heatmap',
@@ -156,6 +121,7 @@ void main() {
       for (final textScale in [1.0, 1.5, 2.0]) {
         final png = await renderWidgetToPng(
           MaterialApp(
+            debugShowCheckedModeBanner: !exportingScreenshots,
             locale: locale,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
@@ -178,7 +144,7 @@ void main() {
         );
 
         expect(png, isNotEmpty);
-        await _expectGolden(
+        await expectVisualGolden(
           png,
           buildGoldenPathWithTextScale(
             'daily_activity_heatmap',

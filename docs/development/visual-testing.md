@@ -920,6 +920,32 @@ expect(rtl, isNot(equals(ltr)));
 
 ---
 
+## Export screenshots for review
+
+From PowerShell at the StudyKing project root, run:
+
+```powershell
+./scripts/generate_screenshots.ps1
+```
+
+The command runs the existing screenshot fixtures, loads Roboto and Material
+Icons from the Flutter SDK, and prints the PNG count and the path to a fresh
+folder under `build/screenshots/`. These exports leave `test/goldens/` available
+for the usual baseline comparisons.
+
+Full-screen exports include phone (375 px wide), compact desktop (1200 ×
+800), portrait tablet (768 × 1024), laptop (1440 × 900), and wide desktop
+(1920 × 1080) in logical pixels. Each size runs in English and Spanish, in
+light and dark themes. Filenames include the logical width, so
+`tutor_screen_es_1920_dark.png` identifies the wide desktop export. Widget
+and text-scale sweeps use their existing fixture sizes.
+
+When adding a screenshot suite under `test/features/`, name it
+`*_golden_test.dart`, register `setUpAll(loadScreenshotFonts)`, and submit PNGs
+through `expectVisualGolden` from `test/helpers/visual_goldens.dart`.
+
+---
+
 ## Regenerating after intentional UI changes
 
 1. Run with `--update-goldens`:

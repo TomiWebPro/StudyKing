@@ -8,8 +8,6 @@
 // tests in `tutor_screen_test.dart` cannot.
 //
 // See: docs/development/visual-testing.md
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +38,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart';
+import '../../../helpers/visual_goldens.dart';
 
 // ---------------------------------------------------------------------------
 // Fakes — hand-written (no mockito/mocktail) per AGENTS.md. No Hive I/O.
@@ -284,37 +283,6 @@ class _FakeTutorService extends TutorService {
 // Widget builder
 // ---------------------------------------------------------------------------
 
-/// Locates the StudyKing project root by walking up from the current working
-/// directory to the nearest ancestor containing a `pubspec.yaml`.
-String _projectRoot() {
-  var dir = Directory.current;
-  while (dir.path != dir.parent.path) {
-    if (File('${dir.path}/pubspec.yaml').existsSync()) {
-      return dir.path;
-    }
-    dir = dir.parent;
-  }
-  return Directory.current.path;
-}
-
-/// Asserts that [pngBytes] matches the golden file at [relativePath].
-///
-/// `matchesGoldenFile` decodes the PNG bytes (real engine work) to compare
-/// pixels. Under `flutter test` the FakeAsync clock cannot drive that work, so
-/// the comparison runs inside the test binding's `runAsync` — the same idiom
-/// the `flutter_to_image` package uses for `toImage`/`toByteData`.
-Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
-  final binding = TestWidgetsFlutterBinding.instance;
-  final uri = goldenFileComparator.getTestUri(Uri.parse(relativePath), null);
-  await binding.runAsync<void>(() async {
-    if (autoUpdateGoldenFiles) {
-      await goldenFileComparator.update(uri, pngBytes);
-    } else {
-      await goldenFileComparator.compare(pngBytes, uri);
-    }
-  });
-}
-
 /// Builds `TutorScreen` wrapped in `MaterialApp` + `ProviderScope` with
 /// hand-written fakes.
 ///
@@ -330,6 +298,7 @@ Future<void> _expectGolden(Uint8List pngBytes, String relativePath) async {
 Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
   final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
   return MaterialApp(
+    debugShowCheckedModeBanner: !exportingScreenshots,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -365,6 +334,7 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
 void Function(FlutterErrorDetails)? _originalOnError;
 
 void main() {
+  setUpAll(loadScreenshotFonts);
   // Golden tests compare pixels, not layout overflow. If a matrix item overflows
   // at narrow phone widths, the overflow is visible in the golden itself.
   // Suppress the framework's error reporting so the test can still capture pixels.
@@ -378,10 +348,6 @@ void main() {
     FlutterError.onError = (FlutterErrorDetails details) {
       // Intentionally empty — overflow is visible in the golden image itself.
     };
-    final root = _projectRoot();
-    goldenFileComparator = LocalFileComparator(
-      Uri.file('$root/.goldens_root_placeholder'),
-    );
   });
 
   tearDown(() {
@@ -394,7 +360,10 @@ void main() {
     // own MaterialApp widget tree.
     testWidgets('matches goldens across locale x width x theme', (tester) async {
       const locales = [Locale('en'), Locale('es')];
-      const sizes = [Size(375, 800), Size(1200, 800)];
+      final sizes = screenshotScreenSizes(const [
+        Size(375, 800),
+        Size(1200, 800),
+      ]);
       const themes = [ThemeMode.light, ThemeMode.dark];
 
       for (final locale in locales) {
@@ -407,7 +376,7 @@ void main() {
             );
             expect(png, isNotEmpty);
             final path = buildGoldenPath('tutor_screen', locale, size, theme);
-            await _expectGolden(png, path);
+            await expectVisualGolden(png, path);
           }
         }
       }
@@ -432,7 +401,7 @@ void main() {
         final path = buildGoldenPathWithTextScale(
           'tutor_screen', const Locale('en'), size, textScale, ThemeMode.light,
         );
-        await _expectGolden(png, path);
+        await expectVisualGolden(png, path);
       }
     });
   });
