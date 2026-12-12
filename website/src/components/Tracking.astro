@@ -1,0 +1,69 @@
+---
+import { topics } from "../scripts/areas/tracking.js";
+import Ring from "./widgets/Ring.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+---
+
+<section class="band" id="tracking" x-data="trackingDemo" @go-topic.window="selected = $event.detail">
+  <div class="wrap">
+    <SectionHead
+      label="Progress tracking"
+      title="It knows where you’re slipping."
+      lead="Pick a subject. See what needs work before your next exam."
+    />
+
+    <div class="tracker panel" aria-label="Progress tracking demo">
+      <div class="tracker-head panel-head">
+        <div>
+          <p class="label">Progress</p>
+          <h3 class="tracker-title">Spring term · sample</h3>
+        </div>
+        <div class="tabs" role="group" aria-label="Time range">
+          <button type="button" :aria-pressed="range === 'week'" @click="range = 'week'">Week</button>
+          <button type="button" :aria-pressed="range === 'term'" @click="range = 'term'">Term</button>
+          <button type="button" :aria-pressed="range === 'all'" @click="range = 'all'">All time</button>
+        </div>
+      </div>
+
+      <div class="tracker-grid">
+        <div class="rings">
+          <Ring label="mastery" value="mastery" fallback="64" big />
+          <div class="small-rings">
+            <Ring label="syllabus" value="syllabus" fallback="52" />
+            <Ring label="retention" value="retention" fallback="81" />
+          </div>
+        </div>
+
+        <div class="topic-panel">
+          <p class="label">By subject</p>
+          <div class="topic-bars">
+            {topics.map((topic, topicIndex) => (
+              <button
+                class="topic"
+                type="button"
+                :class={`selected === ${topicIndex} ? 'is-active' : ''`}
+                @click={`selected = ${topicIndex}`}
+              >
+                <span class="topic-name">{topic.name}</span>
+                <span class="topic-track"><span class="topic-fill" style={`--v:${topic.value}`}></span></span>
+                <span class="topic-val">{topic.value}</span>
+              </button>
+            ))}
+          </div>
+          <p class="topic-detail" aria-live="polite" x-text="detail">Tap a subject to see what’s at risk.</p>
+        </div>
+
+        <div class="heat-panel">
+          <p class="label">Study time · last 12 weeks</p>
+          <div class="heatmap" role="img" :aria-label="'Study time heatmap · ' + range + ' view'">
+            <template x-for="(cell, cellIndex) in heat" :key="cellIndex">
+              <i class="heat-cell" :data-l="cell.level" :title="cell.title"></i>
+            </template>
+          </div>
+          <div class="heat-legend"><span>less</span><i style="--l:0"></i><i style="--l:1"></i><i style="--l:2"></i><i style="--l:3"></i><i style="--l:4"></i><span>more</span></div>
+          <p class="heat-note">12 weeks of practice</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,161 @@
+---
+import Icon from "./widgets/Icon.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+
+const sources = [
+  {
+    kind: "Lecture recording",
+    title: "A two-hour lecture, no notes.",
+    body: "Upload the recording and walk away. StudyKing transcribes the audio, splits it into topics and turns it into questions that link back to the recording.",
+    tags: "MP4 · WEBM · MP3 · M4A · OGG",
+  },
+  {
+    kind: "Online video",
+    title: "A link becomes a lesson.",
+    body: "Paste a YouTube link or any video page URL and you're done. StudyKing pulls the transcript, keeps the structure and builds practice from what was actually said.",
+    tags: "Video links · auto transcript",
+  },
+  {
+    kind: "Course site or docs",
+    title: "Half a degree in browser tabs.",
+    body: "Point it at a documentation page, wiki or article. StudyKing extracts the readable text and maps it onto your existing topics.",
+    tags: "URL · HTML",
+  },
+  {
+    kind: "Textbook or paper",
+    title: "Chapters, figures, page refs.",
+    body: "Upload the whole textbook or a single chapter. StudyKing does the reading; every question keeps its page reference so you can check the source.",
+    tags: "PDF · EPUB",
+  },
+  {
+    kind: "Slides, notes, spreadsheets",
+    title: "The deck your lecturer rushed.",
+    body: "Upload the slides, DOCX notes or spreadsheet rows. StudyKing parses them into concepts, then groups them into a plan.",
+    tags: "PPTX · DOCX · XLSX · MD · TXT",
+  },
+  {
+    kind: "Photos & whiteboards",
+    title: "Your handwriting counts.",
+    body: "Photograph the whiteboard or a page of notes and upload the picture. StudyKing reads it with OCR, including labels written by hand — you type nothing.",
+    tags: "JPG · PNG",
+  },
+];
+
+const topics = [
+  { label: "Photography", value: "Photograph the night sky" },
+  { label: "Calculus II", value: "Calculus II" },
+  { label: "Spanish B2", value: "Spanish B2" },
+  { label: "Guitar", value: "Play my first song on guitar" },
+];
+---
+
+<section class="block first" id="targeted">
+  <div class="wrap">
+    <SectionHead title="What do you want to learn?" rays />
+
+    <div class="builder panel" id="how" x-data="plannerDemo">
+      <div class="builder-form">
+        <div class="tabs" role="group" aria-label="Plan source" hidden :hidden="false">
+          <button type="button" :aria-pressed="source === 'generate'" @click="setSource('generate')">Start with an idea</button>
+          <button type="button" :aria-pressed="source === 'upload'" @click="setSource('upload')">Use my materials</button>
+        </div>
+
+        <div class="syllabus-panels">
+          <div data-syllabus-panel="upload" hidden :hidden="source !== 'upload'">
+            <div class="dropzone">
+              <Icon name="i-upload" />
+              <b>Sample upload · Organic chemistry</b>
+              <span>Textbook.pdf · Lecture.mp4 · Syllabus.docx</span>
+            </div>
+          </div>
+          <div data-syllabus-panel="generate" :hidden="source !== 'generate'">
+            <label for="syllabusTopic">Your goal</label>
+            <input
+              type="text"
+              id="syllabusTopic"
+              maxlength="100"
+              placeholder="Teach me guitar in 30 days"
+              x-ref="topic"
+              x-model="goal"
+              @input="plan = null"
+              @keydown.enter.prevent="build()"
+            />
+            <div class="chips">
+              {topics.map((topic) => (
+                <button type="button" @click={`pickTopic('${topic.value}')`}>{topic.label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="button primary" id="syllabusRun" hidden :hidden="false" @click="build()">
+          Build my plan <Icon name="arrow" />
+        </button>
+        <p class="fine">Sample plans only. The app builds your full course.</p>
+      </div>
+
+      <div id="syllabusPlan" aria-live="polite">
+        <noscript>
+          <div class="plan-empty">
+            <h3>A tutor for anything.</h3>
+            <p>Languages, music, exams, bread — type your own goal.</p>
+            <div class="chips">
+              <span>Spanish B2</span><span>Guitar</span><span>Python</span>
+              <span>Japanese N5</span><span>Sourdough</span><span>Quantum physics</span>
+            </div>
+          </div>
+        </noscript>
+        <template x-if="!plan">
+          <div class="plan-empty">
+            <h3>A tutor for anything.</h3>
+            <p>Tap one — or type your own goal.</p>
+            <div class="chips">
+              <button type="button" @click="pickTopic('Spanish B2')">Spanish B2</button>
+              <button type="button" @click="pickTopic('Guitar')">Guitar</button>
+              <button type="button" @click="pickTopic('Python')">Python</button>
+              <button type="button" @click="pickTopic('Japanese N5')">Japanese N5</button>
+              <button type="button" @click="pickTopic('Sourdough')">Sourdough</button>
+              <button type="button" @click="pickTopic('Quantum physics')">Quantum physics</button>
+            </div>
+          </div>
+        </template>
+        <template x-if="plan">
+          <div class="plan-result">
+            <h3 x-text="plan.title" :title="plan.title"></h3>
+            <ol>
+              <template x-for="(row, index) in plan.rows" :key="index">
+                <li><span x-text="row.name"></span><span x-text="row.count"></span></li>
+              </template>
+            </ol>
+            <p class="fine" x-text="plan.caption"></p>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div class="sources" aria-labelledby="materials-title">
+      <div class="sources-head">
+        <p class="label">Ingestion engine</p>
+        <h2 id="materials-title">Bring your own materials, too.</h2>
+        <p>You already have the material. Just upload the file and you're free — StudyKing reads it, splits it into topics, writes the questions and schedules the reviews. No transcribing, copying or cleaning up. A tidy syllabus is optional.</p>
+      </div>
+      <ul class="source-grid">
+        {sources.map((source) => (
+          <li class="source-card">
+            <span class="source-kind">{source.kind}</span>
+            <b>{source.title}</b>
+            <p>{source.body}</p>
+            <span class="source-tags">{source.tags}</span>
+          </li>
+        ))}
+      </ul>
+      <ol class="pipeline" aria-label="What ingestion produces">
+        <li><b>Extract</b>Text, transcript or OCR, pulled straight from your upload.</li>
+        <li><b>Structure</b>Topics, concepts and prerequisites.</li>
+        <li><b>Ask</b>Questions at several difficulty levels.</li>
+        <li><b>Schedule</b>A plan with spaced reviews.</li>
+      </ol>
+      <p class="fine sources-note">This page never uploads anything. In the app, you just upload the file and walk away — ingestion runs on your machine or with your own key.</p>
+    </div>
+  </div>
+</section>

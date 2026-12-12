@@ -1,0 +1,17 @@
+---
+import Icon from "./Icon.astro";
+
+interface Props {
+  label?: string;
+  title: string;
+  lead?: string;
+  rays?: boolean;
+}
+const { label, title, lead, rays = false } = Astro.props;
+---
+
+<div class="section-head">
+  {label && <p class="label">{label}</p>}
+  <h2 class:list={[rays && "sunny"]}>{title}{rays && <Icon name="rays" />}</h2>
+  {lead && <p>{lead}</p>}
+</div>

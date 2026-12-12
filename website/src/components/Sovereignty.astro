@@ -1,0 +1,25 @@
+---
+const providers = ["OpenRouter", "OpenAI", "Ollama", "Local endpoint"];
+---
+
+<section class="band" id="sovereignty" x-data="providerDemo">
+  <div class="wrap split">
+    <div>
+      <p class="label">Bring your own key</p>
+      <h2>Your keys. Your machine. Your data.</h2>
+      <p>Switch models without losing your study history. StudyKing charges no subscription and takes no cut.</p>
+    </div>
+    <div class="panel providers">
+      <h3>Choose your AI</h3>
+      <div class="chips" role="group" aria-label="Example provider">
+        {providers.map((provider) => (
+          <button type="button" :aria-pressed={`value === '${provider}'`} @click={`value = '${provider}'`}>
+            {provider}
+          </button>
+        ))}
+      </div>
+      <p id="providerNote" aria-live="polite" x-text="note">Use one API key to choose among hosted models.</p>
+      <p class="fine">Progress stays on your device. Requests to hosted models can include your notes and answers.</p>
+    </div>
+  </div>
+</section>

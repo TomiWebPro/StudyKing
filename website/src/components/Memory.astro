@@ -1,0 +1,103 @@
+---
+import Disclosure from "./widgets/Disclosure.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+---
+
+<section class="band" id="memory" x-data="memoryDemo">
+  <div class="wrap">
+    <SectionHead
+      label="Spaced repetition"
+      title="Stop studying what you already know."
+      lead="Each question has its own schedule. Get it right and the gap grows. Miss it and it’s back tomorrow."
+    />
+
+    <div class="memory-grid">
+      <div class="retention-card panel" :data-mode="mode">
+        <div class="retention-head panel-head">
+          <p class="label">30-day retention</p>
+          <div class="tabs" role="group" aria-label="Study strategy">
+            <button type="button" :aria-pressed="mode === 'cram'" @click="setMode('cram')">Cramming</button>
+            <button type="button" :aria-pressed="mode === 'king'" @click="setMode('king')">StudyKing</button>
+          </div>
+        </div>
+        <svg class="retention-chart" viewBox="0 0 520 240" role="img" aria-label="Retention curve comparison">
+          <g class="grid-lines" aria-hidden="true">
+            <line x1="40" y1="20" x2="500" y2="20" /><line x1="40" y1="70" x2="500" y2="70" />
+            <line x1="40" y1="120" x2="500" y2="120" /><line x1="40" y1="170" x2="500" y2="170" />
+            <line x1="40" y1="220" x2="500" y2="220" />
+            <text x="6" y="24">100</text><text x="6" y="74">75</text>
+            <text x="16" y="124">50</text><text x="16" y="174">25</text><text x="20" y="224">0</text>
+          </g>
+          <path id="comparisonPath" :d="comparisonD" aria-hidden="true" />
+          <path
+            id="retentionPath"
+            class="retention-line"
+            :class="{ 'is-drawing': drawing }"
+            pathLength="1"
+            :d="curveD"
+          />
+          <g id="retentionDots" class="retention-dots" x-html="dotsMarkup"></g>
+          <g class="axis-labels" aria-hidden="true">
+            <text x="40" y="239">day 0</text><text x="250" y="239">day 15</text><text x="462" y="239">day 30</text>
+          </g>
+        </svg>
+        <div class="retention-key">
+          <span><i class="key-line"></i>StudyKing</span>
+          <span><i class="key-dot"></i>Review</span>
+          <span><i class="key-dashed"></i>Cramming</span>
+        </div>
+        <div class="chart-result" aria-live="polite"><strong x-text="day30">97%</strong><span>on day 30 in this example</span></div>
+        <p class="fine" x-text="reviewDays">Reviews on days 2, 7 and 16.</p>
+        <p class="fine">Illustrative curves. Your results will vary.</p>
+      </div>
+
+      <div class="queue-card panel">
+        <p class="label">Your review queue</p>
+        <p class="queue-sub">Drag the bar. Topics above it count as known.</p>
+        <div class="range-field">
+          <span class="range-top">
+            <label for="threshold">Mastery</label>
+            <output id="outThreshold" for="threshold" x-text="threshold + '%'">70%</output>
+          </span>
+          <input
+            type="range"
+            id="threshold"
+            min="50"
+            max="95"
+            step="5"
+            value="70"
+            x-model.number="threshold"
+            aria-label="Mastery threshold"
+          />
+        </div>
+        <div class="queue-summary" aria-live="polite">
+          <span class="queue-pill skipped"><b x-text="skipped">4</b> skipped</span>
+          <span class="queue-pill review"><b x-text="reviewed">4</b> to review</span>
+          <span class="queue-pill risk"><b x-text="risky">2</b> at risk</span>
+        </div>
+        <ul class="queue-list">
+          <template x-for="item in queue" :key="item.name">
+            <li>
+              <button
+                type="button"
+                class="queue-item"
+                :class="item.cls"
+                :aria-label="`${item.name}, ${item.label}. Show in progress tracking.`"
+                @click="go(item.subject)"
+              >
+                <span x-text="item.name"></span>
+                <em x-text="item.label"></em>
+              </button>
+            </li>
+          </template>
+        </ul>
+        <p class="queue-note" x-text="note">2 topics are under 50% mastery and stay at risk. Raising the bar adds review, not risk.</p>
+      </div>
+    </div>
+
+    <Disclosure summary="Why does spacing beat cramming?" class="evidence">
+      <p>Reread a fact four times tonight and it’s still fresh. Recall it tomorrow and you practice pulling it from memory. <a href="https://eric.ed.gov/?id=EJ1310148">Research on spaced practice</a> shows why that helps it stick.</p>
+      <p>The chart uses fixed examples. In the app, <a href="https://github.com/TomiWebPro/StudyKing/blob/master/lib/features/practice/services/spaced_repetition_engine.dart">StudyKing’s SM-2 scheduler</a> updates each question after every attempt. Correct answers stretch the gap from one day to six and beyond, up to 200 days.</p>
+    </Disclosure>
+  </div>
+</section>

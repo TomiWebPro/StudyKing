@@ -1,0 +1,89 @@
+---
+import Icon from "./widgets/Icon.astro";
+---
+
+<section class="lesson block" id="lesson" x-data="lessonDemo">
+  <div class="wrap split">
+    <div>
+      <p class="label">Unlimited practice where you need it most</p>
+      <h2>Practice what you should.</h2>
+      <p>Not what you know by heart, and not what you’ve never been taught — practice lands where you’re weakest. A harder problem if you’re ready, a smaller step if you’re stuck. No hunting for material, no buying question packs: we generate them on the fly, in the format of your exam — built from the materials you upload, never generic.</p>
+      <div class="subjects" role="group" aria-label="Lesson subject" hidden :hidden="false">
+        <template x-for="(subject, subjectIndex) in subjects" :key="subject.title">
+          <button type="button" :aria-pressed="subjectIndex === activeSubject" @click="chooseSubject(subjectIndex)" x-text="subject.short"></button>
+        </template>
+      </div>
+      <p class="fine">Sample lesson · No sign-up or key needed</p>
+    </div>
+
+    <div class="exercise" hidden :hidden="false">
+      <div class="lesson-bar">
+        <span><img src="assets/crown.svg" width="31" height="29" alt="" />StudyKing</span>
+        <span id="counter" x-text="counter"></span>
+      </div>
+      <div class="exercise-body">
+        <h3 id="topic" tabindex="-1" x-ref="topic" x-text="title"></h3>
+        <p id="teaching" x-text="teaching"></p>
+        <p id="question" x-text="question.prompt"></p>
+
+        <div class="answers" role="group" aria-labelledby="question">
+          <template x-for="(option, optionIndex) in question.options" :key="step + '-' + optionIndex">
+            <button
+              type="button"
+              :lang="spanish ? 'es' : null"
+              :disabled="answered"
+              :class="{
+                correct: answered && optionIndex === question.answer,
+                wrong: answered && optionIndex === selected && selected !== question.answer,
+              }"
+              @click="answer(optionIndex)"
+              x-text="option"
+            ></button>
+          </template>
+        </div>
+
+        <template x-if="!answered">
+          <div class="chips assist-row" role="group" aria-label="Help with this question">
+            <button type="button" :aria-pressed="hintOpen" @click="hintOpen = !hintOpen; aiOpen = false">Hint</button>
+            <button type="button" :aria-pressed="aiOpen" @click="aiOpen = !aiOpen; hintOpen = false">Ask AI</button>
+          </div>
+        </template>
+
+        <div role="status" id="feedback">
+          <template x-if="!answered && !hintOpen && !aiOpen">
+            <span class="feedback-hint">Pick an answer to check your reasoning.</span>
+          </template>
+          <template x-if="!answered && hintOpen">
+            <span class="assist-hint"><b>Hint · </b><span x-text="question.hint"></span></span>
+          </template>
+          <template x-if="!answered && !hintOpen && aiOpen">
+            <span class="ai-reply"><b>StudyKing · sample reply · </b><span x-text="question.ai"></span></span>
+          </template>
+          <template x-if="answered">
+            <span>
+              <span x-text="feedbackText"></span>
+              <template x-if="feedbackDue">
+                <strong x-text="feedbackDue"></strong>
+              </template>
+              <template x-if="feedbackReason">
+                <span x-text="feedbackReason"></span>
+              </template>
+            </span>
+          </template>
+        </div>
+
+        <button class="button primary next" type="button" :disabled="!answered" x-ref="next" @click="nextQuestion()">
+          <span x-text="nextLabel"></span><Icon name="arrow" />
+        </button>
+      </div>
+    </div>
+
+    <noscript>
+      <div class="exercise exercise-body">
+        <h3>Finding a percentage</h3>
+        <p>Ten percent is one tenth. To find 20% of a number, divide it by ten and double the result.</p>
+        <details><summary>What is 20% of 60? Show answer</summary><p>One tenth of 60 is 6. Double it to get 12.</p></details>
+      </div>
+    </noscript>
+  </div>
+</section>

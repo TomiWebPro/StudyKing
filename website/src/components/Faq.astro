@@ -1,0 +1,39 @@
+---
+import Disclosure from "./widgets/Disclosure.astro";
+
+const screens = [
+  ["app_shell.webp", "StudyKing dashboard with a mastery summary and next lesson.", "Dashboard"],
+  ["planner_screen.webp", "Study planner showing a week of scheduled lessons.", "Study planner"],
+  ["mentor_screen.webp", "AI mentor screen with a suggested next action.", "AI mentor"],
+  ["practice_screen.webp", "Practice screen with a question and answer options.", "Practice"],
+];
+---
+
+<section class="faq wrap block" id="faq">
+  <h2>See the app</h2>
+
+  <div class="tour" x-data="tourDialog">
+    <button class="tour-open" type="button" aria-haspopup="dialog" aria-controls="tourDialog" @click="open()">
+      <span>Explore four StudyKing screens</span><span class="tour-plus" aria-hidden="true">+</span>
+    </button>
+
+    <dialog id="tourDialog" class="tour-dialog" aria-label="Four StudyKing screens" x-ref="dialog" @click="backdrop($event)">
+      <form method="dialog"><button aria-label="Close screenshots">×</button></form>
+      <div class="gallery">
+        {screens.map(([src, alt, caption]) => (
+          <figure>
+            <img src={`assets/${src}`} width="2400" height="1600" alt={alt} loading="lazy" />
+            <figcaption>{caption}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </dialog>
+  </div>
+
+  <Disclosure summary="How do I get started?">
+    <p>Build StudyKing from <a href="https://github.com/TomiWebPro/StudyKing#readme">the Flutter source</a>. Connect your AI provider or use a local model. Add a subject and upload your materials, or tell the planner your goal.</p>
+  </Disclosure>
+  <Disclosure summary="Can I trust every answer?">
+    <p>AI can make mistakes. Ask for the steps and check them against your course materials.</p>
+  </Disclosure>
+</section>

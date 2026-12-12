@@ -1,0 +1,26 @@
+.hero {
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: clamp(620px, 48vw, 815px); display: grid; align-items: center;
+  padding: clamp(105px, 9.5vw, 170px) 0 clamp(80px, 7.3vw, 125px);
+  background: #dcf1ff;
+}
+.landscape, .hero::after { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2 }
+.hero::after {
+  content: ""; z-index: -1;
+  background: linear-gradient(90deg, #f8fcff85, #f1faff4a 36%, transparent 58%),
+              radial-gradient(ellipse 52% 50% at 15% 65%, #f6fcffd9, #eef9ff77 53%, transparent 81%),
+              linear-gradient(#edf9ffa8, transparent 26%);
+}
+h1 { font-size: clamp(4.2rem, 6.15vw, 6.2rem); line-height: 1.045; letter-spacing: -.038em; word-spacing: .04em; margin-left: -.05em }
+h1 span { isolation: isolate; color: var(--blue); position: relative; display: inline-block }
+h1 svg { position: absolute; width: 103%; height: .25em; left: 0; bottom: -.225em; z-index: -1 }
+.hero h1 + p {
+  margin-top: clamp(30px, 2.65vw, 44px); font-size: clamp(1.1rem, 1.45vw, 1.4rem); line-height: 1.58;
+  max-width: min(36vw, 540px); color: #263d5d; letter-spacing: -.012em; font-weight: 550;
+}
+.actions { flex-wrap: wrap; gap: 14px; margin-top: clamp(24px, 2.2vw, 34px) }
+.pledge { gap: .8em; margin-top: 20px; font-size: clamp(.78rem, 1vw, .95rem); font-weight: 650; color: #243f5b }
+.pledge a { color: inherit; text-decoration: none }
+.pledge a:hover { text-decoration: underline }
+.pledge i { width: .3em; height: .3em; background: currentColor; border-radius: 100% }
+.wave { position: absolute; bottom: -1px; left: 0; width: 100%; height: clamp(32px, 3.2vw, 58px) }

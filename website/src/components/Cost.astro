@@ -1,0 +1,93 @@
+---
+import Disclosure from "./widgets/Disclosure.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+
+const jobs = [
+  ["Diagnose gaps", "Spot weak topics after every answer."],
+  ["Plan lessons", "Turn a syllabus or a goal into a schedule."],
+  ["Teach one-on-one", "Ask for another explanation, even at midnight."],
+  ["Mark homework", "Get feedback while the problem is fresh."],
+  ["Schedule reviews", "Time each question with spaced repetition."],
+  ["Keep you on track", "Follow up between lessons and flag missed reviews."],
+];
+---
+
+<section class="band" id="cost" x-data="costDemo">
+  <div class="wrap">
+    <SectionHead
+      title="The private tutor, replaced."
+      lead="Everything you hire a tutor for, without the hourly bill."
+      rays
+    />
+
+    <div class="split costs">
+      <div class="jobs">
+        <h3>What StudyKing takes over</h3>
+        <ul>
+          {jobs.map(([title, body]) => (
+            <li><b>{title}</b>{body}</li>
+          ))}
+        </ul>
+      </div>
+
+      <div id="calc">
+        <p class="label">Annual cost · Example</p>
+        <h3>What would you pay this year?</h3>
+        <div class="totals" aria-live="polite" aria-atomic="true">
+          <div>Human tutor<strong x-text="tutorCost">$3,240.00</strong></div>
+          <div>AI tokens<strong x-text="aiCost">$552.96</strong></div>
+          <div>StudyKing<strong>$0</strong></div>
+        </div>
+
+        <div class="inputs" hidden :hidden="false">
+          <div class="field">
+            <label for="rangeHours">Hours per week</label>
+            <output for="rangeHours" x-text="hoursLabel">3</output>
+            <input type="range" id="rangeHours" min="1" max="10" step=".5" value="3" x-model.number="hours" :aria-valuetext="hoursLabel" />
+          </div>
+          <div class="field">
+            <label for="rangeRate">Tutor’s hourly rate</label>
+            <output for="rangeRate" x-text="rateLabel">$30</output>
+            <input type="range" id="rangeRate" min="0" max="1000" step="1" value="600" x-model.number="ratePos" :aria-valuetext="rateLabel" />
+          </div>
+          <div class="field">
+            <label for="rangeWeeks">Weeks per year</label>
+            <output for="rangeWeeks" x-text="weeksLabel">36</output>
+            <input type="range" id="rangeWeeks" min="1" max="52" value="36" x-model.number="weeks" :aria-valuetext="weeksLabel" />
+          </div>
+
+          <Disclosure summary="Adjust token costs">
+            <div class="field">
+              <label for="input">Input tokens per hour</label>
+              <output for="input" x-text="inTokensLabel">4M</output>
+              <input type="range" id="input" min="0" max="1000" step="1" value="600" x-model.number="inPos" :aria-valuetext="inTokensLabel" />
+            </div>
+            <div class="field">
+              <label for="cached">Input cached</label>
+              <output for="cached" x-text="cachedLabel">80%</output>
+              <input type="range" id="cached" min="50" max="97" step="1" value="80" x-model.number="cachedPct" :aria-valuetext="cachedLabel" />
+            </div>
+            <div class="field">
+              <label for="output">Output tokens per hour</label>
+              <output for="output" x-text="outTokensLabel">1M</output>
+              <input type="range" id="output" min="0" max="1000" step="1" value="600" x-model.number="outPos" :aria-valuetext="outTokensLabel" />
+            </div>
+            <div class="field">
+              <label for="in-price">Input price per million tokens</label>
+              <output for="in-price" x-text="inPriceLabel">$1.00</output>
+              <input type="range" id="in-price" min="0" max="1000" step="1" value="600" x-model.number="inPricePos" :aria-valuetext="inPriceLabel" />
+            </div>
+            <div class="field">
+              <label for="out-price">Output price per million tokens</label>
+              <output for="out-price" x-text="outPriceLabel">$4.00</output>
+              <input type="range" id="out-price" min="0" max="1000" step="1" value="600" x-model.number="outPricePos" :aria-valuetext="outPriceLabel" />
+            </div>
+          </Disclosure>
+        </div>
+
+        <p class="fine">Your provider bills for tokens, the text your AI reads and writes. Cached input is billed at 10%. Your token cost might drop significantly with a token plan.</p>
+        <p class="fine" id="formula" x-text="formula">108 hours · $5.12/hour · 80% cached</p>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,39 @@
+---
+import Icon from "./widgets/Icon.astro";
+---
+
+<section class="block wrap split reminders" id="nudges" x-data="nudgesDemo">
+  <div>
+    <p class="label">Between lessons</p>
+    <h2>A tutor who texts you first.</h2>
+    <p>Forgot to study? Studied too long? StudyKing nudges you both ways.</p>
+    <label class="late">
+      <input id="lateToggle" type="checkbox" role="switch" :checked="late" @change="setLate($event.target.checked)" />
+      Show a late-night reminder
+    </label>
+  </div>
+
+  <div class="phone" aria-label="Nudge notification demo">
+    <div class="phone-top">
+      <span x-text="time"></span>
+      <span class="phone-notch" aria-hidden="true"></span>
+      <span>Mon</span>
+    </div>
+    <div class="phone-screen">
+      <div class="nudge-card" aria-live="polite" :class="{ 'is-swap': swapping }">
+        <div class="nudge-app">
+          <span class="nudge-logo"><Icon name="i-crown" /></span>
+          <span>STUDYKING · now</span>
+        </div>
+        <p class="nudge-title" x-text="shown.title"></p>
+        <p class="nudge-body" x-text="shown.body"></p>
+        <div class="nudge-actions">
+          <button class="button primary" type="button" @click="advance()" x-text="shown.action"></button>
+          <button class="button secondary" type="button" @click="advance()" x-text="shown.snooze"></button>
+        </div>
+      </div>
+      <p class="phone-hint" x-text="hint"></p>
+    </div>
+    <div class="phone-home" aria-hidden="true"></div>
+  </div>
+</section>

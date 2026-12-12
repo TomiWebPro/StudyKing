@@ -1,0 +1,28 @@
+.costs { grid-template-columns: 1fr 1fr; align-items: start }
+.jobs ul { padding: 0; margin: 20px 0 0; list-style: none }
+.jobs li { padding: 14px 0; border-top: 1px solid #cbddec; display: grid; align-items: center; grid-template-columns: 24px 32% 1fr; gap: 12px; font-size: .94rem; line-height: 1.55; color: var(--text) }
+.jobs b { color: var(--ink); font-weight: 750 }
+.jobs li::before { content: "✓"; font-weight: 800; border-radius: 50%; text-align: center; background: #d3f2e6; color: #0c694f; line-height: 24px }
+
+#calc {
+  background: white; box-shadow: var(--shadow); border-radius: 26px; border: 1px solid var(--line);
+  padding: 6%; font-variant-numeric: tabular-nums;
+}
+.totals { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; font-size: .83rem; margin-top: 22px; background: var(--sky); border-radius: 16px; padding: 18px 0; font-weight: 650 }
+.totals strong { display: block; min-width: 8ch; margin-inline: auto; color: var(--blue); font-size: clamp(1.14rem, 1.85vw, 1.8rem); margin-top: 5px; letter-spacing: -.04em }
+.totals div:first-child strong { color: var(--ink) }
+.field { display: block; margin-top: 12px; font-size: .9rem; font-weight: 650 }
+output { float: right; color: var(--blue) }
+input[type=range] { width: 100%; display: block; height: 24px; margin: 4px 0 0 }
+#calc summary { font-size: 1rem; padding-block: 14px }
+#calc .field { user-select: none; -webkit-user-select: none }
+#calc .fine { margin-top: 14px }
+
+/* Token sliders drop down over the content below so the live totals stay visible. */
+#calc details { position: relative }
+#calc details[open] > .disclosure {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 2;
+  background: #fff; border: 1px solid var(--line); border-top: 0;
+  border-radius: 0 0 16px 16px; padding: 8px 20px 20px;
+  box-shadow: 0 26px 48px #183e7326;
+}

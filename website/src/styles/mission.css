@@ -1,0 +1,5 @@
+.mission { background: #fff8e6 }
+.mission .split { grid-template-columns: 1fr 1fr; gap: 6% }
+.mission img { border-radius: 28px; height: 100%; object-fit: cover; max-height: 610px }
+.mission p:not(.label) { font-size: 1.02rem }
+.mission .button { margin-top: 22px }

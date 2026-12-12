@@ -1,0 +1,23 @@
+---
+import Icon from "./widgets/Icon.astro";
+---
+
+<section class="hero" aria-labelledby="headline">
+  <img class="landscape" src="assets/summit.webp" fetchpriority="high" width="1860" height="846" alt="" />
+  <div class="wrap">
+    <h1 id="headline">
+      A tutor for<br /><span>anything.<svg aria-hidden="true" viewBox="0 0 355 24" preserveAspectRatio="none">
+          <path fill="#ffc328" stroke="none" d="M2 19Q121-11 350 10q7 2 2 6Q157 5 11 24q-13 1-9-5" />
+          <path d="M30 15Q153-5 319 6" stroke="#ffc328" stroke-width="3" />
+        </svg></span>
+    </h1>
+    <p>No textbook required. Tell StudyKing what you want to learn or upload your own materials. Your AI tutor plans and teaches every lesson.</p>
+    <div class="actions">
+      <a class="button primary" href="#targeted">Build my plan<Icon name="arrow" /></a>
+    </div>
+    <p class="pledge"><a href="https://github.com/TomiWebPro/StudyKing/blob/master/LICENSE" aria-label="Open source, view license and geographic restrictions">Open source</a> <i></i> Not for profit <i></i> Bring your own key</p>
+  </div>
+  <svg class="wave" aria-hidden="true" viewBox="0 0 1440 50" preserveAspectRatio="none">
+    <path d="M0 19Q230 57 516 29T1036 23T1440 9V50H0Z" fill="#fff" stroke="none" />
+  </svg>
+</section>

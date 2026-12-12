@@ -1,0 +1,25 @@
+.reminders { grid-template-columns: 1fr .85fr; max-width: 1060px; align-items: start }
+.late { display: flex; align-items: center; gap: 12px; margin-top: 26px; font-weight: 700; font-size: .95rem; cursor: pointer }
+.late input { appearance: none; border-radius: 30px; background: #607995; height: 28px; width: 48px; margin: 0; flex-shrink: 0 }
+.late input::before { content: ""; display: block; background: white; width: 20px; height: 20px; margin: 4px; border-radius: 50%; transition: transform .2s }
+.late input:checked { background: var(--blue) }
+.late input:checked::before { transform: translateX(20px) }
+
+.phone {
+  border: 7px solid var(--ink); border-radius: 36px; width: min(100%, 362px); justify-self: center;
+  box-shadow: var(--shadow); background: linear-gradient(#def4ff88, #c3d6fc77), url("/assets/summit.webp") 78% center/cover;
+  padding: 18px;
+}
+.reminders:has(:checked) .phone { background-image: linear-gradient(#06143799, #061437dd), url("/assets/summit.webp"); color: white }
+.phone-top { display: flex; justify-content: space-between; font-size: .86rem; font-weight: 750; margin: 0 10px 54px }
+.phone-notch { background: var(--ink); border-radius: 20px; width: 74px }
+.nudge-card { background: #fffffff5; color: var(--ink); padding: 20px; border-radius: 20px; transition: opacity .2s; display: flex; flex-direction: column; min-height: 232px }
+.nudge-card.is-swap { opacity: .35 }
+.nudge-app { display: flex; align-items: center; gap: 8px; font-size: .74rem; letter-spacing: .03em; font-weight: 800 }
+.nudge-logo svg { width: 24px; height: 24px; fill: var(--gold) }
+.nudge-title { color: var(--ink); font-size: 1.03rem; font-weight: 800; margin-top: 8px }
+.nudge-body { font-size: .9rem; margin-top: 5px; line-height: 1.5 }
+.nudge-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 16px }
+.nudge-actions button { padding: 8px; flex: 1; min-height: 42px; font-size: .8rem }
+.phone-hint { font-size: .77rem; text-align: center; color: white; background: #10254add; border-radius: 30px; padding: 6px 12px; width: fit-content; margin: 25px auto }
+.phone-home { border-radius: 6px; height: 4px; background: white; width: 100px; margin: auto }

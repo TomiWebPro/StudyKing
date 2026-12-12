@@ -1,0 +1,49 @@
+---
+import Icon from "./widgets/Icon.astro";
+---
+
+<section class="wrap split block lasting" id="lasting">
+  <div>
+    <p class="label">Built to last</p>
+    <h2>More than a chat window.</h2>
+    <p>Close the chat. Keep your plan, question bank and every lesson you’ve worked through.</p>
+  </div>
+
+  <div class="panel library" x-data="choice('king')">
+    <div class="tabs lasting-tabs" role="group" aria-label="Compare">
+      <button type="button" :aria-pressed="selected('chat')" @click="pick('chat')">Blank chat</button>
+      <button type="button" :aria-pressed="selected('king')" @click="pick('king')">StudyKing</button>
+    </div>
+
+    <div class="lasting-panels">
+      <div class="lasting-panel" hidden :hidden="value !== 'chat'">
+        <div class="chat-mock">
+          <div class="chat-line user">Explain the SN1 mechanism</div>
+          <div class="chat-line ai">Sure! In an SN1 reaction, the leaving group departs first, forming a carbocation…</div>
+          <div class="chat-line user">Now quiz me on chapter 4</div>
+          <div class="chat-line ai">I don't have chapter 4. Could you paste the text?</div>
+          <div class="chat-line user">Never mind. What was I studying yesterday?</div>
+          <div class="chat-line ai faded">I don't have memory of previous conversations.</div>
+          <div class="chat-end"><span>New chat</span><span>Context lost · progress gone</span></div>
+        </div>
+      </div>
+
+      <div class="lasting-panel" :hidden="value !== 'king'">
+        <div class="library-mock">
+          <div class="library-head panel-head">
+            <div><p class="label">Sample library</p><h3>Everything, still here.</h3></div>
+            <span class="pill pill-mint"><Icon name="i-lock" /> Local</span>
+          </div>
+          <div class="library-grid">
+            <div class="library-item"><b>Mastery graph</b><span>4 syllabi · 1,284 questions</span></div>
+            <div class="library-item"><b>12-week plan</b><span>Adherence tracked daily</span></div>
+            <div class="library-item"><b>Lesson history</b><span>Every class, summarized</span></div>
+            <div class="library-item"><b>Question bank</b><span>Linked to sources and topics</span></div>
+            <div class="library-item"><b>Progress export</b><span>Yours to take anywhere</span></div>
+            <div class="library-item"><b>Your data</b><span>Self-contained in the app</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

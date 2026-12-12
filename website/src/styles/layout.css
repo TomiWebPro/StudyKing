@@ -1,0 +1,39 @@
+/* Navigation and page structure */
+header { position: absolute; z-index: 2; inset: 0 0 auto }
+header.sticky { position: fixed }
+header.scrolled { background: #fffffff5; box-shadow: 0 1px 12px #16366913; backdrop-filter: blur(12px) }
+header.scrolled .bar { min-height: 68px }
+header.scrolled .brand { font-size: 1.33rem }
+header.scrolled .brand img { width: 33px }
+.bar, nav, .brand, footer, .actions, .pledge { display: flex; align-items: center }
+.bar { justify-content: space-between; min-height: clamp(80px, 6.7vw, 110px) }
+.brand { gap: .3em; font-size: clamp(1.48rem, 2vw, 1.88rem); letter-spacing: -.055em }
+.brand img { transform: rotate(-8deg) }
+nav { gap: clamp(24px, 2.7vw, 50px); font-weight: 700; font-size: .96rem; letter-spacing: -.015em }
+nav a, footer a { padding-block: 12px }
+nav a:hover, footer a:hover { color: var(--blue) }
+.github { background: var(--ink); color: white; padding: .68rem 1.2rem; min-height: 45px; font-size: .94rem }
+.github:hover { background: #193969 }
+.github svg:first-child { width: 1.42em; height: 1.42em }
+.github svg:last-child { width: 1em; height: 1em }
+.menu { display: none }
+
+footer { min-height: 108px; gap: 32px; font-size: .92rem; font-weight: 650; flex-wrap: wrap; padding-block: 18px }
+footer .brand { margin-right: auto; font-size: 1.4rem }
+
+/* Section rhythm */
+.band { background: var(--sky); padding-block: var(--space) }
+.block { padding-block: var(--space) }
+.first { padding-top: clamp(32px, 3.4vw, 60px) }
+.split { display: grid; grid-template-columns: .87fr 1.13fr; align-items: center; gap: 8% }
+.section-head { text-align: center; margin-bottom: clamp(28px, 3vw, 46px) }
+.section-head p:not(.label) { margin: 14px auto 0; max-width: 65ch }
+
+/* Hand-drawn rays next to a heading */
+.sunny { display: inline-block; position: relative }
+.sunny svg { color: var(--gold); position: absolute; top: -.27em; right: -.94em; width: .78em; height: .86em }
+
+/* Knows-you trio below the cost section */
+.knows-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px }
+.knows-grid h3 { margin-top: 8px }
+.knows-grid p:not(.label) { margin-top: 10px }

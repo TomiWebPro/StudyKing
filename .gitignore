@@ -113,3 +113,7 @@ yarn-error.log
 
 # Temporary test output (disk-quota-sensitive location)
 .tmp_test/
+
+# Website (Astro) build output and cache
+website/dist/
+website/.astro/

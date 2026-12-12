@@ -1,0 +1,17 @@
+---
+interface Props {
+  label: string;
+  value: string;
+  fallback: string;
+  big?: boolean;
+}
+const { label, value, fallback, big = false } = Astro.props;
+---
+
+<div class={big ? "big-ring" : "small-ring"}>
+  <svg viewBox="0 0 120 120" class="ring" role="img" aria-label={label}>
+    <circle cx="60" cy="60" r="50" class="ring-track" />
+    <circle cx="60" cy="60" r="50" class="ring-value" style={`--p:${fallback}`} :style={`'--p:' + (${value})`} />
+  </svg>
+  <div class="ring-label"><b x-text={`(${value}) + '%'`}>{fallback}%</b><span>{label}</span></div>
+</div>

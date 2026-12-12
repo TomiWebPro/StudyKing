@@ -1,0 +1,40 @@
+---
+import Brand from "./widgets/Brand.astro";
+import Icon from "./widgets/Icon.astro";
+---
+
+<header
+  class="sticky"
+  x-data="siteNav"
+  :class="{ scrolled }"
+  @keydown.escape.window="close(true)"
+  @click.outside="close(false)"
+>
+  <div class="wrap bar">
+    <Brand />
+    <button
+      class="menu"
+      type="button"
+      aria-expanded="false"
+      aria-controls="primary"
+      aria-label="Menu"
+      :aria-expanded="open"
+      :hidden="false"
+      x-ref="menuButton"
+      @click="toggle()"
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18" /></svg>
+    </button>
+    <nav id="primary" aria-label="Main" @click="close()">
+      <a href="#targeted">Lesson plans</a>
+      <a href="#cost">Tutor costs</a>
+      <a href="#memory">Memory</a>
+      <a href="#tracking">Tracking</a>
+      <a href="#nudges">Nudges</a>
+      <a href="#sovereignty">Your AI</a>
+    </nav>
+    <a class="button github" href="https://github.com/TomiWebPro/StudyKing">
+      <Icon name="github" />GitHub<Icon name="external" />
+    </a>
+  </div>
+</header>

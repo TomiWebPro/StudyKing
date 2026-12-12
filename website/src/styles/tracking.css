@@ -1,0 +1,32 @@
+.tracker-grid { display: grid; grid-template-columns: .9fr 1fr 1fr; gap: 32px; align-items: start }
+.rings { display: grid; align-content: center; gap: 8px }
+.big-ring, .small-ring { position: relative; margin-inline: auto; width: 100%; max-width: 152px }
+.small-rings { display: flex; justify-content: space-evenly }
+.small-ring { max-width: 116px }
+.ring { width: 100%; height: auto; stroke-width: 9; transform: rotate(-90deg) }
+.ring-track { stroke: #e9f1fb }
+.ring-value { stroke: var(--blue); stroke-dasharray: calc(var(--p) * 3.14159) 315; transition: stroke-dasharray .6s ease }
+.small-ring .ring-value { stroke: #1daa8b }
+.small-ring:last-child .ring-value { stroke: var(--gold) }
+.ring-label { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; font-size: .74rem; gap: 2px }
+.ring-label b { font-size: 1.3rem }
+.big-ring b { font-size: 1.95rem }
+
+.topic-panel, .heat-panel { padding: 14px 0 0 28px; border-left: 1px solid var(--line); min-width: 0 }
+.topic { display: grid; grid-template-columns: 1fr auto; text-align: left; width: 100%; padding: 9px 0; gap: 7px; font-size: .9rem; font-weight: 650 }
+.topic-val { grid-area: 1/2 }
+.topic-track { display: block; height: 7px; border-radius: 8px; overflow: hidden; background: #edf2fb; grid-column: 1 / -1 }
+.topic-fill { display: block; background: #679bec; height: 100%; width: calc(1% * var(--v)); border-radius: inherit }
+.topic:hover, .topic.is-active { color: var(--blue) }
+.topic:hover .topic-fill, .topic.is-active .topic-fill { background: var(--blue) }
+.tracker .topic-detail, .tracker .heat-note { margin-top: 14px; color: #335876; font-size: .85rem }
+.tracker .topic-detail { min-height: 3.55em }
+
+.heatmap { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; gap: 4px; margin-top: 28px }
+.heat-cell, .heat-legend i { background: #edf3fa; border-radius: 3px; aspect-ratio: 1 }
+.heat-cell[data-l="1"], .heat-legend i:nth-of-type(2) { background: #cfe3ff }
+.heat-cell[data-l="2"], .heat-legend i:nth-of-type(3) { background: #97c2ff }
+.heat-cell[data-l="3"], .heat-legend i:nth-of-type(4) { background: #528beb }
+.heat-cell[data-l="4"], .heat-legend i:nth-of-type(5) { background: var(--blue) }
+.heat-legend { display: flex; align-items: center; gap: 6px; justify-content: end; margin-top: 12px; font-size: .74rem }
+.heat-legend i { width: 12px }
