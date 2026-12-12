@@ -1,0 +1,29 @@
+/* Social impact page: editorial sections reuse global band/block/split/panel
+   patterns; only page-specific tweaks live here. */
+
+.hero .label { margin-bottom: 20px }
+.impact-landscape { object-fit: cover }
+.hero .actions .secondary { background: #ffffffd9 }
+
+/* Centered closing call-to-action. */
+.impact-cta { text-align: center }
+.impact-cta .actions { justify-content: center }
+.impact-cta .section-head { margin-bottom: 30px }
+
+/* Disclosure rows: FAQ width, with a top rule to mirror the FAQ look. */
+.impact-narrow { max-width: 850px; margin: 36px auto 0; border-top: 1px solid var(--line) }
+.impact-narrow-left { margin-inline: 0 }
+
+/* Hourly-cost trio: three icon cards in a horizontal row below the bill. */
+.bill-trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 44px 0 0; padding: 0; list-style: none }
+.bill-trio li { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 28px 24px; box-shadow: var(--shadow); text-align: center }
+.bill-trio svg { width: 2rem; height: 2rem; color: var(--blue) }
+.bill-trio b { display: block; margin-top: 14px; color: var(--ink); font-size: 1.02rem; letter-spacing: -.02em }
+.bill-trio span { display: block; margin-top: 8px; font-size: .92rem; line-height: 1.6; color: var(--text) }
+
+@media (max-width: 950px) {
+  .bill-trio { grid-template-columns: 1fr; max-width: 660px; margin-inline: auto }
+}
+
+/* Walls panels keep their checklist readable inside a card. */
+#walls .panel .jobs ul { margin-top: 14px }

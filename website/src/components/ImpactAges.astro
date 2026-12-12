@@ -1,0 +1,32 @@
+---
+import Disclosure from "./widgets/Disclosure.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+---
+
+<section class="band" id="ages">
+  <div class="wrap">
+    <SectionHead
+      label="Free for every age"
+      title="No accounts. No age gates. No price."
+      lead="The learners who need StudyKing most often share one family phone. Any barrier we build — logins, ID checks, subscriptions — lands on them first. So we build none of them."
+    />
+
+    <div class="split">
+      <div class="jobs">
+        <ul>
+          <li><b>No accounts</b>Progress stays on the device. There is nothing to sign up for and nothing to be locked out of.</li>
+          <li><b>No age gates</b>We will not fingerprint children to prove they are children. A ten-year-old with questions gets the same tutor as anyone.</li>
+          <li><b>No price</b>Free forever, open source. Bring your own key or run a local model.</li>
+        </ul>
+      </div>
+      <div>
+        <p>That choice has a consequence we state plainly: without age checks, we cannot independently verify the app’s suitability for all ages under every region’s rules. Rather than build surveillance into a learning tool, our license excludes the regions whose regimes would require it.</p>
+        <div class="impact-narrow impact-narrow-left">
+          <Disclosure summary="What the license says">
+            <p>The MIT + Geographic Use Restriction Addendum excludes use from Brazil and several US states, listed in the <a href="https://github.com/TomiWebPro/StudyKing/blob/master/LICENSE">LICENSE</a>. Everywhere else: free for everyone, of every age, no verification required.</p>
+          </Disclosure>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

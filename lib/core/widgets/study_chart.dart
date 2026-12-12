@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/study_chart.dart';
@@ -23,7 +24,7 @@ class StudyChart extends StatelessWidget {
     String number(double n) => n.abs() >= 1e6 || (n != 0 && n.abs() < .0001)
         ? sci.format(n)
         : format.format(n);
-    final colors = [cs.primary, cs.tertiary, cs.secondary, cs.error];
+    final colors = AppTheme.chartSeriesColors(cs);
     final table = [
       data.headers,
       for (final (i, row) in data.rows.indexed)
@@ -41,7 +42,13 @@ class StudyChart extends StatelessWidget {
             if (data.title.isNotEmpty)
               Semantics(
                 header: true,
-                child: Text(data.title, style: theme.textTheme.titleMedium),
+                child: Text(
+                  data.title,
+                  softWrap: true,
+                  maxLines: null,
+                  overflow: TextOverflow.visible,
+                  style: theme.textTheme.titleMedium,
+                ),
               ),
             const SizedBox(height: 8),
             Wrap(
@@ -52,14 +59,17 @@ class StudyChart extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.circle, size: 10, color: colors[i]),
+                      Icon(
+                        Icons.circle,
+                        size: 10,
+                        color: colors[i % colors.length],
+                      ),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
                           name,
-                          style: theme.textTheme.labelLarge?.copyWith(
+                          style: theme.textTheme.labelMedium?.copyWith(
                             color: cs.onSurface,
-                            fontWeight: FontWeight.bold,
                           ),
                         ),
                       ),
@@ -68,27 +78,58 @@ class StudyChart extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              height: 210,
-              child: CustomPaint(
-                painter: _PlotPainter(
-                  data,
-                  colors,
-                  cs.outlineVariant,
-                  theme.textTheme.labelSmall!.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                  MediaQuery.textScalerOf(context),
-                  locale,
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    // Scale tick spacing along with the glyphs. The table keeps the
+                    // full system scale even when plot labels reach their limit.
+                    final scaler = MediaQuery.textScalerOf(
+                      context,
+                    ).clamp(maxScaleFactor: 1.6);
+                    final left = math.min(
+                      bounds.maxWidth * .35,
+                      scaler.scale(62),
+                    );
+                    const right = 8.0;
+                    final plotWidth = bounds.maxWidth - left - right;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height:
+                              math.max(scaler.scale(120), plotWidth / 1.5) +
+                              scaler.scale(44),
+                          child: CustomPaint(
+                            painter: _PlotPainter(
+                              data,
+                              left,
+                              right,
+                              colors,
+                              cs.outlineVariant,
+                              theme.textTheme.labelSmall!.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                              scaler,
+                              locale,
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: EdgeInsets.only(left: left, right: right),
+                          child: Text(
+                            data.headers.first,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: cs.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
-              ),
-            ),
-            Text(
-              data.headers.first,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: cs.onSurface,
-                fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 6),
@@ -183,6 +224,8 @@ class StudyTable extends StatelessWidget {
 class _PlotPainter extends CustomPainter {
   _PlotPainter(
     this.data,
+    this.gutter,
+    this.right,
     this.colors,
     this.grid,
     this.style,
@@ -190,6 +233,8 @@ class _PlotPainter extends CustomPainter {
     this.locale,
   );
   final StudyChartData data;
+  final double gutter;
+  final double right;
   final List<Color> colors;
   final Color grid;
   final TextStyle style;
@@ -215,7 +260,7 @@ class _PlotPainter extends CustomPainter {
     final x = data.xValues;
     final first = x?.reduce(math.min) ?? 0;
     final last = x?.reduce(math.max) ?? count - 1.0;
-    final font = scaler.clamp(maxScaleFactor: 1.6);
+
     final ticks = NumberFormat.decimalPattern(locale)
       ..maximumFractionDigits = 3;
     final sci = NumberFormat('0.##E0', locale);
@@ -225,7 +270,7 @@ class _PlotPainter extends CustomPainter {
         : ticks.format(value);
     final label = TextPainter(
       textDirection: TextDirection.ltr,
-      textScaler: font,
+      textScaler: scaler,
       maxLines: 1,
       ellipsis: '…',
     );
@@ -234,8 +279,12 @@ class _PlotPainter extends CustomPainter {
       label.layout(maxWidth: width);
     }
 
-    final gutter = math.min(size.width * .35, font.scale(62));
-    final plot = Rect.fromLTRB(gutter, 12, size.width - 8, size.height - 32);
+    final plot = Rect.fromLTRB(
+      gutter,
+      scaler.scale(12),
+      size.width - right,
+      size.height - scaler.scale(32),
+    );
     if (plot.width <= 8) {
       label.dispose();
       return;
@@ -272,7 +321,7 @@ class _PlotPainter extends CustomPainter {
     for (final i in positions) {
       measure(
         x == null ? data.labels[i] : tick(x[i]),
-        math.min(80, plot.width / 2),
+        math.min(scaler.scale(80), plot.width / 2),
       );
       final left = (px(i) - label.width / 2).clamp(
         plot.left,
@@ -285,7 +334,8 @@ class _PlotPainter extends CustomPainter {
     label.dispose();
     final seriesCount = data.headers.length - 1;
     for (var j = 0; j < seriesCount; j++) {
-      final paint = Paint()..color = colors[j];
+      final color = colors[j % colors.length];
+      final paint = Paint()..color = color;
       final points = [
         for (var i = 0; i < count; i++) Offset(px(i), py(data.rows[i][j])),
       ];
@@ -316,10 +366,7 @@ class _PlotPainter extends CustomPainter {
             ..lineTo(points.last.dx, py(0))
             ..lineTo(points.first.dx, py(0))
             ..close();
-          canvas.drawPath(
-            area,
-            Paint()..color = colors[j].withValues(alpha: .14),
-          );
+          canvas.drawPath(area, Paint()..color = color.withValues(alpha: .14));
         }
         canvas.drawPath(
           line,
@@ -327,7 +374,7 @@ class _PlotPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeJoin = StrokeJoin.round
             ..strokeWidth = 2.5
-            ..color = colors[j],
+            ..color = color,
         );
       }
       if (data.kind == PlotKind.scatter || count < 40) {
@@ -341,6 +388,8 @@ class _PlotPainter extends CustomPainter {
   @override
   bool shouldRepaint(_PlotPainter old) =>
       data != old.data ||
+      gutter != old.gutter ||
+      right != old.right ||
       style != old.style ||
       grid != old.grid ||
       scaler != old.scaler ||

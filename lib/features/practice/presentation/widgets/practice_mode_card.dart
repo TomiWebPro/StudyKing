@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -9,6 +10,7 @@ class PracticeModeCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
+  final double minTitleHeight;
   final Color color;
   final VoidCallback? onTap;
   final VoidCallback? onTapDisabled;
@@ -19,11 +21,18 @@ class PracticeModeCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitle,
+    this.minTitleHeight = 0,
     required this.color,
     this.onTap,
     this.onTapDisabled,
     this.badge,
   });
+
+  static TextStyle titleStyle(BuildContext context) =>
+      Theme.of(context).textTheme.bodyMedium!.copyWith(
+        fontWeight: AppWeight.title,
+        color: Theme.of(context).colorScheme.onSurface,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +57,10 @@ class PracticeModeCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(AppRadius.md),
                   color: isAvailable
-                      ? color.withValues(alpha: 0.1)
+                      ? AppTheme.surfaceTint(
+                          Theme.of(context).colorScheme,
+                          color,
+                        )
                       : Theme.of(context).colorScheme.surfaceContainerHighest,
                 ),
                 child: Column(
@@ -62,13 +74,13 @@ class PracticeModeCard extends StatelessWidget {
                           : Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                     const SizedBox(height: 8),
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontWeight: AppWeight.title,
-                        color: Theme.of(context).colorScheme.onSurface,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: minTitleHeight),
+                      child: Text(
+                        title,
+                        style: titleStyle(context),
+                        textAlign: TextAlign.center,
                       ),
-                      textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 4),
                     Text(

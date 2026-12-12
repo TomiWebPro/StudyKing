@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/empty_dashboard_checklist.dart';
@@ -15,6 +16,43 @@ Widget _buildTestApp(Widget child) {
 }
 
 void main() {
+  testWidgets(
+    'next step shares the desktop title row without offsetting details',
+    (tester) async {
+      await tester.runAsync(loadScreenshotFonts);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final locale in visualLocales) {
+        final l10n = lookupAppLocalizations(locale);
+        for (final width in [375.0, 1200.0, 1440.0]) {
+          tester.view.physicalSize = Size(width, 900);
+          await tester.pumpWidget(
+            visualApp(
+              const SingleChildScrollView(child: EmptyDashboardChecklist()),
+              locale,
+              ThemeMode.light,
+              1,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(l10n.nextStep), findsOneWidget);
+          if (width > 375) {
+            for (final (left, right) in [
+              (l10n.addSubject, l10n.uploadMaterial),
+              (l10n.addSubjectDesc, l10n.uploadMaterialDesc),
+              (l10n.takePracticeQuizDesc, l10n.scheduleAiTutorDesc),
+            ]) {
+              expect(
+                tester.getTopLeft(find.text(left)).dy,
+                closeTo(tester.getTopLeft(find.text(right)).dy, 1),
+              );
+            }
+          }
+        }
+      }
+    },
+  );
+
   group('EmptyDashboardChecklist', () {
     testWidgets('renders getting started title', (tester) async {
       await tester.pumpWidget(_buildTestApp(const EmptyDashboardChecklist()));

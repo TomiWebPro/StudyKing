@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -121,6 +122,40 @@ final _introBlock = LessonBlock(
 );
 
 void main() {
+  testWidgets('phone and desktop skeletons match loaded lesson rows', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [375.0, 1200.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            for (final id in ['a', 'b'])
+              Lesson(
+                id: id,
+                subjectId: 's1',
+                topicId: 't1',
+                title: 'Math',
+                blocks: [_introBlock],
+                createdAt: DateTime(2026),
+              ),
+          ],
+        ),
+      );
+      final rows = find.byType(ShimmerWidget);
+      final first = tester.getRect(rows.first);
+      final second = tester.getRect(rows.at(1));
+      expect(first.height, 72);
+      expect(second.top - first.bottom, width == 375 ? 8 : 20);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(ListTile).first), first);
+      expect(tester.getRect(find.byType(ListTile).last), second);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   group('LessonListScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       await tester.pumpWidget(_buildTestApp());

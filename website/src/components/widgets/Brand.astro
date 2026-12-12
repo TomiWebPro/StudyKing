@@ -3,12 +3,13 @@ interface Props {
   href?: string;
   width?: number;
   class?: string;
+  root?: string;
 }
-const { href = "#top", width = 43, class: className } = Astro.props;
+const { href = "#top", width = 43, class: className, root = "" } = Astro.props;
 const height = Math.round((width * 40) / 43);
 ---
 
 <a class:list={["brand", className]} href={href}>
-  <img src="assets/crown.svg" width={width} height={height} alt="" />
+  <img src={`${root}assets/crown.svg`} width={width} height={height} alt="" />
   StudyKing
 </a>

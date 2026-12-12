@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -13,7 +14,7 @@ class CalendarViewWidget extends StatefulWidget {
   final PersonalLearningPlan plan;
   final List<RoadmapModel> roadmaps;
   final void Function(String topicId, String topicTitle, String subjectId)?
-      onDayTap;
+  onDayTap;
 
   /// Anchor for the weekday-header computation; defaults to
   /// `SystemClock().now()`. Injectable so tests can pin a date inside a
@@ -53,46 +54,54 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     // offset must use the Monday-first encoding: Mon=0 ... Sun=6.
     final startWeekday = firstDay.weekday - 1;
 
-    return Column(
-      children: [
-        _buildMonthHeader(theme, l10n),
-        const SizedBox(height: 8),
-        _buildDayHeaders(theme, l10n),
-        const SizedBox(height: 4),
-        Expanded(
-          child: GridView.builder(
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 7,
-              childAspectRatio: _aspectRatio(context),
-            ),
-            itemCount: startWeekday + lastDay.day,
-            itemBuilder: (context, index) {
-              if (index < startWeekday) {
-                return const SizedBox.shrink();
-              }
-              final day = index - startWeekday + 1;
-              final date = DateTime(_currentMonth.year, _currentMonth.month, day);
-              return _buildDayCell(context, theme, l10n, date, day);
-            },
-          ),
+    final rows = (startWeekday + lastDay.day + 6) ~/ 7;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: ResponsiveUtils.formMaxWidth,
         ),
-      ],
+        child: Column(
+          children: [
+            _buildMonthHeader(theme, l10n),
+            const SizedBox(height: 8),
+            _buildDayHeaders(theme, l10n),
+            const SizedBox(height: 4),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final cellWidth = bounds.maxWidth / 7;
+                  final preferred = ResponsiveUtils.breakpointOf(context).isXs
+                      ? cellWidth / .85
+                      : math.min(cellWidth, bounds.maxHeight / rows);
+                  final minimum =
+                      MediaQuery.textScalerOf(context).scale(32) + 16;
+                  return GridView.builder(
+                    padding: EdgeInsets.zero,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 7,
+                      mainAxisExtent: math.max(preferred, minimum),
+                    ),
+                    itemCount: startWeekday + lastDay.day,
+                    itemBuilder: (context, index) {
+                      if (index < startWeekday) {
+                        return const SizedBox.shrink();
+                      }
+                      final day = index - startWeekday + 1;
+                      final date = DateTime(
+                        _currentMonth.year,
+                        _currentMonth.month,
+                        day,
+                      );
+                      return _buildDayCell(context, theme, l10n, date, day);
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
-  }
-
-  double _aspectRatio(BuildContext context) {
-    final bp = ResponsiveUtils.breakpointOf(context);
-    switch (bp) {
-      case ScreenBreakpoint.xs:
-        return 0.85;
-      case ScreenBreakpoint.sm:
-        return 1.0;
-      case ScreenBreakpoint.md:
-        return 1.0;
-      case ScreenBreakpoint.lg:
-        return 1.0;
-    }
   }
 
   Widget _buildMonthHeader(ThemeData theme, AppLocalizations l10n) {
@@ -108,7 +117,10 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
             tooltip: l10n.previous,
             onPressed: () {
               setState(() {
-                _currentMonth = DateTime(_currentMonth.year, _currentMonth.month - 1);
+                _currentMonth = DateTime(
+                  _currentMonth.year,
+                  _currentMonth.month - 1,
+                );
               });
             },
           ),
@@ -116,10 +128,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
         Semantics(
           header: true,
           label: monthLabel,
-          child: Text(
-            monthLabel,
-            style: theme.textTheme.titleMedium,
-          ),
+          child: Text(monthLabel, style: theme.textTheme.titleMedium),
         ),
         Semantics(
           button: true,
@@ -129,7 +138,10 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
             tooltip: l10n.next,
             onPressed: () {
               setState(() {
-                _currentMonth = DateTime(_currentMonth.year, _currentMonth.month + 1);
+                _currentMonth = DateTime(
+                  _currentMonth.year,
+                  _currentMonth.month + 1,
+                );
               });
             },
           ),
@@ -146,24 +158,44 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     // and the Sunday slot can render Monday's name. Constructing
     // each date directly (with normalization for month boundaries)
     // keeps every header on its own weekday in every timezone.
-    final weekStart = DateTime(now.year, now.month, now.day - (now.weekday - 1));
-    final days = List.generate(7, (i) {
-      final date = DateTime(weekStart.year, weekStart.month, weekStart.day + i);
-      return DateFormat.EEEE(l10n.localeName).format(date);
-    });
-    return Row(
-      children: days
-          .map((d) => Expanded(
-                child: Center(
-                  child: Text(d,
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 2,
+    final weekStart = DateTime(
+      now.year,
+      now.month,
+      now.day - (now.weekday - 1),
+    );
+    final full = DateFormat.EEEE(l10n.localeName);
+    final short = DateFormat.E(l10n.localeName);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth / 7 <
+            MediaQuery.textScalerOf(context).scale(90);
+        return Row(
+          children: List.generate(7, (i) {
+            final day = DateTime(
+              weekStart.year,
+              weekStart.month,
+              weekStart.day + i,
+            );
+            final name = full.format(day);
+            return Expanded(
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    compact ? short.format(day) : name,
+                    semanticsLabel: name,
+                    maxLines: 1,
                     style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: AppWeight.title,
-                  )),
+                      fontWeight: AppWeight.title,
+                    ),
+                  ),
                 ),
-              ))
-          .toList(),
+              ),
+            );
+          }),
+        );
+      },
     );
   }
 
@@ -178,7 +210,12 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
   }
 
   Widget _buildDayCell(
-      BuildContext context, ThemeData theme, AppLocalizations l10n, DateTime date, int day) {
+    BuildContext context,
+    ThemeData theme,
+    AppLocalizations l10n,
+    DateTime date,
+    int day,
+  ) {
     final now = widget.asOf ?? SystemClock().now();
     final today = now.dateOnly;
     final isToday = date == today;
@@ -192,8 +229,12 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
 
     final isRestDay = dailyPlan?.isRestDay ?? false;
     final hasTopics = (dailyPlan?.priorityTopics.length ?? 0) > 0;
-    final isTappable = dailyPlan != null && dailyPlan.priorityTopics.isNotEmpty && widget.onDayTap != null;
-    final dayLabel = '${DateFormat.MMMMd(l10n.localeName).format(date)}${isToday ? ', ${l10n.today}' : ''}';
+    final isTappable =
+        dailyPlan != null &&
+        dailyPlan.priorityTopics.isNotEmpty &&
+        widget.onDayTap != null;
+    final dayLabel =
+        '${DateFormat.MMMMd(l10n.localeName).format(date)}${isToday ? ', ${l10n.today}' : ''}';
 
     return Semantics(
       button: isTappable,
@@ -202,7 +243,11 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
         onTap: isTappable
             ? () {
                 final first = dailyPlan.priorityTopics.first;
-                widget.onDayTap!(first.topicId, first.topicTitle, first.subjectId);
+                widget.onDayTap!(
+                  first.topicId,
+                  first.topicTitle,
+                  first.subjectId,
+                );
               }
             : null,
         borderRadius: BorderRadius.circular(AppRadius.sm),
@@ -212,10 +257,12 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
             color: isToday
                 ? theme.colorScheme.primaryContainer
                 : isRestDay
-                    ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3)
-                    : hasTopics
-                        ? theme.colorScheme.primary.withValues(alpha: 0.08)
-                        : null,
+                ? theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.3,
+                  )
+                : hasTopics
+                ? theme.colorScheme.primary.withValues(alpha: 0.08)
+                : null,
             borderRadius: BorderRadius.circular(AppRadius.sm),
             border: isToday
                 ? Border.all(color: theme.colorScheme.primary, width: 2)
@@ -228,17 +275,22 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 Text(
                   '$day',
                   style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: isToday ? AppWeight.emphasis : AppWeight.regular,
+                    fontWeight: isToday
+                        ? AppWeight.emphasis
+                        : AppWeight.regular,
                     color: isRestDay
                         ? theme.colorScheme.onSurfaceVariant
                         : null,
                   ),
                 ),
                 if (dailyPlan != null && !dailyPlan.isRestDay)
-                  Text(
-                    l10n.minutesCountMetric(dailyPlan.targetMinutes),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      l10n.minutesCountMetric(dailyPlan.targetMinutes),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 if (hasMilestone)

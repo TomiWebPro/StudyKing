@@ -6,6 +6,24 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 void main() {
+  test('compact planner title keeps English and shortens Spanish', () {
+    expect(AppLocalizationsEs().studyPlannerShort, 'Planificador');
+    expect(
+      AppLocalizationsEn().studyPlannerShort,
+      AppLocalizationsEn().studyPlanner,
+    );
+  });
+
+  test('phone tutor hint describes a message', () {
+    expect(AppLocalizationsEs().tutorComposerHintShort, 'Mensaje');
+    expect(AppLocalizationsEn().tutorComposerHintShort, 'Message');
+  });
+
+  test('short mentor hint retains the person being asked', () {
+    expect(AppLocalizationsEs().mentorShortHint, 'Pregúnteme');
+    expect(AppLocalizationsEn().mentorShortHint, 'Ask me');
+  });
+
   group('AppLocalizations', () {
     group('Static Properties', () {
       test('delegate is a LocalizationsDelegate', () {

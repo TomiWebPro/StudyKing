@@ -13,6 +13,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'adherence_banner.dart';
@@ -251,7 +252,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     final state = ref.watch(plannerProvider);
 
     if (state.isGenerating && state.plan == null) {
-      return const Center(child: LoadingIndicator());
+      return const LoadingScreen();
     }
 
     final padding = ResponsiveUtils.centeredPadding(
@@ -367,8 +368,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                 ),
               ],
               direction:
-                  MediaQuery.textScalerOf(context).scale(14) * 28 >
-                      MediaQuery.sizeOf(context).width
+                  ResponsiveUtils.breakpointOf(context).isXs ||
+                      MediaQuery.textScalerOf(context).scale(14) > 21
                   ? Axis.vertical
                   : Axis.horizontal,
               selected: {_useMultiSyllabus},
@@ -484,8 +485,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                     decoration: InputDecoration(
                       labelText: days ? l10n.days : l10n.hoursPerDay,
                       helperText: days ? l10n.daysHelper : l10n.hoursHelper,
-                      helperMaxLines: 2,
-                      errorMaxLines: 2,
+                      helperMaxLines: 4,
+                      errorMaxLines: 4,
                       errorText: _showValidation && invalid
                           ? (days ? l10n.positiveDays : l10n.validHours)
                           : null,
@@ -507,7 +508,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: ResponsiveUtils.horizontalSpacing(context),
                   children: [
-                    for (final field in fields) Expanded(child: field),
+                    for (final field in fields)
+                      SizedBox(width: 240, child: field),
                   ],
                 );
               },

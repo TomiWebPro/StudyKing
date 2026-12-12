@@ -1,0 +1,34 @@
+---
+import Base from "../layouts/Base.astro";
+import Sprite from "../components/Sprite.astro";
+import Header from "../components/Header.astro";
+import ImpactHero from "../components/ImpactHero.astro";
+import ImpactBill from "../components/ImpactBill.astro";
+import ImpactGoal from "../components/ImpactGoal.astro";
+import ImpactWalls from "../components/ImpactWalls.astro";
+import ImpactLens from "../components/ImpactLens.astro";
+import ImpactAges from "../components/ImpactAges.astro";
+import ImpactSafety from "../components/ImpactSafety.astro";
+import ImpactClose from "../components/ImpactClose.astro";
+import Footer from "../components/Footer.astro";
+---
+
+<Base
+  root="/"
+  title="StudyKing — Social impact: learning as a right, not a luxury"
+  description="Why StudyKing is free and open source: tutor costs, education for all by 2030, learning without walls, model choice, no age gates, and the need for safer AI."
+>
+  <Sprite />
+  <Header root="/" />
+  <main id="main">
+    <ImpactHero />
+    <ImpactBill />
+    <ImpactGoal />
+    <ImpactWalls />
+    <ImpactLens />
+    <ImpactAges />
+    <ImpactSafety />
+    <ImpactClose />
+  </main>
+  <Footer root="/" />
+</Base>

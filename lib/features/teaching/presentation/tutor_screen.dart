@@ -19,6 +19,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
     show tutorServiceProvider;
@@ -952,7 +953,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                                   ref.watch(settingsProvider).reduceMotion ||
                                       MediaQuery.disableAnimationsOf(context),
                                 ))
-                        : _buildInitLoading(l10n),
+                        : const TutorLoading(),
                   ),
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
@@ -1000,9 +1001,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                     isEnabled: _isInitialized,
                     isLoading: _isSending,
                     hintText: ResponsiveUtils.breakpointOf(context).isXs
-                        ? MediaQuery.textScalerOf(context).scale(16) > 20
-                              ? l10n.tutorComposerHintCompact
-                              : l10n.tutorComposerHintShort
+                        ? l10n.tutorComposerHintShort
                         : l10n.typeYourMessage,
                     sendTooltip: l10n.send,
                     onSend: _sendMessage,
@@ -1041,23 +1040,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildInitLoading(AppLocalizations l10n) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LoadingIndicator(message: l10n.startingLesson),
-          const SizedBox(height: 32),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close),
-            label: Text(l10n.cancel),
-          ),
-        ],
       ),
     );
   }
@@ -1247,7 +1229,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         ? _displayMessages.sublist(1)
         : _displayMessages;
     if (messages.isEmpty) {
-      return Center(child: Text(l10n.startingLesson));
+      return const TutorEmptyConversation();
     }
 
     return Align(
@@ -1382,6 +1364,37 @@ class _DrawingCanvasDialogState extends State<_DrawingCanvasDialog> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class TutorEmptyConversation extends StatelessWidget {
+  const TutorEmptyConversation({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      Center(child: Text(AppLocalizations.of(context)!.startingLesson));
+}
+
+class TutorLoading extends StatelessWidget {
+  const TutorLoading({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const LoadingScreen(),
+          const SizedBox(height: 32),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
+            label: Text(l10n.cancel),
+          ),
+        ],
       ),
     );
   }

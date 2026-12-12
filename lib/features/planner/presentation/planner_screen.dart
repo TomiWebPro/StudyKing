@@ -288,7 +288,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.studyPlanner),
+        title: Text(
+          ResponsiveUtils.breakpointOf(context).isXs &&
+                  MediaQuery.textScalerOf(context).scale(16) > 20
+              ? l10n.studyPlannerShort
+              : l10n.studyPlanner,
+        ),
         actions: [_PlanSwitcher()],
         commands: [
           if (state.plan != null) ...[
@@ -308,11 +313,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   ),
             ),
             AppBarAction(
-              Icons.refresh,
+              Icons.restart_alt,
               l10n.regeneratePlan,
               () => ref
                   .read(plannerProvider.notifier)
                   .regenerateFromAdherence(l10n),
+              destructive: true,
             ),
           ],
         ],

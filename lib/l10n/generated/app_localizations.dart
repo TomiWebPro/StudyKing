@@ -98,12 +98,6 @@ abstract class AppLocalizations {
     Locale('es'),
   ];
 
-  /// Chat
-  ///
-  /// In en, this message translates to:
-  /// **'Chat'**
-  String get tutorComposerHintCompact;
-
   /// Could not load lessons.
   ///
   /// In en, this message translates to:
@@ -289,6 +283,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Settings'**
   String get settings;
+
+  /// Planner title for narrow screens with enlarged text
+  ///
+  /// In en, this message translates to:
+  /// **'Study Planner'**
+  String get studyPlannerShort;
 
   /// App bar title for planner screen
   ///

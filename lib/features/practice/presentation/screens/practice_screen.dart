@@ -1040,14 +1040,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),
-      // Large text makes the extended action wide enough to cover
-      // session names. Reserve its space outside the scrolling viewport.
-      body: _useLargePhoneLayout && _subjects.isNotEmpty
-          ? Padding(
-              padding: const EdgeInsets.only(bottom: 80),
+      // Keep every card inside a viewport that ends above the floating action.
+      body: _subjects.isEmpty
+          ? _buildBody()
+          : Padding(
+              padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
               child: _buildBody(),
-            )
-          : _buildBody(),
+            ),
       floatingActionButton: Padding(
         padding: EdgeInsetsDirectional.only(
           end: ResponsiveUtils.columnInset(
@@ -1168,12 +1167,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 ),
               ),
               MetricCard(accent: Theme.of(context).colorScheme.tertiary,
-                icon: Icons.local_fire_department,
+                icon: Icons.calendar_today,
                 label: l10n.thisWeek,
-                value: formatCompactNumber(_weeklyActivity, l10n.localeName),
+                value: l10n.questionsCountLabel(_weeklyActivity),
               ),
               MetricCard(accent: Theme.of(context).colorScheme.secondary,
-                icon: Icons.star,
+                icon: Icons.local_fire_department,
                 label: l10n.currentStreak,
                 value: l10n.daysCount(_practiceStreak),
               ),
@@ -1337,6 +1336,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Widget _buildBody() {
+    final sectionGap = SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2);
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) return const LoadingScreen();
     if (_loadError != null) {
@@ -1355,13 +1355,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return RefreshIndicator(
       onRefresh: _loadSubjects,
       child: SingleChildScrollView(
-        // Extra bottom room so the floating action button never covers
-        // the last card (e.g. the subject practice card).
         padding: ResponsiveUtils.centeredPadding(
           context,
           ResponsiveUtils.listPadding(context),
           ResponsiveUtils.flowMaxWidth,
-        ).add(EdgeInsets.only(bottom: _useLargePhoneLayout ? 0 : 88)),
+        ),
         physics: const AlwaysScrollableScrollPhysics(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1385,7 +1383,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             _buildSummaryRow(),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
             _buildActivitySection(),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+            sectionGap,
             if (_totalQuestionCount == 0)
               _buildNoQuestionsBanner()
             else
@@ -1402,9 +1400,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 onWeakAreas: _startWeakAreasPractice,
                 onMyQuestions: _startMyQuestionsPractice,
               ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+            sectionGap,
             _buildExtraModes(),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+            sectionGap,
             _buildSubjectSection(context),
           ],
         ),
@@ -1414,7 +1412,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
   Widget _buildExtraModes() {
     final l10n = AppLocalizations.of(context)!;
-    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
+    final columns = switch (ResponsiveUtils.breakpointOf(context)) {
+      ScreenBreakpoint.xs => 1,
+      ScreenBreakpoint.sm => 2,
+      ScreenBreakpoint.md => 3,
+      ScreenBreakpoint.lg => 5,
+    };
     final modeCards = [
       _ExtraModeCard(
         icon: Icons.timer,
@@ -1456,7 +1459,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       spacing: 12,
       children: [
         SectionHeader(icon: Icons.apps, title: l10n.additionalModes),
-        ResponsiveUtils.cardRows(modeCards, columns: isXs ? 1 : 2),
+        ResponsiveUtils.cardRows(modeCards, columns: columns),
       ],
     );
   }
@@ -1473,6 +1476,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         ..._subjects.map(
           (subject) => SubjectPracticeCard(
             subject: subject,
+            dueCount: _dueCounts[subject.id] ?? 0,
             onTap: () => _startPractice(subject),
           ),
         ),

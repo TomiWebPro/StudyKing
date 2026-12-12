@@ -63,7 +63,7 @@ class StudyChartData {
   ) {
     if (table.length < 2 || table.length > 501) return null;
     final headers = table.first;
-    if (headers.length < 2 || headers.length > 5) return null;
+    if (headers.length < 2 || headers.length > 20) return null;
     final labels = <String>[];
     final rows = <List<double>>[];
     final x = <double>[];

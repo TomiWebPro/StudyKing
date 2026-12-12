@@ -4,6 +4,47 @@ import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
+  testWidgets('retry leads equal width actions on phone and desktop', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [375.0, 1200.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('es'),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 800),
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: Scaffold(
+              body: ErrorRetryWidget(
+                onRetry: () {},
+                secondaryAction: OutlinedButton(
+                  onPressed: () {},
+                  child: const Text('Ir a ajustes'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final primary = tester.getRect(find.byType(FilledButton));
+      final secondary = tester.getRect(find.byType(OutlinedButton));
+      expect(primary.width, secondary.width);
+      if (width == 375) {
+        expect(primary.bottom, lessThan(secondary.top));
+      } else {
+        expect(primary.top, secondary.top);
+        expect(primary.right, lessThan(secondary.left));
+      }
+    }
+  });
+
   group('ErrorRetryWidget', () {
     testWidgets('renders error icon and message', (tester) async {
       await tester.pumpWidget(MaterialApp(

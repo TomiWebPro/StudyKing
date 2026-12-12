@@ -59,6 +59,7 @@ void main() {
 
       final l10n = lookupAppLocalizations(const Locale('en'));
       expect(find.bySemanticsLabel(l10n.loading), findsOneWidget);
+      expect(find.text(l10n.loading), findsOneWidget);
     });
 
     testWidgets('accepts custom strokeWidth and color', (tester) async {

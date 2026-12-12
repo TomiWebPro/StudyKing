@@ -28,6 +28,12 @@ void main() {
       );
 
       expect(find.text('Algebra Basics'), findsOneWidget);
+      final bar = find.byType(LinearProgressIndicator);
+      final colors = Theme.of(tester.element(bar)).colorScheme;
+      expect(
+        tester.widget<LinearProgressIndicator>(bar).backgroundColor,
+        colors.surfaceContainerHighest,
+      );
     });
 
     testWidgets('shows remaining time when within duration', (tester) async {

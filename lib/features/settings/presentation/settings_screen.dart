@@ -28,6 +28,7 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -169,7 +170,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   Widget _buildSettingsBody(BuildContext context, AppLocalizations l10n, SettingsBox settings, String apiKey, LlmProvider llmProvider, String apiBaseUrl) {
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.settings)),
+      appBar: ScreenAppBar(
+        toolbarHeight: ScreenAppBar.heightFor(context),
+        maxWidth: ResponsiveUtils.formMaxWidth,
+        title: Text(l10n.settings),
+      ),
       body: ListView(
           padding: ResponsiveUtils.centeredPadding(context, ResponsiveUtils.listPadding(context), ResponsiveUtils.formMaxWidth),
           children: [
@@ -459,7 +464,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Widget _buildSettingsError(BuildContext context, AppLocalizations l10n, Object e) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.settings)),
+      appBar: ScreenAppBar(
+        toolbarHeight: ScreenAppBar.heightFor(context),
+        maxWidth: ResponsiveUtils.formMaxWidth,
+        title: Text(l10n.settings),
+      ),
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

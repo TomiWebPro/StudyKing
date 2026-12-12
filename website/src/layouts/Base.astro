@@ -4,10 +4,12 @@ import "../styles/global.css";
 interface Props {
   title?: string;
   description?: string;
+  root?: string;
 }
 const {
   title = "StudyKing — An AI tutor for anything you want to learn",
   description = "No textbook needed. Name a goal or upload your own materials. StudyKing plans your lessons, teaches you one-on-one and schedules spaced reviews.",
+  root = "",
 } = Astro.props;
 ---
 
@@ -22,11 +24,11 @@ const {
     <meta property="og:type" content="website" />
     <meta property="og:title" content="StudyKing — A tutor for anything you want to learn." />
     <meta property="og:description" content="Bring your materials or just an idea. Get an AI tutor, a lesson plan and spaced practice without the hourly bill." />
-    <meta property="og:image" content="assets/summit.webp" />
+    <meta property="og:image" content={`${root}assets/summit.webp`} />
     <meta property="og:image:alt" content="A student looking up from a book toward a mountain summit." />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href="assets/crown.svg" type="image/svg+xml" />
-    <link rel="preload" href="assets/plus-jakarta.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href={`${root}assets/crown.svg`} type="image/svg+xml" />
+    <link rel="preload" href={`${root}assets/plus-jakarta.woff2`} as="font" type="font/woff2" crossorigin />
   </head>
   <body id="top">
     <a class="skip" href="#main">Skip to content</a>

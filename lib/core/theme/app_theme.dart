@@ -84,8 +84,8 @@ class AppTheme {
     ).apply(fontFamily: 'Roboto');
   }
 
-  static const double _largeTargetMin = 48;
-  static const double _defaultTargetMin = 0;
+  static const double _largeTargetMin = 56;
+  static const double _defaultTargetMin = 48;
 
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
@@ -99,6 +99,29 @@ class AppTheme {
   static const double thinProgressHeight = 4;
   static const double regularProgressHeight = 6;
   static const progressRadius = BorderRadius.all(Radius.circular(AppRadius.xs));
+
+  /// Sheets, form fields and progress bands sit one tone above cards.
+  static Color nestedSurface(ColorScheme colors) =>
+      colors.brightness == Brightness.dark
+      ? colors.surfaceContainerHigh
+      : colors.surfaceContainerLow;
+
+  /// Semantic fills need more pigment against dark cards.
+  static Color surfaceTint(ColorScheme colors, Color accent) => accent
+      .withValues(alpha: colors.brightness == Brightness.dark ? .15 : .10);
+
+  /// Categorical chart accents. Error colors are reserved for failures.
+  static List<Color> chartSeriesColors(ColorScheme colors) {
+    final dark = colors.brightness == Brightness.dark;
+    return [
+      colors.primary,
+      colors.tertiary,
+      colors.secondary,
+      dark ? const Color(0xFFD4B4FF) : const Color(0xFF7146A5),
+      dark ? const Color(0xFFF0D366) : const Color(0xFF826200),
+      dark ? const Color(0xFFACD98A) : const Color(0xFF436D27),
+    ];
+  }
 
   static ThemeData _baseTheme({
     required ColorScheme colorScheme,
@@ -115,7 +138,8 @@ class AppTheme {
       focusColor: colorScheme.primary.withValues(alpha: 0.12),
       hoverColor: colorScheme.primary.withValues(alpha: 0.06),
       splashFactory: InkSparkle.splashFactory,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
+        backgroundColor: colorScheme.surface,
         centerTitle: false,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
@@ -141,12 +165,12 @@ class AppTheme {
       ),
       tabBarTheme: TabBarThemeData(
         indicator: BoxDecoration(
-          color: colorScheme.secondaryContainer,
+          color: colorScheme.primary,
           borderRadius: AppRadius.circularSm,
         ),
         indicatorSize: TabBarIndicatorSize.tab,
         dividerColor: Colors.transparent,
-        labelColor: colorScheme.onSecondaryContainer,
+        labelColor: colorScheme.onPrimary,
         unselectedLabelColor: colorScheme.onSurfaceVariant,
         labelStyle: createTextTheme(fontSize).labelLarge,
       ),
@@ -163,12 +187,12 @@ class AppTheme {
             (states) => states.contains(WidgetState.disabled)
                 ? null
                 : states.contains(WidgetState.selected)
-                ? colorScheme.onSecondaryContainer
+                ? colorScheme.onPrimary
                 : colorScheme.onSurfaceVariant,
           ),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? colorScheme.secondaryContainer
+                ? colorScheme.primary
                 : null,
           ),
         ),
@@ -237,6 +261,16 @@ class AppTheme {
             : colorScheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
       ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: colorScheme.primary,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          minimumSize: Size.square(
+            largeTouchTargets ? _largeTargetMin : _defaultTargetMin,
+          ),
+          shape: AppRadius.roundedSm,
+        ),
+      ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           elevation: 0,
@@ -292,7 +326,7 @@ class AppTheme {
       ),
       bottomSheetTheme: BottomSheetThemeData(
         shape: bottomSheetShape,
-        backgroundColor: colorScheme.surfaceContainerLow,
+        backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: largeTouchTargets ? 88 : null,
@@ -386,7 +420,7 @@ class AppTheme {
         hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
         errorStyle: TextStyle(color: colorScheme.error),
         filled: true,
-        fillColor: colorScheme.surfaceContainerLow,
+        fillColor: nestedSurface(colorScheme),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 12,

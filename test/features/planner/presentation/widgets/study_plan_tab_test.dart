@@ -71,6 +71,16 @@ Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
   );
 }
 
+class _SubjectList extends SubjectRepository {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Subject>>> getAll() async => Result.success([
+    Subject(id: 's', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
+  ]);
+}
+
 class _RecoveringSubjectRepository extends SubjectRepository {
   int calls = 0;
   @override
@@ -94,6 +104,53 @@ class _ThrowingSubjectRepository extends SubjectRepository {
 }
 
 void main() {
+  testWidgets('subject selector stacks at double text on desktop', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    for (final scale in [1.0, 1.5, 2.0]) {
+      await tester.pumpWidget(
+        buildApp(
+          MediaQuery(
+            data: MediaQueryData(
+              size: const Size(1200, 800),
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: const StudyPlanTab(),
+          ),
+        ),
+      );
+      final toggle = tester.widget<SegmentedButton<bool>>(
+        find.byType(SegmentedButton<bool>),
+      );
+      expect(toggle.direction, scale == 2 ? Axis.vertical : Axis.horizontal);
+    }
+  });
+
+  testWidgets('desktop duration inputs are compact and aligned', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      buildApp(const StudyPlanTab(), subjects: _SubjectList()),
+    );
+    await tester.pumpAndSettle();
+    final fields = find.byWidgetPredicate(
+      (w) => w is TextField && w.keyboardType == TextInputType.number,
+    );
+    expect(fields, findsNWidgets(2));
+    expect(tester.getSize(fields.first).width, 240);
+    expect(tester.getSize(fields.last), tester.getSize(fields.first));
+    expect(
+      tester.getTopLeft(fields.first).dy,
+      tester.getTopLeft(fields.last).dy,
+    );
+  });
+
   group('StudyPlanTab', () {
     testWidgets('shows create study plan title', (tester) async {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));

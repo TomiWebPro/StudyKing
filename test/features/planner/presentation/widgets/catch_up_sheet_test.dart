@@ -36,5 +36,13 @@ void main() {
       greaterThan(0),
     );
     expect(find.textContaining('7'), findsWidgets);
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    expect(find.byIcon(Icons.date_range), findsOneWidget);
+    expect(find.byIcon(Icons.restart_alt), findsOneWidget);
+    final button = find.byType(OutlinedButton);
+    expect(
+      tester.widget<OutlinedButton>(button).style!.foregroundColor!.resolve({}),
+      Theme.of(tester.element(button)).colorScheme.error,
+    );
   });
 }

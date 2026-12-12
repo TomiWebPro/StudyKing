@@ -28,6 +28,19 @@ void main() {
       ),
     );
     expect(tester.getSize(find.byIcon(Icons.list)), const Size.square(30));
+    final title = find.text('Modos de práctica');
+    final style = tester.widget<Text>(title).style!;
+    final lineHeight = style.fontSize! * 2 * style.height!;
+    expect(tester.getSize(title).height, greaterThan(lineHeight));
+    final firstCenter = tester.getTopLeft(title).dy + lineHeight / 2;
+    expect(
+      tester.getCenter(find.byIcon(Icons.list)).dy,
+      closeTo(firstCenter, 2),
+    );
+    expect(
+      tester.getCenter(find.byIcon(Icons.add)).dy,
+      closeTo(firstCenter, 2),
+    );
     await tester.tap(find.byIcon(Icons.add));
     expect(taps, 1);
   });

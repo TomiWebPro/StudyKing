@@ -380,5 +380,30 @@ void main() {
       await loader.load();
     }
   });
+  testWidgets('enlarged tutor chart scrolls to the data table', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, desktop]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        _buildScreen(const Locale('en'), ThemeMode.light, 2),
+      );
+      await tester.pumpAndSettle();
+      final title = find.text('Comparing slopes');
+      await tester.ensureVisible(title);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(title).dy,
+        lessThan(tester.getTopLeft(find.text('A')).dy),
+      );
+      final action = find.text('View data');
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('5'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
   visualMatrix('tutor_screen', _buildScreen);
 }

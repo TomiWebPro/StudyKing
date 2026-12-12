@@ -10,16 +10,19 @@ import 'package:studyking/core/utils/responsive.dart';
 
 class SubjectPracticeCard extends StatelessWidget {
   final Subject subject;
+  final int dueCount;
   final VoidCallback onTap;
 
   const SubjectPracticeCard({
     super.key,
     required this.subject,
+    this.dueCount = 0,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final color = ColorUtils.getSubjectColor(context, subject.name);
     return Semantics(
       button: true,
@@ -71,7 +74,9 @@ class SubjectPracticeCard extends StatelessWidget {
                           const SizedBox(width: 4),
                           Flexible(
                             child: Text(
-                              AppLocalizations.of(context)!.practiceAvailable,
+                              dueCount > 0
+                                  ? l10n.dueQuestionsCount(dueCount)
+                                  : l10n.practiceAvailable,
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(
                                     color: Theme.of(

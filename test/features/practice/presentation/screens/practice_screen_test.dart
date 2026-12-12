@@ -371,6 +371,29 @@ void main() {
       expect(find.textContaining('Weak Areas'), findsOneWidget);
     });
 
+    testWidgets('subject cards show individual review counts', (tester) async {
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Math'))
+        ..addSubject(_subject(id: '2', name: 'Physics'))
+        ..addSubject(_subject(id: '3', name: 'Art'));
+      await tester.pumpWidget(_buildTestApp(
+        subjectRepo: _FakeSubjectRepository(box),
+        srDueCounts: {'1': 5, '2': 3},
+      ));
+      await tester.pumpAndSettle();
+
+      for (final entry in const {
+        'Math': '5 due',
+        'Physics': '3 due',
+        'Art': 'Practice available',
+      }.entries) {
+        expect(find.descendant(
+          of: find.widgetWithText(Card, entry.key),
+          matching: find.text(entry.value),
+        ), findsOneWidget);
+      }
+    });
+
     testWidgets('shows subject section with cards', (tester) async {
       final box = _FakeSubjectBox();
       box.addSubject(_subject(id: '1', name: 'Mathematics'));

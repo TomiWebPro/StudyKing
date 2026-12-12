@@ -1,12 +1,18 @@
 ---
 import Brand from "./widgets/Brand.astro";
+
+interface Props {
+  root?: string;
+}
+const { root = "" } = Astro.props;
 ---
 
 <footer class="wrap">
-  <Brand width={36} />
-  <a href="#mission">Our mission</a>
+  <Brand width={36} href={`${root}#top`} root={root} />
+  <a href={`${root}#mission`}>Our mission</a>
+  <a href={`${root}impact/`}>Social impact</a>
   <a href="https://github.com/TomiWebPro/StudyKing">GitHub</a>
   <a href="https://github.com/TomiWebPro/StudyKing/blob/master/LICENSE">License</a>
-  <a href="#faq">FAQ</a>
-  <a href="#top">Back to top ↑</a>
+  <a href={`${root}#faq`}>FAQ</a>
+  <a href={`${root}#top`}>Back to top ↑</a>
 </footer>

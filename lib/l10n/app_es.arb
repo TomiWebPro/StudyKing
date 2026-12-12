@@ -1,8 +1,4 @@
 {
-  "tutorComposerHintCompact": "Chat",
-  "@tutorComposerHintCompact": {
-    "description": "Chat"
-  },
   "lessonsLoadFailed": "No se pudieron cargar las lecciones.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -11,7 +7,7 @@
   "@roadmapsEmptyHelp": {
     "description": "Create a learning roadmap to organize your goals and track milestones."
   },
-  "mentorShortHint": "Pregunte",
+  "mentorShortHint": "Pregúnteme",
   "@mentorShortHint": {
     "description": "Ask me"
   },
@@ -138,6 +134,10 @@
   "settings": "Ajustes",
   "@settings": {
     "description": "Bottom navigation label for settings"
+  },
+  "studyPlannerShort": "Planificador",
+  "@studyPlannerShort": {
+    "description": "Planner title for narrow screens with enlarged text"
   },
   "studyPlanner": "Planificador de estudio",
   "@studyPlanner": {
@@ -941,7 +941,7 @@
   "@unableToLoadModelsTryAgain": {
     "description": "Error message when models cannot be loaded"
   },
-  "mentorInitFailed": "Inicialización del mentor falló: {error}. Ve a Configuración para configurar tu proveedor de IA, o reintenta.",
+  "mentorInitFailed": "Inicialización del mentor falló: {error}. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.",
   "@mentorInitFailed": {
     "description": "Error message when mentor initialisation fails",
     "placeholders": {
@@ -954,11 +954,11 @@
   "@contentPipelineNotAvailable": {
     "description": "Message shown when content pipeline is null"
   },
-  "mentorInitFailedHint": "Problema de conexión — configura el proveedor de IA en Configuración",
+  "mentorInitFailedHint": "Problema de conexión — configura el proveedor de IA en Ajustes",
   "@mentorInitFailedHint": {
     "description": "Hint text in the input field when mentor init failed"
   },
-  "tutorInitFailed": "Inicialización del tutor falló: {error}. Ve a Configuración para configurar tu proveedor de IA, o reintenta.",
+  "tutorInitFailed": "Inicialización del tutor falló: {error}. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.",
   "@tutorInitFailed": {
     "description": "Error message when tutor initialisation fails",
     "placeholders": {
@@ -3147,7 +3147,7 @@
   "@discard": {
     "description": "Button label to discard unsaved changes"
   },
-  "goToSettings": "Ir a configuración",
+  "goToSettings": "Ir a Ajustes",
   "@goToSettings": {
     "description": "Button label to navigate to settings"
   },
@@ -3648,7 +3648,7 @@
   "@exportInstrumentationDetail": {
     "description": "Detail description for instrumentation export confirmation dialog"
   },
-  "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Configuración → Copia de seguridad y Restauración.",
+  "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
   },
@@ -5158,7 +5158,7 @@
   "@dataStorageNotice": {
     "description": "Data storage notice title"
   },
-  "dataStorageDescription": "StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Configuración (Configuración > Copia de Seguridad y Restauración).",
+  "dataStorageDescription": "StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Ajustes (Ajustes > Copia de Seguridad y Restauración).",
   "@dataStorageDescription": {
     "description": "Data storage explanation"
   },
@@ -5759,7 +5759,7 @@
       "content": { "type": "String" }
     }
   },
-  "modelNotConfigured": "No hay un modelo de IA configurado. Vaya a Configuración y seleccione un proveedor de modelo antes de generar preguntas.",
+  "modelNotConfigured": "No hay un modelo de IA configurado. Vaya a Ajustes y seleccione un proveedor de modelo antes de generar preguntas.",
   "@modelNotConfigured": {
     "description": "Error shown when user tries to generate questions without configuring a model"
   },
@@ -6365,7 +6365,7 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
-  "addSubjectsForFocusHint": "Agregue materias en Configuración para realizar un seguimiento del enfoque por materia.",
+  "addSubjectsForFocusHint": "Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
   },
@@ -7337,7 +7337,7 @@
   "@backupCompleted": {
     "description": "Message shown when automatic backup completes"
   },
-  "viewInSettings": "Abrir configuración",
+  "viewInSettings": "Abrir Ajustes",
   "@viewInSettings": {
     "description": "Button to navigate to settings"
   },

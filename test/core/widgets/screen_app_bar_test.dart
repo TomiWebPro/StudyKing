@@ -1,8 +1,64 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 
 void main() {
+  testWidgets(
+    'large mobile dashboard titles fit and all commands remain reachable',
+    (tester) async {
+      await tester.runAsync(loadScreenshotFonts);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone;
+      addTearDown(tester.view.reset);
+      for (final locale in visualLocales) {
+        final l10n = lookupAppLocalizations(locale);
+        var activated = false;
+        await tester.pumpWidget(
+          visualApp(
+            Builder(
+              builder: (context) => Scaffold(
+                appBar: ScreenAppBar(
+                  title: Text(l10n.studyDashboard),
+                  toolbarHeight: ScreenAppBar.heightFor(context),
+                  commands: [
+                    AppBarAction(
+                      Icons.settings,
+                      l10n.settings,
+                      () => activated = true,
+                      primary: true,
+                    ),
+                    AppBarAction(
+                      Icons.help,
+                      l10n.quickGuide,
+                      () {},
+                      primary: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            locale,
+            ThemeMode.light,
+            2,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = tester.renderObject<RenderParagraph>(
+          find.text(l10n.studyDashboard),
+        );
+        expect(title.didExceedMaxLines, isFalse);
+        await tester.tap(find.byTooltip(l10n.moreOptions));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l10n.settings));
+        await tester.pumpAndSettle();
+        expect(activated, isTrue);
+      }
+    },
+  );
+
   testWidgets(
     'large titles scale with their toolbar and preserve the action gutter',
     (tester) async {

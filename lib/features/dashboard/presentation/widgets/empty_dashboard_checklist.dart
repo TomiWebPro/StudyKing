@@ -143,6 +143,21 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
       ),
     ];
 
+    final twoColumns = ResponsiveUtils.breakpointOf(context).isLg;
+    final nextStep = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primary,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      child: Text(
+        l10n.nextStep,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onPrimary,
+          fontWeight: AppWeight.emphasis,
+        ),
+      ),
+    );
     final firstIncompleteIndex = items.indexWhere((item) => !item.completed);
 
     return Card(
@@ -279,6 +294,10 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                                               ),
                                         ),
                                       ),
+                                      if (isFirstIncomplete && twoColumns) ...[
+                                        const SizedBox(width: 8),
+                                        nextStep,
+                                      ],
                                     ],
                                   ),
                                   const SizedBox(height: 2),
@@ -286,37 +305,8 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      if (isFirstIncomplete)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsetsDirectional.only(
-                                                end: 6,
-                                              ),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: theme.colorScheme.primary,
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    AppRadius.sm,
-                                                  ),
-                                            ),
-                                            child: Text(
-                                              l10n.nextStep,
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                    color: theme
-                                                        .colorScheme
-                                                        .onPrimary,
-                                                    fontWeight:
-                                                        AppWeight.emphasis,
-                                                  ),
-                                            ),
-                                          ),
-                                        ),
+                                      if (isFirstIncomplete && !twoColumns)
+                                        nextStep,
                                       Padding(
                                         padding: EdgeInsets.zero,
                                         child: Text(
@@ -381,7 +371,7 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                   ),
                 );
               }).toList(),
-              columns: ResponsiveUtils.breakpointOf(context).isLg ? 2 : 1,
+              columns: twoColumns ? 2 : 1,
               gap: 16,
             ),
           ],

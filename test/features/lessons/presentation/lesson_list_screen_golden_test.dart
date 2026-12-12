@@ -35,10 +35,13 @@ import '../../../helpers/visual_goldens.dart';
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
 
-  _FakeLessonRepository({List<Lesson>? lessons}) : _lessons = lessons ?? [];
+  _FakeLessonRepository({List<Lesson>? lessons, this.result})
+    : _lessons = lessons ?? [];
+  final Future<Result<List<Lesson>>>? result;
 
   @override
-  Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
+  Future<Result<List<Lesson>>> getAll() =>
+      result ?? Future.value(Result.success(_lessons));
 
   @override
   Future<Result<Lesson?>> get(String id) async =>
@@ -120,7 +123,12 @@ final _sessions =
 /// objects from previous renders don't conflict.
 ///
 /// fixedStudentId per AGENTS.md — avoids StudentIdService singleton / Hive I/O.
-Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
+Widget buildLessonGolden(
+  Locale locale,
+  ThemeMode theme,
+  double textScale, {
+  Future<Result<List<Lesson>>>? result,
+}) {
   final themeData = theme == ThemeMode.dark
       ? AppTheme.darkTheme()
       : AppTheme.lightTheme();
@@ -143,7 +151,7 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
     home: ProviderScope(
       overrides: [
         lessonRepositoryProvider.overrideWithValue(
-          _FakeLessonRepository(lessons: _lessons),
+          _FakeLessonRepository(lessons: _lessons, result: result),
         ),
         sessionRepositoryProvider.overrideWithValue(
           _FakeSessionRepository(sessions: _sessions),
@@ -163,5 +171,5 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  visualMatrix('lesson_list', _buildScreen);
+  visualMatrix('lesson_list', buildLessonGolden);
 }

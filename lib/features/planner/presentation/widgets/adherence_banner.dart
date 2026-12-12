@@ -50,7 +50,8 @@ class AdherenceBanner extends ConsumerWidget {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
-                  Row(
+                  Wrap(
+                    spacing: 8,
                     children: [
                       if (isAbsence) ...[
                         TextButton.icon(
@@ -72,15 +73,19 @@ class AdherenceBanner extends ConsumerWidget {
                           ),
                           label: Text(l10n.redistribute),
                         ),
-                        const SizedBox(width: 8),
                         if (deviation.requiresRegeneration)
                           TextButton.icon(
                             onPressed: () => ref
                                 .read(plannerProvider.notifier)
                                 .regenerateFromAdherence(l10n),
                             icon: const Icon(
-                              Icons.refresh,
+                              Icons.restart_alt,
                               size: AppIconSize.small,
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Theme.of(
+                                context,
+                              ).colorScheme.error,
                             ),
                             label: Text(l10n.regeneratePlan),
                           ),

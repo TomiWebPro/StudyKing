@@ -9,9 +9,6 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
-  String get tutorComposerHintCompact => 'Chat';
-
-  @override
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
@@ -19,7 +16,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.';
 
   @override
-  String get mentorShortHint => 'Pregunte';
+  String get mentorShortHint => 'Pregúnteme';
 
   @override
   String get severalSubjectsPlan => 'Varias materias';
@@ -126,6 +123,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get settings => 'Ajustes';
+
+  @override
+  String get studyPlannerShort => 'Planificador';
 
   @override
   String get studyPlanner => 'Planificador de estudio';
@@ -791,7 +791,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorInitFailed(String error) {
-    return 'Inicialización del mentor falló: $error. Ve a Configuración para configurar tu proveedor de IA, o reintenta.';
+    return 'Inicialización del mentor falló: $error. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.';
   }
 
   @override
@@ -800,11 +800,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mentorInitFailedHint =>
-      'Problema de conexión — configura el proveedor de IA en Configuración';
+      'Problema de conexión — configura el proveedor de IA en Ajustes';
 
   @override
   String tutorInitFailed(String error) {
-    return 'Inicialización del tutor falló: $error. Ve a Configuración para configurar tu proveedor de IA, o reintenta.';
+    return 'Inicialización del tutor falló: $error. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.';
   }
 
   @override
@@ -2452,7 +2452,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get discard => 'Descartar';
 
   @override
-  String get goToSettings => 'Ir a configuración';
+  String get goToSettings => 'Ir a Ajustes';
 
   @override
   String get failedToLoadLesson =>
@@ -2827,7 +2827,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupRestoreHint =>
-      'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Configuración → Copia de seguridad y Restauración.';
+      'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.';
 
   @override
   String get activeRoadmaps => 'Rutas de aprendizaje activas';
@@ -3930,7 +3930,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get dataStorageDescription =>
-      'StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Configuración (Configuración > Copia de Seguridad y Restauración).';
+      'StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Ajustes (Ajustes > Copia de Seguridad y Restauración).';
 
   @override
   String get toggleVisibility => 'Alternar visibilidad';
@@ -4412,7 +4412,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get modelNotConfigured =>
-      'No hay un modelo de IA configurado. Vaya a Configuración y seleccione un proveedor de modelo antes de generar preguntas.';
+      'No hay un modelo de IA configurado. Vaya a Ajustes y seleccione un proveedor de modelo antes de generar preguntas.';
 
   @override
   String get generateQuestionsFromContent =>
@@ -4894,7 +4894,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get addSubjectsForFocusHint =>
-      'Agregue materias en Configuración para realizar un seguimiento del enfoque por materia.';
+      'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.';
 
   @override
   String get retrying => 'Reintentando...';
@@ -5623,7 +5623,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupCompleted => 'Copia de seguridad completada automáticamente';
 
   @override
-  String get viewInSettings => 'Abrir configuración';
+  String get viewInSettings => 'Abrir Ajustes';
 
   @override
   String get phaseGreeting => 'Saludo';

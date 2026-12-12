@@ -1,0 +1,36 @@
+---
+import Disclosure from "./widgets/Disclosure.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+---
+
+<section class="block" id="lens">
+  <div class="wrap">
+    <SectionHead
+      label="Whose lens?"
+      title="Every syllabus has a point of view. So does every AI."
+      lead="We don’t pretend otherwise. Here is what we do about it."
+      rays
+    />
+
+    <div class="knows-grid">
+      <div class="panel">
+        <p class="label">National curricula</p>
+        <h3>Your syllabus is not neutral</h3>
+        <p>State-approved textbooks everywhere carry a worldview — in history, civics, literature, even science framing. One syllabus is one lens, presented as the whole window.</p>
+        <p>StudyKing lets learners upload their own materials, track several syllabi side by side, and ask the tutor to compare how sources differ — a second lens on demand, not a replacement creed.</p>
+      </div>
+      <div class="panel">
+        <p class="label">Model worldviews</p>
+        <h3>Neither is your AI</h3>
+        <p>Every model inherits assumptions from its makers and training data. Ask three models the same contested question and you may get three confident, different answers.</p>
+        <p>That is why StudyKing is model-agnostic: switch providers, bring your own key, run a local model, and check answers against your own materials. We will never crown one model as the truth.</p>
+      </div>
+    </div>
+
+    <div class="impact-narrow">
+      <Disclosure summary="Why we won’t crown one model">
+        <p>A tutor locked to a single model inherits that model’s blind spots silently. Choice makes the lens visible: when two models disagree, the learner discovers that the question itself is contested — which is often the most important lesson.</p>
+      </Disclosure>
+    </div>
+  </div>
+</section>

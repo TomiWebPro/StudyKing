@@ -3,7 +3,7 @@ import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'roadmap_card.dart';
@@ -40,17 +40,18 @@ class RoadmapsTab extends ConsumerWidget {
     return FocusTraversalGroup(
       child: Column(
         children: [
-          Padding(
-            padding: padding,
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () => onCreateRoadmap(),
-                icon: const Icon(Icons.add_road),
-                label: Text(l10n.createRoadmap),
+          if (state.roadmaps.isNotEmpty)
+            Padding(
+              padding: padding,
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => onCreateRoadmap(),
+                  icon: const Icon(Icons.add_road),
+                  label: Text(l10n.createRoadmap),
+                ),
               ),
             ),
-          ),
           if (state.roadmaps.isNotEmpty)
             Padding(
               padding: padding.copyWith(top: 4, bottom: 4),
@@ -65,13 +66,16 @@ class RoadmapsTab extends ConsumerWidget {
               ),
             ),
           if (state.isLoadingRoadmaps)
-            const Expanded(child: LoadingIndicator())
+            const Expanded(child: LoadingScreen())
           else if (state.roadmaps.isEmpty)
             Expanded(
               child: EmptyStateWidget(
                 icon: Icons.map,
                 title: l10n.noRoadmapsYet,
                 subtitle: l10n.roadmapsEmptyHelp,
+                actionIcon: Icons.add_road,
+                actionLabel: l10n.createRoadmap,
+                onAction: () => onCreateRoadmap(),
               ),
             )
           else

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -42,6 +43,64 @@ void main() {
       home: Scaffold(body: widget),
     );
   }
+
+  setUpAll(loadScreenshotFonts);
+  testWidgets('icons follow the first line at every scale', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, desktop]) {
+      tester.view.physicalSize = size;
+      for (final scale in [1.0, 1.5, 2.0]) {
+        await tester.pumpWidget(
+          visualApp(
+            LessonListItem(lesson: createLesson(), topicTitle: 'Math'),
+            const Locale('en'),
+            ThemeMode.light,
+            scale,
+          ),
+        );
+        final title = tester.getRect(find.text('Algebra Basics'));
+        final lineCenter = title.top + 17 * 1.35 * scale / 2;
+        for (final icon in [Icons.book, Icons.chevron_right]) {
+          expect(
+            tester.getCenter(find.byIcon(icon)).dy,
+            closeTo(lineCenter, 2),
+          );
+        }
+      }
+    }
+  });
+
+  testWidgets('unavailable pills stay on one line in both locales', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    for (final scale in [1.0, 1.5, 2.0]) {
+      final heights = <double>{};
+      for (final locale in visualLocales) {
+        await tester.pumpWidget(
+          visualApp(
+            LessonListItem(
+              lesson: createLesson(blockCount: 0),
+              topicTitle: 'Math',
+            ),
+            locale,
+            ThemeMode.light,
+            scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final badge = find.text(
+          lookupAppLocalizations(locale).lessonUnavailable,
+        );
+        expect(tester.getSize(badge).height, lessThan(16 * scale));
+        heights.add(tester.getSize(find.byType(ListTile)).height);
+      }
+      expect(heights, hasLength(1));
+    }
+  });
 
   group('LessonListItem', () {
     testWidgets('renders lesson title and block count', (tester) async {

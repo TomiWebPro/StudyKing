@@ -1,0 +1,36 @@
+---
+import Disclosure from "./widgets/Disclosure.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+---
+
+<section class="block" id="safety">
+  <div class="wrap">
+    <SectionHead
+      label="Powerful tutors need guardrails"
+      title="A tutor that can teach anything must refuse some things."
+      lead="The same engine that patiently explains chemistry can explain how to cause harm. Anyone building AI tutors has to face that directly."
+      rays
+    />
+
+    <div class="knows-grid">
+      <div class="panel">
+        <p class="label">The danger</p>
+        <h3>Knowledge is not always safe to teach</h3>
+        <p>Learners can ask for dangerous knowledge — instructions that could hurt them or other people. Stripped-down “abliterated” models now circulate with refusals removed: fewer false refusals, but also no brakes at all.</p>
+        <p>Refusal competence is a safety feature, not censorship theater. A tutor must know the difference between explaining a concept and enabling harm — and hold the line every time.</p>
+      </div>
+      <div class="panel">
+        <p class="label">Our position</p>
+        <h3>Better safeguards, in the open</h3>
+        <p>StudyKing inherits the safety behavior of whichever model the learner connects — we do not filter, and we do not pretend otherwise. That is not good enough for the long term.</p>
+        <p>We call for safeguard research to happen in the open: published refusal standards, independent testing, and models a tutor can rely on. If you work on this, we want to hear from you.</p>
+      </div>
+    </div>
+
+    <div class="impact-narrow">
+      <Disclosure summary="What we don’t claim">
+        <p>StudyKing has no built-in content filter today. Its answers are only as safe as the connected model, and every model — open or closed — can be wrong, biased, or misused. Supervise young learners, verify consequential answers, and report problems on <a href="https://github.com/TomiWebPro/StudyKing">GitHub</a>.</p>
+      </Disclosure>
+    </div>
+  </div>
+</section>

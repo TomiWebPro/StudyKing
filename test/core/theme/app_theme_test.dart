@@ -3,6 +3,51 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 
 void main() {
+  test('dark semantic fills retain icon contrast even on tinted cards', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final colors = theme.colorScheme;
+      for (final icon in [colors.primary, colors.secondary, colors.tertiary]) {
+        final tint = AppTheme.surfaceTint(colors, icon);
+        expect(tint.a, colors.brightness == Brightness.dark ? .15 : .10);
+        final tile = Color.alphaBlend(
+          tint,
+          Color.alphaBlend(tint, theme.cardTheme.color!),
+        );
+        final ratio =
+            (icon.computeLuminance() + .05) / (tile.computeLuminance() + .05);
+        expect(ratio > 1 ? ratio : 1 / ratio, greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
+  test('selected tabs and segments stand out against the surface', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final tabs = theme.tabBarTheme;
+      final fill = (tabs.indicator as BoxDecoration).color!;
+      final segments = theme.segmentedButtonTheme.style!;
+      expect(segments.backgroundColor!.resolve({WidgetState.selected}), fill);
+      expect(
+        segments.foregroundColor!.resolve({WidgetState.selected}),
+        tabs.labelColor,
+      );
+      final ratio =
+          (fill.computeLuminance() + .05) /
+          (theme.colorScheme.surface.computeLuminance() + .05);
+      expect(ratio > 1 ? ratio : 1 / ratio, greaterThanOrEqualTo(3));
+    }
+  });
+
+  test('text buttons match the other action targets', () {
+    for (final large in [false, true]) {
+      final theme = AppTheme.lightTheme(largeTouchTargets: large);
+      final style = theme.textButtonTheme.style!;
+      final filled = theme.filledButtonTheme.style!;
+      expect(style.minimumSize!.resolve({})!.height, large ? 56 : 48);
+      expect(style.padding!.resolve({}), filled.padding!.resolve({}));
+      expect(style.shape!.resolve({}), filled.shape!.resolve({}));
+    }
+  });
+
   test('navigation indicators and elevated actions contrast with their surfaces', () {
     for (final (theme, minimum) in [
       (AppTheme.lightTheme(), 3),
@@ -109,6 +154,7 @@ void main() {
 
       expect(theme.useMaterial3, isTrue);
       expect(theme.colorScheme.brightness, Brightness.light);
+      expect(theme.appBarTheme.backgroundColor, theme.colorScheme.surface);
       expect(theme.appBarTheme.centerTitle, isFalse);
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.appBarTheme.surfaceTintColor, Colors.transparent);
@@ -243,7 +289,9 @@ void main() {
       expect(inputTheme.disabledBorder, isA<OutlineInputBorder>());
 
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.fillColor, theme.colorScheme.surfaceContainerLow);
+      expect(inputTheme.fillColor, AppTheme.nestedSurface(theme.colorScheme));
+      expect(inputTheme.fillColor, theme.bottomSheetTheme.backgroundColor);
+      expect(inputTheme.fillColor, isNot(theme.cardTheme.color));
       expect(inputTheme.labelStyle?.color, theme.colorScheme.onSurface);
       expect(inputTheme.hintStyle?.color, theme.colorScheme.onSurfaceVariant);
       expect(inputTheme.errorStyle?.color, theme.colorScheme.error);
@@ -273,18 +321,18 @@ void main() {
       final normalStyle = AppTheme.lightTheme(largeTouchTargets: false).elevatedButtonTheme.style!;
       final largeStyle = AppTheme.lightTheme(largeTouchTargets: true).elevatedButtonTheme.style!;
 
-      expect(normalStyle.minimumSize?.resolve({}), const Size(0, 0));
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(normalStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
 
     test('largeTouchTargets affects filled button', () {
       final largeStyle = AppTheme.lightTheme(largeTouchTargets: true).filledButtonTheme.style!;
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
 
     test('largeTouchTargets affects outlined button', () {
       final largeStyle = AppTheme.lightTheme(largeTouchTargets: true).outlinedButtonTheme.style!;
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
   });
 
@@ -294,6 +342,7 @@ void main() {
 
       expect(theme.useMaterial3, isTrue);
       expect(theme.colorScheme.brightness, Brightness.dark);
+      expect(theme.appBarTheme.backgroundColor, theme.colorScheme.surface);
       expect(theme.appBarTheme.centerTitle, isFalse);
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.appBarTheme.surfaceTintColor, Colors.transparent);
@@ -375,7 +424,9 @@ void main() {
       final inputTheme = theme.inputDecorationTheme;
 
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.fillColor, theme.colorScheme.surfaceContainerLow);
+      expect(inputTheme.fillColor, AppTheme.nestedSurface(theme.colorScheme));
+      expect(inputTheme.fillColor, theme.bottomSheetTheme.backgroundColor);
+      expect(inputTheme.fillColor, isNot(theme.cardTheme.color));
       expect(inputTheme.labelStyle?.color, theme.colorScheme.onSurface);
       expect(inputTheme.hintStyle?.color, theme.colorScheme.onSurfaceVariant);
       expect(inputTheme.errorStyle?.color, theme.colorScheme.error);
@@ -392,7 +443,7 @@ void main() {
 
     test('largeTouchTargets affects minimum size', () {
       final largeStyle = AppTheme.darkTheme(largeTouchTargets: true).elevatedButtonTheme.style!;
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
   });
 
@@ -402,6 +453,7 @@ void main() {
 
       expect(theme.useMaterial3, isTrue);
       expect(theme.colorScheme.brightness, Brightness.light);
+      expect(theme.appBarTheme.backgroundColor, theme.colorScheme.surface);
       expect(theme.appBarTheme.centerTitle, isFalse);
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.cardTheme.elevation, 2);
@@ -464,7 +516,7 @@ void main() {
 
     test('largeTouchTargets affects minimum size', () {
       final largeStyle = AppTheme.highContrastLightTheme(largeTouchTargets: true).elevatedButtonTheme.style!;
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
   });
 
@@ -474,6 +526,7 @@ void main() {
 
       expect(theme.useMaterial3, isTrue);
       expect(theme.colorScheme.brightness, Brightness.dark);
+      expect(theme.appBarTheme.backgroundColor, theme.colorScheme.surface);
       expect(theme.appBarTheme.centerTitle, isFalse);
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.cardTheme.elevation, 2);
@@ -527,7 +580,7 @@ void main() {
 
     test('largeTouchTargets affects minimum size', () {
       final largeStyle = AppTheme.highContrastDarkTheme(largeTouchTargets: true).elevatedButtonTheme.style!;
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
   });
 

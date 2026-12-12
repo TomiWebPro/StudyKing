@@ -1,6 +1,11 @@
 ---
 import Brand from "./widgets/Brand.astro";
 import Icon from "./widgets/Icon.astro";
+
+interface Props {
+  root?: string;
+}
+const { root = "" } = Astro.props;
 ---
 
 <header
@@ -11,7 +16,7 @@ import Icon from "./widgets/Icon.astro";
   @click.outside="close(false)"
 >
   <div class="wrap bar">
-    <Brand />
+    <Brand href={`${root}#top`} root={root} />
     <button
       class="menu"
       type="button"
@@ -26,12 +31,12 @@ import Icon from "./widgets/Icon.astro";
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18" /></svg>
     </button>
     <nav id="primary" aria-label="Main" @click="close()">
-      <a href="#targeted">Lesson plans</a>
-      <a href="#cost">Tutor costs</a>
-      <a href="#memory">Memory</a>
-      <a href="#tracking">Tracking</a>
-      <a href="#nudges">Nudges</a>
-      <a href="#sovereignty">Your AI</a>
+      <a href={`${root}#targeted`}>Lesson plans</a>
+      <a href={`${root}#cost`}>Tutor costs</a>
+      <a href={`${root}#memory`}>Memory</a>
+      <a href={`${root}#tracking`}>Tracking</a>
+      <a href={`${root}#nudges`}>Nudges</a>
+      <a href={`${root}#sovereignty`}>Your AI</a>
     </nav>
     <a class="button github" href="https://github.com/TomiWebPro/StudyKing">
       <Icon name="github" />GitHub<Icon name="external" />

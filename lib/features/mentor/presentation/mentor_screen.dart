@@ -32,6 +32,7 @@ import 'package:studyking/features/teaching/providers/lesson_feedback_providers.
     show reportedLessonFeedbackProvider;
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/features/mentor/data/models/chat_message_data.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -800,7 +801,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               if (_initError)
                 Expanded(child: _buildInitErrorCard(l10n))
               else if (!_isInitialized)
-                Expanded(child: LoadingIndicator(message: l10n.loading))
+                const Expanded(child: LoadingScreen())
               else ...[
                 if (_suggestedAction != null)
                   _buildSuggestedActionCard(l10n)
@@ -812,7 +813,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 _buildReportedFeedbackSection(),
                 Expanded(
                   child: _messages.isEmpty
-                      ? _buildEmptyState(l10n)
+                      ? MentorWelcome(
+                          onSchedule: () {
+                            _textController.text = l10n.mentorHelpScheduleHint;
+                            _sendMessage();
+                          },
+                          onProgress: _showProgressReport,
+                          onTopics: _suggestTopicsInput,
+                        )
                       : _buildMessageList(
                           ref.watch(settingsProvider).reduceMotion ||
                               MediaQuery.disableAnimationsOf(context),
@@ -978,60 +986,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         const SizedBox(width: 12),
         Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),
       ],
-    );
-  }
-
-  Widget _buildEmptyState(AppLocalizations l10n) {
-    return EmptyStateWidget(
-      icon: Icons.auto_awesome,
-      title: l10n.mentorSubtitle,
-      footer: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        alignment: WrapAlignment.center,
-        children: [
-          _buildFeatureChip(
-            Icons.schedule,
-            l10n.mentorCapabilityScheduleShort,
-            () {
-              _textController.text = l10n.mentorHelpScheduleHint;
-              _sendMessage();
-            },
-          ),
-          _buildFeatureChip(
-            Icons.trending_up,
-            l10n.mentorCapabilityProgressShort,
-            () {
-              _showProgressReport();
-            },
-          ),
-          _buildFeatureChip(
-            Icons.lightbulb_outline,
-            l10n.mentorCapabilityTopicsShort,
-            () => _suggestTopicsInput(),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFeatureChip(IconData icon, String label, VoidCallback onTap) {
-    final width = 148 * MediaQuery.textScalerOf(context).scale(14) / 14;
-    return SizedBox(
-      width: width,
-      child: ActionChip(
-        avatar: Icon(icon, size: AppIconSize.small),
-        label: SizedBox(
-          width: double.infinity,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-        ),
-        onPressed: onTap,
-      ),
     );
   }
 
@@ -1756,5 +1710,81 @@ class _AnimatedMessageItemState extends State<_AnimatedMessageItem>
   Widget build(BuildContext context) {
     if (widget.reduceMotion) return widget.child;
     return FadeTransition(opacity: _animation, child: widget.child);
+  }
+}
+
+class MentorWelcome extends StatelessWidget {
+  const MentorWelcome({
+    super.key,
+    required this.onSchedule,
+    required this.onProgress,
+    required this.onTopics,
+  });
+
+  final VoidCallback onSchedule;
+  final VoidCallback onProgress;
+  final VoidCallback onTopics;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return EmptyStateWidget(
+      icon: Icons.auto_awesome,
+      title: l10n.mentorSubtitle,
+      footer: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        alignment: WrapAlignment.center,
+        children: [
+          _buildFeatureChip(
+            context,
+            Icons.schedule,
+            l10n.mentorCapabilityScheduleShort,
+            onSchedule,
+          ),
+          _buildFeatureChip(
+            context,
+            Icons.trending_up,
+            l10n.mentorCapabilityProgressShort,
+            onProgress,
+          ),
+          _buildFeatureChip(
+            context,
+            Icons.lightbulb_outline,
+            l10n.mentorCapabilityTopicsShort,
+            onTopics,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFeatureChip(
+    BuildContext context,
+    IconData icon,
+    String label,
+    VoidCallback onTap,
+  ) {
+    final width = 148 * MediaQuery.textScalerOf(context).scale(14) / 14;
+    return SizedBox(
+      width: width,
+      child: ActionChip(
+        avatar: Icon(icon, size: AppIconSize.small),
+        label: SizedBox(
+          width: double.infinity,
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+          ),
+        ),
+        onPressed: onTap,
+      ),
+    );
   }
 }

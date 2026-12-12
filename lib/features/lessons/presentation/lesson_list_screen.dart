@@ -129,14 +129,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           toolbarHeight: ScreenAppBar.heightFor(context),
           title: Text(widget.args.topicTitle),
         ),
-        body: SingleChildScrollView(
-          padding: ResponsiveUtils.centeredPadding(
-            context,
-            ResponsiveUtils.screenPadding(context),
-            ResponsiveUtils.flowMaxWidth,
-          ),
-          child: const CardListSkeleton(),
-        ),
+        body: const LessonListLoading(),
       );
     }
     if (_loadFailed) {
@@ -212,4 +205,21 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       ),
     );
   }
+}
+
+class LessonListLoading extends StatelessWidget {
+  const LessonListLoading({super.key});
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: ResponsiveUtils.centeredPadding(
+      context,
+      ResponsiveUtils.listPadding(context),
+      ResponsiveUtils.flowMaxWidth,
+    ),
+    child: CardListSkeleton(
+      heights: List.filled(6, LessonListItem.rowHeight),
+      spacing: ResponsiveUtils.verticalSpacing(context),
+    ),
+  );
 }

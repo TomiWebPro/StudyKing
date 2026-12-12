@@ -29,7 +29,8 @@ import 'dart:io';
 
 import 'package:hive/hive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/main.dart' show MainScreen;
+import 'package:studyking/main.dart' show MainScreen, StudyKingShell;
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
@@ -228,6 +229,77 @@ Widget _buildTestApp({OnboardingService? onboardingService}) {
 }
 
 void main() {
+  testWidgets('large rail labels stay visible with full tap targets', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    for (final locale in AppLocalizations.supportedLocales) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(1200, 800),
+              textScaler: TextScaler.linear(2),
+            ),
+            child: StudyKingShell(
+              selectedIndex: 0,
+              onSelected: (_) {},
+              bodyContent: const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rail = find.byType(NavigationRail);
+      expect(
+        tester.widget<NavigationRail>(rail).labelType,
+        NavigationRailLabelType.all,
+      );
+      final targets = find.descendant(
+        of: rail,
+        matching: find.bySubtype<InkResponse>(),
+      );
+      expect(targets, findsNWidgets(5));
+      for (final target in targets.evaluate()) {
+        expect(target.size!.height, greaterThanOrEqualTo(48));
+      }
+    }
+  });
+
+  testWidgets('rail divider follows contrast theme', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    for (final theme in [
+      AppTheme.lightTheme(),
+      AppTheme.darkTheme(),
+      AppTheme.highContrastLightTheme(),
+      AppTheme.highContrastDarkTheme(),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: StudyKingShell(
+            selectedIndex: 0,
+            onSelected: (_) {},
+            bodyContent: const SizedBox(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(VerticalDivider)).width,
+        theme.dividerTheme.thickness,
+      );
+    }
+  });
+
   group('MainScreen', () {
     setUpAll(() async {
       try {
@@ -323,7 +395,11 @@ void main() {
       expect(navBar.selectedIndex, 4);
     });
 
-    testWidgets('settings opens from the dashboard menu', (tester) async {
+    testWidgets('settings opens from the dashboard menu at large text', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(375, 800);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -356,6 +432,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
+      expect(tester.getTopLeft(find.byType(BackButton)).dx, 180);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(

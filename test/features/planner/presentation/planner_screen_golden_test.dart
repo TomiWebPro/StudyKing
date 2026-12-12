@@ -46,7 +46,7 @@ class _FixedClock implements Clock {
 /// Since `MaterialApp` creates its own Theme/MediaQuery/Locale, we loop
 /// manually instead of using `renderGoldenMatrixFull` — each matrix cell
 /// gets its own `MaterialApp` widget tree.
-Widget _buildPlannerScreen(
+Widget buildPlannerGolden(
   Locale locale,
   ThemeMode theme,
   double textScale,
@@ -116,13 +116,13 @@ void main() {
   visualMatrix(
     'planner_screen',
     (locale, mode, scale) =>
-        _buildPlannerScreen(locale, mode, scale, 'test-student'),
+        buildPlannerGolden(locale, mode, scale, 'test-student'),
   );
   for (final (tab, name) in [(1, 'calendar'), (2, 'roadmaps')]) {
     visualMatrix(
       'planner_$name',
       (locale, mode, scale) =>
-          _buildPlannerScreen(locale, mode, scale, 'test-student', tab: tab),
+          buildPlannerGolden(locale, mode, scale, 'test-student', tab: tab),
       sizes: const [phone, desktop],
       sweep: const [],
     );

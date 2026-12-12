@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 
@@ -26,7 +27,7 @@ abstract final class RowLeading {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
+        color: AppTheme.surfaceTint(Theme.of(context).colorScheme, color),
         borderRadius: AppRadius.circularMd,
       ),
       alignment: Alignment.center,

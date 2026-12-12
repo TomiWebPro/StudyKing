@@ -18,6 +18,8 @@
 // See: AGENTS.md — hand-written fakes, ProviderScope overrides, no Hive I/O.
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/metric_card.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -462,6 +464,199 @@ Widget _buildPracticeScreen({
 /// ---------------------------------------------------------------------------
 
 void main() {
+  testWidgets('mode subtitles align across localized titles', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      for (final size in [phone, desktop]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          _buildPracticeScreen(locale: locale, theme: ThemeMode.light),
+        );
+        await tester.pumpAndSettle();
+        final rows = <double, double>{};
+        for (final card in tester.widgetList<PracticeModeCard>(
+          find.byType(PracticeModeCard),
+        )) {
+          final finder = find.byWidget(card);
+          final top = tester.getTopLeft(finder).dy;
+          final subtitle = find.descendant(
+            of: finder,
+            matching: find.text(card.subtitle),
+          );
+          final y = tester.getTopLeft(subtitle).dy;
+          expect(y, closeTo(rows.putIfAbsent(top, () => y), 1));
+        }
+        expect(rows, isNotEmpty);
+      }
+    }
+  });
+
+  testWidgets('mode columns change gradually across tablet widths', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (width, count) in [
+      (375.0, 2),
+      (600.0, 3),
+      (731.0, 4),
+      (732.0, 4),
+      (768.0, 4),
+      (1200.0, 5),
+    ]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        _buildPracticeScreen(
+          locale: const Locale('en'),
+          theme: ThemeMode.light,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final cards = find.byType(PracticeModeCard);
+      final first = tester.getRect(cards.first);
+      expect(first.width, greaterThanOrEqualTo(160));
+      expect(
+        cards.evaluate().where(
+          (e) => tester.getRect(find.byWidget(e.widget)).top == first.top,
+        ),
+        hasLength(count),
+      );
+    }
+  });
+
+  testWidgets('practice mode grid has equal section spacing', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, desktop]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        _buildPracticeScreen(
+          locale: const Locale('en'),
+          theme: ThemeMode.light,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final grid = find.byType(PracticeModeGrid);
+      final parent = tester.widget<Column>(
+        find.ancestor(of: grid, matching: find.byType(Column)).first,
+      );
+      final index = parent.children.indexWhere(
+        (child) => child is PracticeModeGrid,
+      );
+      final gap = size == phone ? 16 : 40;
+      for (final offset in [-1, 1]) {
+        expect((parent.children[index + offset] as SizedBox).height, gap);
+      }
+    }
+  });
+
+  testWidgets('extra modes follow available width', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final l10n = lookupAppLocalizations(const Locale('es'));
+    for (final (width, columns) in [
+      (375.0, 1),
+      (768.0, 2),
+      (1200.0, 5),
+      (1920.0, 5),
+    ]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        _buildPracticeScreen(
+          locale: const Locale('es'),
+          theme: ThemeMode.dark,
+          textScale: 2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final modes = find.byType(PracticeModeCard);
+      final first = tester.getRect(modes.first);
+      final expected = width == 768 ? 3 : columns;
+      expect(
+        modes.evaluate().where(
+          (e) => tester.getRect(find.byWidget(e.widget)).top == first.top,
+        ),
+        hasLength(expected),
+      );
+      final cards =
+          [
+                l10n.examMode,
+                l10n.sourcePractice,
+                l10n.atRiskQuestions,
+                l10n.questionBankLink,
+                l10n.examHistory,
+              ]
+              .map(
+                (title) =>
+                    tester.getRect(find.widgetWithText(Card, title).first),
+              )
+              .toList();
+      expect(
+        cards.where((card) => card.top == cards.first.top),
+        hasLength(columns),
+      );
+      if (columns == 5) expect(cards.first.width, closeTo(195, 1));
+    }
+  });
+
+  testWidgets('practice action clears the scrolling viewport', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, const Size(768, 1024), desktop]) {
+      tester.view.physicalSize = size;
+      for (final scale in [1.0, 2.0]) {
+        await tester.pumpWidget(
+          _buildPracticeScreen(
+            locale: const Locale('es'),
+            theme: ThemeMode.dark,
+            textScale: scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final scroll = find
+            .descendant(
+              of: find.byType(RefreshIndicator),
+              matching: find.byType(SingleChildScrollView),
+            )
+            .first;
+        await tester.drag(scroll, const Offset(0, -6000));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getBottomLeft(scroll).dy,
+          lessThanOrEqualTo(
+            tester.getTopLeft(find.byType(FloatingActionButton)).dy,
+          ),
+        );
+      }
+    }
+  });
+
+  testWidgets('weekly questions and streak icons have localized units', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final size in [phone, desktop]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          _buildPracticeScreen(locale: locale, theme: ThemeMode.light),
+        );
+        await tester.pumpAndSettle();
+        final tiles = tester.widgetList<MetricCard>(find.byType(MetricCard));
+        final weekly = tiles.singleWhere((tile) => tile.label == l10n.thisWeek);
+        expect(weekly.value, l10n.questionsCountLabel(25));
+        expect(weekly.icon, Icons.calendar_today);
+        expect(
+          tiles.singleWhere((tile) => tile.label == l10n.currentStreak).icon,
+          Icons.local_fire_department,
+        );
+      }
+    }
+  });
+
   setUpAll(loadScreenshotFonts);
   visualMatrix(
     'practice_modes',

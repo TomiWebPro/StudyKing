@@ -1793,7 +1793,7 @@ void main() {
       expect(l10n.llmValidation, 'Validación con LLM');
       expect(l10n.modelCapabilityWarningBody, 'Es posible que su modelo seleccionado no admita el análisis de imágenes o audio. ¿Continuar de todos modos?');
       expect(l10n.modelCapabilityWarningTitle, 'Aviso de capacidad del modelo');
-      expect(l10n.modelNotConfigured, 'No hay un modelo de IA configurado. Vaya a Configuración y seleccione un proveedor de modelo antes de generar preguntas.');
+      expect(l10n.modelNotConfigured, 'No hay un modelo de IA configurado. Vaya a Ajustes y seleccione un proveedor de modelo antes de generar preguntas.');
       expect(l10n.ocrEngineMode, 'Modo del motor OCR');
       expect(l10n.ocrEngineModeDescription, 'Cómo se procesan las imágenes y PDF escaneados. Rápido usa OCR en el dispositivo (sin conexión, instantáneo). Preciso usa el modelo de IA. Híbrido usa primero el OCR en el dispositivo y recurre a la IA solo cuando la confianza es baja.');
       expect(l10n.ocrModeAccurate, 'Preciso (IA)');
@@ -1890,7 +1890,7 @@ void main() {
       expect(l10n.backupNow, 'Hacer copia ahora');
       expect(l10n.backupProvider, 'Proveedor de respaldo');
       expect(l10n.backupProviderDescription, 'Proveedor de IA secundario opcional para conmutación por error');
-      expect(l10n.backupRestoreHint, 'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Configuración → Copia de seguridad y Restauración.');
+      expect(l10n.backupRestoreHint, 'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.');
       expect(l10n.excludeSensitiveData, 'Excluir datos sensibles');
       expect(l10n.exportAllDataDescription, 'Exportar todos tus datos de estudio');
       expect(l10n.exportBackup, 'Exportar copia');
@@ -2275,7 +2275,7 @@ void main() {
       expect(l10n.mentorHelpTitle, 'Lo que puedo hacer');
       expect(l10n.mentorHelpTopicsHint, '¿Qué debería estudiar a continuación?');
       expect(l10n.mentorInitFailedGeneric, 'Error al iniciar el mentor. Verifique su configuración de API en Ajustes e intente de nuevo.');
-      expect(l10n.mentorInitFailedHint, 'Problema de conexión — configura el proveedor de IA en Configuración');
+      expect(l10n.mentorInitFailedHint, 'Problema de conexión — configura el proveedor de IA en Ajustes');
       expect(l10n.mentorMessages, 'Mensajes del mentor');
       expect(l10n.mentorNewSessionAdded, '¡Genial! He agregado una nueva sesión de estudio a su horario. Puede revisar los detalles en su planificador.');
       expect(l10n.mentorNoLessonsScheduled, 'Aún no tiene lecciones programadas. ¿Le gustaría que le ayude a crear un plan de estudio? Puedo ayudarle a establecer sesiones de estudio regulares para sus materias.');
@@ -2714,7 +2714,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Cree su primera materia para organizar su material de estudio'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Agregue una materia primero para empezar a practicar'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Agregue materias y preguntas para comenzar a practicar'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue materias en Configuración para realizar un seguimiento del enfoque por materia.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Agregue materias desde la pestaña Materias'));
     test('addTopic', () => expect(l10n.addTopic, 'Agregar tema'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Agregar tema'));
@@ -2845,7 +2845,7 @@ void main() {
     test('dailyCapWarningTitle', () => expect(l10n.dailyCapWarningTitle, 'Advertencia de límite diario'));
     test('dailyStudyCap', () => expect(l10n.dailyStudyCap, 'Límite diario de estudio'));
     test('dark', () => expect(l10n.dark, 'Oscuro'));
-    test('dataStorageDescription', () => expect(l10n.dataStorageDescription, 'StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Configuración (Configuración > Copia de Seguridad y Restauración).'));
+    test('dataStorageDescription', () => expect(l10n.dataStorageDescription, 'StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Ajustes (Ajustes > Copia de Seguridad y Restauración).'));
     test('dataStorageNotice', () => expect(l10n.dataStorageNotice, 'Almacenamiento local de datos'));
     test('date', () => expect(l10n.date, 'Fecha'));
     test('days', () => expect(l10n.days, 'Días'));
@@ -2929,7 +2929,7 @@ void main() {
     test('generatingReport', () => expect(l10n.generatingReport, 'Generando informe...'));
     test('goBack', () => expect(l10n.goBack, 'Volver'));
     test('goToDashboard', () => expect(l10n.goToDashboard, 'Ir al panel'));
-    test('goToSettings', () => expect(l10n.goToSettings, 'Ir a configuración'));
+    test('goToSettings', () => expect(l10n.goToSettings, 'Ir a Ajustes'));
     test('goodResponseLength', () => expect(l10n.goodResponseLength, 'Buena longitud de respuesta.'));
     test('gotIt', () => expect(l10n.gotIt, 'Entendido'));
     test('graphRefreshed', () => expect(l10n.graphRefreshed, 'Gráfico actualizado'));
@@ -3222,7 +3222,7 @@ void main() {
     test('veryConfident', () => expect(l10n.veryConfident, 'Muy seguro'));
     test('viewActiveAiTasks', () => expect(l10n.viewActiveAiTasks, 'Ver tareas activas de inferencia de IA y uso de tokens'));
     test('viewDetailsAction', () => expect(l10n.viewDetailsAction, 'Ver detalles'));
-    test('viewInSettings', () => expect(l10n.viewInSettings, 'Abrir configuración'));
+    test('viewInSettings', () => expect(l10n.viewInSettings, 'Abrir Ajustes'));
     test('viewMyUploads', () => expect(l10n.viewMyUploads, 'Ver sus materiales cargados'));
     test('viewPastExamResults', () => expect(l10n.viewPastExamResults, 'Ver resultados de exámenes anteriores'));
     test('viewSources', () => expect(l10n.viewSources, 'Ver fuentes'));

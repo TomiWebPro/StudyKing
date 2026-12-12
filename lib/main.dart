@@ -879,6 +879,7 @@ class StudyKingShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
+    final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     return Semantics(
       explicitChildNodes: true,
       child: Scaffold(
@@ -893,10 +894,7 @@ class StudyKingShell extends StatelessWidget {
                           selectedIndex: selectedIndex,
                           onDestinationSelected: onSelected,
                           scrollable: true,
-                          labelType:
-                              MediaQuery.textScalerOf(context).scale(14) > 21
-                              ? NavigationRailLabelType.selected
-                              : NavigationRailLabelType.all,
+                          labelType: NavigationRailLabelType.all,
                           destinations: _buildDestinations(l10n).map((d) {
                             return NavigationRailDestination(
                               icon: Icon(d.icon),
@@ -904,7 +902,9 @@ class StudyKingShell extends StatelessWidget {
                               label: Tooltip(
                                 message: d.tooltip,
                                 child: SizedBox(
-                                  width: 96,
+                                  width: MediaQuery.textScalerOf(
+                                    context,
+                                  ).scale(96).clamp(96, 156),
                                   child: Text(
                                     d.label,
                                     maxLines: 2,
@@ -916,7 +916,7 @@ class StudyKingShell extends StatelessWidget {
                             );
                           }).toList(),
                         ),
-                        const VerticalDivider(width: 1, thickness: 1),
+                        VerticalDivider(width: thickness, thickness: thickness),
                         Expanded(child: bodyContent),
                       ],
                     )

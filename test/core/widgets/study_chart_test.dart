@@ -37,6 +37,78 @@ Widget lesson(String source, {double scale = 1}) => visualApp(
 );
 
 void main() {
+  testWidgets('large chart titles can wrap above the legend', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    const longTitle = 'Distance over time for both walkers';
+    await tester.pumpWidget(
+      lesson(example.replaceFirst('Distance over time', longTitle), scale: 2),
+    );
+    await tester.pumpAndSettle();
+    final title = tester.getRect(find.text(longTitle));
+    expect(title.height, greaterThan(60));
+    expect(title.bottom, lessThan(tester.getTopLeft(find.text('Alex (m)')).dy));
+    await tester.ensureVisible(find.text('Ver datos'));
+    expect(find.text('Ver datos').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('caption follows the plot center and aspect at all widths', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, desktop]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(lesson(example));
+      await tester.pumpAndSettle();
+      final plot = tester.getRect(
+        find
+            .byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter != null && w.child == null,
+            )
+            .first,
+      );
+      expect(plot.width, lessThanOrEqualTo(480));
+      expect((plot.width - 70) / (plot.height - 44), closeTo(1.5, .01));
+      expect(
+        tester.getCenter(find.text('Time (s)')).dx,
+        closeTo(plot.center.dx + 27, 1),
+      );
+    }
+  });
+
+  testWidgets('large series sets cycle the same non-error palette', (
+    tester,
+  ) async {
+    for (final count in [5, 7]) {
+      final chart = StudyChartData.parse(PlotKind.area, 'Trends', [
+        ['x', for (var i = 0; i < count; i++) 'Series $i'],
+        ['0', for (var i = 0; i < count; i++) '$i'],
+        ['1', for (var i = 0; i < count; i++) '${i + 1}'],
+      ])!;
+      await tester.pumpWidget(
+        visualApp(
+          SingleChildScrollView(child: StudyChart(data: chart)),
+          const Locale('en'),
+          ThemeMode.light,
+          1,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final dots = find.byIcon(Icons.circle);
+      final error = Theme.of(tester.element(dots.first)).colorScheme.error;
+      final colors = tester
+          .widgetList<Icon>(dots)
+          .map((icon) => icon.color)
+          .toList();
+      expect(colors, hasLength(count));
+      expect(colors, isNot(contains(error)));
+      if (count == 7) expect(colors.last, colors.first);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   setUpAll(loadScreenshotFonts);
   testWidgets('inspect chart data and render display and table math at 2x', (
     tester,

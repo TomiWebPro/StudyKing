@@ -60,13 +60,9 @@ class ErrorRetryWidget extends StatelessWidget {
               ],
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    if (secondaryAction != null) secondaryAction!,
-                    FilledButton.icon(
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final retry = FilledButton.icon(
                       onPressed: retrying ? null : onRetry,
                       icon: retrying
                           ? const SizedBox.square(
@@ -74,9 +70,30 @@ class ErrorRetryWidget extends StatelessWidget {
                               child: LoadingIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.refresh),
-                      label: Text(retryLabel ?? l10n.retry),
-                    ),
-                  ],
+                      label: Text(
+                        retryLabel ?? l10n.retry,
+                        textAlign: TextAlign.center,
+                      ),
+                    );
+                    if (secondaryAction == null) return retry;
+                    if (constraints.maxWidth < 400) {
+                      return Column(
+                        spacing: 8,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [retry, secondaryAction!],
+                      );
+                    }
+                    return IntrinsicHeight(
+                      child: Row(
+                        spacing: 12,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: retry),
+                          Expanded(child: secondaryAction!),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
             ],

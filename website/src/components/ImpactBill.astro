@@ -1,0 +1,43 @@
+---
+import Icon from "./widgets/Icon.astro";
+import SectionHead from "./widgets/SectionHead.astro";
+---
+
+<section class="band" id="bill">
+  <div class="wrap">
+    <SectionHead
+      label="The cost barrier"
+      title="Private tutoring is a luxury. Learning shouldn’t be."
+      lead="Two students get stuck on the same problem. Only one can afford another hour with a tutor. StudyKing exists so both get to ask “why?” as many times as it takes."
+      rays
+    />
+
+    <div class="split costs">
+      <div class="jobs">
+        <h3>Where the money goes</h3>
+        <ul>
+          <li><b>Hourly rates</b>Three hours a week at $30 an hour is over $3,000 a school year.</li>
+          <li><b>Exam seasons</b>Fees spike exactly when families can least afford them.</li>
+          <li><b>Every child</b>A second learner doubles the bill — help is rationed by birth order.</li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <p class="label">Annual cost · Example</p>
+        <h3>One learner, one year</h3>
+        <div class="totals" aria-label="Example annual costs compared">
+          <div>Human tutor<strong>$3,240.00</strong></div>
+          <div>AI tokens<strong>$552.96</strong></div>
+          <div>StudyKing<strong>$0</strong></div>
+        </div>
+        <p class="fine">Example math from our <a href="/#cost">cost calculator</a>. StudyKing charges zero. With a local model, even the token line can be zero.</p>
+      </div>
+    </div>
+
+    <ul class="bill-trio">
+      <li><Icon name="i-book" /><b>Books &amp; syllabus</b><span>Syllabus-specific guidebooks cost extra per subject. Upload your materials — the tutor teaches from them directly.</span></li>
+      <li><Icon name="i-doc" /><b>Paper review</b><span>Paid services charge to review and polish research papers. The tutor reads drafts and gives feedback on the fly.</span></li>
+      <li><Icon name="i-infinity" /><b>Unlimited practice</b><span>Past-paper books sell practice by the page. Models generate unlimited exam-style questions on the fly.</span></li>
+    </ul>
+  </div>
+</section>

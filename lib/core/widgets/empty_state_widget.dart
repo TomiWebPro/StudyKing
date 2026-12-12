@@ -61,7 +61,7 @@ class EmptyStateWidget extends StatelessWidget {
               if (actionLabel != null && onAction != null) ...[
                 const SizedBox(height: 24),
                 SizedBox(
-                  width: footer == null ? null : 320,
+                  width: 320,
                   child: FilledButton.icon(
                     onPressed: onAction,
                     icon: actionIcon == null ? null : Icon(actionIcon),

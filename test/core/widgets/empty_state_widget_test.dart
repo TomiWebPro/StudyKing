@@ -46,6 +46,7 @@ void main() {
       ));
 
       expect(find.text('Add Item'), findsOneWidget);
+      expect(tester.getSize(find.byType(FilledButton)).width, 320);
       expect(find.byType(FilledButton), findsOneWidget);
     });
 

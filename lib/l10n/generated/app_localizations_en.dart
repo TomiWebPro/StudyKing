@@ -9,9 +9,6 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get tutorComposerHintCompact => 'Chat';
-
-  @override
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
@@ -126,6 +123,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings => 'Settings';
+
+  @override
+  String get studyPlannerShort => 'Study Planner';
 
   @override
   String get studyPlanner => 'Study Planner';

@@ -23,7 +23,7 @@ class LoadingScreen extends StatelessWidget {
         semanticsLabel ?? message ?? l10n?.loading ?? 'Loading';
 
     return LoadingIndicator(
-      message: message,
+      message: message ?? l10n?.loading ?? 'Loading',
       strokeWidth: strokeWidth,
       color: color,
       semanticsLabel: effectiveLabel,

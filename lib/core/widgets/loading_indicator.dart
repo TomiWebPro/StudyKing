@@ -22,6 +22,7 @@ class LoadingIndicator extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     return Semantics(
       liveRegion: true,
+      excludeSemantics: true,
       label: semanticsLabel ?? message ?? l10n?.loading ?? 'Loading',
       child: Center(
         child: Column(
@@ -55,8 +56,10 @@ class CardListSkeleton extends StatelessWidget {
   const CardListSkeleton({
     super.key,
     this.heights = const [88, 88, 88, 88, 88, 88],
+    this.spacing = 12,
   });
   final List<double> heights;
+  final double spacing;
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +69,7 @@ class CardListSkeleton extends StatelessWidget {
       excludeSemantics: true,
       label: AppLocalizations.of(context)?.loading ?? 'Loading',
       child: Column(
-        spacing: 12,
+        spacing: spacing,
         children: [
           for (final height in heights)
             ShimmerWidget(

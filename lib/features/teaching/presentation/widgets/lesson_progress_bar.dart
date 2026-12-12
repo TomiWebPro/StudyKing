@@ -41,7 +41,7 @@ class LessonProgressBar extends StatelessWidget {
     return Container(
       padding: ResponsiveUtils.screenPadding(context),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        color: AppTheme.nestedSurface(Theme.of(context).colorScheme),
         border: Border(
           bottom: BorderSide(color: Theme.of(context).dividerColor),
         ),
@@ -99,7 +99,9 @@ class LessonProgressBar extends StatelessWidget {
                 value: progress,
                 minHeight: AppTheme.regularProgressHeight,
                 borderRadius: AppTheme.progressRadius,
-                backgroundColor: Theme.of(context).colorScheme.outline,
+                backgroundColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest,
                 valueColor: AlwaysStoppedAnimation<Color>(
                   isOvertime
                       ? Theme.of(context).colorScheme.error

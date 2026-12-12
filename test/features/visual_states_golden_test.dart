@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,9 +9,17 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
-import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
+import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
+import 'lessons/presentation/lesson_list_screen_golden_test.dart'
+    show buildLessonGolden;
+import 'planner/presentation/planner_screen_golden_test.dart'
+    show buildPlannerGolden;
 import 'package:studyking/core/widgets/error_retry_widget.dart';
-import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/loading_screen.dart';
+import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/lessons_needing_review_card.dart';
@@ -82,113 +92,157 @@ enum _Screen { dashboard, lessons, practice, planner, mentor, tutor }
 
 enum _State { empty, loading, error }
 
-// Exercise the shared state surfaces independently of asynchronous startup.
-// For screens with a feature-specific state, use its production widget.
-Widget _surface(_Screen screen, _State state, AppLocalizations l10n) {
-  final (title, icon, empty) = switch (screen) {
-    _Screen.dashboard => (
-      l10n.studyDashboard,
-      Icons.flag_outlined,
-      l10n.lessonsNeedingReviewEmpty,
-    ),
-    _Screen.practice => (
-      l10n.practice,
-      Icons.quiz_outlined,
-      l10n.noPracticeSessionsYet,
-    ),
-    _Screen.lessons => (
-      l10n.lessonsTab,
-      Icons.school_outlined,
-      l10n.noLessonsYet,
-    ),
-    _Screen.planner => (
-      l10n.studyPlanner,
-      Icons.calendar_today,
-      l10n.noPlanForToday,
-    ),
-    _Screen.mentor => (
-      l10n.mentorGreeting,
-      Icons.auto_awesome,
-      l10n.mentorSubtitle,
-    ),
-    _Screen.tutor => (l10n.aiTutor, Icons.smart_toy, l10n.noActiveSession),
+// Use host screens where state can be selected with a repository override.
+// Otherwise render the production state widget without the async startup.
+Widget _surface(
+  _Screen screen,
+  _State state,
+  Locale locale,
+  ThemeMode theme,
+  double scale,
+) {
+  final l10n = lookupAppLocalizations(locale);
+  if (screen == _Screen.lessons) {
+    final result = switch (state) {
+      _State.empty => Future.value(Result.success(<Lesson>[])),
+      _State.loading => Completer<Result<List<Lesson>>>().future,
+      _State.error => Future.value(Result<List<Lesson>>.failure('offline')),
+    };
+    return TickerMode(
+      enabled: false,
+      child: buildLessonGolden(locale, theme, scale, result: result),
+    );
+  }
+  if (screen == _Screen.planner && state == _State.empty) {
+    return buildPlannerGolden(locale, theme, scale, 'test-student', tab: 1);
+  }
+  final title = switch (screen) {
+    _Screen.dashboard => l10n.studyDashboard,
+    _Screen.practice => l10n.practice,
+    _Screen.planner => l10n.studyPlanner,
+    _Screen.mentor => l10n.mentorGreeting,
+    _Screen.tutor => l10n.aiTutor,
+    _Screen.lessons => l10n.lessonsTab,
   };
-  return Scaffold(
-    appBar: ScreenAppBar(title: Text(title)),
-    body: switch (state) {
-      _State.empty when screen == _Screen.practice =>
-        const PracticeEmptyState(),
-      _State.empty when screen == _Screen.dashboard => ProviderScope(
-        overrides: [
-          lessonsNeedingReviewProvider('student').overrideWith((_) async => []),
-        ],
-        child: const Padding(
-          padding: EdgeInsets.all(12),
-          child: LessonsNeedingReviewCard(studentId: 'student'),
+  return visualApp(
+    Builder(
+      builder: (context) => Scaffold(
+        appBar: ScreenAppBar(
+          title: Text(title),
+          toolbarHeight: ScreenAppBar.heightFor(context),
         ),
-      ),
-      _State.empty => EmptyStateWidget(
-        icon: icon,
-        title: empty,
-        actionLabel: screen == _Screen.lessons ? l10n.startAiTutoring : null,
-        onAction: screen == _Screen.lessons ? () {} : null,
-      ),
-      _State.loading => TickerMode(
-        enabled: false,
-        child: screen == _Screen.dashboard || screen == _Screen.lessons
-            ? Builder(
-                builder: (context) => SingleChildScrollView(
-                  padding: screen == _Screen.lessons
-                      ? ResponsiveUtils.centeredPadding(
-                          context,
-                          ResponsiveUtils.screenPadding(context),
-                          ResponsiveUtils.flowMaxWidth,
-                        )
-                      : const EdgeInsets.all(12),
-                  child: const CardListSkeleton(),
-                ),
-              )
-            : LoadingIndicator(
-                message: screen == _Screen.mentor ? l10n.loading : null,
+        body: switch (state) {
+          _State.empty => switch (screen) {
+            _Screen.practice => const PracticeEmptyState(),
+            _Screen.dashboard => ProviderScope(
+              overrides: [
+                lessonsNeedingReviewProvider(
+                  'student',
+                ).overrideWith((_) async => []),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.all(12),
+                child: LessonsNeedingReviewCard(studentId: 'student'),
               ),
-      ),
-      _State.error => ErrorRetryWidget(
-        title: switch (screen) {
-          _Screen.mentor => l10n.mentorLoadFailed,
-          _Screen.tutor => l10n.tutorLoadFailed,
-          _Screen.lessons => l10n.lessonsLoadFailed,
-          _Screen.dashboard => l10n.dashboardLoadFailed,
-          _Screen.planner => l10n.plannerLoadFailed,
-          _Screen.practice => l10n.practiceLoadFailed,
+            ),
+            _Screen.mentor => MentorWelcome(
+              onSchedule: () {},
+              onProgress: () {},
+              onTopics: () {},
+            ),
+            _Screen.tutor => const TutorEmptyConversation(),
+            _ => throw StateError('Expected a host screen for $screen'),
+          },
+          _State.loading => TickerMode(
+            enabled: false,
+            child: switch (screen) {
+              _Screen.dashboard => SingleChildScrollView(
+                padding: ResponsiveUtils.centeredPadding(
+                  context,
+                  ResponsiveUtils.screenPadding(context),
+                  ResponsiveUtils.dashboardMaxWidth,
+                ),
+                child: DashboardScreen.loadingSkeleton,
+              ),
+              _Screen.tutor => const TutorLoading(),
+              _ => const LoadingScreen(),
+            },
+          ),
+          _State.error => ErrorRetryWidget(
+            title: switch (screen) {
+              _Screen.mentor => l10n.mentorLoadFailed,
+              _Screen.tutor => l10n.tutorLoadFailed,
+              _Screen.lessons => l10n.lessonsLoadFailed,
+              _Screen.dashboard => l10n.dashboardLoadFailed,
+              _Screen.planner => l10n.plannerLoadFailed,
+              _Screen.practice => l10n.practiceLoadFailed,
+            },
+            message: screen == _Screen.mentor || screen == _Screen.tutor
+                ? l10n.checkApiSettingsHint
+                : null,
+            secondaryAction: screen == _Screen.mentor || screen == _Screen.tutor
+                ? OutlinedButton.icon(
+                    onPressed: () {},
+                    icon: const Icon(Icons.settings),
+                    label: Text(l10n.goToSettings),
+                  )
+                : null,
+            onRetry: () {},
+          ),
         },
-        message: screen == _Screen.mentor || screen == _Screen.tutor
-            ? l10n.checkApiSettingsHint
-            : null,
-        secondaryAction: screen == _Screen.mentor || screen == _Screen.tutor
-            ? OutlinedButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.settings),
-                label: Text(l10n.goToSettings),
-              )
-            : null,
-        onRetry: () {},
       ),
-    },
+    ),
+    locale,
+    theme,
+    scale,
   );
 }
 
 void main() {
+  testWidgets(
+    'production state fixtures contain the real controls and skeletons',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final locale in visualLocales) {
+        final l10n = lookupAppLocalizations(locale);
+        for (final size in [phone, desktop]) {
+          tester.view.physicalSize = size;
+          Future<void> show(_Screen screen, _State state) async {
+            await tester.pumpWidget(
+              _surface(screen, state, locale, ThemeMode.light, 1),
+            );
+            await tester.pumpAndSettle();
+          }
+
+          await show(_Screen.dashboard, _State.loading);
+          expect(
+            tester
+                .widgetList<ShimmerWidget>(find.byType(ShimmerWidget))
+                .map((row) => row.height),
+            [150, 260, 88, 88],
+          );
+          await show(_Screen.mentor, _State.empty);
+          expect(find.text(l10n.mentorSubtitle), findsOneWidget);
+          expect(find.byType(ActionChip), findsNWidgets(3));
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          await show(_Screen.tutor, _State.empty);
+          expect(find.text(l10n.startingLesson), findsOneWidget);
+          await show(_Screen.planner, _State.empty);
+          expect(find.text(l10n.noStudyPlanYet), findsOneWidget);
+          await show(_Screen.lessons, _State.empty);
+          expect(find.text(l10n.startAiTutoring), findsOneWidget);
+        }
+      }
+    },
+  );
+
   setUpAll(loadScreenshotFonts);
   for (final screen in _Screen.values) {
     for (final state in _State.values) {
       visualMatrix(
         '${screen.name}_${state.name}',
-        (locale, theme, scale) => visualApp(
-          _surface(screen, state, lookupAppLocalizations(locale)),
-          locale,
-          theme,
-          scale,
-        ),
+        (locale, theme, scale) => _surface(screen, state, locale, theme, scale),
         sizes: const [phone, desktop],
         sweep: const [phone],
         scales: const [2],

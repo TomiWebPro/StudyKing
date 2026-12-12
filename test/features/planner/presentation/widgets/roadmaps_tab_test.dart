@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -77,7 +78,12 @@ void main() {
         ),
       ));
 
+      await tester.pumpAndSettle();
       expect(find.text('Create Roadmap'), findsOneWidget);
+      expect(
+        find.widgetWithText(EmptyStateWidget, 'Create Roadmap'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('renders without error', (tester) async {

@@ -11,6 +11,7 @@ class AppBarAction {
     this.label,
     this.onSelected, {
     this.primary = false,
+    this.destructive = false,
     this.selected,
   });
 
@@ -18,6 +19,7 @@ class AppBarAction {
   final String label;
   final VoidCallback? onSelected;
   final bool primary;
+  final bool destructive;
   final bool? selected;
 }
 
@@ -32,8 +34,20 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.maxWidth = ResponsiveUtils.flowMaxWidth,
   });
 
-  static double heightFor(BuildContext context) =>
-      MediaQuery.textScalerOf(context).scale(36).clamp(kToolbarHeight, 96);
+  static bool _largeMobile(BuildContext context) =>
+      ResponsiveUtils.breakpointOf(context).isMobile &&
+      MediaQuery.textScalerOf(context).scale(16) > 20;
+
+  static double heightFor(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (_largeMobile(context)) {
+      final title = Theme.of(context).textTheme.titleLarge!;
+      return (scaler.scale(title.fontSize!) * (title.height ?? 1.4) * 2)
+          .ceilToDouble()
+          .clamp(kToolbarHeight, 120);
+    }
+    return scaler.scale(36).clamp(kToolbarHeight, 96);
+  }
 
   final double toolbarHeight;
   final Widget title;
@@ -45,7 +59,10 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
   List<Widget>? _actions(BuildContext context) {
     if (commands.isEmpty) return actions;
     final compact = ResponsiveUtils.breakpointOf(context).isMobile;
-    final visible = compact
+    // Keep a single overflow target when the enlarged title needs the row.
+    final visible = _largeMobile(context) && commands.length > 1
+        ? <AppBarAction>[]
+        : compact
         ? commands.where((action) => action.primary).take(2).toList()
         : commands;
     final menu = commands.where((action) => !visible.contains(action)).toList();
@@ -54,6 +71,9 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
       for (final action in visible)
         IconButton(
           icon: Icon(action.icon),
+          color: action.destructive
+              ? Theme.of(context).colorScheme.error
+              : null,
           tooltip: action.label,
           onPressed: action.onSelected,
           isSelected: action.selected,
@@ -68,7 +88,11 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
               PopupMenuItem(
                 value: action,
                 enabled: action.onSelected != null,
-                child: MenuActionLabel(action.icon, action.label),
+                child: MenuActionLabel(
+                  action.icon,
+                  action.label,
+                  destructive: action.destructive,
+                ),
               ),
           ],
         ),
@@ -90,8 +114,19 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
           ResponsiveUtils.screenPadding(context).left,
           double.infinity,
         );
+        final route = ModalRoute.of(context);
+        final canPop = route?.impliesAppBarDismissal ?? false;
         return AppBar(
-          titleSpacing: inset,
+          leadingWidth: canPop ? inset + 48 : null,
+          leading: canPop
+              ? Padding(
+                  padding: EdgeInsetsDirectional.only(start: inset),
+                  child: route is PageRoute && route.fullscreenDialog
+                      ? const CloseButton()
+                      : const BackButton(),
+                )
+              : null,
+          titleSpacing: canPop ? 0 : inset,
           toolbarHeight: toolbarHeight,
           title: MediaQuery(
             data: MediaQuery.of(context).copyWith(
@@ -100,7 +135,9 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
               ).clamp(maxScaleFactor: 2),
             ),
             child: DefaultTextStyle.merge(
-              maxLines: 1,
+              maxLines: _largeMobile(context) && toolbarHeight > kToolbarHeight
+                  ? 2
+                  : 1,
               overflow: TextOverflow.ellipsis,
               child: title,
             ),
@@ -117,17 +154,31 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 /// Common content for overflow actions. PopupMenuItem provides the tap target.
 class MenuActionLabel extends StatelessWidget {
-  const MenuActionLabel(this.icon, this.label, {super.key});
+  const MenuActionLabel(
+    this.icon,
+    this.label, {
+    super.key,
+    this.destructive = false,
+  });
+  final bool destructive;
   final IconData icon;
   final String label;
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Icon(icon, size: AppIconSize.inline),
-      const SizedBox(width: 12),
-      Expanded(
-        child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final color = destructive ? Theme.of(context).colorScheme.error : null;
+    return Row(
+      children: [
+        Icon(icon, size: AppIconSize.inline, color: color),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            label,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+  }
 }

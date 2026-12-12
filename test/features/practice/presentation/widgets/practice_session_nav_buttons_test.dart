@@ -12,6 +12,33 @@ Widget _buildTestApp(Widget child) {
 }
 
 void main() {
+  testWidgets('each action has a single localized accessible name', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [375.0, 1200.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      for (final locale in AppLocalizations.supportedLocales) {
+        final l10n = lookupAppLocalizations(locale);
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: PracticeSessionNavButtons(onPrevious: () {}, onNext: () {}),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (final label in [l10n.previous, l10n.next]) {
+          expect(tester.getSemantics(find.text(label)).label, label);
+        }
+      }
+    }
+  });
+
   group('PracticeSessionNavButtons', () {
     testWidgets('renders previous and next buttons', (tester) async {
       await tester.pumpWidget(_buildTestApp(

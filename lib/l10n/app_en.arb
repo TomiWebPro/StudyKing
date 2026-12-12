@@ -1,8 +1,4 @@
 {
-  "tutorComposerHintCompact": "Chat",
-  "@tutorComposerHintCompact": {
-    "description": "Chat"
-  },
   "lessonsLoadFailed": "Could not load lessons.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -138,6 +134,10 @@
   "settings": "Settings",
   "@settings": {
     "description": "Bottom navigation label for settings"
+  },
+  "studyPlannerShort": "Study Planner",
+  "@studyPlannerShort": {
+    "description": "Planner title for narrow screens with enlarged text"
   },
   "studyPlanner": "Study Planner",
   "@studyPlanner": {

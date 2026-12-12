@@ -17,21 +17,36 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final style = theme.textTheme.titleMedium!;
+    final painter = TextPainter(
+      text: TextSpan(style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+    final lineHeight = painter.preferredLineHeight;
+    painter.dispose();
+
+    Widget firstLine(Widget child) => ConstrainedBox(
+      constraints: BoxConstraints(minHeight: lineHeight),
+      child: Center(widthFactor: 1, heightFactor: 1, child: child),
+    );
+
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
       children: [
-        Icon(
-          icon,
-          size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
-          color: theme.colorScheme.primary,
-        ),
-        Expanded(
-          child: Semantics(
-            headingLevel: 3,
-            child: Text(title, style: theme.textTheme.titleMedium),
+        firstLine(
+          Icon(
+            icon,
+            size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+            color: theme.colorScheme.primary,
           ),
         ),
-        if (trailing != null) trailing!,
+        Expanded(
+          child: Semantics(headingLevel: 3, child: Text(title, style: style)),
+        ),
+        if (trailing != null) firstLine(trailing!),
       ],
     );
   }

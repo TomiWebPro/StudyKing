@@ -93,11 +93,17 @@ class CatchUpSheet extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                    side: BorderSide(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                   onPressed: () {
                     Navigator.pop(context);
                     onStrategy('regenerate');
                   },
-                  icon: const Icon(Icons.refresh),
+                  icon: const Icon(Icons.restart_alt),
                   label: Text(l10n.regeneratePlan),
                 ),
               ),

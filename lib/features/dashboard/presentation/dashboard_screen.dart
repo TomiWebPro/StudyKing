@@ -45,6 +45,7 @@ import 'package:studyking/features/planner/presentation/widgets/syllabus_progres
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
+  static const loadingSkeleton = CardListSkeleton(heights: [150, 260, 88, 88]);
   final String studentId;
 
   const DashboardScreen({super.key, required this.studentId});
@@ -234,7 +235,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 _buildSessionHistoryCard(context),
                 SizedBox(height: vs),
                 if (showSkeleton)
-                  _buildSkeletonLoading(context)
+                  DashboardScreen.loadingSkeleton
                 else ...[
                   DashboardCard(
                     asyncValue: overallStatsAsync,
@@ -709,9 +710,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       onTap: () => Navigator.pushNamed(context, AppRoutes.flashcards),
     );
   }
-
-  Widget _buildSkeletonLoading(BuildContext context) =>
-      const CardListSkeleton(heights: [150, 260, 88, 88]);
 
   Widget _buildPlannerCard(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;

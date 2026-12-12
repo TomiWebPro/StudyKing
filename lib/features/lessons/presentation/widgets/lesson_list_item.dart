@@ -7,6 +7,7 @@ import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
 class LessonListItem extends StatelessWidget {
+  static const double rowHeight = 72;
   final Lesson lesson;
   final String topicTitle;
   final String? subjectId;
@@ -33,45 +34,81 @@ class LessonListItem extends StatelessWidget {
       color: unavailable ? muted : Theme.of(context).colorScheme.onSurface,
       fontWeight: FontWeight.w600,
     );
+    final fullWidthDetails =
+        ResponsiveUtils.breakpointOf(context).isXs &&
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    final titleStyle = Theme.of(context).textTheme.titleSmall!;
+    final firstLineHeight =
+        MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *
+        (titleStyle.height ?? 1.3);
+    Widget alignedIcon(Widget icon) => SizedBox(
+      height: firstLineHeight,
+      child: Center(child: icon),
+    );
     return Card(
       margin: EdgeInsets.only(bottom: ResponsiveUtils.verticalSpacing(context)),
       child: ListTile(
-        titleAlignment: ListTileTitleAlignment.top,
-        enabled: lesson.blocks.isNotEmpty,
-        leading: unavailable
-            ? RowLeading.icon(Icons.book, color: muted)
-            : _statusIcon(context),
-        title: Text(
-          lesson.title,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            color: unavailable
-                ? muted
-                : Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-        subtitle: Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        minTileHeight: rowHeight,
+        enabled: !unavailable,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.blocksCount(lesson.blocks.length), style: textStyle),
-            if (lesson.generatedBy == GeneratedBy.ai &&
-                lesson.validationStatus == ValidationStatus.pending)
-              _reviewChip(context, l10n),
-            if (lesson.blocks.isEmpty)
-              StatusBadge(
-                label: l10n.lessonUnavailable,
-                foreground: muted,
-                background: Theme.of(context).colorScheme.surface,
-                outlined: true,
-              )
-            else if (status != null)
-              _statusChip(context, status!, l10n),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                alignedIcon(
+                  unavailable
+                      ? RowLeading.icon(Icons.book, color: muted)
+                      : _statusIcon(context),
+                ),
+                Expanded(
+                  child: Text(
+                    lesson.title,
+                    style: titleStyle.copyWith(
+                      color: unavailable
+                          ? muted
+                          : Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+                alignedIcon(
+                  unavailable
+                      ? Icon(Icons.hourglass_empty, color: muted)
+                      : const DirectionalChevron(),
+                ),
+              ],
+            ),
+            Padding(
+              padding: fullWidthDetails
+                  ? const EdgeInsets.only(top: 4)
+                  : const EdgeInsetsDirectional.only(start: 40, end: 40),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    l10n.blocksCount(lesson.blocks.length),
+                    style: textStyle,
+                  ),
+                  if (lesson.generatedBy == GeneratedBy.ai &&
+                      lesson.validationStatus == ValidationStatus.pending)
+                    _reviewChip(context, l10n),
+                  if (lesson.blocks.isEmpty)
+                    StatusBadge(
+                      label: l10n.lessonUnavailable,
+                      foreground: muted,
+                      background: Theme.of(context).colorScheme.surface,
+                      outlined: true,
+                    )
+                  else if (status != null)
+                    _statusChip(context, status!, l10n),
+                ],
+              ),
+            ),
           ],
         ),
-        trailing: unavailable
-            ? Icon(Icons.hourglass_empty, color: muted)
-            : const DirectionalChevron(),
         onTap: lesson.blocks.isEmpty ? null : onTap,
       ),
     );

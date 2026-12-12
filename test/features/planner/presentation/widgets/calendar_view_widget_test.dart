@@ -126,6 +126,67 @@ PersonalLearningPlan createEmptyPlan() {
 }
 
 void main() {
+  testWidgets('phone uses localized weekdays with full spoken names', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    addTearDown(tester.view.reset);
+    for (final locale in AppLocalizations.supportedLocales) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: CalendarViewWidget(plan: createEmptyPlan())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (var i = 1; i <= 7; i++) {
+        final date = DateTime(2026, 6, i);
+        final text = tester.widget<Text>(
+          find.text(DateFormat.E(locale.languageCode).format(date)),
+        );
+        expect(
+          text.semanticsLabel,
+          DateFormat.EEEE(locale.languageCode).format(date),
+        );
+        expect(text.maxLines, 1);
+      }
+    }
+  });
+
+  testWidgets('five and six week months fit the desktop column', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [1200.0, 1440.0, 1920.0]) {
+      tester.view.physicalSize = Size(width, 600);
+      for (final month in [7, 8]) {
+        await tester.pumpWidget(
+          buildApp(
+            CalendarViewWidget(
+              key: ValueKey(month),
+              plan: createEmptyPlan(),
+              asOf: DateTime(2026, month),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byType(GridView)).width, 840);
+        expect(
+          tester.getBottomLeft(find.text('31')).dy,
+          lessThanOrEqualTo(600),
+        );
+        expect(
+          tester.getTopLeft(find.byIcon(Icons.chevron_left)).dx,
+          greaterThanOrEqualTo((width - 840) / 2),
+        );
+      }
+    }
+  });
+
   setUp(() async {
     Intl.defaultLocale = 'en';
     await initializeDateFormatting();
