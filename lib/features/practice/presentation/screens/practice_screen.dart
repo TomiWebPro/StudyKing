@@ -1,4 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
+import 'package:studyking/core/widgets/stat_tile.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -24,7 +32,8 @@ import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show questionRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/practice_data_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -68,8 +77,8 @@ int computePracticeStreak({
   int streak = 0;
   for (var i = 0; i < 365; i++) {
     final day = DateTime(today.year, today.month, today.day - i);
-    final hasActivity = sessions.any((s) =>
-            s.startTime.isSameDay(day) && s.completed) ||
+    final hasActivity =
+        sessions.any((s) => s.startTime.isSameDay(day) && s.completed) ||
         (allMastery.any((ms) => ms.lastAttempt.isSameDay(day)));
     if (hasActivity) {
       streak++;
@@ -79,7 +88,6 @@ int computePracticeStreak({
   }
   return streak;
 }
-
 
 class PracticeScreen extends ConsumerStatefulWidget {
   const PracticeScreen({super.key});
@@ -166,8 +174,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         _isLoading = false;
         _loadError = AppLocalizations.of(context)!.somethingWentWrong;
       });
-      AppErrorHandler.handleError(context, e, 'Subjects Load',
-          retry: true, retryCallback: _retryLoadSubjects);
+      AppErrorHandler.handleError(
+        context,
+        e,
+        'Subjects Load',
+        retry: true,
+        retryCallback: _retryLoadSubjects,
+      );
     }
   }
 
@@ -217,7 +230,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (!mounted) return;
       setState(() {
         _totalQuestionCount = allQuestions.length;
-        _customQuestionCount = allQuestions.where((q) => q.model == null).length;
+        _customQuestionCount = allQuestions
+            .where((q) => q.model == null)
+            .length;
       });
     } catch (e) {
       _logger.w('Failed to load question count', e);
@@ -233,8 +248,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final weeklyAcc = stats['accuracy'] as int? ?? 0;
       final weeklyAct = stats['weeklyActivity'] as int? ?? 0;
 
-      final allMasteryResult =
-          await ref.read(masteryGraphServiceProvider).getAllTopicMastery(studentId);
+      final allMasteryResult = await ref
+          .read(masteryGraphServiceProvider)
+          .getAllTopicMastery(studentId);
       final allMastery = allMasteryResult.data ?? <MasteryState>[];
       int weak = 0, medium = 0, strong = 0;
       for (final ms in allMastery) {
@@ -259,10 +275,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         allMastery: allMastery,
       );
 
-      final recentSessions = sessions
-          .where((s) => s.completed && s.endTime != null)
-          .toList()
-        ..sort((a, b) => b.endTime!.compareTo(a.endTime!));
+      final recentSessions =
+          sessions.where((s) => s.completed && s.endTime != null).toList()
+            ..sort((a, b) => b.endTime!.compareTo(a.endTime!));
       final recent = recentSessions.take(3).toList();
 
       if (!mounted) return;
@@ -291,13 +306,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final allQuestionsResult = await _questionRepo.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
-      final subjectQuestions =
-          allQuestions.where((q) => q.subjectId == subject.id).toList();
+      final subjectQuestions = allQuestions
+          .where((q) => q.subjectId == subject.id)
+          .toList();
       if (subjectQuestions.isEmpty) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.noQuestionsAvailable)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
         return;
       }
 
@@ -306,18 +323,24 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final orderedIds = scored.map((s) => s.question.id).toList();
 
       if (!mounted) return;
-      final result = await Navigator.pushNamed(context, AppRoutes.practiceSession,
-          arguments: PracticeSessionArgs(
-            subjectId: subject.id,
-            orderedQuestionIds: orderedIds,
-            questionCount: orderedIds.length,
-          )) as PracticeSessionResult?;
+      final result =
+          await Navigator.pushNamed(
+                context,
+                AppRoutes.practiceSession,
+                arguments: PracticeSessionArgs(
+                  subjectId: subject.id,
+                  orderedQuestionIds: orderedIds,
+                  questionCount: orderedIds.length,
+                ),
+              )
+              as PracticeSessionResult?;
       _onSessionResult(result);
     } catch (e) {
       _logger.w('Failed to start subject practice', e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)));
+        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+      );
     }
   }
 
@@ -333,9 +356,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
-  Future<bool> _checkPrerequisitesForTopicIds(
-    List<String> topicIds,
-  ) async {
+  Future<bool> _checkPrerequisitesForTopicIds(List<String> topicIds) async {
     if (topicIds.isEmpty) return true;
     final prereqCheck = PrerequisiteCheckService();
     final allUnmetTopics = <String, Topic>{};
@@ -372,10 +393,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           !prereqResult.data!.isReady &&
           prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty) {
         if (mounted) {
-          final dialogResult = await PrerequisiteCheckService.showPrerequisiteDialog(
-            context,
-            unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
-          );
+          final dialogResult =
+              await PrerequisiteCheckService.showPrerequisiteDialog(
+                context,
+                unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
+              );
           if (dialogResult == true) return;
         } else {
           return;
@@ -384,94 +406,117 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final allQuestionsResult = await _questionRepo.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
-      final topicQuestions =
-          allQuestions.where((q) => q.topicId == topicId).toList();
+      final topicQuestions = allQuestions
+          .where((q) => q.topicId == topicId)
+          .toList();
       if (topicQuestions.isEmpty) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.noQuestionsAvailable)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
       final scored = await scorer.scoreQuestions(topicQuestions);
       final orderedIds = scored.map((s) => s.question.id).toList();
       if (!mounted) return;
-      final tResult = await Navigator.pushNamed(context,
-              AppRoutes.practiceSession,
-              arguments: PracticeSessionArgs(
-                subjectId: topicQuestions.first.subjectId,
-                topicId: topicId,
-                orderedQuestionIds: orderedIds,
-                questionCount: orderedIds.length,
-              )) as PracticeSessionResult?;
+      final tResult =
+          await Navigator.pushNamed(
+                context,
+                AppRoutes.practiceSession,
+                arguments: PracticeSessionArgs(
+                  subjectId: topicQuestions.first.subjectId,
+                  topicId: topicId,
+                  orderedQuestionIds: orderedIds,
+                  questionCount: orderedIds.length,
+                ),
+              )
+              as PracticeSessionResult?;
       _onSessionResult(tResult);
     } catch (e) {
       _logger.w('Error starting practice session', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content:
-              Text(AppLocalizations.of(context)!.failedToStartPractice)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.failedToStartPractice),
+        ),
+      );
     }
   }
 
   Future<void> _launchWeakAreasForSubject(
-      MasteryGraphService masteryService, Subject subject) async {
+    MasteryGraphService masteryService,
+    Subject subject,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     try {
       final studentId = _studentIdService.getStudentId().data ?? '';
       final allQuestionsResult = await _questionRepo.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
-      final subjectQuestions =
-          allQuestions.where((q) => q.subjectId == subject.id).toList();
+      final subjectQuestions = allQuestions
+          .where((q) => q.subjectId == subject.id)
+          .toList();
       final minAttempts = (subjectQuestions.length * 0.3).ceil().clamp(3, 50);
 
       final attemptRepo = ref.read(attemptRepositoryProvider);
       final attemptResult = await attemptRepo.getByStudent(studentId);
       final allAttempts = attemptResult.data ?? [];
-      final subjectAttempts =
-          allAttempts.where((a) => a.subjectId == subject.id).toList();
+      final subjectAttempts = allAttempts
+          .where((a) => a.subjectId == subject.id)
+          .toList();
       if (subjectAttempts.length < minAttempts) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
             content: Text(
-                l10n.insufficientAttemptsForWeakAreas(subject.name, minAttempts))));
+              l10n.insufficientAttemptsForWeakAreas(subject.name, minAttempts),
+            ),
+          ),
+        );
         return;
       }
 
-      final insufficientData =
-          allAttempts.length < minAttempts * 3;
-      final weakTopicsResult =
-          await masteryService.getWeakTopics(studentId);
+      final insufficientData = allAttempts.length < minAttempts * 3;
+      final weakTopicsResult = await masteryService.getWeakTopics(studentId);
       if (weakTopicsResult.isFailure ||
           weakTopicsResult.data == null ||
           weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
               content: Text(
-                  l10n.insufficientAttemptsForWeakAreas('', minAttempts))));
+                l10n.insufficientAttemptsForWeakAreas('', minAttempts),
+              ),
+            ),
+          );
         } else {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
         }
         return;
       }
-      final weakTopicIds =
-          weakTopicsResult.data!.map((s) => s.topicId).toSet();
+      final weakTopicIds = weakTopicsResult.data!.map((s) => s.topicId).toSet();
       if (allQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
         return;
       }
       final weakQuestions = allQuestions
-          .where((q) => weakTopicIds.contains(q.topicId) && q.subjectId == subject.id)
+          .where(
+            (q) =>
+                weakTopicIds.contains(q.topicId) && q.subjectId == subject.id,
+          )
           .toList();
       if (weakQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
         return;
       }
 
@@ -480,22 +525,29 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final orderedQuestionIds = scored.map((s) => s.question.id).toList();
 
       if (!mounted) return;
-      final result = await Navigator.pushNamed(context,
-              AppRoutes.practiceSession,
-              arguments: PracticeSessionArgs(
-                subjectId: subject.id,
-                topicId: orderedQuestionIds.isNotEmpty
-                    ? weakQuestions.firstWhere((q) => q.id == orderedQuestionIds.first).topicId
-                    : null,
-                questionCount: orderedQuestionIds.length,
-                orderedQuestionIds: orderedQuestionIds,
-              )) as PracticeSessionResult?;
+      final result =
+          await Navigator.pushNamed(
+                context,
+                AppRoutes.practiceSession,
+                arguments: PracticeSessionArgs(
+                  subjectId: subject.id,
+                  topicId: orderedQuestionIds.isNotEmpty
+                      ? weakQuestions
+                            .firstWhere((q) => q.id == orderedQuestionIds.first)
+                            .topicId
+                      : null,
+                  questionCount: orderedQuestionIds.length,
+                  orderedQuestionIds: orderedQuestionIds,
+                ),
+              )
+              as PracticeSessionResult?;
       _onSessionResult(result);
     } catch (e) {
       _logger.w('Failed to start weak-areas practice', e);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
   }
@@ -520,24 +572,31 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
       if (!mounted) return;
       final dueQuestions = result.data!;
-      dueQuestions.sort((a, b) => (a.nextReview ?? DateTime.now())
-          .compareTo(b.nextReview ?? DateTime.now()));
+      dueQuestions.sort(
+        (a, b) => (a.nextReview ?? DateTime.now()).compareTo(
+          b.nextReview ?? DateTime.now(),
+        ),
+      );
       final dueQuestionIds = dueQuestions.map((q) => q.id).toList();
-      final srResult = await Navigator.pushNamed(context,
-              AppRoutes.practiceSession,
-              arguments: PracticeSessionArgs(
-                subjectId: subject.id,
-                questionCount: dueQuestions.length,
-                isSpacedRepetition: true,
-                orderedQuestionIds: dueQuestionIds,
-              )) as PracticeSessionResult?;
+      final srResult =
+          await Navigator.pushNamed(
+                context,
+                AppRoutes.practiceSession,
+                arguments: PracticeSessionArgs(
+                  subjectId: subject.id,
+                  questionCount: dueQuestions.length,
+                  isSpacedRepetition: true,
+                  orderedQuestionIds: dueQuestionIds,
+                ),
+              )
+              as PracticeSessionResult?;
       _onSessionResult(srResult);
     } catch (e) {
       _logger.w('Failed to start spaced repetition session', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text(AppLocalizations.of(context)!.errorOccurred)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
       }
     }
   }
@@ -547,9 +606,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_subjects.length == 1) {
       _navigateToExam(_subjects.first);
     } else {
-      SubjectSelectionSheet.show(context,
-          subjects: _subjects,
-          onSubjectSelected: (subject) => _navigateToExam(subject));
+      SubjectSelectionSheet.show(
+        context,
+        subjects: _subjects,
+        onSubjectSelected: (subject) => _navigateToExam(subject),
+      );
     }
   }
 
@@ -572,40 +633,50 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           atRiskResult.data == null ||
           atRiskResult.data!.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.noWeakAreasFound)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
         return;
       }
-      final atRiskQuestionIds =
-          atRiskResult.data!.map((s) => s.questionId).toSet();
-      final allQuestionsResult =
-          await _questionRepo.getAll().catchError((_) => Result.success(<Question>[]));
+      final atRiskQuestionIds = atRiskResult.data!
+          .map((s) => s.questionId)
+          .toSet();
+      final allQuestionsResult = await _questionRepo.getAll().catchError(
+        (_) => Result.success(<Question>[]),
+      );
       final allQuestions = allQuestionsResult.data ?? [];
       final atRiskQuestions = allQuestions
           .where((q) => atRiskQuestionIds.contains(q.id))
           .toList();
       if (atRiskQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.noWeakAreasQuestions)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
       final scored = await scorer.scoreQuestions(atRiskQuestions);
       final orderedIds = scored.map((s) => s.question.id).toList();
       if (!mounted) return;
-      final result = await Navigator.pushNamed(context, AppRoutes.practiceSession,
-          arguments: PracticeSessionArgs(
-            subjectId: atRiskQuestions.first.subjectId,
-            orderedQuestionIds: orderedIds,
-            questionCount: orderedIds.length,
-          )) as PracticeSessionResult?;
+      final result =
+          await Navigator.pushNamed(
+                context,
+                AppRoutes.practiceSession,
+                arguments: PracticeSessionArgs(
+                  subjectId: atRiskQuestions.first.subjectId,
+                  orderedQuestionIds: orderedIds,
+                  questionCount: orderedIds.length,
+                ),
+              )
+              as PracticeSessionResult?;
       _onSessionResult(result);
     } catch (e) {
       _logger.w('Failed to start at-risk questions practice', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
   }
@@ -633,18 +704,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (historyResult.isFailure) {
         _logger.w('Failed to load exam history', historyResult.error);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.noExamHistory)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
         }
         return;
       }
       final allResults = historyResult.data ?? [];
       if (!mounted || allResults.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.noExamHistory)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
         }
         return;
       }
@@ -660,13 +731,20 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               children: allResults.take(20).map((entry) {
                 final result = entry['result'] as Map<String, dynamic>?;
                 if (result == null) return const SizedBox.shrink();
-                final accuracy = (result['accuracy'] as num?)?.toDouble() ?? 0.0;
-                final totalCorrect = (result['totalCorrect'] as num?)?.toInt() ?? 0;
-                final totalIncorrect = (result['totalIncorrect'] as num?)?.toInt() ?? 0;
-                final totalSkipped = (result['totalSkipped'] as num?)?.toInt() ?? 0;
-                final totalQuestions = totalCorrect + totalIncorrect + totalSkipped;
+                final accuracy =
+                    (result['accuracy'] as num?)?.toDouble() ?? 0.0;
+                final totalCorrect =
+                    (result['totalCorrect'] as num?)?.toInt() ?? 0;
+                final totalIncorrect =
+                    (result['totalIncorrect'] as num?)?.toInt() ?? 0;
+                final totalSkipped =
+                    (result['totalSkipped'] as num?)?.toInt() ?? 0;
+                final totalQuestions =
+                    totalCorrect + totalIncorrect + totalSkipped;
                 final startTime = result['startTime'] as String? ?? '';
-                final date = startTime.length >= 10 ? startTime.substring(0, 10) : startTime;
+                final date = startTime.length >= 10
+                    ? startTime.substring(0, 10)
+                    : startTime;
                 return ListTile(
                   dense: true,
                   title: Text(
@@ -725,57 +803,64 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       if (sourceItems.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.noSourcesAvailable)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noSourcesAvailable)));
         return;
       }
 
       if (!mounted) return;
-      SourcePracticeSheet.show(context,
-          sources: sourceItems,
-          onSourceSelected: (sourceId, sourceTitle) async {
-            final sourceQuestions = allQuestions
-                .where((q) => q.sourceIds.contains(sourceId))
-                .toList();
-            if (sourceQuestions.isNotEmpty) {
-              final sourceSubjectId = sourceQuestions.first.subjectId;
-              final topicIds = await _getSubjectTopicIds(sourceSubjectId);
-              final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
-              if (!canProceed) return;
-              if (!mounted) return;
-              Navigator.pushNamed(context, AppRoutes.practiceSession,
-                  arguments: PracticeSessionArgs(
-                    subjectId: sourceSubjectId,
-                    questionCount: sourceQuestions.length,
-                  )).then((r) => _onSessionResult(r as PracticeSessionResult?));
-            } else if (mounted) {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(l10n.noQuestionsAvailable),
-                  content: Text(l10n.sourceWithNoQuestions),
-                  actions: [
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        Navigator.pushNamed(context, AppRoutes.upload);
-                      },
-                      child: Text(l10n.uploadMaterials),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text(l10n.ok),
-                    ),
-                  ],
-                ),
-              );
-            }
-          });
+      SourcePracticeSheet.show(
+        context,
+        sources: sourceItems,
+        onSourceSelected: (sourceId, sourceTitle) async {
+          final sourceQuestions = allQuestions
+              .where((q) => q.sourceIds.contains(sourceId))
+              .toList();
+          if (sourceQuestions.isNotEmpty) {
+            final sourceSubjectId = sourceQuestions.first.subjectId;
+            final topicIds = await _getSubjectTopicIds(sourceSubjectId);
+            final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+            if (!canProceed) return;
+            if (!mounted) return;
+            Navigator.pushNamed(
+              context,
+              AppRoutes.practiceSession,
+              arguments: PracticeSessionArgs(
+                subjectId: sourceSubjectId,
+                questionCount: sourceQuestions.length,
+              ),
+            ).then((r) => _onSessionResult(r as PracticeSessionResult?));
+          } else if (mounted) {
+            showDialog(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text(l10n.noQuestionsAvailable),
+                content: Text(l10n.sourceWithNoQuestions),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Navigator.pushNamed(context, AppRoutes.upload);
+                    },
+                    child: Text(l10n.uploadMaterials),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(l10n.ok),
+                  ),
+                ],
+              ),
+            );
+          }
+        },
+      );
     } catch (e) {
       _logger.w('Failed to load practice sources', e);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
   }
@@ -793,17 +878,21 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   void _showSubjectSelector() {
-    SubjectSelectionSheet.show(context,
-        subjects: _subjects,
-        onSubjectSelected: (subject) {
-          _startPractice(subject);
-        });
+    SubjectSelectionSheet.show(
+      context,
+      subjects: _subjects,
+      onSubjectSelected: (subject) {
+        _startPractice(subject);
+      },
+    );
   }
 
   void _showPracticeModeDialog() {
-    PracticeModeSheet.show(context,
-        subjects: _subjects,
-        onSubjectSelected: (subject) => _startPractice(subject));
+    PracticeModeSheet.show(
+      context,
+      subjects: _subjects,
+      onSubjectSelected: (subject) => _startPractice(subject),
+    );
   }
 
   Future<void> _showTopicSelector() async {
@@ -835,30 +924,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       if (!mounted) return;
-      TopicSelectionSheet.show(context,
-          topics: topics,
-          onTopicSelected: (topicId) => _startTopicPractice(topicId));
+      TopicSelectionSheet.show(
+        context,
+        topics: topics,
+        onTopicSelected: (topicId) => _startTopicPractice(topicId),
+      );
     } catch (e) {
       _logger.w('Failed to load practice topics', e);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
   }
 
   void _showSpacedRepetitionSubjectSelector() {
-    final subjectsWithDue =
-        _subjects.where((s) => (_dueCounts[s.id] ?? 0) > 0).toList();
+    final subjectsWithDue = _subjects
+        .where((s) => (_dueCounts[s.id] ?? 0) > 0)
+        .toList();
     if (subjectsWithDue.isEmpty) {
       SpacedRepetitionSheet.showAllCaughtUp(context);
       return;
     }
-    SpacedRepetitionSheet.showSubjectPicker(context,
-        subjectsWithDue: subjectsWithDue,
-        dueCounts: _dueCounts,
-        onSubjectSelected: (subject) =>
-            _startSpacedRepetitionSession(subject));
+    SpacedRepetitionSheet.showSubjectPicker(
+      context,
+      subjectsWithDue: subjectsWithDue,
+      dueCounts: _dueCounts,
+      onSubjectSelected: (subject) => _startSpacedRepetitionSession(subject),
+    );
   }
 
   Future<void> _startMyQuestionsPractice() async {
@@ -866,12 +960,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     try {
       final allQuestionsResult = await _questionRepo.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
-      final customQuestions = allQuestions.where((q) => q.model == null).toList();
+      final customQuestions = allQuestions
+          .where((q) => q.model == null)
+          .toList();
       if (customQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noQuestionsAvailable)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
         return;
       }
       final subjectId = customQuestions.first.subjectId;
@@ -879,20 +975,24 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
       if (!canProceed) return;
       if (!mounted) return;
-      final result = await Navigator.pushNamed(context, AppRoutes.practiceSession,
-        arguments: PracticeSessionArgs(
-          subjectId: subjectId,
-          questionCount: customQuestions.length,
-          orderedQuestionIds: customQuestions.map((q) => q.id).toList(),
-        ),
-      ) as PracticeSessionResult?;
+      final result =
+          await Navigator.pushNamed(
+                context,
+                AppRoutes.practiceSession,
+                arguments: PracticeSessionArgs(
+                  subjectId: subjectId,
+                  questionCount: customQuestions.length,
+                  orderedQuestionIds: customQuestions.map((q) => q.id).toList(),
+                ),
+              )
+              as PracticeSessionResult?;
       _onSessionResult(result);
     } catch (e) {
       _logger.w('Failed to start custom practice session', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.errorOccurred)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
   }
@@ -911,34 +1011,53 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       if (!mounted) return;
-      WeakAreasSheet.show(context,
-          subjects: _subjects,
-          onSubjectSelected: (subject) async {
-            final topicIds = await _getSubjectTopicIds(subject.id);
-            final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
-            if (!canProceed) return;
-            await _launchWeakAreasForSubject(masteryService, subject);
-          });
+      WeakAreasSheet.show(
+        context,
+        subjects: _subjects,
+        onSubjectSelected: (subject) async {
+          final topicIds = await _getSubjectTopicIds(subject.id);
+          final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+          if (!canProceed) return;
+          await _launchWeakAreasForSubject(masteryService, subject);
+        },
+      );
     } catch (e) {
       _logger.w('Failed to show weak-areas selector', e);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
   }
+
+  bool get _useLargePhoneLayout =>
+      ResponsiveUtils.breakpointOf(context).isXs &&
+      MediaQuery.textScalerOf(context).scale(16) > 20;
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.practiceMode),
-        actions: const [],
+      appBar: ScreenAppBar(title: Text(l10n.practice), actions: const []),
+      // Large text makes the extended action wide enough to cover
+      // session names. Reserve its space outside the scrolling viewport.
+      body: _useLargePhoneLayout && _subjects.isNotEmpty
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 80),
+              child: _buildBody(),
+            )
+          : _buildBody(),
+      floatingActionButton: Padding(
+        padding: EdgeInsetsDirectional.only(
+          end: ResponsiveUtils.columnInset(
+            context,
+            ResponsiveUtils.flowMaxWidth,
+          ),
+        ),
+        child: _buildFloatingActionButton(),
       ),
-      body: _buildBody(),
-      floatingActionButton: _buildFloatingActionButton(),
     );
   }
 
@@ -954,58 +1073,38 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     // No subjects — hide FAB entirely. The PracticeEmptyState handles CTA.
     if (_subjects.isEmpty) return null;
 
-    // Subjects exist but no questions — guide to upload materials.
-    if (_totalQuestionCount == 0) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final isXs = constraints.maxWidth < 360;
-          if (isXs) {
-            return FloatingActionButton.small(
-              onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
-              backgroundColor: Theme.of(context).colorScheme.primary,
-              child: const Icon(Icons.upload),
-            );
-          }
-          return SizedBox(
-            width: constraints.maxWidth - 64,
-            child: FloatingActionButton.extended(
-              onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
-              backgroundColor: Theme.of(context).colorScheme.primary,
-              icon: const Icon(Icons.upload),
-              label: Flexible(
-                child: Text(
-                  l10n.uploadMaterials,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          );
-        },
-      );
+    final needsMaterials = _totalQuestionCount == 0;
+    final label = needsMaterials ? l10n.uploadMaterials : l10n.practice;
+    final icon = Icon(needsMaterials ? Icons.upload : Icons.play_arrow);
+    void activate() {
+      if (needsMaterials) {
+        Navigator.pushNamed(context, AppRoutes.upload);
+      } else {
+        _showSubjectSelector();
+      }
     }
 
-    // Subjects exist and questions exist — practice FAB.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isXs = constraints.maxWidth < 360;
-        if (isXs) {
-          return FloatingActionButton.small(
-            onPressed: () => _showSubjectSelector(),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            child: const Icon(Icons.play_arrow),
+        final colors = Theme.of(context).colorScheme;
+        if (constraints.maxWidth < 360) {
+          return FloatingActionButton(
+            onPressed: activate,
+            tooltip: label,
+            backgroundColor: colors.primary,
+            foregroundColor: colors.onPrimary,
+            child: icon,
           );
         }
-        return SizedBox(
-          width: constraints.maxWidth - 64,
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
           child: FloatingActionButton.extended(
-            onPressed: () => _showSubjectSelector(),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            icon: const Icon(Icons.play_arrow),
+            onPressed: activate,
+            backgroundColor: colors.primary,
+            foregroundColor: colors.onPrimary,
+            icon: icon,
             label: Flexible(
-              child: Text(
-                l10n.practice,
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: Text(label, overflow: TextOverflow.ellipsis),
             ),
           ),
         );
@@ -1019,16 +1118,23 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return Card(
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
-        child: Row(
-          children: [
-            Expanded(child: _buildSummaryItem(context,
-                icon: Icons.today, label: l10n.questionsToday, value: '$_questionsToday')),
-            Expanded(child: _buildSummaryItem(context,
-                icon: Icons.schedule, label: l10n.dueForReview, value: '$totalDue')),
-            Expanded(child: _buildSummaryItem(context,
-                icon: Icons.book, label: l10n.subjects, value: '${_subjects.length}')),
-          ],
-        ),
+        child: StatTile.group([
+          StatTile(
+            icon: Icons.today,
+            label: l10n.questionsToday,
+            value: formatCompactNumber(_questionsToday, l10n.localeName),
+          ),
+          StatTile(
+            icon: Icons.schedule,
+            label: l10n.dueForReview,
+            value: formatCompactNumber(totalDue, l10n.localeName),
+          ),
+          StatTile(
+            icon: Icons.book,
+            label: l10n.subjects,
+            value: formatCompactNumber(_subjects.length, l10n.localeName),
+          ),
+        ]),
       ),
     );
   }
@@ -1040,7 +1146,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       return Card(
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
-          child: const LinearProgressIndicator(),
+          child: const LinearProgressIndicator(
+            minHeight: AppTheme.regularProgressHeight,
+            borderRadius: AppTheme.progressRadius,
+          ),
         ),
       );
     }
@@ -1050,26 +1159,31 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                _buildActivityItem(
-                  icon: Icons.trending_up,
-                  label: l10n.accuracy,
-                  value: formatPercent(_weeklyAccuracy.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            StatTile.group([
+              StatTile(
+                icon: Icons.trending_up,
+                label: l10n.accuracy,
+                value: formatPercent(
+                  _weeklyAccuracy.toDouble(),
+                  l10n.localeName,
+                  minFractionDigits: 0,
+                  maxFractionDigits: 0,
                 ),
-                _buildActivityItem(
-                  icon: Icons.local_fire_department,
-                  label: l10n.thisWeek,
-                  value: formatCompactNumber(_weeklyActivity, l10n.localeName),
-                ),
-                _buildActivityItem(
-                  icon: Icons.star,
-                  label: l10n.weeklyActivity,
-                  value: l10n.daysCount(_practiceStreak),
-                ),
-              ],
-            ),
-            if (_weakTopicCount > 0 || _mediumTopicCount > 0 || _strongTopicCount > 0)
+              ),
+              StatTile(
+                icon: Icons.local_fire_department,
+                label: l10n.thisWeek,
+                value: formatCompactNumber(_weeklyActivity, l10n.localeName),
+              ),
+              StatTile(
+                icon: Icons.star,
+                label: l10n.currentStreak,
+                value: l10n.daysCount(_practiceStreak),
+              ),
+            ]),
+            if (_weakTopicCount > 0 ||
+                _mediumTopicCount > 0 ||
+                _strongTopicCount > 0)
               Padding(
                 padding: EdgeInsets.only(
                   top: ResponsiveUtils.verticalSpacing(context) / 2,
@@ -1079,17 +1193,32 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                   runSpacing: 4,
                   children: [
                     if (_weakTopicCount > 0)
-                      _buildMasteryChip(context,
-                          '$_weakTopicCount ${l10n.masteryLevelDeveloping}',
-                          theme.colorScheme.error),
+                      _buildMasteryChip(
+                        context,
+                        l10n.topicMasteryCount(
+                          _weakTopicCount,
+                          l10n.masteryLevelDeveloping,
+                        ),
+                        theme.colorScheme.error,
+                      ),
                     if (_mediumTopicCount > 0)
-                      _buildMasteryChip(context,
-                          '$_mediumTopicCount ${l10n.masteryLevelProficient}',
-                          theme.colorScheme.tertiary),
+                      _buildMasteryChip(
+                        context,
+                        l10n.topicMasteryCount(
+                          _mediumTopicCount,
+                          l10n.masteryLevelProficient,
+                        ),
+                        theme.colorScheme.tertiary,
+                      ),
                     if (_strongTopicCount > 0)
-                      _buildMasteryChip(context,
-                          '$_strongTopicCount ${l10n.masteryLevelExpert}',
-                          theme.colorScheme.primary),
+                      _buildMasteryChip(
+                        context,
+                        l10n.topicMasteryCount(
+                          _strongTopicCount,
+                          l10n.masteryLevelExpert,
+                        ),
+                        theme.colorScheme.primary,
+                      ),
                   ],
                 ),
               ),
@@ -1110,25 +1239,60 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                     const SizedBox(height: 4),
                     ...(_recentSessions.take(3).map((s) {
                       final score = s.questionsAnswered > 0
-                          ? formatPercent(s.correctAnswers / s.questionsAnswered * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)
+                          ? formatPercent(
+                              s.correctAnswers / s.questionsAnswered * 100,
+                              l10n.localeName,
+                              minFractionDigits: 0,
+                              maxFractionDigits: 0,
+                            )
                           : '-';
                       final date = formatDate(s.startTime, l10n: l10n);
+                      final subject = _subjects
+                          .where((item) => item.id == s.subjectId)
+                          .firstOrNull;
+                      if (subject != null && _useLargePhoneLayout) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                subject.name,
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                              Wrap(
+                                spacing: 12,
+                                children: [
+                                  Text(date, style: theme.textTheme.bodySmall),
+                                  Text(score, style: theme.textTheme.bodySmall),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 1),
                         child: Row(
                           children: [
-                            Icon(Icons.check_circle_outline,
-                                size: 14,
-                                color: theme.colorScheme.onSurfaceVariant),
+                            Icon(
+                              Icons.check_circle,
+                              size: AppIconSize.small,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
                             const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '$date — $score',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
+                            if (subject != null)
+                              Expanded(
+                                child: Text(
+                                  subject.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall,
                                 ),
                               ),
-                            ),
+                            Text(date, style: theme.textTheme.bodySmall),
+                            const SizedBox(width: 8),
+                            Text(score, style: theme.textTheme.bodySmall),
                           ],
                         ),
                       );
@@ -1142,60 +1306,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
-  Widget _buildActivityItem({
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    final theme = Theme.of(context);
-    return Expanded(
-      child: Column(
-        children: [
-          Icon(icon, size: 20, color: theme.colorScheme.primary),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w600,
-            ),
-      ),
+    return StatusBadge(
+      label: label,
+      foreground: color,
+      background: color.withValues(alpha: 0.15),
     );
-  }
-
-  Widget _buildSummaryItem(BuildContext context, {
-    required IconData icon, required String label, required String value,
-  }) {
-    return Column(children: [
-      Icon(icon, color: Theme.of(context).colorScheme.primary),
-      SizedBox(height: ResponsiveUtils.verticalSpacing(context) / 2),
-      Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-      Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant)),
-    ]);
   }
 
   Widget _buildNoQuestionsBanner() {
@@ -1205,19 +1321,27 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         width: double.infinity,
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
-          child: Column(children: [
-          Icon(Icons.quiz_outlined, size: 48,
-              color: Theme.of(context).colorScheme.primaryContainer),
-          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-          Text(l10n.noQuestionsPracticeHint,
-              textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium),
-          SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-          FilledButton.icon(
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
-            icon: const Icon(Icons.upload),
-            label: Text(l10n.uploadMaterials),
+          child: Column(
+            children: [
+              Icon(
+                Icons.quiz_outlined,
+                size: ResponsiveUtils.emptyStateIconSize(context),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+              Text(
+                l10n.noQuestionsPracticeHint,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+              FilledButton.icon(
+                onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
+                icon: const Icon(Icons.upload),
+                label: Text(l10n.uploadMaterials),
+              ),
+            ],
           ),
-        ]),
         ),
       ),
     );
@@ -1244,8 +1368,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       child: SingleChildScrollView(
         // Extra bottom room so the floating action button never covers
         // the last card (e.g. the subject practice card).
-        padding: ResponsiveUtils.listPadding(context)
-            .add(const EdgeInsets.only(bottom: 88)),
+        padding: ResponsiveUtils.centeredPadding(
+          context,
+          ResponsiveUtils.listPadding(context),
+          ResponsiveUtils.flowMaxWidth,
+        ).add(EdgeInsets.only(bottom: _useLargePhoneLayout ? 0 : 88)),
         physics: const AlwaysScrollableScrollPhysics(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1267,23 +1394,25 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 ),
               ),
             _buildSummaryRow(),
-            const SizedBox(height: 8),
+            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
             _buildActivitySection(),
-            const SizedBox(height: 8),
-            if (_totalQuestionCount == 0) _buildNoQuestionsBanner() else
-            PracticeModeGrid(
-              isLoadingDueCounts: _isLoadingDueCounts,
-              dueCounts: _dueCounts,
-              totalQuestionCount: _totalQuestionCount,
-              customQuestionCount: _customQuestionCount,
-              hasSubjects: _subjects.isNotEmpty,
-              isNewUser: _practiceStreak < 3 && _weeklyActivity < 10,
-              onQuickPractice: _showPracticeModeDialog,
-              onSpacedRepetition: _showSpacedRepetitionSubjectSelector,
-              onTopicFocus: _showTopicSelector,
-              onWeakAreas: _startWeakAreasPractice,
-              onMyQuestions: _startMyQuestionsPractice,
-            ),
+            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+            if (_totalQuestionCount == 0)
+              _buildNoQuestionsBanner()
+            else
+              PracticeModeGrid(
+                isLoadingDueCounts: _isLoadingDueCounts,
+                dueCounts: _dueCounts,
+                totalQuestionCount: _totalQuestionCount,
+                customQuestionCount: _customQuestionCount,
+                hasSubjects: _subjects.isNotEmpty,
+                isNewUser: _practiceStreak < 3 && _weeklyActivity < 10,
+                onQuickPractice: _showPracticeModeDialog,
+                onSpacedRepetition: _showSpacedRepetitionSubjectSelector,
+                onTopicFocus: _showTopicSelector,
+                onWeakAreas: _startWeakAreasPractice,
+                onMyQuestions: _startMyQuestionsPractice,
+              ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             _buildExtraModes(),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
@@ -1320,7 +1449,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         onTap: _startAtRiskPractice,
       ),
       _ExtraModeCard(
-        icon: Icons.quiz,
+        icon: Icons.quiz_outlined,
         iconColor: Theme.of(context).colorScheme.tertiary,
         title: l10n.questionBankLink,
         description: l10n.browseAndManageQuestions,
@@ -1334,22 +1463,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         onTap: _showExamHistory,
       ),
     ];
-    return Padding(
-      padding: ResponsiveUtils.listPadding(context),
-      child: LayoutBuilder(
-        builder: (context, constraints) => Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: modeCards
-              .map((card) => SizedBox(
-                    width: isXs || constraints.maxWidth < 500
-                        ? constraints.maxWidth
-                        : (constraints.maxWidth - 8) / 2,
-                    child: card,
-                  ))
-              .toList(),
-        ),
-      ),
+    return Column(
+      spacing: 12,
+      children: [
+        SectionHeader(icon: Icons.apps, title: l10n.additionalModes),
+        ResponsiveUtils.cardRows(modeCards, columns: isXs ? 1 : 2),
+      ],
     );
   }
 
@@ -1359,17 +1478,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (_subjects.length > 1) ...[
-          Padding(
-      padding: ResponsiveUtils.listPadding(context),
-            child: Text(l10n.yourSubjects,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold)),
-          ),
+          SectionHeader(icon: Icons.book, title: l10n.yourSubjects),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        ..._subjects.map((subject) => SubjectPracticeCard(
+        ..._subjects.map(
+          (subject) => SubjectPracticeCard(
             subject: subject,
-            onTap: () => _startPractice(subject))),
+            onTap: () => _startPractice(subject),
+          ),
+        ),
       ],
     );
   }
@@ -1393,26 +1510,30 @@ class _ExtraModeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.zero,
       child: Card(
         child: Semantics(
           button: true,
           label: '$title, $description',
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             onTap: onTap,
             child: Padding(
               padding: ResponsiveUtils.cardPadding(context),
               child: Column(
                 children: [
-                  Icon(icon, size: 32, color: iconColor),
+                  Icon(icon, size: AppIconSize.large, color: iconColor),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: AppWeight.emphasis,
+                    ),
                     textAlign: TextAlign.center,
                   ),
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context) / 2),
+                  SizedBox(
+                    height: ResponsiveUtils.verticalSpacing(context) / 2,
+                  ),
                   Text(
                     description,
                     style: Theme.of(context).textTheme.bodySmall,

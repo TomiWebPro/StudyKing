@@ -51,8 +51,8 @@ void main() {
         ),
       ));
 
-      expect(find.text('100Q'), findsOneWidget);
-      expect(find.text('600 min'), findsOneWidget);
+      expect(find.textContaining('100Q'), findsOneWidget);
+      expect(find.textContaining('600 min'), findsOneWidget);
     });
 
     testWidgets('shows new and review topic counts', (tester) async {
@@ -69,8 +69,8 @@ void main() {
         ),
       ));
 
-      expect(find.text('8 new'), findsOneWidget);
-      expect(find.text('4 review'), findsOneWidget);
+      expect(find.textContaining('8 new'), findsOneWidget);
+      expect(find.textContaining('4 review'), findsOneWidget);
     });
 
     testWidgets('localizes the subject count for the es locale',
@@ -93,7 +93,7 @@ void main() {
         locale: const Locale('es'),
       ));
 
-      expect(find.text('2 materias'), findsOneWidget);
+      expect(find.textContaining('2 materias'), findsOneWidget);
     });
 
     testWidgets('shows estimated coverage percentage', (tester) async {
@@ -110,7 +110,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('85%'), findsOneWidget);
+      expect(find.textContaining('85%'), findsOneWidget);
     });
 
     testWidgets('shows focus areas when provided', (tester) async {
@@ -197,11 +197,11 @@ void main() {
         ),
       ));
 
-      expect(find.text('100Q'), findsOneWidget);
-      expect(find.text('600 min'), findsOneWidget);
-      expect(find.text('8 new'), findsOneWidget);
-      expect(find.text('4 review'), findsOneWidget);
-      expect(find.text('85%'), findsOneWidget);
+      expect(find.textContaining('100Q'), findsOneWidget);
+      expect(find.textContaining('600 min'), findsOneWidget);
+      expect(find.textContaining('8 new'), findsOneWidget);
+      expect(find.textContaining('4 review'), findsOneWidget);
+      expect(find.textContaining('85%'), findsOneWidget);
     });
 
     // PlanSummaryCard is a pure rendering widget with no navigation callbacks,
@@ -232,7 +232,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('100P'), findsOneWidget);
+      expect(find.textContaining('100P'), findsOneWidget);
       expect(find.textContaining('85'), findsOneWidget);
     });
 
@@ -250,8 +250,8 @@ void main() {
         ),
       ));
 
-      expect(find.text('3 nuevos'), findsOneWidget);
-      expect(find.text('2 revisión'), findsOneWidget);
+      expect(find.textContaining('3 nuevos'), findsOneWidget);
+      expect(find.textContaining('2 revisión'), findsOneWidget);
     });
   });
 }

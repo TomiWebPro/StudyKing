@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -96,13 +97,13 @@ class SubjectLessonsTab extends ConsumerWidget {
                 ),
                 title: Text(
                   lesson.title,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: const TextStyle(fontWeight: AppWeight.title),
                 ),
                 subtitle: Text(
                   l10n.blocksCount(lesson.blocks.length),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+                trailing: Icon(Icons.chevron_right),
                 onTap: () => Navigator.pushNamed(
                   context,
                   AppRoutes.lessonDetail,

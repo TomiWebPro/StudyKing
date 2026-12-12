@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -128,7 +129,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               height: 4,
               decoration: BoxDecoration(
                 color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(2),
+                borderRadius: BorderRadius.circular(AppRadius.mark),
               ),
             ),
           ),
@@ -229,19 +230,18 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Row(
                   children: [
                     Icon(Icons.warning_amber_rounded,
-                        size: 18, color: theme.colorScheme.error),
+                        size: AppIconSize.inline, color: theme.colorScheme.error),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         l10n.timeConflict,
-                        style: TextStyle(
-                            color: theme.colorScheme.onErrorContainer,
-                            fontSize: 12),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onErrorContainer),
                       ),
                     ),
                   ],
@@ -255,7 +255,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               child: FilledButton.icon(
                 onPressed: _isScheduling || _isCheckingConflict ? null : _schedule,
                 icon: _isScheduling
-                    ? ResponsiveUtils.loaderInTouchTarget(size: 18)
+                    ? ResponsiveUtils.loaderInTouchTarget(size: AppIconSize.inline)
                     : const Icon(Icons.check),
                 label: Text(_isScheduling ? l10n.scheduling : l10n.scheduleLesson),
               ),

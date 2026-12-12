@@ -82,7 +82,7 @@ void main() {
       ));
 
       // Tap the card via its Semantics label
-      await tester.tap(find.bySemanticsLabel('Home'));
+      await tester.tap(find.bySemanticsLabel('Home, Dashboard'));
       expect(tapCount, 1);
     });
   });

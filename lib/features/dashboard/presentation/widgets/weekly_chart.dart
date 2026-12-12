@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
@@ -114,7 +115,7 @@ class WeeklyChart extends ConsumerWidget {
                   height: 12,
                   decoration: BoxDecoration(
                     border: Border.all(color: theme.colorScheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(AppRadius.mark),
                   ),
                 ),
                 const SizedBox(width: 6),

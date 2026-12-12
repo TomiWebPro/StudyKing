@@ -509,7 +509,7 @@ void main() {
           locale: const Locale('es'),
         );
 
-        await tester.tap(find.text('Programar Lección').last);
+        await tester.tap(find.text('Programar lección').last);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 

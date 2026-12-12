@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -68,7 +69,7 @@ class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(l10n.prerequisites,
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 8),
               if (_availablePrerequisites.isEmpty)
                 Padding(

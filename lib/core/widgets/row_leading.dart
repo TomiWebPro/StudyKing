@@ -1,0 +1,36 @@
+import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+
+/// The shared leading elements for document, entity and navigation rows.
+abstract final class RowLeading {
+  static Widget icon(IconData glyph, {Color? color}) =>
+      Icon(glyph, color: color, size: AppIconSize.action);
+
+  static Widget avatar({
+    required Widget child,
+    Color? backgroundColor,
+    bool compact = false,
+  }) => CircleAvatar(
+    radius: compact ? 16 : 20,
+    backgroundColor: backgroundColor,
+    child: IconTheme.merge(
+      data: const IconThemeData(size: AppIconSize.inline),
+      child: child,
+    ),
+  );
+
+  static Widget tile(BuildContext context, IconData glyph, Color color) {
+    final size = MediaQuery.sizeOf(context).width >= 768 ? 56.0 : 48.0;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: AppRadius.circularMd,
+      ),
+      alignment: Alignment.center,
+      child: icon(glyph, color: color),
+    );
+  }
+}

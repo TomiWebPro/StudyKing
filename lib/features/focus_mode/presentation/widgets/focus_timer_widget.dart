@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -166,7 +167,7 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                             child: Text(
                               formatTimer(Duration(seconds: remaining), l10n: l10n),
                               style: theme.textTheme.displaySmall?.copyWith(
-                                fontWeight: FontWeight.bold,
+                                fontWeight: AppWeight.emphasis,
                                 color: isComplete ? cs.primary : null,
                               ),
                             ),
@@ -184,7 +185,7 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                                   : isComplete
                                       ? cs.primary
                                       : cs.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: AppWeight.title,
                             ),
                           ),
                         ],

@@ -153,11 +153,13 @@ class AdherenceData {
 }
 
 class BadgeDisplay {
+  final String? id;
   final String name;
   final String description;
   final String category;
 
   const BadgeDisplay({
+    this.id,
     required this.name,
     required this.description,
     this.category = 'general',

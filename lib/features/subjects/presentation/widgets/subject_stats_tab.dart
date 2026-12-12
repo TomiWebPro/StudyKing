@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
@@ -222,7 +223,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                           Text(
                             formatPercent(avgScore, l10n.localeName),
                             style: TextStyle(
-                              fontWeight: FontWeight.bold,
+                              fontWeight: AppWeight.emphasis,
                               color: _scoreColor(context, avgScore),
                             ),
                           ),
@@ -264,7 +265,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
           title,
           style: Theme.of(
             context,
-          ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
         ),
       ],
     );
@@ -308,7 +309,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                         Text(
                           formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
+                            fontWeight: AppWeight.emphasis,
                             color: barColor,
                           ),
                         ),

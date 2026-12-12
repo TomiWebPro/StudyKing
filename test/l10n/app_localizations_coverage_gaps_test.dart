@@ -148,20 +148,20 @@ void main() {
 
       test('dashboard section', () {
         expect(l10n.dashboard, 'Panel');
-        expect(l10n.studyDashboard, 'Panel de Estudio');
-        expect(l10n.studyTime, 'Tiempo de Estudio');
-        expect(l10n.planAdherence, 'Cumplimiento del Plan');
-        expect(l10n.topicPerformance, 'Rendimiento por Tema');
+        expect(l10n.studyDashboard, 'Panel de estudio');
+        expect(l10n.studyTime, 'Tiempo de estudio');
+        expect(l10n.planAdherence, 'Cumplimiento del plan');
+        expect(l10n.topicPerformance, 'Rendimiento por tema');
         expect(l10n.achievements, 'Logros');
         expect(l10n.exportCsv, 'Exportar CSV');
-        expect(l10n.instrumentation, 'Estadísticas de Progreso');
+        expect(l10n.instrumentation, 'Estadísticas de progreso');
         expect(l10n.overall, 'General');
-        expect(l10n.thisWeek, 'Esta Semana');
-        expect(l10n.totalTopics, 'Temas Totales');
+        expect(l10n.thisWeek, 'Esta semana');
+        expect(l10n.totalTopics, 'Temas totales');
         expect(l10n.mastered, 'Dominados');
         expect(l10n.topics, 'Temas');
         expect(l10n.practiceAllWeakAreas,
-            'Practicar Todas las áreas por mejorar');
+            'Practicar todas las áreas por mejorar');
         expect(l10n.practiceThisTopic, 'Practicar este tema');
         expect(l10n.noTopicDataYet,
             'Aún no hay datos de temas. ¡Empiece a estudiar para ver su progreso!');
@@ -170,17 +170,17 @@ void main() {
       test('mastery levels', () {
         expect(l10n.masteryLevelNovice, 'Novato');
         expect(l10n.masteryLevelBrowsing, 'Explorando');
-        expect(l10n.masteryLevelDeveloping, 'En Desarrollo');
+        expect(l10n.masteryLevelDeveloping, 'En desarrollo');
         expect(l10n.masteryLevelProficient, 'Competente');
         expect(l10n.masteryLevelExpert, 'Experto');
       });
 
       test('accessibility section', () {
         expect(l10n.accessibility, 'Accesibilidad');
-        expect(l10n.highContrastMode, 'Modo de Alto Contraste');
+        expect(l10n.highContrastMode, 'Modo de alto contraste');
         expect(l10n.highContrastDescription,
             'Aumente el contraste para mejor visibilidad');
-        expect(l10n.largeTouchTargets, 'Objetivos Táctiles Grandes');
+        expect(l10n.largeTouchTargets, 'Objetivos táctiles grandes');
         expect(l10n.largeTouchTargetsDescription,
             'Aumente el tamaño de los objetivos táctiles');
         expect(l10n.reduceMotion, 'Reducir movimiento');
@@ -213,18 +213,18 @@ void main() {
             'Error de autenticación. Verifique sus credenciales de API.');
         expect(l10n.errorUnexpected,
             'Ocurrió un error inesperado. Intente de nuevo.');
-        expect(l10n.retryConnection, 'Reintentar Conexión');
-        expect(l10n.retryAfterWait, 'Reintentar Después');
+        expect(l10n.retryConnection, 'Reintentar conexión');
+        expect(l10n.retryAfterWait, 'Reintentar después');
       });
 
       test('analytics metrics section', () {
-        expect(l10n.weeklyActivity, 'Actividad Semanal');
+        expect(l10n.weeklyActivity, 'Actividad semanal');
         expect(l10n.topicsLabel, 'Temas');
         expect(l10n.readiness, 'Preparación');
-        expect(l10n.overallMastery, 'Dominio General');
+        expect(l10n.overallMastery, 'Dominio general');
         expect(l10n.avgTime, 'Tiempo Prom.');
         expect(l10n.badges, 'Insignias');
-        expect(l10n.sessionHistoryExport, 'Historial de Sesiones');
+        expect(l10n.sessionHistoryExport, 'Historial de sesiones');
         expect(l10n.progressExportedCsv, 'Progreso exportado a CSV');
         expect(l10n.sessionHistoryExportedCsv,
             'Historial de sesiones exportado a CSV');

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -115,7 +116,7 @@ class SubjectColorSelector extends StatelessWidget {
       children: [
         Text(
           l10n.subjectColor,
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          style: TextStyle(fontSize: 16, fontWeight: AppWeight.emphasis),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -155,7 +156,7 @@ class SubjectColorSelector extends StatelessWidget {
                       style: TextStyle(
                         color: isSelected ? color : Theme.of(context).colorScheme.onSurface,
                         fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.normal,
+                            isSelected ? AppWeight.emphasis : AppWeight.regular,
                       ),
                     ),
                   ],

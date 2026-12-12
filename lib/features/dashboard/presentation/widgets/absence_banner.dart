@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
 
@@ -45,11 +48,11 @@ class AbsenceBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Row(
         children: [
-          Icon(icon, color: fgColor, size: 20),
+          Icon(icon, color: fgColor, size: AppIconSize.inline),
           const SizedBox(width: 12),
           Expanded(
             child: MergeSemantics(
@@ -60,7 +63,7 @@ class AbsenceBanner extends StatelessWidget {
                     l10n.absenceDetectedTitle,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       color: fgColor,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: AppWeight.emphasis,
                     ),
                   ),
                   const SizedBox(height: 4),

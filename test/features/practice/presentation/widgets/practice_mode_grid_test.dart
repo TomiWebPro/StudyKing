@@ -107,7 +107,7 @@ void main() {
       expect(find.text('Coming soon'), findsOneWidget);
     });
 
-    testWidgets('renders GridView layout', (tester) async {
+    testWidgets('uses equal-height rows', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeModeGrid(
           isLoadingDueCounts: false,
@@ -122,7 +122,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byType(GridView), findsOneWidget);
+      expect(find.byType(IntrinsicHeight), findsWidgets);
     });
 
     testWidgets('calls onQuickPractice when Quick Practice tapped', (tester) async {

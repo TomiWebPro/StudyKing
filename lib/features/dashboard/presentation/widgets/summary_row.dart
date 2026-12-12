@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -26,83 +27,91 @@ class SummaryRow extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
-          child: Row(
-            children: [
-              Icon(Icons.summarize, color: Theme.of(context).colorScheme.primary, size: 20),
-              const SizedBox(width: 8),
-              Semantics(
-                headingLevel: 3,
-                child: Text(
-                  l10n.summary,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ],
-          ),
+          child: SectionHeader(icon: Icons.summarize, title: l10n.summary),
         ),
         LayoutBuilder(
           builder: (context, constraints) {
-            final crossAxisCount = {
-              ScreenBreakpoint.xs: 2,
-              ScreenBreakpoint.sm: 3,
-              ScreenBreakpoint.md: 4,
-              ScreenBreakpoint.lg: 4,
-            }[bp] ?? 4;
-            final gap = 12.0;
-            final totalGap = gap * (crossAxisCount - 1);
-            final itemWidth = (constraints.maxWidth - totalGap) / crossAxisCount;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-            SizedBox(
-              width: itemWidth,
-              child: MetricCard(
-                icon: Icons.check_circle,
-                value: formatPercent(accuracy.toDouble(), l10n.localeName),
-                label: l10n.accuracy,
-                accent: AppTheme.progressColor(accuracy / 100.0, context),
-              ),
-            ),
-            SizedBox(
-              width: itemWidth,
-              child: MetricCard(
-                icon: Icons.timer,
-                value: l10n.hoursAbbreviation(formatDecimal(totalHours, l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1)),
-                label: l10n.studyTime,
-                accent: Theme.of(context).colorScheme.primary,
-              ),
-            ),
-            SizedBox(
-              width: itemWidth,
-              child: MetricCard(
-                icon: Icons.trending_up,
-                value: '$dailyActivity',
-                label: l10n.dailyActivity,
-                accent: Theme.of(context).colorScheme.tertiary,
-              ),
-            ),
-            SizedBox(
-              width: itemWidth,
-              child: MetricCard(
-                icon: Icons.book,
-                value: '$topicsStudied',
-                label: l10n.topics,
-                accent: Theme.of(context).colorScheme.secondary,
-              ),
-            ),
-            SizedBox(
-              width: itemWidth,
-              child: MetricCard(
-                icon: Icons.quiz,
-                value: formatCompactNumber(stats.totalAttempts, l10n.localeName),
-                label: l10n.totalQuestions,
-                accent: Theme.of(context).colorScheme.tertiary,
-              ),
-            ),
-            ],
-          );
-        },
+            final columns = bp.isLg ? 5 : 2;
+            final gap = ResponsiveUtils.verticalSpacing(context);
+            final width =
+                (constraints.maxWidth - (columns - 1) * gap) / columns;
+            // Account for the one-pixel gradient border on either side.
+            final available =
+                width - ResponsiveUtils.cardPadding(context).horizontal - 2;
+            final painter = TextPainter(
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              locale: Localizations.localeOf(context),
+            );
+            var labelHeight = 0.0;
+            for (final label in [
+              l10n.accuracy,
+              l10n.studyTime,
+              l10n.dailyActivity,
+              l10n.topics,
+              l10n.totalQuestions,
+            ]) {
+              painter.text = TextSpan(
+                text: label,
+                style: Theme.of(context).textTheme.bodySmall,
+              );
+              painter.layout(maxWidth: available.clamp(1.0, double.infinity));
+              if (painter.height > labelHeight) labelHeight = painter.height;
+            }
+            painter.dispose();
+            return ResponsiveUtils.cardRows(
+              [
+                MetricCard(
+                  minLabelHeight: labelHeight,
+                  icon: Icons.check_circle,
+                  value: formatPercent(accuracy.toDouble(), l10n.localeName),
+                  label: l10n.accuracy,
+                  accent: AppTheme.progressColor(accuracy / 100.0, context),
+                  valueColor: AppTheme.progressColor(accuracy / 100.0, context),
+                ),
+                MetricCard(
+                  minLabelHeight: labelHeight,
+                  icon: Icons.timer,
+                  value: l10n.hoursAbbreviation(
+                    formatDecimal(
+                      totalHours,
+                      l10n.localeName,
+                      minFractionDigits: 1,
+                      maxFractionDigits: 1,
+                    ),
+                  ),
+                  label: l10n.studyTime,
+                  accent: Theme.of(context).colorScheme.primary,
+                ),
+                MetricCard(
+                  minLabelHeight: labelHeight,
+                  icon: Icons.trending_up,
+                  value: formatCompactNumber(dailyActivity, l10n.localeName),
+                  label: l10n.dailyActivity,
+                  accent: Theme.of(context).colorScheme.tertiary,
+                ),
+                MetricCard(
+                  minLabelHeight: labelHeight,
+                  icon: Icons.book,
+                  value: formatCompactNumber(topicsStudied, l10n.localeName),
+                  label: l10n.topics,
+                  accent: Theme.of(context).colorScheme.secondary,
+                ),
+                MetricCard(
+                  minLabelHeight: labelHeight,
+                  icon: Icons.quiz_outlined,
+                  value: formatCompactNumber(
+                    stats.totalAttempts,
+                    l10n.localeName,
+                  ),
+                  label: l10n.totalQuestions,
+                  accent: Theme.of(context).colorScheme.tertiary,
+                ),
+              ],
+              columns: columns,
+              gap: gap,
+            );
+          },
         ),
       ],
     );

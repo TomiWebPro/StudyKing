@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'loading_indicator.dart';
 
@@ -18,7 +19,7 @@ class SplashScreen extends StatelessWidget {
           children: [
             Icon(
               Icons.school,
-              size: 96,
+              size: AppIconSize.hero,
               color: theme.colorScheme.primary,
             ),
             const SizedBox(height: 24),

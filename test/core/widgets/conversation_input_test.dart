@@ -7,9 +7,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 Widget wrapApp(Widget child) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
-    home: Scaffold(
-      body: child,
-    ),
+    home: Scaffold(body: child),
   );
 }
 
@@ -18,14 +16,16 @@ void main() {
     testWidgets('renders text field with controller and hint', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Type a message...',
-          sendTooltip: 'Send',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Type a message...',
+            sendTooltip: 'Send',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byType(TextField), findsOneWidget);
       expect(find.text('Type a message...'), findsOneWidget);
@@ -35,15 +35,25 @@ void main() {
       final controller = TextEditingController();
       bool sent = false;
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () => sent = true,
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () => sent = true,
+          ),
         ),
-      ));
+      );
 
+      final send = find.byType(IconButton);
+      expect(tester.widget<IconButton>(send).onPressed, isNull);
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(tester.widget<IconButton>(send).onPressed, isNull);
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      expect(tester.widget<IconButton>(send).onPressed, isNotNull);
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pumpAndSettle();
       expect(sent, isTrue);
@@ -53,14 +63,16 @@ void main() {
       final controller = TextEditingController();
       bool sent = false;
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () => sent = true,
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () => sent = true,
+          ),
         ),
-      ));
+      );
 
       await tester.enterText(find.byType(TextField), 'hello');
       await tester.testTextInput.receiveAction(TextInputAction.send);
@@ -68,18 +80,22 @@ void main() {
       expect(sent, isTrue);
     });
 
-    testWidgets('shows loading indicator when isLoading is true', (tester) async {
+    testWidgets('shows loading indicator when isLoading is true', (
+      tester,
+    ) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          isLoading: true,
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            isLoading: true,
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.byIcon(Icons.send_rounded), findsNothing);
@@ -88,57 +104,65 @@ void main() {
     testWidgets('disables send button when isLoading is true', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          isLoading: true,
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            isLoading: true,
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       final iconButton = tester.widget<IconButton>(find.byType(IconButton));
       expect(iconButton.onPressed, isNull);
     });
 
-    testWidgets('shows an enabled stop control while loading when onStop is provided',
-        (tester) async {
-      final controller = TextEditingController();
-      bool stopped = false;
+    testWidgets(
+      'shows an enabled stop control while loading when onStop is provided',
+      (tester) async {
+        final controller = TextEditingController();
+        bool stopped = false;
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          isLoading: true,
-          onSend: () {},
-          onStop: () => stopped = true,
-        ),
-      ));
+        await tester.pumpWidget(
+          wrapApp(
+            ConversationInput(
+              controller: controller,
+              hintText: 'Message',
+              sendTooltip: 'Send',
+              isLoading: true,
+              onSend: () {},
+              onStop: () => stopped = true,
+            ),
+          ),
+        );
 
-      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
 
-      await tester.tap(find.byIcon(Icons.stop_rounded));
-      await tester.pump();
+        await tester.tap(find.byIcon(Icons.stop_rounded));
+        await tester.pump();
 
-      expect(stopped, isTrue);
-    });
+        expect(stopped, isTrue);
+      },
+    );
 
     testWidgets('disables text field when isEnabled is false', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          isEnabled: false,
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            isEnabled: false,
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       final textField = tester.widget<TextField>(find.byType(TextField));
       expect(textField.enabled, isFalse);
@@ -147,15 +171,17 @@ void main() {
     testWidgets('disables send button when isEnabled is false', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          isEnabled: false,
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            isEnabled: false,
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       final iconButton = tester.widget<IconButton>(find.byType(IconButton));
       expect(iconButton.onPressed, isNull);
@@ -164,36 +190,39 @@ void main() {
     testWidgets('shows leading widget when provided', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
-          leading: const Icon(Icons.attach_file),
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+            leading: const Icon(Icons.attach_file),
+          ),
         ),
-      ));
+      );
 
       expect(find.byIcon(Icons.attach_file), findsOneWidget);
     });
 
-    testWidgets('shows trailing widgets when provided instead of send button', (tester) async {
+    testWidgets('shows trailing widgets when provided instead of send button', (
+      tester,
+    ) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
-          trailing: [
-            IconButton(
-              icon: const Icon(Icons.mic),
-              onPressed: () {},
-            ),
-          ],
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+            trailing: [
+              IconButton(icon: const Icon(Icons.mic), onPressed: () {}),
+            ],
+          ),
         ),
-      ));
+      );
 
       expect(find.byIcon(Icons.mic), findsOneWidget);
       expect(find.byIcon(Icons.send_rounded), findsNothing);
@@ -202,29 +231,35 @@ void main() {
     testWidgets('shows send button when trailing is null', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     });
 
-    testWidgets('send button has semantics with custom tooltip', (tester) async {
+    testWidgets('send button has semantics with custom tooltip', (
+      tester,
+    ) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send message',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send message',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
       expect(find.byTooltip('Send message'), findsOneWidget);
@@ -233,14 +268,16 @@ void main() {
     testWidgets('send button shows provided tooltip', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
       expect(find.byTooltip('Send'), findsOneWidget);
@@ -250,15 +287,17 @@ void main() {
       final controller = TextEditingController();
       final focusNode = FocusNode();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          focusNode: focusNode,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            focusNode: focusNode,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       final textField = tester.widget<TextField>(find.byType(TextField));
       expect(textField.focusNode, equals(focusNode));
@@ -266,23 +305,28 @@ void main() {
       focusNode.dispose();
     });
 
-    testWidgets('text field is disabled when isLoading (even if isEnabled is true)', (tester) async {
-      final controller = TextEditingController();
+    testWidgets(
+      'text field is disabled when isLoading (even if isEnabled is true)',
+      (tester) async {
+        final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          isLoading: true,
-          isEnabled: true,
-          onSend: () {},
-        ),
-      ));
+        await tester.pumpWidget(
+          wrapApp(
+            ConversationInput(
+              controller: controller,
+              hintText: 'Message',
+              sendTooltip: 'Send',
+              isLoading: true,
+              isEnabled: true,
+              onSend: () {},
+            ),
+          ),
+        );
 
-      final textField = tester.widget<TextField>(find.byType(TextField));
-      expect(textField.enabled, isFalse);
-    });
+        final textField = tester.widget<TextField>(find.byType(TextField));
+        expect(textField.enabled, isFalse);
+      },
+    );
 
     testWidgets('applies bottom padding from MediaQuery', (tester) async {
       final controller = TextEditingController();
@@ -291,9 +335,7 @@ void main() {
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: MediaQuery(
-            data: const MediaQueryData(
-              padding: EdgeInsets.only(bottom: 20),
-            ),
+            data: const MediaQueryData(padding: EdgeInsets.only(bottom: 20)),
             child: Scaffold(
               body: ConversationInput(
                 controller: controller,
@@ -309,18 +351,22 @@ void main() {
       expect(find.byType(ConversationInput), findsOneWidget);
     });
 
-    testWidgets('Semantics wraps TextField when semanticsLabel provided', (tester) async {
+    testWidgets('Semantics wraps TextField when semanticsLabel provided', (
+      tester,
+    ) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
-          semanticsLabel: 'Chat input',
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+            semanticsLabel: 'Chat input',
+          ),
         ),
-      ));
+      );
 
       final semantics = find.ancestor(
         of: find.byType(TextField),
@@ -332,53 +378,67 @@ void main() {
     testWidgets('send button has tooltip semantics', (tester) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send message',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send message',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byTooltip('Send message'), findsOneWidget);
     });
 
-    testWidgets('Ctrl+Enter does not trigger onSend', (tester) async {
+    testWidgets('Ctrl+Enter inserts a newline and Enter sends once', (
+      tester,
+    ) async {
       final controller = TextEditingController();
       bool sent = false;
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () => sent = true,
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () => sent = true,
+          ),
         ),
-      ));
+      );
 
       await tester.tap(find.byType(TextField));
       await tester.pump();
 
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.control);
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
-
+      expect(controller.text, 'Hello\n');
       expect(sent, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(sent, isTrue);
     });
 
-    testWidgets('does not render CircularProgressIndicator when not loading', (tester) async {
+    testWidgets('does not render CircularProgressIndicator when not loading', (
+      tester,
+    ) async {
       final controller = TextEditingController();
 
-      await tester.pumpWidget(wrapApp(
-        ConversationInput(
-          controller: controller,
-          hintText: 'Message',
-          sendTooltip: 'Send',
-          onSend: () {},
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () {},
+          ),
         ),
-      ));
+      );
 
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });

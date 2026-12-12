@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/responsive.dart';
 
 class PracticeModeCard extends StatelessWidget {
@@ -34,43 +37,49 @@ class PracticeModeCard extends StatelessWidget {
         enabled: isAvailable,
         child: InkWell(
           onTap: isAvailable ? onTap : onTapDisabled,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           child: Stack(
+            fit: StackFit.passthrough,
             children: [
               Container(
+                width: double.infinity,
                 padding: ResponsiveUtils.cardPadding(context),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  color: isAvailable ? color.withValues(alpha: 0.1) : Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  color: isAvailable
+                      ? color.withValues(alpha: 0.1)
+                      : Theme.of(context).colorScheme.surfaceContainerHighest,
                 ),
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    Icon(
+                    RowLeading.tile(
+                      context,
                       icon,
-                      color: isAvailable ? color : Theme.of(context).colorScheme.onSurfaceVariant,
-                      size: 32,
+                      isAvailable
+                          ? color
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       title,
                       style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: isAvailable ? color : Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontWeight: AppWeight.title,
+                        color: isAvailable
+                            ? color
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                       textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
                     Text(
                       subtitle,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: isAvailable ? color : Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: isAvailable
+                            ? color
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                       textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -81,17 +90,22 @@ class PracticeModeCard extends StatelessWidget {
                   top: 8,
                   end: 8,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: Theme.of(context).colorScheme.error,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                     ),
                     child: Text(
                       badge.toString(),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.onError,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
+                        fontSize: Theme.of(
+                          context,
+                        ).textTheme.labelMedium?.fontSize,
+                        fontWeight: AppWeight.emphasis,
                       ),
                     ),
                   ),

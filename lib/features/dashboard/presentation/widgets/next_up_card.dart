@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -45,10 +49,10 @@ class NextUpCard extends ConsumerWidget {
     if (dueCount == 0 && upcomingLessons.isEmpty && weakCount == 0) {
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Row(
             children: [
-              Icon(Icons.check_circle, color: cs.primary, size: 20),
+              Icon(Icons.check_circle, color: cs.primary, size: AppIconSize.inline),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -64,7 +68,7 @@ class NextUpCard extends ConsumerWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -72,11 +76,11 @@ class NextUpCard extends ConsumerWidget {
               headingLevel: 3,
               child: Row(
                 children: [
-                  Icon(Icons.trending_up, color: cs.primary, size: 20),
+                  Icon(Icons.trending_up, color: cs.primary, size: AppIconSize.inline),
                   const SizedBox(width: 8),
                   Text(
                     l10n.nextUp,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
                   ),
                 ],
               ),
@@ -133,10 +137,10 @@ class NextUpCard extends ConsumerWidget {
   }) {
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: Icon(icon, color: iconColor),
-      title: Text(title, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+      leading: RowLeading.icon(icon, color: iconColor),
+      title: Text(title, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.medium)),
       subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
-      trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant),
       onTap: onTap,
     );
   }

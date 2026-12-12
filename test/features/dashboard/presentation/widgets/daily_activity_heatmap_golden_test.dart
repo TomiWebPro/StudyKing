@@ -7,10 +7,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_to_image/flutter_to_image.dart';
+
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
-import 'package:studyking/l10n/generated/app_localizations.dart';
+
 import '../../../../helpers/visual_goldens.dart';
 
 /// Builds a deterministic set of daily-trend entries anchored to a fixed date
@@ -35,126 +35,21 @@ void main() {
   // the test runs — the heatmap anchors its grid from 7 days before this date.
   final kAnchorDate = DateTime(2026, 10, 20);
 
-  group('DailyActivityHeatmap goldens', () {
-    /// Widget-under-test factory: wraps the heatmap in MaterialApp scaffolding
-    /// so Theme.of + Localizations are resolved. No Hive I/O is performed.
-    Widget buildHeatmap(Locale locale) {
-      final trend = _buildFixedTrend(kAnchorDate);
-
-      return MaterialApp(
-        debugShowCheckedModeBanner: !exportingScreenshots,
-        locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Padding(
-            padding: const EdgeInsets.all(8),
-            child: DailyActivityHeatmap(
-              dailyTrend: trend,
-              now: kAnchorDate,
-            ),
-          ),
+  visualMatrix(
+    'daily_activity_heatmap',
+    (locale, mode, scale) => visualApp(
+      Padding(
+        padding: const EdgeInsets.all(8),
+        child: DailyActivityHeatmap(
+          dailyTrend: _buildFixedTrend(kAnchorDate),
+          now: kAnchorDate,
         ),
-      );
-    }
-
-    // The matrix: en/es × phone width (the heatmap is always within the
-    // dashboard card which fills the parent width). Height 400 captures
-    // the header + grid + legend for typical activity windows.
-    testWidgets('matches goldens across locale x theme', (tester) async {
-      const locales = [Locale('en'), Locale('es')];
-
-      for (final locale in locales) {
-        // Light variant
-        final lightPng = await renderWidgetToPng(
-          buildHeatmap(locale),
-          size: const Size(375, 400),
-          pixelRatio: 2.0,
-          themeMode: ThemeMode.light,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-        );
-
-        expect(lightPng, isNotEmpty);
-        await expectVisualGolden(
-          lightPng,
-          buildGoldenPath(
-            'daily_activity_heatmap',
-            locale,
-            const Size(375, 400),
-            ThemeMode.light,
-          ),
-        );
-
-        // Dark variant
-        final darkPng = await renderWidgetToPng(
-          buildHeatmap(locale),
-          size: const Size(375, 400),
-          pixelRatio: 2.0,
-          themeMode: ThemeMode.dark,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-        );
-
-        expect(darkPng, isNotEmpty);
-        await expectVisualGolden(
-          darkPng,
-          buildGoldenPath(
-            'daily_activity_heatmap',
-            locale,
-            const Size(375, 400),
-            ThemeMode.dark,
-          ),
-        );
-      }
-    });
-
-    // Text-scale sweep exercises accessibility concern: the heatmap must not
-    // overflow or squash at larger font sizes. We render once per text scale
-    // since `renderGoldenTextScaleSweep` delegates to `renderWidgetToPng`
-    // (bare Theme/MediaQuery), so we build the widget inline.
-    testWidgets('text-scale sweep stays readable at 1.0x/1.5x/2.0x',
-        (tester) async {
-      final locale = const Locale('en');
-      final trend = _buildFixedTrend(kAnchorDate);
-
-      for (final textScale in [1.0, 1.5, 2.0]) {
-        final png = await renderWidgetToPng(
-          MaterialApp(
-            debugShowCheckedModeBanner: !exportingScreenshots,
-            locale: locale,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-              body: Padding(
-                padding: const EdgeInsets.all(8),
-                child: DailyActivityHeatmap(
-                  dailyTrend: trend,
-                  now: kAnchorDate,
-                ),
-              ),
-            ),
-          ),
-          size: const Size(375, 400),
-          pixelRatio: 2.0,
-          themeMode: ThemeMode.light,
-          textScale: textScale,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-        );
-
-        expect(png, isNotEmpty);
-        await expectVisualGolden(
-          png,
-          buildGoldenPathWithTextScale(
-            'daily_activity_heatmap',
-            locale,
-            const Size(375, 400),
-            textScale,
-            ThemeMode.light,
-          ),
-        );
-      }
-    });
-  });
+      ),
+      locale,
+      mode,
+      scale,
+    ),
+    sizes: const [Size(375, 400), Size(1200, 400)],
+    sweep: const [Size(375, 400)],
+  );
 }

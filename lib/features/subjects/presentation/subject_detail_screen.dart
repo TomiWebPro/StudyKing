@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -93,7 +95,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     widget.subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
               ),
               background: Container(
@@ -145,7 +147,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     style: TextStyle(
                                       color: color,
                                       fontSize: 24,
-                                      fontWeight: FontWeight.bold,
+                                      fontWeight: AppWeight.emphasis,
                                     ),
                                   ),
                                 ),
@@ -158,7 +160,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 widget.subject.name,
                                         style: theme.textTheme.titleLarge?.copyWith(
                                           color: ColorUtils.contrastingTextColor(color),
-                                          fontWeight: FontWeight.bold,
+                                          fontWeight: AppWeight.emphasis,
                                         ),
                                         overflow: TextOverflow.ellipsis,
                                         maxLines: 2,
@@ -443,7 +445,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text(value, style: const TextStyle(fontWeight: AppWeight.emphasis)),
         ],
       ),
     );
@@ -545,21 +547,12 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
     }
 
     if (_items.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.folder_open, size: 48, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4)),
-            const SizedBox(height: 12),
-            Text(l10n.noSourcesForSubject, style: theme.textTheme.bodyLarge),
-            const SizedBox(height: 12),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.cloud_upload),
-              label: Text(l10n.uploadMaterials),
-              onPressed: () => Navigator.pushNamed(context, AppRoutes.upload, arguments: widget.subjectId),
-            ),
-          ],
-        ),
+      return EmptyStateWidget(
+        icon: Icons.folder_open,
+        title: l10n.noSourcesForSubject,
+        actionIcon: Icons.cloud_upload,
+        actionLabel: l10n.uploadMaterials,
+        onAction: () => Navigator.pushNamed(context, AppRoutes.upload, arguments: widget.subjectId),
       );
     }
 
@@ -601,7 +594,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                       ),
                       child: Text(
                         processingStatusLabel(item.status, l10n),
-                        style: theme.textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: FontWeight.w500),
+                        style: theme.textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                       ),
                     ),
                     if (item.questionCount > 0) ...[
@@ -610,7 +603,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                     ],
                   ],
                 ),
-                trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+                trailing: Icon(Icons.chevron_right),
                 onTap: () => Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: item.id),
               );
             },

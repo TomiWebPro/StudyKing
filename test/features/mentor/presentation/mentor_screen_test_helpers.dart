@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -374,6 +375,7 @@ Widget buildMentorTestApp({
       ),
       llmAgentProvider.overrideWith((ref, studentId) => null),
       longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
+      learningMethodAnalyticsServiceProvider.overrideWithValue(FakeMentorAnalytics()),
       sourceRepositoryProvider.overrideWithValue(_FakeMentorSourceRepository()),
       readinessScorerProvider.overrideWithValue(ReadinessScorer(topicMasteryMap: {})),
       if (voiceService != null)
@@ -457,4 +459,12 @@ class FakePlannerNotifier extends PlannerNotifier {
     createdGoal = goal;
     createdDays = days;
   }
+}
+
+class FakeMentorAnalytics extends LearningMethodAnalyticsService {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<Map<String,dynamic>>> getLearningInsights(String studentId) async => Result.success({});
 }

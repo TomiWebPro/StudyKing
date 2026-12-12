@@ -11,9 +11,10 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_to_image/flutter_to_image.dart';
+
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/presentation/planner_screen.dart';
@@ -45,8 +46,16 @@ class _FixedClock implements Clock {
 /// Since `MaterialApp` creates its own Theme/MediaQuery/Locale, we loop
 /// manually instead of using `renderGoldenMatrixFull` — each matrix cell
 /// gets its own `MaterialApp` widget tree.
-Widget _buildPlannerScreen(Locale locale, ThemeMode theme, double textScale, String studentId) {
-  final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+Widget _buildPlannerScreen(
+  Locale locale,
+  ThemeMode theme,
+  double textScale,
+  String studentId, {
+  int tab = 0,
+}) {
+  final themeData = theme == ThemeMode.dark
+      ? AppTheme.darkTheme()
+      : AppTheme.lightTheme();
 
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
@@ -75,8 +84,7 @@ Widget _buildPlannerScreen(Locale locale, ThemeMode theme, double textScale, Str
   );
 
   return MaterialApp(
-
-    debugShowCheckedModeBanner: !exportingScreenshots,
+    debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -84,93 +92,39 @@ Widget _buildPlannerScreen(Locale locale, ThemeMode theme, double textScale, Str
     darkTheme: themeData,
     themeMode: theme,
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-      ),
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(textScale)),
       child: child!,
     ),
     home: ProviderScope(
       overrides: [
         plannerServiceProvider.overrideWithValue(svc),
-        subjectRepositoryProvider.overrideWith((ref) => FakeSubjectRepository()),
+        subjectRepositoryProvider.overrideWith(
+          (ref) => FakeSubjectRepository(),
+        ),
         topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository()),
         clockProvider.overrideWithValue(const _FixedClock()),
       ],
-      child: PlannerScreen(fixedStudentId: studentId),
+      child: PlannerScreen(fixedStudentId: studentId, initialTab: tab),
     ),
   );
 }
 
-void Function(FlutterErrorDetails)? _originalOnError;
-
 void main() {
   setUpAll(loadScreenshotFonts);
-  // Golden tests compare pixels, not layout overflow. The PlannerScreen's
-  // TabBar / list items may overflow at narrow phone widths — this is a
-  // pre-existing widget concern visible in the golden itself. Suppress the
-  // framework's error reporting so the test can still capture pixels.
-  setUp(() {
-    _originalOnError = FlutterError.onError;
-    FlutterError.onError = (FlutterErrorDetails details) {
-      FlutterError.dumpErrorToConsole(details);
-    };
-  });
-
-  tearDown(() {
-    FlutterError.onError = _originalOnError;
-  });
-
-  group('PlannerScreen goldens', () {
-    // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
-    // x light/dark. MaterialApp handles theme + locale, so each cell gets its
-    // own MaterialApp widget tree.
-    testWidgets('matches goldens across locale x width x theme', (tester) async {
-      const locales = [Locale('en'), Locale('es')];
-      final sizes = screenshotScreenSizes(const [
-        Size(375, 800),
-        Size(1200, 800),
-      ]);
-      const themes = [ThemeMode.light, ThemeMode.dark];
-      const studentId = 'test-student';
-
-      for (final locale in locales) {
-        for (final size in sizes) {
-          for (final theme in themes) {
-            final png = await renderWidgetToPng(
-              _buildPlannerScreen(locale, theme, 1.0, studentId),
-              size: size,
-              pixelRatio: 2.0,
-            );
-            expect(png, isNotEmpty);
-            final path = buildGoldenPath('planner_screen', locale, size, theme);
-            await expectVisualGolden(png, path);
-          }
-        }
-      }
-    });
-
-    // A text-scale sweep guards the accessibility concern from the issue
-    // (overflow at larger font sizes). We use a desktop-width canvas so the
-    // planner screen's TabBar and content have enough horizontal space for
-    // text to flow without excessive wrapping — the goal is to catch
-    // *regressions* in text-scaling behaviour, not phone-width layout overflow.
-    testWidgets('text-scale sweep stays readable at 1.0x/1.5x/2.0x', (tester) async {
-      const textScales = [1.0, 1.5, 2.0];
-      const size = Size(1200, 800);
-      const studentId = 'test-student';
-
-      for (final textScale in textScales) {
-        final png = await renderWidgetToPng(
-          _buildPlannerScreen(const Locale('en'), ThemeMode.light, textScale, studentId),
-          size: size,
-          pixelRatio: 2.0,
-        );
-        expect(png, isNotEmpty);
-        final path = buildGoldenPathWithTextScale(
-          'planner_screen', const Locale('en'), size, textScale, ThemeMode.light,
-        );
-        await expectVisualGolden(png, path);
-      }
-    });
-  });
+  visualMatrix(
+    'planner_screen',
+    (locale, mode, scale) =>
+        _buildPlannerScreen(locale, mode, scale, 'test-student'),
+  );
+  for (final (tab, name) in [(1, 'calendar'), (2, 'roadmaps')]) {
+    visualMatrix(
+      'planner_$name',
+      (locale, mode, scale) =>
+          _buildPlannerScreen(locale, mode, scale, 'test-student', tab: tab),
+      sizes: const [phone, desktop],
+      sweep: const [],
+    );
+  }
 }

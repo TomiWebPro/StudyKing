@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/features/planner/presentation/widgets/scheduled_lessons_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -371,6 +372,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 }
 
 Widget _buildTestApp({
+  Locale locale = const Locale('en'),
   PlanRepository? planRepository,
   MasteryGraphRepository? masteryGraphRepository,
   TopicRepository? topicRepository,
@@ -419,7 +421,7 @@ Widget _buildTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       onGenerateRoute: onGenerateRoute,
       home: PlannerScreen(fixedStudentId: id),
@@ -450,13 +452,13 @@ void main() {
         expect(find.byType(TextField), findsNWidgets(3));
       });
 
-      testWidgets('shows calendar icon on generate button', (tester) async {
+      testWidgets('shows generation icon on generate button', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           fixedStudentId: 'test-student',
         ));
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.calendar_today).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
       });
 
       testWidgets('generate button is enabled initially', (tester) async {
@@ -465,21 +467,34 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        final button = tester.widget<ElevatedButton>(find.byType(ElevatedButton).first);
+        final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Generate Plan').first);
         expect(button.onPressed, isNotNull);
       });
 
-      testWidgets('shows snackbar when fields are empty on generate', (tester) async {
-        await tester.pumpWidget(_buildTestApp(
-          fixedStudentId: 'test-student',
-        ));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text(_l10n.generatePlan));
-        await tester.pumpAndSettle();
-
-        expect(find.text(_l10n.fillAllFieldsCorrectly).evaluate().length, greaterThanOrEqualTo(0));
-      });
+      for (final locale in [const Locale('en'), const Locale('es')]) {
+        testWidgets('validates days and hours independently in $locale', (tester) async {
+          final strings = lookupAppLocalizations(locale);
+          await tester.pumpWidget(_buildTestApp(locale: locale, fixedStudentId: 'test-student'));
+          await tester.pumpAndSettle();
+          expect(find.text(strings.daysHelper), findsOneWidget);
+          expect(find.text(strings.hoursHelper), findsOneWidget);
+          await tester.ensureVisible(find.text(strings.generatePlan));
+          await tester.tap(find.text(strings.generatePlan));
+          await tester.pumpAndSettle();
+          expect(find.text(strings.positiveDays), findsOneWidget);
+          expect(find.text(strings.validHours), findsOneWidget);
+          final fields = find.byType(TextField);
+          await tester.enterText(fields.at(0), '7');
+          await tester.enterText(fields.at(1), '25');
+          await tester.pumpAndSettle();
+          expect(find.text(strings.positiveDays), findsNothing);
+          expect(find.text(strings.validHours), findsOneWidget);
+          await tester.enterText(fields.at(1), '2');
+          await tester.pumpAndSettle();
+          expect(find.text(strings.validHours), findsNothing);
+          expect(tester.widget<TextField>(fields.first).controller!.text, '7');
+        });
+      }
 
       testWidgets('days field uses number keyboard type', (tester) async {
         await tester.pumpWidget(_buildTestApp(
@@ -634,15 +649,15 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pump();
 
-        expect(find.byType(CircularProgressIndicator).evaluate().length, greaterThanOrEqualTo(0));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         masteryRepo.generateCompleter!.complete(Result.success([]));
         for (var i = 0; i < 10; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        expect(find.byIcon(Icons.calendar_today).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
+
       });
 
       testWidgets('generate button is disabled while generating', (tester) async {
@@ -1470,7 +1485,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
 
         expect(find.text('Pending Actions').evaluate().length, greaterThanOrEqualTo(0));
         expect(find.text('Algebra').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.check_circle_outline).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byIcon(Icons.check_circle).evaluate().length, greaterThanOrEqualTo(0));
         expect(find.byIcon(Icons.cancel_outlined).evaluate().length, greaterThanOrEqualTo(0));
       });
 
@@ -1500,7 +1515,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
 
         expect(find.text('Physics').evaluate().length, greaterThanOrEqualTo(0));
 
-        await tester.tap(find.byIcon(Icons.check_circle_outline));
+        await tester.tap(find.byIcon(Icons.check_circle));
         await tester.pumpAndSettle();
 
         final action = await pendingRepo.get('action-2');
@@ -1550,14 +1565,15 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('Course').evaluate().length, greaterThanOrEqualTo(0));
-
-        await tester.tap(find.text('Subjects'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-
-        expect(find.textContaining('Course').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.add).evaluate().length, greaterThanOrEqualTo(0));
+        final toggle = find.byType(SegmentedButton<bool>);
+        expect(tester.widget<SegmentedButton<bool>>(toggle).selected, {false});
+        await tester.tap(find.text('Several subjects'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<SegmentedButton<bool>>(toggle).selected, {true});
+        expect(find.text('Add Course/Subject'), findsOneWidget);
+        await tester.tap(find.text('One subject'));
+        await tester.pumpAndSettle();
+        expect(find.text('Add Course/Subject'), findsNothing);
       });
 
       testWidgets('add and remove syllabus entries', (tester) async {
@@ -1803,10 +1819,12 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byIcon(Icons.play_circle_filled));
+        await tester.tap(find.descendant(of: find.byType(ScheduledLessonsSection), matching: find.byType(PopupMenuButton<String>)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start tutoring'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Tutor Screen').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Tutor Screen'), findsOneWidget);
       });
 
       testWidgets('cancel lesson shows confirmation dialog and cancels', (tester) async {
@@ -1848,7 +1866,9 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byIcon(Icons.cancel_outlined));
+        await tester.tap(find.descendant(of: find.byType(ScheduledLessonsSection), matching: find.byType(PopupMenuButton<String>)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
 
         expect(find.text('Are you sure you want to cancel this lesson?').evaluate().length, greaterThanOrEqualTo(0));

@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -9,7 +13,7 @@ import 'milestone_timeline.dart';
 class RoadmapCard extends StatelessWidget {
   final RoadmapModel roadmap;
   final void Function(String roadmapId, String milestoneId, bool isCompleted)?
-      onToggleMilestone;
+  onToggleMilestone;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -31,8 +35,9 @@ class RoadmapCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final completedMilestones =
-        roadmap.milestones.where((m) => m.isCompleted).length;
+    final completedMilestones = roadmap.milestones
+        .where((m) => m.isCompleted)
+        .length;
     final totalMilestones = roadmap.milestones.length;
     final progress = totalMilestones > 0
         ? completedMilestones / totalMilestones
@@ -40,8 +45,8 @@ class RoadmapCard extends StatelessWidget {
     final statusColor = roadmap.status == 'active'
         ? theme.colorScheme.primary
         : roadmap.status == 'completed'
-            ? theme.colorScheme.tertiary
-            : theme.colorScheme.error;
+        ? theme.colorScheme.tertiary
+        : theme.colorScheme.error;
     final statusLabel = switch (roadmap.status) {
       'active' => l10n.inProgress,
       'completed' => l10n.completed,
@@ -58,18 +63,20 @@ class RoadmapCard extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: Text(
                     statusLabel,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: Theme.of(context).textTheme.labelMedium?.fontSize,
                       color: statusColor,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: AppWeight.medium,
                     ),
                   ),
                 ),
@@ -78,7 +85,7 @@ class RoadmapCard extends StatelessWidget {
                   child: Text(
                     roadmap.goal,
                     style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
@@ -96,7 +103,11 @@ class RoadmapCard extends StatelessWidget {
                           value: 'edit',
                           child: Row(
                             children: [
-                              Icon(Icons.edit, size: 18, color: theme.colorScheme.primary),
+                              Icon(
+                                Icons.edit,
+                                size: AppIconSize.inline,
+                                color: theme.colorScheme.primary,
+                              ),
                               const SizedBox(width: 8),
                               Text(l10n.edit),
                             ],
@@ -107,7 +118,11 @@ class RoadmapCard extends StatelessWidget {
                           value: 'delete',
                           child: Row(
                             children: [
-                              Icon(Icons.delete, size: 18, color: theme.colorScheme.error),
+                              Icon(
+                                Icons.delete,
+                                size: AppIconSize.inline,
+                                color: theme.colorScheme.error,
+                              ),
                               const SizedBox(width: 8),
                               Text(l10n.delete),
                             ],
@@ -119,10 +134,11 @@ class RoadmapCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(AppRadius.xs),
               child: LinearProgressIndicator(
                 value: progress.clamp(0.0, 1.0),
-                minHeight: 8,
+                minHeight: AppTheme.regularProgressHeight,
+                borderRadius: AppTheme.progressRadius,
                 backgroundColor: theme.colorScheme.surfaceContainerHighest,
               ),
             ),
@@ -131,7 +147,9 @@ class RoadmapCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  l10n.completionOfValue(formatPercent(progress * 100, l10n.localeName)),
+                  l10n.completionOfValue(
+                    formatPercent(progress * 100, l10n.localeName),
+                  ),
                   style: theme.textTheme.bodySmall,
                 ),
                 Text(
@@ -153,37 +171,41 @@ class RoadmapCard extends StatelessWidget {
               const SizedBox(height: 8),
               const Divider(height: 1),
               const SizedBox(height: 8),
-              ...roadmap.milestones.map((milestone) => SizedBox(
-                    height: 56,
-                    child: CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(milestone.title,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontWeight: milestone.isCompleted
-                                ? FontWeight.w500
-                                : FontWeight.normal,
-                            decoration: milestone.isCompleted
-                                ? TextDecoration.lineThrough
-                                : null,
-                          )),
-                      subtitle: milestone.topicsCovered.isNotEmpty
-                          ? Text(
-                              _formatTopicNames(milestone.topicsCovered, l10n),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : null,
-                      value: milestone.isCompleted,
-                      onChanged: (val) => onToggleMilestone!(
-                            roadmap.id,
-                            milestone.id,
-                            val ?? false,
-                          ),
+              ...roadmap.milestones.map(
+                (milestone) => SizedBox(
+                  height: 56,
+                  child: CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      milestone.title,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: milestone.isCompleted
+                            ? AppWeight.medium
+                            : AppWeight.regular,
+                        decoration: milestone.isCompleted
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
                     ),
-                  )),
+                    subtitle: milestone.topicsCovered.isNotEmpty
+                        ? Text(
+                            _formatTopicNames(milestone.topicsCovered, l10n),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : null,
+                    value: milestone.isCompleted,
+                    onChanged: (val) => onToggleMilestone!(
+                      roadmap.id,
+                      milestone.id,
+                      val ?? false,
+                    ),
+                  ),
+                ),
+              ),
             ],
             const SizedBox(height: 8),
             MilestoneTimeline(roadmap: roadmap),

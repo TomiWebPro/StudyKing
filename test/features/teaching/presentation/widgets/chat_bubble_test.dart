@@ -146,6 +146,28 @@ void main() {
       expect(find.byIcon(Icons.smart_toy), findsOneWidget);
     });
 
+    testWidgets('text scaling enlarges avatars and feedback icons', (tester) async {
+      for (final scale in [1.0, 2.0]) {
+        await tester.pumpWidget(wrapApp(MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: ChatBubble(
+            message: ConversationMessage(
+              id: 'scale',
+              sessionId: 's1',
+              role: MessageRole.tutor,
+              type: MessageType.text,
+              content: 'Hello',
+              timestamp: now,
+            ),
+            onThumbsUp: () {},
+          ),
+        )));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byType(CircleAvatar)).width, scale == 1 ? 32 : 40);
+        expect(tester.getSize(find.byIcon(Icons.thumb_up_outlined)).width, scale == 1 ? 16 : 24);
+      }
+    });
+
     testWidgets('renders student avatar on the right', (tester) async {
       await tester.pumpWidget(wrapApp(
         ChatBubble(
@@ -161,6 +183,24 @@ void main() {
       ));
 
       expect(find.byIcon(Icons.person), findsOneWidget);
+    });
+
+    testWidgets('streaming respects platform motion changes while mounted', (tester) async {
+      Widget bubble(bool disabled) => wrapApp(MediaQuery(
+        data: MediaQueryData(disableAnimations: disabled),
+        child: ChatBubble(message: ConversationMessage(id: 'stream', sessionId: 's1',
+          role: MessageRole.tutor, type: MessageType.text, content: '', timestamp: now,
+          isStreaming: true)),
+      ));
+      await tester.pumpWidget(bubble(true));
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+      await tester.pumpWidget(bubble(false));
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      await tester.pumpWidget(bubble(true));
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
     });
 
     testWidgets('shows static dots when reduceMotion is true and streaming', (tester) async {

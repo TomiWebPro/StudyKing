@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -26,8 +29,9 @@ int _calendarDayDiff(DateTime a, DateTime b) {
 
 class PlannerScreen extends ConsumerStatefulWidget {
   final String? fixedStudentId;
+  final int initialTab;
 
-  const PlannerScreen({super.key, this.fixedStudentId});
+  const PlannerScreen({super.key, this.fixedStudentId, this.initialTab = 0});
 
   @override
   ConsumerState<PlannerScreen> createState() => _PlannerScreenState();
@@ -42,7 +46,11 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTab,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(plannerProvider.notifier).loadInitialData();
     });
@@ -130,7 +138,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue: selectedSubjectId.isNotEmpty ? selectedSubjectId : null,
+                  initialValue: selectedSubjectId.isNotEmpty
+                      ? selectedSubjectId
+                      : null,
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
                     border: const OutlineInputBorder(),
@@ -139,14 +149,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   hint: Text(l10n.subjectOptional),
                   isExpanded: true,
                   items: [
-                    DropdownMenuItem(
-                      value: '',
-                      child: Text(l10n.none),
+                    DropdownMenuItem(value: '', child: Text(l10n.none)),
+                    ..._allSubjects.map(
+                      (s) => DropdownMenuItem(
+                        value: s.id,
+                        child: Text(s.name, overflow: TextOverflow.ellipsis),
+                      ),
                     ),
-                    ..._allSubjects.map((s) => DropdownMenuItem(
-                      value: s.id,
-                      child: Text(s.name, overflow: TextOverflow.ellipsis),
-                    )),
                   ],
                   onChanged: (v) {
                     setDialogState(() {
@@ -196,7 +205,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
 
     final goal = result['goal']!;
     final days = int.tryParse(result['days'] ?? '') ?? 30;
-    final subjectId = result['subjectId']?.isNotEmpty == true ? result['subjectId'] : null;
+    final subjectId = result['subjectId']?.isNotEmpty == true
+        ? result['subjectId']
+        : null;
 
     if (!mounted) return;
     final notifier = ref.read(plannerProvider.notifier);
@@ -218,7 +229,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     }
   }
 
-  Future<void> _confirmDeleteRoadmap(RoadmapModel roadmap, AppLocalizations l10n) async {
+  Future<void> _confirmDeleteRoadmap(
+    RoadmapModel roadmap,
+    AppLocalizations l10n,
+  ) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -251,23 +265,28 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       if (next.error != null && prev?.error != next.error) {
         final l = AppLocalizations.of(context)!;
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(next.error!.contains('{') || next.error!.contains('Exception')
-              ? l.somethingWentWrong
-              : next.error!)),
+          SnackBar(
+            content: Text(
+              next.error!.contains('{') || next.error!.contains('Exception')
+                  ? l.somethingWentWrong
+                  : next.error!,
+            ),
+          ),
         );
         ref.read(plannerProvider.notifier).clearMessages();
       }
       if (next.successMessage != null &&
           prev?.successMessage != next.successMessage) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(next.successMessage!)),
-        );
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(next.successMessage!)));
         ref.read(plannerProvider.notifier).clearMessages();
       }
     });
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: ScreenAppBar(
+        maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(l10n.studyPlanner),
         actions: [
           _PlanSwitcher(),
@@ -278,14 +297,19 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
               onSelected: (value) async {
                 switch (value) {
                   case 'redistribute':
-                    final missedMinutes = state.plan!.targetMinutesPerDay.toInt();
-                    await ref.read(plannerProvider.notifier).redistributeWorkload(missedMinutes, l10n);
+                    final missedMinutes = state.plan!.targetMinutesPerDay
+                        .toInt();
+                    await ref
+                        .read(plannerProvider.notifier)
+                        .redistributeWorkload(missedMinutes, l10n);
                     break;
                   case 'extend':
                     _showCatchUpForMenu(l10n, state);
                     break;
                   case 'regenerate':
-                    await ref.read(plannerProvider.notifier).regenerateFromAdherence(l10n);
+                    await ref
+                        .read(plannerProvider.notifier)
+                        .regenerateFromAdherence(l10n);
                     break;
                 }
               },
@@ -293,7 +317,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                 PopupMenuItem(
                   value: 'extend',
                   child: ListTile(
-                    leading: const Icon(Icons.date_range, size: 20),
+                    leading: const Icon(
+                      Icons.date_range,
+                      size: AppIconSize.inline,
+                    ),
                     title: Text(l10n.catchUp),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
@@ -302,7 +329,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                 PopupMenuItem(
                   value: 'redistribute',
                   child: ListTile(
-                    leading: const Icon(Icons.replay, size: 20),
+                    leading: const Icon(
+                      Icons.refresh,
+                      size: AppIconSize.inline,
+                    ),
                     title: Text(l10n.redistribute),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
@@ -311,7 +341,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                 PopupMenuItem(
                   value: 'regenerate',
                   child: ListTile(
-                    leading: const Icon(Icons.refresh, size: 20),
+                    leading: const Icon(
+                      Icons.refresh,
+                      size: AppIconSize.inline,
+                    ),
                     title: Text(l10n.regeneratePlan),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
@@ -321,11 +354,26 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             ),
         ],
         bottom: TabBar(
+          padding: EdgeInsets.symmetric(
+            horizontal: ResponsiveUtils.columnInset(
+              context,
+              ResponsiveUtils.formMaxWidth,
+            ),
+          ),
+          isScrollable: MediaQuery.textScalerOf(context).scale(16) > 18,
+          tabAlignment: MediaQuery.textScalerOf(context).scale(16) > 18
+              ? TabAlignment.start
+              : TabAlignment.fill,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
           controller: _tabController,
           tabs: [
-            Semantics(label: l10n.studyPlanner, child: Tab(text: l10n.studyPlanner)),
-            Semantics(label: l10n.calendar, child: Tab(text: l10n.calendar)),
-            Semantics(label: l10n.roadmaps, child: Tab(text: l10n.roadmaps)),
+            Tab(text: l10n.planTab),
+            Tab(text: l10n.calendar),
+            Tab(
+              text: ResponsiveUtils.breakpointOf(context).isXs
+                  ? l10n.roadmapsTab
+                  : l10n.roadmaps,
+            ),
           ],
         ),
       ),
@@ -336,6 +384,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
           state.plan != null
               ? CalendarViewWidget(
                   plan: state.plan!,
+                  asOf: ref.watch(clockProvider).now(),
                   roadmaps: state.roadmaps,
                   onDayTap: (topicId, topicTitle, subjectId) {
                     if (topicId.isEmpty) return;
@@ -350,23 +399,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                     );
                   },
                 )
-              : Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.calendar_month,
-                          size: ResponsiveUtils.emptyStateIconSize(context),
-                          color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-                      const SizedBox(height: 16),
-                      Text(l10n.noStudyPlanYet, style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => _tabController.animateTo(0),
-                        icon: const Icon(Icons.auto_awesome),
-                        label: Text(l10n.createStudyPlan),
-                      ),
-                    ],
-                  ),
+              : EmptyStateWidget(
+                  icon: Icons.calendar_month,
+                  title: l10n.noStudyPlanYet,
+                  actionLabel: l10n.createStudyPlan,
+                  actionIcon: Icons.auto_awesome,
+                  onAction: () => _tabController.animateTo(0),
                 ),
           RoadmapsTab(
             onCreateRoadmap: _showCreateRoadmapDialog,
@@ -378,7 +416,8 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     );
   }
 
-  void _showCatchUpForMenu(AppLocalizations l10n, PlannerState state) {    final notifier = ref.read(plannerProvider.notifier);
+  void _showCatchUpForMenu(AppLocalizations l10n, PlannerState state) {
+    final notifier = ref.read(plannerProvider.notifier);
     final daysAway = 3;
     showModalBottomSheet(
       context: context,
@@ -388,20 +427,28 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.catchUpTitle,
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              l10n.catchUpTitle,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
-            Text(l10n.catchUpDescription(daysAway),
-                style: Theme.of(context).textTheme.bodyMedium),
+            Text(
+              l10n.catchUpDescription(daysAway),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy('redistribute:all', daysAway, l10n);
+                  notifier.catchUpWithStrategy(
+                    'redistribute:all',
+                    daysAway,
+                    l10n,
+                  );
                 },
-                icon: const Icon(Icons.replay),
+                icon: const Icon(Icons.refresh),
                 label: Text(l10n.catchUpRedistribute),
               ),
             ),
@@ -457,23 +504,25 @@ class _PlanSwitcher extends ConsumerWidget {
                 value: currentId,
                 isExpanded: true,
                 icon: const Icon(Icons.swap_horiz),
-              onChanged: (planId) async {
-                if (planId == null) return;
-                await ref.read(plannerProvider.notifier).switchActivePlan(planId);
-              },
-              items: plans.map((p) {
-                return DropdownMenuItem<String>(
-                  value: p.planId,
-                  child: Text(
-                    _planLabel(p, l10n),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                );
-              }).toList(),
+                onChanged: (planId) async {
+                  if (planId == null) return;
+                  await ref
+                      .read(plannerProvider.notifier)
+                      .switchActivePlan(planId);
+                },
+                items: plans.map((p) {
+                  return DropdownMenuItem<String>(
+                    value: p.planId,
+                    child: Text(
+                      _planLabel(p, l10n),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                }).toList(),
+              ),
             ),
           ),
-        ),
-      );
+        );
       },
       loading: () => const SizedBox.shrink(),
       error: (_, __) => const SizedBox.shrink(),

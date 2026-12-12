@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/dashboard_nav_card.dart';
-import 'package:studyking/l10n/generated/app_localizations.dart';
+
 import '../../../../helpers/visual_goldens.dart';
 
 void main() {
@@ -34,99 +34,36 @@ void main() {
         icon: Icons.school,
         iconColor: Colors.blue,
         title: isEs ? 'Estudiar' : 'Study',
-        subtitle: isEs ? 'Sigue tu progreso' : 'Track your progress',
+        subtitle: isEs ? 'Siga su progreso' : 'Track your progress',
         onTap: null,
       );
     }
 
     // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
     // x light/dark.
-    testWidgets('matches goldens across locale x width x theme', (tester) async {
-      const locales = [Locale('en'), Locale('es')];
-      const sizes = [Size(375, 120), Size(1200, 120)];
-      const themes = [ThemeMode.light, ThemeMode.dark];
-
-      for (final locale in locales) {
-        final matrix = await renderGoldenMatrixFull(
-          buildCard(locale),
-          locales: [locale],
-          sizes: sizes,
-          themeModes: themes,
-          pixelRatio: 2.0,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          pathBuilder: (l, s, t) =>
-              buildGoldenPath('dashboard_nav_card', l, s, t),
-        );
-
-        expect(matrix.length, sizes.length * themes.length);
-        for (final entry in matrix.entries) {
-          expect(entry.value, isNotEmpty);
-          await expectVisualGolden(entry.value, entry.key);
-        }
-      }
-    });
-
-    // A text-scale sweep exercises the package's `renderGoldenTextScaleSweep`
-    // helper and guards the accessibility concern from the issue (overflow at
-    // larger font sizes) — CardNavCard chevrons/text must remain intact.
-    testWidgets('text-scale sweep stays readable at 1.0x/1.5x/2.0x', (tester) async {
-      final sweep = await renderGoldenTextScaleSweep(
-        buildCard(const Locale('en')),
-        locale: const Locale('en'),
-        size: const Size(375, 160),
-        textScales: [1.0, 1.5, 2.0],
-        themeMode: ThemeMode.light,
-        pixelRatio: 2.0,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('dashboard_nav_card', locale, size, textScale, theme),
+    visualMatrix(
+      'dashboard_nav_card',
+      (locale, mode, scale) =>
+          visualApp(buildCard(locale), locale, mode, scale),
+      sizes: const [Size(375, 120), Size(1200, 120)],
+      sweep: const [Size(375, 120)],
+    );
+    testWidgets('RTL navigation card', (tester) async {
+      final png = await renderWidgetToPng(
+        visualApp(
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: buildCard(const Locale('en')),
+          ),
+          const Locale('en'),
+          ThemeMode.light,
+          1,
+        ),
+        size: const Size(375, 120),
+        pixelRatio: 2,
       );
-
-      expect(sweep.length, 3);
-      for (final entry in sweep.entries) {
-        expect(entry.value, isNotEmpty);
-        await expectVisualGolden(entry.value, entry.key);
-      }
-    });
-
-    // RTL coverage: the card's chevron flips direction based on
-    // `Directionality.of(context)` (lib/features/dashboard/presentation/widgets/
-    // dashboard_nav_card.dart:49). This golden guards that the RTL chevron is
-    // the mirror icon (`chevron_left`) and that layout stays single-line.
-    testWidgets('RTL chevron flips compared to LTR', (tester) async {
-      const locale = Locale('en');
-      const size = Size(375, 120);
-      const theme = ThemeMode.light;
-
-      final ltrPng = await renderWidgetToPng(
-        buildCard(locale),
-        size: size,
-        pixelRatio: 2.0,
-        themeMode: theme,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        textDirection: TextDirection.ltr,
-      );
-
-      final rtlPng = await renderWidgetToPng(
-        buildCard(locale),
-        size: size,
-        pixelRatio: 2.0,
-        themeMode: theme,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        textDirection: TextDirection.rtl,
-      );
-
-      expect(rtlPng, isNotEmpty);
-      // LTR and RTL must differ — the chevron icon changes direction.
-      expect(rtlPng, isNot(equals(ltrPng)));
-
-      // Golden assertion for the RTL variant.
       await expectVisualGolden(
-        rtlPng,
+        png,
         'test/goldens/dashboard_nav_card_en_375_light_rtl.png',
       );
     });

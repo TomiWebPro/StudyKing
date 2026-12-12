@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -18,7 +19,7 @@ class MissedLessonsSection extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
           children: [
-            Icon(Icons.check_circle, size: 18, color: Theme.of(context).colorScheme.primary),
+            Icon(Icons.check_circle, size: AppIconSize.inline, color: Theme.of(context).colorScheme.primary),
             const SizedBox(width: 8),
             Expanded(
               child: Text(l10n.allCaughtUp,
@@ -35,8 +36,8 @@ class MissedLessonsSection extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.warning_amber,
-                  size: 18, color: Theme.of(context).colorScheme.error),
+              Icon(Icons.warning_amber_rounded,
+                  size: AppIconSize.inline, color: Theme.of(context).colorScheme.error),
               const SizedBox(width: 8),
               Text(l10n.missedLessonsCount(missedLessons.length),
                   style: Theme.of(context).textTheme.titleMedium),
@@ -51,7 +52,7 @@ class MissedLessonsSection extends ConsumerWidget {
               child: ListTile(
                 dense: true,
                 leading: Icon(Icons.cancel_outlined,
-                    size: 20, color: Theme.of(context).colorScheme.error),
+                    size: AppIconSize.inline, color: Theme.of(context).colorScheme.error),
                 title: Text(title,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       decoration: TextDecoration.lineThrough,

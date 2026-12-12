@@ -192,6 +192,7 @@ final dashboardBadgesProvider =
     final badges = badgesResult.data ?? [];
     return badges.map((b) {
       return BadgeDisplay(
+          id: b['id'] as String?,
         name: (b['name'] as String?) ?? '',
         description: (b['description'] as String?) ?? '',
         category: (b['category'] as String?) ?? 'general',

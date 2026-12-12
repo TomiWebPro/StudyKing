@@ -22,7 +22,10 @@ class FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async {
     _logger.w('FakeMasteryGraphService.getWeakTopics called for $studentId');
     return Result.success(weakTopics);
   }
@@ -51,34 +54,29 @@ Subject _subject({required String id, required List<String> topicIds}) =>
     Subject(id: id, name: id, topicIds: topicIds, createdAt: DateTime(2020));
 
 MasteryState _weakTopic(String topicId) => MasteryState(
-      studentId: 'test-student',
-      topicId: topicId,
-      lastAttempt: DateTime(2020),
-      lastUpdated: DateTime(2020),
-    );
+  studentId: 'test-student',
+  topicId: topicId,
+  lastAttempt: DateTime(2020),
+  lastUpdated: DateTime(2020),
+);
 
 void main() {
   group('WeakAreasSheet', () {
-    testWidgets('shows only subjects with weak topics and a count badge',
-        (tester) async {
-      final weakSubject = _subject(
-        id: 'Mathematics',
-        topicIds: ['t1', 't2'],
-      );
-      final strongSubject = _subject(
-        id: 'Physics',
-        topicIds: ['t3'],
-      );
+    testWidgets('shows only subjects with weak topics and a count', (
+      tester,
+    ) async {
+      final weakSubject = _subject(id: 'Mathematics', topicIds: ['t1', 't2']);
+      final strongSubject = _subject(id: 'Physics', topicIds: ['t3']);
 
-      await tester.pumpWidget(_buildTestApp(
-        WeakAreasSheet(
-          subjects: [weakSubject, strongSubject],
-          onSubjectSelected: (_) {},
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(
+            subjects: [weakSubject, strongSubject],
+            onSubjectSelected: (_) {},
+          ),
+          FakeMasteryGraphService(weakTopics: [_weakTopic('t1')]),
         ),
-        FakeMasteryGraphService(
-          weakTopics: [_weakTopic('t1')],
-        ),
-      ));
+      );
       // Allow the async weak-topics fetch to resolve.
       await tester.pumpAndSettle();
 
@@ -87,23 +85,29 @@ void main() {
       expect(find.text('Physics'), findsNothing);
 
       // The weak-topic count annotation is present.
-      expect(find.text('1 weak topic'), findsWidgets);
+      expect(find.text('1 weak topic'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Mathematics, 1 weak topic'),
+        findsOneWidget,
+      );
+      expect(find.text('Weak Areas'), findsOneWidget);
     });
 
-    testWidgets('calls onSubjectSelected with the weak subject', (tester) async {
+    testWidgets('calls onSubjectSelected with the weak subject', (
+      tester,
+    ) async {
       Subject? selected;
-      final weakSubject = _subject(
-        id: 'Mathematics',
-        topicIds: ['t1', 't2'],
-      );
+      final weakSubject = _subject(id: 'Mathematics', topicIds: ['t1', 't2']);
 
-      await tester.pumpWidget(_buildTestApp(
-        WeakAreasSheet(
-          subjects: [weakSubject],
-          onSubjectSelected: (s) => selected = s,
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(
+            subjects: [weakSubject],
+            onSubjectSelected: (s) => selected = s,
+          ),
+          FakeMasteryGraphService(weakTopics: [_weakTopic('t1')]),
         ),
-        FakeMasteryGraphService(weakTopics: [_weakTopic('t1')]),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Mathematics'));
@@ -113,55 +117,55 @@ void main() {
       expect(selected!.id, 'Mathematics');
     });
 
-    testWidgets('shows noWeakAreasFound empty state when no weak topics exist',
-        (tester) async {
-      final subjects = [
-        _subject(id: 'Mathematics', topicIds: ['t1']),
-        _subject(id: 'Physics', topicIds: ['t2']),
-      ];
+    testWidgets(
+      'shows noWeakAreasFound empty state when no weak topics exist',
+      (tester) async {
+        final subjects = [
+          _subject(id: 'Mathematics', topicIds: ['t1']),
+          _subject(id: 'Physics', topicIds: ['t2']),
+        ];
 
-      await tester.pumpWidget(_buildTestApp(
-        WeakAreasSheet(
-          subjects: subjects,
-          onSubjectSelected: (_) {},
-        ),
-        FakeMasteryGraphService(),
-      ));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          _buildTestApp(
+            WeakAreasSheet(subjects: subjects, onSubjectSelected: (_) {}),
+            FakeMasteryGraphService(),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Mathematics'), findsNothing);
-      expect(find.text('Physics'), findsNothing);
-      expect(find.text('No weak areas found. Keep up the great work!'),
-          findsOneWidget);
-    });
+        expect(find.text('Mathematics'), findsNothing);
+        expect(find.text('Physics'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsOneWidget,
+        );
+      },
+    );
 
-    testWidgets('static show displays the weak-areas filtered sheet',
-        (tester) async {
-      final weakSubject = _subject(
-        id: 'Mathematics',
-        topicIds: ['t1'],
-      );
-      final strongSubject = _subject(
-        id: 'Physics',
-        topicIds: ['t2'],
-      );
+    testWidgets('static show displays the weak-areas filtered sheet', (
+      tester,
+    ) async {
+      final weakSubject = _subject(id: 'Mathematics', topicIds: ['t1']);
+      final strongSubject = _subject(id: 'Physics', topicIds: ['t2']);
       Subject? selected;
 
-      await tester.pumpWidget(_buildTestApp(
-        Builder(
-          builder: (context) => ElevatedButton(
-            onPressed: () {
-              WeakAreasSheet.show(
-                context,
-                subjects: [weakSubject, strongSubject],
-                onSubjectSelected: (s) => selected = s,
-              );
-            },
-            child: const Text('Show Sheet'),
+      await tester.pumpWidget(
+        _buildTestApp(
+          Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () {
+                WeakAreasSheet.show(
+                  context,
+                  subjects: [weakSubject, strongSubject],
+                  onSubjectSelected: (s) => selected = s,
+                );
+              },
+              child: const Text('Show Sheet'),
+            ),
           ),
+          FakeMasteryGraphService(weakTopics: [_weakTopic('t1')]),
         ),
-        FakeMasteryGraphService(weakTopics: [_weakTopic('t1')]),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Show Sheet'));

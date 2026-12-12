@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -606,7 +607,7 @@ void main() {
 
         expect(find.text('100.0%'), findsOneWidget);
         expect(find.text('999.9h'), findsOneWidget);
-        expect(find.text('9999'), findsOneWidget);
+        expect(find.text(formatCompactNumber(9999, 'en')), findsOneWidget);
         expect(find.text('500'), findsOneWidget);
       });
     });
@@ -1803,7 +1804,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Study Dashboard'), findsOneWidget);
-        expect(find.byIcon(Icons.dashboard), findsOneWidget);
+        expect(find.bySemanticsLabel('Study Dashboard'), findsOneWidget);
       });
     });
   });

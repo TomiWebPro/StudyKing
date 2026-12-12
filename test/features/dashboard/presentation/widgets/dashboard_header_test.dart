@@ -16,11 +16,11 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('DashboardHeader', () {
-    testWidgets('renders dashboard icon', (tester) async {
+    testWidgets('renders one app bar', (tester) async {
       await tester.pumpWidget(_buildTestApp(DashboardHeader(onExportTap: _noop)));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.dashboard), findsOneWidget);
+      expect(find.byType(AppBar), findsOneWidget);
     });
 
     testWidgets('renders study dashboard title text', (tester) async {
@@ -37,11 +37,11 @@ void main() {
       expect(find.byIcon(Icons.file_download_outlined), findsOneWidget);
     });
 
-    testWidgets('renders backup icon button', (tester) async {
+    testWidgets('renders settings icon button', (tester) async {
       await tester.pumpWidget(_buildTestApp(DashboardHeader(onExportTap: _noop)));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.backup_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
     });
 
     testWidgets('renders help icon button', (tester) async {
@@ -67,7 +67,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.file_download_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.backup_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
     });
   });

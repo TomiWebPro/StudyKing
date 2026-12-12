@@ -53,7 +53,7 @@ void main() {
         locale: const Locale('es'),
       );
 
-      await _openExportSummaryDialog(tester, 'Exportar Copia');
+      await _openExportSummaryDialog(tester, 'Exportar copia');
 
       expect(find.text('Memoria del agente: 1 registro'), findsOneWidget);
       expect(find.text('Resultados de examen: 3 registros'), findsOneWidget);

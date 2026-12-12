@@ -104,6 +104,25 @@ void main() {
     });
   });
 
+  for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+    testWidgets('progress tones remain distinct from errors on ${theme.brightness}', (tester) async {
+      await tester.pumpWidget(MaterialApp(theme: theme, home: const Scaffold()));
+      final context = tester.element(find.byType(Scaffold));
+      final colors = theme.colorScheme;
+      for (final score in [0.4, 0.6, 0.8]) {
+        final tone = AppTheme.progressColor(score, context);
+        expect(tone, isNot(colors.error));
+        expect(AppTheme.masteryColor(score, context), tone);
+        expect(AppTheme.urgencyColor(1 - score, context), tone);
+        expect(AppTheme.priorityColor(1 + 2 * (1 - score), context), tone);
+        for (final surface in [colors.surface, colors.surfaceContainerHighest]) {
+          final levels = [tone.computeLuminance(), surface.computeLuminance()]..sort();
+          expect((levels.last + .05) / (levels.first + .05), greaterThanOrEqualTo(3));
+        }
+      }
+    });
+  }
+
   group('AppTheme.progressColor', () {
     testWidgets('returns primary for value >= 0.8', (tester) async {
       late Color result;
@@ -150,7 +169,7 @@ void main() {
       expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
     });
 
-    testWidgets('returns error for value 0.59', (tester) async {
+    testWidgets('returns warning for value 0.59', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -162,10 +181,10 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.error);
+      expect(result, const Color(0xFF834600));
     });
 
-    testWidgets('returns error for value 0', (tester) async {
+    testWidgets('returns warning for value 0', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -177,12 +196,12 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.error);
+      expect(result, const Color(0xFF834600));
     });
   });
 
   group('AppTheme.urgencyColor', () {
-    testWidgets('returns error for value > 0.7', (tester) async {
+    testWidgets('returns warning for value > 0.7', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -194,10 +213,10 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.error);
+      expect(result, const Color(0xFF834600));
     });
 
-    testWidgets('returns tertiary for value 0.5', (tester) async {
+    testWidgets('returns warning for value 0.5', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -209,10 +228,10 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
+      expect(result, const Color(0xFF834600));
     });
 
-    testWidgets('returns primary for value 0.4 (not > 0.4)', (tester) async {
+    testWidgets('returns tertiary for value 0.4', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -224,10 +243,10 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
+      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
     });
 
-    testWidgets('returns primary for value 0.39', (tester) async {
+    testWidgets('returns tertiary for value 0.39', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -239,7 +258,7 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
+      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
     });
 
     testWidgets('returns primary for value 0', (tester) async {
@@ -304,7 +323,7 @@ void main() {
       expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
     });
 
-    testWidgets('returns error for value 0.5', (tester) async {
+    testWidgets('returns warning for value 0.5', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -316,12 +335,12 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.error);
+      expect(result, const Color(0xFF834600));
     });
   });
 
   group('AppTheme.priorityColor', () {
-    testWidgets('returns error for priority > 2.0', (tester) async {
+    testWidgets('returns warning for priority > 2.0', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -333,7 +352,7 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.error);
+      expect(result, const Color(0xFF834600));
     });
 
     testWidgets('returns tertiary for priority 1.5', (tester) async {

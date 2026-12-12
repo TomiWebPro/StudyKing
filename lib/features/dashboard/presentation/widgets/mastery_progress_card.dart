@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -48,23 +52,25 @@ class MasteryProgressCard extends StatelessWidget {
     final totalTopics = filtered ? masteryStates.length : data.totalTopics;
     final masteredTopics = filtered
         ? masteryStates
-            .where((m) => m.masteryLevel.index >= MasteryLevel.proficient.index)
-            .length
+              .where(
+                (m) => m.masteryLevel.index >= MasteryLevel.proficient.index,
+              )
+              .length
         : data.masteredTopics;
     final weakTopics = filtered
         ? masteryStates.where((m) => m.accuracy < 0.6).length
         : data.weakTopics;
     final avgAccuracy = filtered
         ? (masteryStates.isNotEmpty
-            ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
-                masteryStates.length
-            : 0.0)
+              ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
+                    masteryStates.length
+              : 0.0)
         : data.averageAccuracy;
     final avgReadiness = filtered
         ? (masteryStates.isNotEmpty
-            ? masteryStates.fold<double>(0, (s, m) => s + m.readinessScore) /
-                masteryStates.length
-            : 0.0)
+              ? masteryStates.fold<double>(0, (s, m) => s + m.readinessScore) /
+                    masteryStates.length
+              : 0.0)
         : data.avgReadiness;
     final masteryPercent = totalTopics > 0 ? masteredTopics / totalTopics : 0.0;
 
@@ -90,8 +96,8 @@ class MasteryProgressCard extends StatelessWidget {
               child: Text(
                 l10n.noMasteryDataForSyllabus,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ),
@@ -108,9 +114,9 @@ class MasteryProgressCard extends StatelessWidget {
           Text(
             subjectTitle!,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.w600,
-                ),
+              color: Theme.of(context).colorScheme.primary,
+              fontWeight: AppWeight.title,
+            ),
           ),
         ],
         if (daysSinceUpdate >= 3)
@@ -122,14 +128,16 @@ class MasteryProgressCard extends StatelessWidget {
                 color: daysSinceUpdate >= 7
                     ? Theme.of(context).colorScheme.errorContainer
                     : Theme.of(context).colorScheme.tertiaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    daysSinceUpdate >= 7 ? Icons.warning_amber_rounded : Icons.info_outline,
-                    size: 14,
+                    daysSinceUpdate >= 7
+                        ? Icons.warning_amber_rounded
+                        : Icons.info_outline,
+                    size: AppIconSize.small,
                     color: daysSinceUpdate >= 7
                         ? Theme.of(context).colorScheme.error
                         : Theme.of(context).colorScheme.tertiary,
@@ -150,57 +158,127 @@ class MasteryProgressCard extends StatelessWidget {
         const SizedBox(height: 16),
         Row(
           children: [
-            Expanded(child: _statColumn(context, '$totalTopics', l10n.totalTopics, Theme.of(context).colorScheme.primary)),
-            Expanded(child: _statColumn(context, '$masteredTopics', l10n.mastered, Theme.of(context).colorScheme.primary)),
-            Expanded(child: _statColumn(context, '${totalTopics - masteredTopics - weakTopics}', l10n.inProgress, Theme.of(context).colorScheme.tertiary)),
+            Expanded(
+              child: _statColumn(
+                context,
+                '$totalTopics',
+                l10n.totalTopics,
+                Theme.of(context).colorScheme.primary,
+              ),
+            ),
+            Expanded(
+              child: _statColumn(
+                context,
+                '$masteredTopics',
+                l10n.mastered,
+                Theme.of(context).colorScheme.primary,
+              ),
+            ),
+            Expanded(
+              child: _statColumn(
+                context,
+                '${totalTopics - masteredTopics - weakTopics}',
+                l10n.inProgress,
+                Theme.of(context).colorScheme.tertiary,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 16),
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(AppRadius.xs),
           child: LinearProgressIndicator(
             value: masteryPercent,
-            minHeight: 8,
-            backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-            valueColor: AlwaysStoppedAnimation<Color>(_getProgressColor(context, masteryPercent)),
+            minHeight: AppTheme.regularProgressHeight,
+            borderRadius: AppTheme.progressRadius,
+            backgroundColor: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest,
+            valueColor: AlwaysStoppedAnimation<Color>(
+              _getProgressColor(context, masteryPercent),
+            ),
           ),
         ),
         const SizedBox(height: 12),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 12, runSpacing: 8, alignment: WrapAlignment.spaceBetween,
           children: [
-            _miniStat(context, l10n.accuracy, formatPercent(avgAccuracy * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0), AppTheme.progressColor(avgAccuracy, context)),
-            _miniStat(context, l10n.readiness, formatPercent(avgReadiness * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0), Theme.of(context).colorScheme.tertiary),
-            _miniStat(context, l10n.weakAreas, '$weakTopics', Theme.of(context).colorScheme.error),
+            _miniStat(
+              context,
+              l10n.accuracy,
+              formatPercent(
+                avgAccuracy * 100,
+                l10n.localeName,
+                minFractionDigits: 0,
+                maxFractionDigits: 0,
+              ),
+              AppTheme.progressColor(avgAccuracy, context),
+            ),
+            _miniStat(
+              context,
+              l10n.readiness,
+              formatPercent(
+                avgReadiness * 100,
+                l10n.localeName,
+                minFractionDigits: 0,
+                maxFractionDigits: 0,
+              ),
+              Theme.of(context).colorScheme.tertiary,
+            ),
+            _miniStat(
+              context,
+              l10n.weakAreas,
+              '$weakTopics',
+              Theme.of(context).colorScheme.error,
+            ),
           ],
         ),
       ],
     );
   }
 
-  Widget _statColumn(BuildContext context, String value, String label, Color color) {
+  Widget _statColumn(
+    BuildContext context,
+    String value,
+    String label,
+    Color color,
+  ) {
     return Column(
       children: [
+        Text(value, style: AppTheme.kpiStyle(context, color: color)),
         Text(
-          value,
-          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-            fontWeight: FontWeight.bold, color: color,
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
-        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        )),
       ],
     );
   }
 
-  Widget _miniStat(BuildContext context, String label, String value, Color color) {
+  Widget _miniStat(
+    BuildContext context,
+    String label,
+    String value,
+    Color color,
+  ) {
     return Column(
       children: [
-        Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 16)),
-        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 11,
-        )),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: AppWeight.emphasis,
+            color: color,
+            fontSize: Theme.of(context).textTheme.bodyLarge?.fontSize,
+          ),
+        ),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontSize: Theme.of(context).textTheme.labelSmall?.fontSize,
+          ),
+        ),
       ],
     );
   }
@@ -210,18 +288,6 @@ class MasteryProgressCard extends StatelessWidget {
   }
 
   Widget _header(BuildContext context, AppLocalizations l10n) {
-    return Row(
-      children: [
-        Icon(Icons.analytics, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(width: 8),
-        Semantics(
-          headingLevel: 3,
-          child: Text(
-            l10n.masteryOverview,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-      ],
-    );
+    return SectionHeader(icon: Icons.analytics, title: l10n.masteryOverview);
   }
 }

@@ -412,8 +412,8 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Desglose por Tema'), findsOneWidget);
-        expect(find.text('Origen de las Respuestas'), findsOneWidget);
+        expect(find.text('Desglose por tema'), findsOneWidget);
+        expect(find.text('Origen de las respuestas'), findsOneWidget);
       });
 
       testWidgets('does not show answer source section when review questions are empty', (tester) async {

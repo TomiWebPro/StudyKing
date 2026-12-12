@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -366,7 +367,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                           _isTrackingSession ? l10n.currentSession : l10n.noActiveSession,
                           style: theme.textTheme.titleLarge?.copyWith(
                           color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
-                          fontWeight: FontWeight.bold,
+                          fontWeight: AppWeight.emphasis,
                           ),
                         ),
                         Icon(
@@ -384,7 +385,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       child: Text(
                         _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
                         style: theme.textTheme.displayLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                           fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
                           color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
                         ),
@@ -460,7 +461,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                   Text(
                     l10n.recentSessions,
                     style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: AppWeight.emphasis,
                     ),
                   ),
                   Row(
@@ -545,7 +546,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                 children: [
                   Text(
                     l10n.sessionNumber(_sortedSessions.length - position),
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title),
                   ),
                   const SizedBox(width: 6),
                   Icon(icon, size: 14, color: color),
@@ -560,7 +561,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
               trailing: Text(
                 formatDurationFromContext(context, session.actualDuration),
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                   color: theme.colorScheme.primary,
                 ),
               ),

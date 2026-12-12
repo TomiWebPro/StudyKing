@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -41,7 +43,8 @@ class SyllabusBreakdownCard extends StatelessWidget {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: visible.length,
-          itemBuilder: (context, index) => _buildRow(context, l10n, visible[index]),
+          itemBuilder: (context, index) =>
+              _buildRow(context, l10n, visible[index]),
         ),
       ],
     );
@@ -64,15 +67,20 @@ class SyllabusBreakdownCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   b.subjectTitle,
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: AppWeight.title,
+                  ),
                 ),
               ),
               Text(
-                formatPercent(completion * 100, l10n.localeName,
-                    minFractionDigits: 0, maxFractionDigits: 0),
+                formatPercent(
+                  completion * 100,
+                  l10n.localeName,
+                  minFractionDigits: 0,
+                  maxFractionDigits: 0,
+                ),
                 style: TextStyle(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                   color: AppTheme.progressColor(completion, context),
                 ),
               ),
@@ -80,10 +88,11 @@ class SyllabusBreakdownCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(AppRadius.xs),
             child: LinearProgressIndicator(
               value: completion,
-              minHeight: 8,
+              minHeight: AppTheme.regularProgressHeight,
+              borderRadius: AppTheme.progressRadius,
               backgroundColor: theme.colorScheme.surfaceContainerHighest,
               valueColor: AlwaysStoppedAnimation<Color>(
                 AppTheme.progressColor(completion, context),
@@ -98,14 +107,22 @@ class SyllabusBreakdownCard extends StatelessWidget {
               _metric(
                 context,
                 l10n.syllabusCompletion,
-                formatPercent(completion * 100, l10n.localeName,
-                    minFractionDigits: 0, maxFractionDigits: 0),
+                formatPercent(
+                  completion * 100,
+                  l10n.localeName,
+                  minFractionDigits: 0,
+                  maxFractionDigits: 0,
+                ),
               ),
               _metric(
                 context,
                 l10n.accuracy,
-                formatPercent(b.accuracy * 100, l10n.localeName,
-                    minFractionDigits: 0, maxFractionDigits: 0),
+                formatPercent(
+                  b.accuracy * 100,
+                  l10n.localeName,
+                  minFractionDigits: 0,
+                  maxFractionDigits: 0,
+                ),
               ),
               _metric(context, l10n.syllabusWeakCount, '${b.weakTopics}'),
               _metric(
@@ -127,14 +144,15 @@ class SyllabusBreakdownCard extends StatelessWidget {
       children: [
         Text(
           value,
-          style: theme.textTheme.bodyMedium
-              ?.copyWith(fontWeight: FontWeight.bold),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: AppWeight.emphasis,
+          ),
         ),
         Text(
           label,
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
-            fontSize: 11,
+            fontSize: Theme.of(context).textTheme.labelSmall?.fontSize,
           ),
         ),
       ],

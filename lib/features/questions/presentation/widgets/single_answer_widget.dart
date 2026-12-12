@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/widgets/rich_content_renderer.dart';
@@ -128,7 +129,7 @@ class SingleAnswerWidget extends StatelessWidget {
               color: selectedAnswer == correctAnswer
                 ? Theme.of(context).colorScheme.tertiary
                 : Theme.of(context).colorScheme.error,
-              fontWeight: FontWeight.bold,
+              fontWeight: AppWeight.emphasis,
             ),
           ),
           const Spacer(),

@@ -69,7 +69,7 @@ class RichContentRenderer extends StatelessWidget {
           fontSize: segment.displayMode ? 20 : null,
           color: DefaultTextStyle.of(context).style.color,
         ),
-        textScaleFactor: 1.0,
+        textScaleFactor: MediaQuery.textScalerOf(context).scale(16) / 16,
         onErrorFallback: (FlutterMathException e) {
           _effectiveLogger.w(
             'Failed to render LaTeX segment: ${segment.latex}',

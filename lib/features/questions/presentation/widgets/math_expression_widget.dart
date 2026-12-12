@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class MathExpressionWidget extends StatelessWidget {
@@ -92,7 +93,7 @@ class MathExpressionWidget extends StatelessWidget {
                 style: const TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 18,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: AppWeight.medium,
                 ),
               ));
               i++;
@@ -102,7 +103,7 @@ class MathExpressionWidget extends StatelessWidget {
                 style: const TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 18,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: AppWeight.medium,
                 ),
               ));
               i++;
@@ -112,7 +113,7 @@ class MathExpressionWidget extends StatelessWidget {
                 style: const TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 18,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: AppWeight.medium,
                 ),
               ));
               i++;
@@ -122,7 +123,7 @@ class MathExpressionWidget extends StatelessWidget {
                 style: const TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 18,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: AppWeight.medium,
                 ),
               ));
               i++;
@@ -140,7 +141,7 @@ class MathExpressionWidget extends StatelessWidget {
         } else if (command == 'sqrt') {
           spans.add(TextSpan(
             text: '\u221A',
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            style: const TextStyle(fontSize: 18, fontWeight: AppWeight.title),
           ));
         } else if (command == 'frac') {
           i = _skipWhitespace(expr, i);
@@ -158,7 +159,7 @@ class MathExpressionWidget extends StatelessWidget {
           }
           spans.add(const TextSpan(
             text: '/',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            style: TextStyle(fontSize: 16, fontWeight: AppWeight.title),
           ));
         } else if (_greekLetters.containsKey(command)) {
           spans.add(TextSpan(text: _greekLetters[command]));
@@ -170,7 +171,7 @@ class MathExpressionWidget extends StatelessWidget {
         } else if (command == 'cdot') {
           spans.add(const TextSpan(
             text: '\u00B7',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 16, fontWeight: AppWeight.emphasis),
           ));
         } else if (command == 'infty') {
           spans.add(const TextSpan(text: '\u221E'));
@@ -183,17 +184,17 @@ class MathExpressionWidget extends StatelessWidget {
         } else if (command == 'ge') {
           spans.add(TextSpan(
             text: '\u2265',
-            style: TextStyle(color: cs.primary, fontWeight: FontWeight.bold),
+            style: TextStyle(color: cs.primary, fontWeight: AppWeight.emphasis),
           ));
         } else if (command == 'le') {
           spans.add(TextSpan(
             text: '\u2264',
-            style: TextStyle(color: cs.primary, fontWeight: FontWeight.bold),
+            style: TextStyle(color: cs.primary, fontWeight: AppWeight.emphasis),
           ));
         } else if (command == 'neq') {
           spans.add(TextSpan(
             text: '\u2260',
-            style: TextStyle(color: cs.primary, fontWeight: FontWeight.bold),
+            style: TextStyle(color: cs.primary, fontWeight: AppWeight.emphasis),
           ));
         } else {
           spans.add(TextSpan(text: expr.substring(start, i)));
@@ -261,7 +262,7 @@ class MathExpressionWidget extends StatelessWidget {
           style: TextStyle(
             color: cs.onSurfaceVariant,
             fontSize: 16,
-            fontWeight: FontWeight.w500,
+            fontWeight: AppWeight.medium,
           ),
         ));
         i++;
@@ -271,7 +272,7 @@ class MathExpressionWidget extends StatelessWidget {
           style: TextStyle(
             color: cs.onSurfaceVariant,
             fontSize: 16,
-            fontWeight: FontWeight.w500,
+            fontWeight: AppWeight.medium,
           ),
         ));
         i++;
@@ -284,7 +285,7 @@ class MathExpressionWidget extends StatelessWidget {
       } else if (expr[i] == '%') {
         spans.add(TextSpan(
           text: '%',
-          style: TextStyle(color: cs.tertiary, fontWeight: FontWeight.w600),
+          style: TextStyle(color: cs.tertiary, fontWeight: AppWeight.title),
         ));
         i++;
       } else if (expr[i] == '=') {
@@ -292,7 +293,7 @@ class MathExpressionWidget extends StatelessWidget {
           text: '=',
           style: TextStyle(
             fontSize: 16,
-            fontWeight: FontWeight.bold,
+            fontWeight: AppWeight.emphasis,
             color: cs.primary,
           ),
         ));
@@ -371,7 +372,7 @@ class MathExpressionWidget extends StatelessWidget {
       style: TextStyle(
         color: color,
         fontSize: 16,
-        fontWeight: FontWeight.bold,
+        fontWeight: AppWeight.emphasis,
       ),
     );
   }

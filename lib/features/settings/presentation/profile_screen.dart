@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
@@ -190,7 +191,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               Text(
                 l10n.chooseAvatar,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
               ),
               const SizedBox(height: 24),
@@ -428,7 +429,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     Text(
                       l10n.accountInformation,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: AppWeight.emphasis,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -566,7 +567,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             Text(
               label,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: AppWeight.emphasis,
               ),
             ),
             if (required) ...[

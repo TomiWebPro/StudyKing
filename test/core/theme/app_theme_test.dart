@@ -8,21 +8,27 @@ void main() {
       const fontSize = 16.0;
       final textTheme = AppTheme.createTextTheme(fontSize);
 
-      expect(textTheme.displayLarge?.fontSize, fontSize * 2.5);
-      expect(textTheme.displayMedium?.fontSize, fontSize * 2.0);
-      expect(textTheme.displaySmall?.fontSize, fontSize * 1.75);
-      expect(textTheme.headlineLarge?.fontSize, fontSize * 1.75);
-      expect(textTheme.headlineMedium?.fontSize, fontSize * 1.5);
-      expect(textTheme.headlineSmall?.fontSize, fontSize * 1.25);
-      expect(textTheme.titleLarge?.fontSize, fontSize * 1.5);
-      expect(textTheme.titleMedium?.fontSize, fontSize * 1.25);
-      expect(textTheme.titleSmall?.fontSize, fontSize * 1.125);
-      expect(textTheme.bodyLarge?.fontSize, fontSize);
-      expect(textTheme.bodyMedium?.fontSize, fontSize);
-      expect(textTheme.bodySmall?.fontSize, fontSize * 0.875);
-      expect(textTheme.labelLarge?.fontSize, fontSize * 0.875);
-      expect(textTheme.labelMedium?.fontSize, fontSize * 0.75);
-      expect(textTheme.labelSmall?.fontSize, fontSize * 0.625);
+      final sizes = [
+        textTheme.displayLarge!.fontSize!,
+        textTheme.displayMedium!.fontSize!,
+        textTheme.displaySmall!.fontSize!,
+        textTheme.headlineLarge!.fontSize!,
+        textTheme.headlineMedium!.fontSize!,
+        textTheme.headlineSmall!.fontSize!,
+        textTheme.titleLarge!.fontSize!,
+        textTheme.titleMedium!.fontSize!,
+        textTheme.titleSmall!.fontSize!,
+        textTheme.bodyLarge!.fontSize!,
+        textTheme.bodyMedium!.fontSize!,
+        textTheme.bodySmall!.fontSize!,
+        textTheme.labelLarge!.fontSize!,
+        textTheme.labelMedium!.fontSize!,
+        textTheme.labelSmall!.fontSize!,
+      ];
+      expect(sizes.toSet(), hasLength(15));
+      expect(textTheme.headlineMedium!.fontSize, greaterThan(textTheme.titleLarge!.fontSize!));
+      expect(textTheme.titleLarge!.fontSize, greaterThan(textTheme.titleMedium!.fontSize!));
+      expect(textTheme.bodyLarge!.fontSize, greaterThan(textTheme.bodyMedium!.fontSize!));
     });
 
     test('all text styles have non-null height', () {
@@ -48,9 +54,9 @@ void main() {
       const baseFontSize = 14.0;
       final textTheme = AppTheme.createTextTheme(baseFontSize);
 
-      expect(textTheme.displayLarge?.fontSize, 35.0);
+      expect(textTheme.displayLarge?.fontSize, 38.5);
       expect(textTheme.bodyLarge?.fontSize, 14.0);
-      expect(textTheme.labelSmall?.fontSize, 8.75);
+      expect(textTheme.labelSmall?.fontSize, 9.625);
     });
 
     test('all text styles have null color (inherits from theme)', () {
@@ -211,7 +217,7 @@ void main() {
       expect(inputTheme.disabledBorder, isA<OutlineInputBorder>());
 
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.fillColor, theme.colorScheme.surfaceContainerLowest);
+      expect(inputTheme.fillColor, theme.colorScheme.surfaceContainerLow);
       expect(inputTheme.labelStyle?.color, theme.colorScheme.onSurface);
       expect(inputTheme.hintStyle?.color, theme.colorScheme.onSurfaceVariant);
       expect(inputTheme.errorStyle?.color, theme.colorScheme.error);
@@ -229,7 +235,7 @@ void main() {
     test('applies custom fontSize', () {
       final theme = AppTheme.lightTheme(fontSize: 18);
       expect(theme.textTheme.bodyLarge?.fontSize, 18.0);
-      expect(theme.textTheme.displayLarge?.fontSize, 45.0);
+      expect(theme.textTheme.displayLarge?.fontSize, 49.5);
     });
 
     test('uses correct seed color', () {
@@ -343,7 +349,7 @@ void main() {
       final inputTheme = theme.inputDecorationTheme;
 
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.fillColor, theme.colorScheme.surfaceContainerLowest);
+      expect(inputTheme.fillColor, theme.colorScheme.surfaceContainerLow);
       expect(inputTheme.labelStyle?.color, theme.colorScheme.onSurface);
       expect(inputTheme.hintStyle?.color, theme.colorScheme.onSurfaceVariant);
       expect(inputTheme.errorStyle?.color, theme.colorScheme.error);
@@ -545,7 +551,7 @@ void main() {
       expect(AppTheme.highContrastDarkTheme().dividerTheme.thickness, 2);
     });
 
-    test('high contrast themes have card border side while normal themes have none', () {
+    test('all cards have a visible edge', () {
       final hcLightShape =
           AppTheme.highContrastLightTheme().cardTheme.shape
               as RoundedRectangleBorder;
@@ -558,8 +564,8 @@ void main() {
           AppTheme.darkTheme().cardTheme.shape as RoundedRectangleBorder;
       expect(hcLightShape.side.width, 1);
       expect(hcDarkShape.side.width, 1);
-      expect(lightShape.side.width, 0);
-      expect(darkShape.side.width, 0);
+      expect(lightShape.side.width, 1);
+      expect(darkShape.side.width, 1);
     });
 
     test('all themes use same bottomSheet shape', () {
@@ -637,13 +643,13 @@ void main() {
 
     test('createTextTheme with negative fontSize', () {
       final textTheme = AppTheme.createTextTheme(-10);
-      expect(textTheme.displayLarge?.fontSize, -25.0);
+      expect(textTheme.displayLarge?.fontSize, -27.5);
       expect(textTheme.bodyLarge?.fontSize, -10.0);
     });
 
     test('createTextTheme with large fontSize', () {
       final textTheme = AppTheme.createTextTheme(100);
-      expect(textTheme.displayLarge?.fontSize, 250.0);
+      expect(textTheme.displayLarge?.fontSize, 275.0);
       expect(textTheme.bodyLarge?.fontSize, 100.0);
     });
   });

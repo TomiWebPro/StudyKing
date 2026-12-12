@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'gradient_container.dart';
 
@@ -7,6 +8,8 @@ class MetricCard extends StatelessWidget {
   final String value;
   final String label;
   final Color accent;
+  final Color? valueColor;
+  final double minLabelHeight;
 
   const MetricCard({
     super.key,
@@ -14,45 +17,28 @@ class MetricCard extends StatelessWidget {
     required this.value,
     required this.label,
     required this.accent,
+    this.valueColor,
+    this.minLabelHeight = 0,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final padding = ResponsiveUtils.cardPadding(context);
-
     return Semantics(
       label: '$label $value',
+      excludeSemantics: true,
       child: GradientContainer(
-      accent: accent,
-      padding: padding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Icon(icon, color: accent, size: 28),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: accent,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ],
+        accent: accent,
+        padding: ResponsiveUtils.cardPadding(context),
+        child: StatTile(
+          icon: icon,
+          label: label,
+          minLabelHeight: minLabelHeight,
+          value: value,
+          accent: accent,
+          valueColor: valueColor,
+          startAligned: true,
+        ),
       ),
-    ),
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -340,7 +341,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+                trailing: Icon(Icons.chevron_right),
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
                   try {
@@ -497,7 +498,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ),
             child: Text(title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 )),
           ),
           ...children,
@@ -510,7 +511,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+      trailing: Icon(Icons.chevron_right),
       onTap: onTap,
     );
   }
@@ -553,7 +554,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(healthIcon, color: healthColor),
       title: Text(l10n.connectionHealth),
       subtitle: Text(healthLabel),
-      trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+      trailing: Icon(Icons.chevron_right),
       onTap: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
     );
   }
@@ -1800,7 +1801,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                           const SizedBox(width: 8),
                           Text(
                             l10n.signOutClearList,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold),
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
                           ),
                         ],
                       ),
@@ -2131,7 +2132,7 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
       subtitle: Text(_failedCount > 0
           ? l10n.sourceCountFailed(_failedCount)
           : l10n.noFailedUploads),
-      trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+      trailing: Icon(Icons.chevron_right),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
   }
@@ -2174,7 +2175,7 @@ class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
       subtitle: Text(_activeCount > 0 || _failedCount > 0
           ? l10n.viewActiveAiTasks
           : l10n.noActiveAiTasks),
-      trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+      trailing: Icon(Icons.chevron_right),
       onTap: () => Navigator.pushNamed(context, AppRoutes.llmTasks),
     );
   }
@@ -2301,7 +2302,7 @@ class _QuietHoursSection extends ConsumerWidget {
           children: [
             Text(l10n.quietHours,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontWeight: AppWeight.medium,
                     )),
             const SizedBox(height: 4),
             Text(l10n.quietHoursDesc,
@@ -2438,7 +2439,7 @@ class _PerSubjectPrepSection extends ConsumerWidget {
           children: [
             Text(l10n.perSubjectPrep,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontWeight: AppWeight.medium,
                     )),
             const SizedBox(height: 4),
             Text(l10n.perSubjectPrepDesc,
@@ -2470,7 +2471,7 @@ class _PerSubjectPrepSection extends ConsumerWidget {
                   }).toList(),
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
+              loading: () => const Center(child: LoadingIndicator()),
               error: (e, st) => Text(l10n.failedToLoadSubjects,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.error,
@@ -2517,11 +2518,11 @@ class _PrepCategoryRow extends StatelessWidget {
             children: [
               Text(label,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
+                        fontWeight: AppWeight.medium,
                       )),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: AppWeight.emphasis,
                         color: Theme.of(context).colorScheme.primary,
                       )),
             ],

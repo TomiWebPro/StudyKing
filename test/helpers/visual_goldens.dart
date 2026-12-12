@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show Size;
+import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,21 +12,113 @@ final _exportDirectory = Platform.environment['STUDYKING_SCREENSHOT_OUTPUT'];
 
 bool get exportingScreenshots => _exportDirectory != null;
 
-/// Adds larger viewports to full-screen exports while keeping baseline sizes.
-List<Size> screenshotScreenSizes(List<Size> baselineSizes) =>
-    exportingScreenshots
-    ? {
-        ...baselineSizes,
-        const Size(768, 1024),
-        const Size(1440, 900),
-        const Size(1920, 1080),
-      }.toList()
-    : baselineSizes;
+const phone = Size(375, 800);
+const landscape = Size(800, 375);
+const desktop = Size(1200, 800);
+const visualLocales = [Locale('en'), Locale('es')];
+
+Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    theme: AppTheme.lightTheme(),
+    darkTheme: AppTheme.darkTheme(),
+    themeMode: mode,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(scale)),
+      child: child!,
+    ),
+    home: Scaffold(body: child),
+  );
+}
+
+void visualMatrix(
+  String name,
+  Widget Function(Locale, ThemeMode, double) build, {
+  List<Size> sizes = const [
+    phone,
+    Size(768, 1024),
+    desktop,
+    Size(1440, 900),
+    Size(1920, 1080),
+  ],
+  List<Size> sweep = const [phone, desktop],
+  List<double> scales = const [1, 1.5, 2],
+}) {
+  if (const {
+    'dashboard_screen',
+    'practice_screen',
+    'mentor_screen',
+    'lesson_list',
+    'planner_screen',
+    'tutor_screen',
+  }.contains(name)) {
+    for (final locale in visualLocales) {
+      for (final size in [phone, desktop]) {
+        testWidgets(
+          'accessibility $name ${locale.languageCode} ${size.width}',
+          (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = size;
+            addTearDown(tester.view.reset);
+            // testWidgets enables semantics for the duration of this test.
+            await tester.pumpWidget(build(locale, ThemeMode.light, 1));
+            await tester.pumpAndSettle();
+            await expectLater(
+              tester,
+              meetsGuideline(androidTapTargetGuideline),
+            );
+            await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+            await expectLater(
+              tester,
+              meetsGuideline(labeledTapTargetGuideline),
+            );
+            await expectLater(tester, meetsGuideline(textContrastGuideline));
+          },
+        );
+      }
+    }
+  }
+  for (final locale in visualLocales) {
+    for (final size in sizes) {
+      testWidgets('$name ${locale.languageCode} ${size.width}', (tester) async {
+        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+          final png = await renderWidgetToPng(
+            build(locale, mode, 1),
+            size: size,
+            pixelRatio: 2,
+          );
+
+          await expectVisualGolden(
+            png,
+            buildGoldenPath(name, locale, size, mode),
+          );
+          if (!sweep.contains(size)) continue;
+          for (final scale in scales) {
+            final scaled = await renderWidgetToPng(
+              build(locale, mode, scale),
+              size: size,
+              pixelRatio: 2,
+            );
+
+            if (scale == 1) expect(scaled, orderedEquals(png));
+            await expectVisualGolden(
+              scaled,
+              buildGoldenPathWithTextScale(name, locale, size, scale, mode),
+            );
+          }
+        }
+      });
+    }
+  }
+}
 
 /// Load the fonts supplied by the Flutter SDK used to launch this test.
 Future<void> loadScreenshotFonts() async {
-  if (!exportingScreenshots) return;
-
   final tester = File(Platform.resolvedExecutable);
   final fonts = tester.parent.parent.parent.uri.resolve('material_fonts/');
   await Future.wait([

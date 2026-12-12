@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -32,7 +34,13 @@ class PracticeModeGrid extends StatelessWidget {
     required this.onMyQuestions,
   });
 
-  void _showDisabledCardDialog(BuildContext context, String title, String message, String actionLabel, VoidCallback action) {
+  void _showDisabledCardDialog(
+    BuildContext context,
+    String title,
+    String message,
+    String actionLabel,
+    VoidCallback action,
+  ) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -63,12 +71,18 @@ class PracticeModeGrid extends StatelessWidget {
       children: [
         if (isNewUser) ...[
           Card(
-            color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
+            color: Theme.of(
+              context,
+            ).colorScheme.primaryContainer.withValues(alpha: 0.3),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
-                  Icon(Icons.lightbulb_outline, size: 20, color: Theme.of(context).colorScheme.primary),
+                  Icon(
+                    Icons.lightbulb_outline,
+                    size: AppIconSize.inline,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -84,97 +98,103 @@ class PracticeModeGrid extends StatelessWidget {
           ),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        Text(
-          l10n.practiceModes,
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-        GridView.count(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: ResponsiveUtils.gridCrossAxisCount(context),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: (1.2 / MediaQuery.textScalerOf(context).scale(1.0)).clamp(0.8, 1.5),
-          children: [
-            PracticeModeCard(
-              icon: Icons.flash_on,
-              title: l10n.quickPractice,
-              subtitle: _getQuickPracticeSubtitle(l10n),
-              color: Theme.of(context).colorScheme.primary,
-              onTap: totalQuestionCount > 0 ? onQuickPractice : null,
-              onTapDisabled: totalQuestionCount == 0
-                  ? () => _showDisabledCardDialog(
-                      context,
-                      l10n.quickPractice,
-                      l10n.uploadMaterialsToCreateQuestions,
-                      l10n.uploadMaterials,
-                      () => Navigator.pushNamed(context, AppRoutes.upload),
-                    )
-                  : null,
-            ),
-            PracticeModeCard(
-              icon: Icons.schedule,
-              title: l10n.spacedRepetition,
-              subtitle: _getSpacedRepetitionSubtitle(l10n),
-              color: Theme.of(context).colorScheme.tertiary,
-              onTap: dueCounts.values.any((c) => c > 0) ? onSpacedRepetition : null,
-              onTapDisabled: dueCounts.values.every((c) => c <= 0)
-                  ? () => _showDisabledCardDialog(
-                      context,
-                      l10n.spacedRepetition,
-                      l10n.noReviewsScheduled,
-                      l10n.practice,
-                      onQuickPractice,
-                    )
-                  : null,
-              badge: () {
-                final total = dueCounts.values.fold(0, (a, b) => a + b);
-                return total > 0 ? total : null;
-              }(),
-            ),
-            PracticeModeCard(
-              icon: Icons.category,
-              title: l10n.topicFocus,
-              subtitle: l10n.practiceSpecificTopics,
-              color: Theme.of(context).colorScheme.secondary,
-              onTap: onTopicFocus,
-            ),
-            PracticeModeCard(
-              icon: Icons.bar_chart,
-              title: l10n.weakAreas,
-              subtitle: l10n.focusOnMistakes,
-              color: Theme.of(context).colorScheme.error,
-              onTap: hasSubjects ? onWeakAreas : null,
-              onTapDisabled: !hasSubjects
-                  ? () => _showDisabledCardDialog(
-                      context,
-                      l10n.weakAreas,
-                      l10n.addFirstSubject,
-                      l10n.subjects,
-                      () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
-                    )
-                  : null,
-            ),
-            PracticeModeCard(
-              icon: Icons.person,
-              title: l10n.manual,
-              subtitle: l10n.questionsCount(customQuestionCount),
-              color: Theme.of(context).colorScheme.tertiary,
-              onTap: customQuestionCount > 0 ? onMyQuestions : null,
-              onTapDisabled: customQuestionCount == 0
-                  ? () => _showDisabledCardDialog(
-                      context,
-                      l10n.manual,
-                      l10n.noQuestionsAvailable,
-                      l10n.createQuestion,
-                      () => Navigator.pushNamed(context, AppRoutes.questionBank),
-                    )
-                  : null,
-            ),
-          ],
+        SectionHeader(icon: Icons.grid_view, title: l10n.practiceModes),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 700;
+            final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+            final columns = wide
+                ? 5
+                : largeText && constraints.maxWidth < 500
+                ? 1
+                : 2;
+            return ResponsiveUtils.cardRows([
+              PracticeModeCard(
+                icon: Icons.flash_on,
+                title: l10n.quickPractice,
+                subtitle: _getQuickPracticeSubtitle(l10n),
+                color: Theme.of(context).colorScheme.primary,
+                onTap: totalQuestionCount > 0 ? onQuickPractice : null,
+                onTapDisabled: totalQuestionCount == 0
+                    ? () => _showDisabledCardDialog(
+                        context,
+                        l10n.quickPractice,
+                        l10n.uploadMaterialsToCreateQuestions,
+                        l10n.uploadMaterials,
+                        () => Navigator.pushNamed(context, AppRoutes.upload),
+                      )
+                    : null,
+              ),
+              PracticeModeCard(
+                icon: Icons.schedule,
+                title: l10n.spacedRepetition,
+                subtitle: _getSpacedRepetitionSubtitle(l10n),
+                color: Theme.of(context).colorScheme.tertiary,
+                onTap: dueCounts.values.any((c) => c > 0)
+                    ? onSpacedRepetition
+                    : null,
+                onTapDisabled: dueCounts.values.every((c) => c <= 0)
+                    ? () => _showDisabledCardDialog(
+                        context,
+                        l10n.spacedRepetition,
+                        l10n.noReviewsScheduled,
+                        l10n.practice,
+                        onQuickPractice,
+                      )
+                    : null,
+                badge: () {
+                  final total = dueCounts.values.fold(0, (a, b) => a + b);
+                  return total > 0 ? total : null;
+                }(),
+              ),
+              PracticeModeCard(
+                icon: Icons.category,
+                title: l10n.topicFocus,
+                subtitle: l10n.practiceSpecificTopics,
+                color: Theme.of(context).colorScheme.secondary,
+                onTap: onTopicFocus,
+              ),
+              PracticeModeCard(
+                icon: Icons.bar_chart,
+                title: l10n.weakAreas,
+                subtitle: l10n.focusOnMistakes,
+                color: Theme.of(context).colorScheme.error,
+                onTap: hasSubjects ? onWeakAreas : null,
+                onTapDisabled: !hasSubjects
+                    ? () => _showDisabledCardDialog(
+                        context,
+                        l10n.weakAreas,
+                        l10n.addFirstSubject,
+                        l10n.subjects,
+                        () => Navigator.pushNamed(
+                          context,
+                          AppRoutes.subjectSelection,
+                        ),
+                      )
+                    : null,
+              ),
+              PracticeModeCard(
+                icon: Icons.person,
+                title: l10n.manual,
+                subtitle: l10n.questionsCount(customQuestionCount),
+                color: Theme.of(context).colorScheme.tertiary,
+                onTap: customQuestionCount > 0 ? onMyQuestions : null,
+                onTapDisabled: customQuestionCount == 0
+                    ? () => _showDisabledCardDialog(
+                        context,
+                        l10n.manual,
+                        l10n.noQuestionsAvailable,
+                        l10n.createQuestion,
+                        () => Navigator.pushNamed(
+                          context,
+                          AppRoutes.questionBank,
+                        ),
+                      )
+                    : null,
+              ),
+            ], columns: columns);
+          },
         ),
       ],
     );

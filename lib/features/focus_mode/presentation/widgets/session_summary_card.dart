@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
@@ -41,18 +42,7 @@ class SessionSummaryCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(Icons.timer, color: cs.primary),
-                const SizedBox(width: 8),
-                Text(
-                  l10n.focusTime,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
+          SectionHeader(icon: Icons.timer, title: l10n.focusTime),
             const SizedBox(height: 16),
             LayoutBuilder(
               builder: (context, constraints) {

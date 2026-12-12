@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -9,10 +13,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class MasteryRemainingLessonsCard extends StatelessWidget {
   final RemainingLessonsEstimate estimate;
 
-  const MasteryRemainingLessonsCard({
-    super.key,
-    required this.estimate,
-  });
+  const MasteryRemainingLessonsCard({super.key, required this.estimate});
 
   @override
   Widget build(BuildContext context) {
@@ -20,41 +21,31 @@ class MasteryRemainingLessonsCard extends StatelessWidget {
     final theme = Theme.of(context);
     final localeName = l10n.localeName;
 
-    final progressPercent =
-        formatPercent(estimate.masteryProgress * 100, localeName);
+    final progressPercent = formatPercent(
+      estimate.masteryProgress * 100,
+      localeName,
+    );
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: ResponsiveUtils.cardPadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.flag_outlined,
-                color: theme.colorScheme.primary,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                l10n.lessonsToMasteryTitle,
-                style: theme.textTheme.titleMedium,
-              ),
-            ],
-          ),
+          SectionHeader(icon: Icons.flag_outlined, title: l10n.lessonsToMasteryTitle),
           const Divider(),
           const SizedBox(height: 8),
           Text(
             l10n.remainingLessonsToMastery(estimate.lessonsRemaining),
             style: theme.textTheme.bodyLarge?.copyWith(
-              fontWeight: FontWeight.w600,
+              fontWeight: AppWeight.title,
             ),
           ),
           const SizedBox(height: 12),
           LinearProgressIndicator(
             value: estimate.masteryProgress.clamp(0.0, 1.0),
-            minHeight: 8,
-            borderRadius: BorderRadius.circular(4),
+            minHeight: AppTheme.regularProgressHeight,
+            borderRadius: AppTheme.progressRadius,
+
           ),
           const SizedBox(height: 6),
           Text(

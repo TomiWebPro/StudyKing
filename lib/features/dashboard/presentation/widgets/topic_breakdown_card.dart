@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -7,10 +12,7 @@ class _AccuracySparkline extends StatelessWidget {
   final List<double> recentAccuracy;
   final Color color;
 
-  const _AccuracySparkline({
-    required this.recentAccuracy,
-    required this.color,
-  });
+  const _AccuracySparkline({required this.recentAccuracy, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -19,10 +21,7 @@ class _AccuracySparkline extends StatelessWidget {
       width: 48,
       height: 20,
       child: CustomPaint(
-        painter: _SparklinePainter(
-          data: recentAccuracy,
-          color: color,
-        ),
+        painter: _SparklinePainter(data: recentAccuracy, color: color),
       ),
     );
   }
@@ -78,7 +77,7 @@ class TopicBreakdownCard extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     if (allMastery.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Center(
           child: Text(
             l10n.noTopicDataYet,
@@ -94,23 +93,11 @@ class TopicBreakdownCard extends StatelessWidget {
       ..sort((a, b) => a.accuracy.compareTo(b.accuracy));
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: ResponsiveUtils.cardPadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.pie_chart, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(width: 8),
-              Semantics(
-                headingLevel: 3,
-                child: Text(
-                  l10n.topicPerformance,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ],
-          ),
+          SectionHeader(icon: Icons.pie_chart, title: l10n.topicPerformance),
           const Divider(),
           ...sorted.take(10).map((state) => _buildTopicRow(context, state)),
         ],
@@ -131,8 +118,10 @@ class TopicBreakdownCard extends StatelessWidget {
             children: [
               Expanded(
                 child: InkWell(
-                  onTap: onTopicTap != null ? () => onTopicTap!(state.topicId) : null,
-                  borderRadius: BorderRadius.circular(4),
+                  onTap: onTopicTap != null
+                      ? () => onTopicTap!(state.topicId)
+                      : null,
+                  borderRadius: BorderRadius.circular(AppRadius.xs),
                   child: Text(
                     resolveTopicName(state.topicId),
                     style: Theme.of(context).textTheme.bodyMedium,
@@ -141,8 +130,13 @@ class TopicBreakdownCard extends StatelessWidget {
                 ),
               ),
               Text(
-                formatPercent(state.accuracy * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                style: TextStyle(fontWeight: FontWeight.w600, color: color),
+                formatPercent(
+                  state.accuracy * 100,
+                  l10n.localeName,
+                  minFractionDigits: 0,
+                  maxFractionDigits: 0,
+                ),
+                style: TextStyle(fontWeight: AppWeight.title, color: color),
               ),
               const SizedBox(width: 4),
               _AccuracySparkline(
@@ -153,13 +147,17 @@ class TopicBreakdownCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Semantics(
-            label: '${formatPercent(state.accuracy * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} ${l10n.masteryOverview}',
+            label:
+                '${formatPercent(state.accuracy * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} ${l10n.masteryOverview}',
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
+              borderRadius: BorderRadius.circular(AppRadius.mark),
               child: LinearProgressIndicator(
                 value: state.accuracy,
-                minHeight: 4,
-                backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                minHeight: AppTheme.thinProgressHeight,
+                borderRadius: AppTheme.progressRadius,
+                backgroundColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest,
                 valueColor: AlwaysStoppedAnimation<Color>(color),
               ),
             ),
@@ -170,13 +168,17 @@ class TopicBreakdownCard extends StatelessWidget {
                 l10n.attemptsCount(state.totalAttempts),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 11,
+                  fontSize: Theme.of(context).textTheme.labelSmall?.fontSize,
                 ),
               ),
               const SizedBox(width: 8),
               Text(
                 _masteryLabel(context, state.masteryLevel),
-                style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w500),
+                style: TextStyle(
+                  fontSize: Theme.of(context).textTheme.labelSmall?.fontSize,
+                  color: color,
+                  fontWeight: AppWeight.medium,
+                ),
               ),
             ],
           ),
@@ -196,11 +198,16 @@ class TopicBreakdownCard extends StatelessWidget {
     };
     if (l10n == null) return fallback[level] ?? 'Unknown';
     switch (level) {
-      case MasteryLevel.novice: return l10n.masteryLevelNovice;
-      case MasteryLevel.browsing: return l10n.masteryLevelBrowsing;
-      case MasteryLevel.developing: return l10n.masteryLevelDeveloping;
-      case MasteryLevel.proficient: return l10n.masteryLevelProficient;
-      case MasteryLevel.expert: return l10n.masteryLevelExpert;
+      case MasteryLevel.novice:
+        return l10n.masteryLevelNovice;
+      case MasteryLevel.browsing:
+        return l10n.masteryLevelBrowsing;
+      case MasteryLevel.developing:
+        return l10n.masteryLevelDeveloping;
+      case MasteryLevel.proficient:
+        return l10n.masteryLevelProficient;
+      case MasteryLevel.expert:
+        return l10n.masteryLevelExpert;
     }
   }
 

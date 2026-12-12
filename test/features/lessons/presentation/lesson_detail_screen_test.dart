@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -210,7 +211,7 @@ void main() {
         lessons: [],
       ));
 
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(CardListSkeleton), findsOneWidget);
     });
 
     testWidgets('displays lesson title in AppBar', (tester) async {
@@ -273,7 +274,7 @@ void main() {
 
       expect(find.text('Quiz content'), findsOneWidget);
       expect(find.text('Summary content'), findsOneWidget);
-      expect(find.byIcon(Icons.quiz), findsOneWidget);
+      expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
       expect(find.byIcon(Icons.checklist), findsOneWidget);
       expect(find.text('Slide'), findsOneWidget);
     });

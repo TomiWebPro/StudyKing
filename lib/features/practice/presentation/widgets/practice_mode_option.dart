@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 
 class PracticeModeOption extends StatelessWidget {
   final IconData icon;
@@ -21,7 +24,7 @@ class PracticeModeOption extends StatelessWidget {
       button: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: MergeSemantics(
@@ -31,7 +34,7 @@ class PracticeModeOption extends StatelessWidget {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: Icon(icon, color: Theme.of(context).colorScheme.primary),
                 ),
@@ -43,7 +46,7 @@ class PracticeModeOption extends StatelessWidget {
                       Text(
                         title,
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                         ),
                       ),
                       if (subtitle != null)
@@ -57,9 +60,9 @@ class PracticeModeOption extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right,
+                  Icons.chevron_right,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  size: 20,
+                  size: AppIconSize.inline,
                 ),
               ],
             ),

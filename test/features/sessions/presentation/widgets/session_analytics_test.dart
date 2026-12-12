@@ -595,9 +595,9 @@ void main() {
       ));
 
       expect(find.text('Sesión Prom.'), findsOneWidget);
-      expect(find.text('Sesiones Totales'), findsOneWidget);
-      expect(find.text('Racha Actual'), findsOneWidget);
-      expect(find.text('Tiempo Total'), findsOneWidget);
+      expect(find.text('Sesiones totales'), findsOneWidget);
+      expect(find.text('Racha actual'), findsOneWidget);
+      expect(find.text('Tiempo total'), findsOneWidget);
     });
   });
 

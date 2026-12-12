@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -32,7 +37,7 @@ class WeakAreasCard extends ConsumerWidget {
     final weakStates = filteredMastery.where((s) => s.accuracy < 0.6).toList();
     if (weakStates.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Center(
           child: Text(
             l10n.noWeakAreasFound,
@@ -46,23 +51,11 @@ class WeakAreasCard extends ConsumerWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: ResponsiveUtils.cardPadding(context),
       child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Semantics(
-              headingLevel: 3,
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber, color: Theme.of(context).colorScheme.primary),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.weakAreasAccuracy,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Theme.of(context).colorScheme.primary),
-                  ),
-                ],
-              ),
-            ),
+          SectionHeader(icon: Icons.warning_amber_rounded, title: l10n.weakAreasAccuracy),
             const Divider(),
             ...weakStates.take(5).map((state) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -71,7 +64,7 @@ class WeakAreasCard extends ConsumerWidget {
                   Expanded(
                     child: InkWell(
                       onTap: onTopicTap != null ? () => onTopicTap!(state.topicId) : null,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(AppRadius.xs),
                       child: Text(
                         resolveTopicName(state.topicId),
                         style: Theme.of(context).textTheme.bodyMedium,
@@ -81,13 +74,13 @@ class WeakAreasCard extends ConsumerWidget {
                   Text(
                     formatPercent(state.accuracy * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                       color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton(
-                    icon: const Icon(Icons.play_arrow, size: 20),
+                    icon: const Icon(Icons.play_arrow, size: AppIconSize.inline),
                     tooltip: l10n.practiceThisTopic,
                     onPressed: () => _practiceWeakArea(context, ref, state.topicId),
                   ),

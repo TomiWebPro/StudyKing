@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -26,10 +29,10 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
     if (state.plan == null) {
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Row(
             children: [
-              Icon(Icons.rocket_launch, size: 20, color: Theme.of(context).colorScheme.primary),
+              Icon(Icons.rocket_launch, size: AppIconSize.inline, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(l10n.noStudyPlanYet,
@@ -77,7 +80,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
                   '${formatDecimal(_paceHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.title,
                   ),
                 ),
               ],
@@ -117,7 +120,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
               children: [
                 Text(goal.subjectTitle,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: AppWeight.title,
                     )),
                 const SizedBox(height: 4),
                 Row(
@@ -128,7 +131,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
                       '${formatDecimal(goalHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         color: Theme.of(context).colorScheme.primary,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: AppWeight.title,
                       ),
                     ),
                   ],
@@ -161,13 +164,13 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
     final l10n = AppLocalizations.of(context)!;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.speed, size: 20, color: Theme.of(context).colorScheme.primary),
+                Icon(Icons.speed, size: AppIconSize.inline, color: Theme.of(context).colorScheme.primary),
                 const SizedBox(width: 8),
                 Text(l10n.planAdjusted,
                     style: Theme.of(context).textTheme.titleMedium),
@@ -179,7 +182,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
               width: double.infinity,
               child: OutlinedButton.icon(
                 onPressed: onApply,
-                icon: const Icon(Icons.check, size: 18),
+                icon: const Icon(Icons.check, size: AppIconSize.inline),
                 label: Text(l10n.planAdjusted),
               ),
             ),

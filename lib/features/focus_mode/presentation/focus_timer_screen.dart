@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -684,7 +685,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 Expanded(
                   child: Text(
                     l10n.focusMode,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis),
                   ),
                 ),
                 IconButton(
@@ -861,7 +862,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         const SizedBox(height: 8),
         _buildPracticeOptionsCard(theme, l10n),
         const SizedBox(height: 8),
-        Text(l10n.yourSubjects, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+        Text(l10n.yourSubjects, style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis)),
         const SizedBox(height: 8),
         ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
         const SizedBox(height: 12),
@@ -946,7 +947,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           ),
         ),
         const SizedBox(height: 8),
-        Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+        Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: AppWeight.emphasis)),
         Text(label, style: theme.textTheme.bodySmall?.copyWith(
             color: cs.onSurfaceVariant)),
       ]),
@@ -978,7 +979,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(subject.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                      Text(subject.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                       const SizedBox(height: 2),
                       Text(
                         due > 0
@@ -1001,13 +1002,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       '$due',
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: cs.onPrimaryContainer,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: AppWeight.title,
                       ),
                     ),
                   ),
                   const SizedBox(width: 4),
                 ],
-                Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right, color: cs.onSurfaceVariant),
+                Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
               ],
             ),
           ),
@@ -1026,7 +1027,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(subject.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+              child: Text(subject.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis)),
             ),
             ListTile(
               leading: const Icon(Icons.quickreply),
@@ -1182,7 +1183,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             Text(
               l10n.breakTime,
               style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: AppWeight.emphasis,
                 color: cs.tertiary,
               ),
             ),
@@ -1192,7 +1193,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               child: Text(
                 formatTimer(Duration(seconds: _breakRemaining), l10n: l10n),
                 style: theme.textTheme.displayLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
               ),
             ),
@@ -1276,7 +1277,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   child: Text(subject != null
                       ? '${l10n.quickPractice} — ${subject.name}'
                       : l10n.reviewDueQuestions,
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                 ),
                 IconButton(
                   icon: const Icon(Icons.close, size: 18),
@@ -1324,7 +1325,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 Text(
                   l10n.newFocusSession,
                   style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                   ),
                 ),
               ],

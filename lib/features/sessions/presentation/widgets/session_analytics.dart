@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -90,7 +91,7 @@ class SessionAnalyticsWidget extends StatelessWidget {
           title,
           style: TextStyle(
             fontSize: 16,
-            fontWeight: FontWeight.bold,
+            fontWeight: AppWeight.emphasis,
             color: theme.textTheme.bodyLarge?.color,
           ),
         ),

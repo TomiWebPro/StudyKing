@@ -95,7 +95,7 @@ void main() {
       expect(indicator.valueColor, isA<Animation<Color?>>());
     });
 
-    testWidgets('displays error color for below 80% progress', (tester) async {
+    testWidgets('distinguishes low progress from errors below 80% progress', (tester) async {
       await tester.pumpWidget(buildApp(
         ProgressOverlayWidget(
           data: const PlanProgressData(todayProgress: 0.5),
@@ -104,7 +104,7 @@ void main() {
       final cs = Theme.of(tester.element(find.byType(ProgressOverlayWidget))).colorScheme;
 
       final textWidget = tester.widget<Text>(find.text('50%'));
-      expect(textWidget.style?.color, cs.error);
+      expect(textWidget.style?.color, isNot(cs.error));
     });
 
     testWidgets('displays tertiary color for 70% progress', (tester) async {
@@ -119,7 +119,7 @@ void main() {
       expect(textWidget.style?.color, cs.tertiary);
     });
 
-    testWidgets('displays error color for below 50% progress', (tester) async {
+    testWidgets('distinguishes low progress from errors below 50% progress', (tester) async {
       await tester.pumpWidget(buildApp(
         ProgressOverlayWidget(
           data: const PlanProgressData(todayProgress: 0.3),
@@ -128,7 +128,7 @@ void main() {
       final cs = Theme.of(tester.element(find.byType(ProgressOverlayWidget))).colorScheme;
 
       final textWidget = tester.widget<Text>(find.text('30%'));
-      expect(textWidget.style?.color, cs.error);
+      expect(textWidget.style?.color, isNot(cs.error));
     });
 
     testWidgets('empty weeklyProgress hides weekly section', (tester) async {

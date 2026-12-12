@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -35,7 +37,7 @@ class SpacedRepetitionSheet extends StatelessWidget {
               Text(
                 l10n.selectSubject,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
               ),
               SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
@@ -45,7 +47,7 @@ class SpacedRepetitionSheet extends StatelessWidget {
                   children: subjectsWithDue.map((subject) => Semantics(
                     label: '${l10n.selectSubject} ${subject.name}',
                     child: ListTile(
-                      leading: CircleAvatar(
+                      leading: RowLeading.avatar(
                         backgroundColor: ColorUtils.getSubjectColor(context, subject.name).withValues(alpha: 0.1),
                         child: Icon(
                           Icons.school,
@@ -93,7 +95,7 @@ class SpacedRepetitionSheet extends StatelessWidget {
                 Text(
                   l10n.allCaughtUp,
                   style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                   ),
                 ),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(sheetContext)),

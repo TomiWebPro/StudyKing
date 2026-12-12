@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
@@ -66,7 +67,7 @@ class SyllabusSwitcher extends ConsumerWidget {
         color: isSelected
             ? theme.colorScheme.onPrimaryContainer
             : theme.colorScheme.onSurfaceVariant,
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        fontWeight: isSelected ? AppWeight.emphasis : AppWeight.regular,
       ),
     );
   }

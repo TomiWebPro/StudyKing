@@ -38,7 +38,7 @@ void main() {
       expect(find.text('MATH101'), findsOneWidget);
     });
 
-    testWidgets('renders play circle icon', (tester) async {
+    testWidgets('uses a directional navigation chevron', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         SubjectPracticeCard(
           subject: Subject(id: 's1', name: 'Mathematics'),
@@ -47,7 +47,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.play_circle), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
     });
 
     testWidgets('calls onTap when tapped', (tester) async {
@@ -89,7 +89,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Practice available'), findsOneWidget);
-      expect(find.byIcon(Icons.quiz), findsOneWidget);
+      expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
     });
 
     testWidgets('renders subject with code showing code', (tester) async {

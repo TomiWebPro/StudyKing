@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
@@ -232,11 +233,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
             children: [
               Icon(Icons.check_circle, size: 48, color: theme.colorScheme.primary),
               const SizedBox(height: 16),
-              Text(l10n.correctFeedback, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+              Text(l10n.correctFeedback, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 12),
               Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)} ${l10n.correct}',
                 style: theme.textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                   color: _correctCount == _questions.length ? theme.colorScheme.primary : null,
                 )),
               if (perTopicAccuracies.isNotEmpty) ...[

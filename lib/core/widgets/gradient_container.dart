@@ -24,8 +24,8 @@ class GradientContainer extends StatelessWidget {
           begin: AlignmentDirectional.topStart,
           end: AlignmentDirectional.bottomEnd,
           colors: [
-            accent.withValues(alpha: isDark ? 0.5 : 0.3),
-            accent.withValues(alpha: isDark ? 0.3 : 0.2),
+            accent.withValues(alpha: isDark ? 0.12 : 0.16),
+            accent.withValues(alpha: isDark ? 0.06 : 0.08),
           ],
         ),
         borderRadius: BorderRadius.circular(borderRadius),

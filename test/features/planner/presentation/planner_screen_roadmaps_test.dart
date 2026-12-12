@@ -50,7 +50,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No roadmaps yet'), findsOneWidget);
-      expect(find.text('e.g., I want to learn Python in 90 days'), findsOneWidget);
+      expect(find.text('Create a learning roadmap to organize your goals and track milestones.'), findsOneWidget);
     });
 
     testWidgets('loadRoadmaps shows ListView of roadmap cards when roadmaps exist', (tester) async {

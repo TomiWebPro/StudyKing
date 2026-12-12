@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -35,38 +40,20 @@ class LessonsNeedingReviewCard extends ConsumerWidget {
       child: SizedBox(
         width: double.infinity,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: ResponsiveUtils.cardPadding(context),
           child: asyncItems.when(
           loading: () => const LinearProgressIndicator(minHeight: 4),
           error: (_, __) => Text(l10n.errorOccurred),
           data: (items) {
             final flagged = items.where(_needsReview).toList();
-            if (flagged.isEmpty) {
-              return Text(
-                l10n.lessonsNeedingReviewEmpty,
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              );
-            }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.flag_outlined,
-                        size: 18, color: theme.colorScheme.primary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        l10n.lessonsNeedingReviewTitle,
-                        style: theme.textTheme.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
-                ),
+                SectionHeader(icon: Icons.flag_outlined, title: l10n.lessonsNeedingReviewTitle),
                 const SizedBox(height: 8),
+                if (flagged.isEmpty)
+                  Text(l10n.lessonsNeedingReviewEmpty, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ...flagged.map(
                   (f) => _ReviewRow(
                     feedback: f,
@@ -120,7 +107,7 @@ class _ReviewRow extends StatelessWidget {
           if (isLowRated)
             const Padding(
               padding: EdgeInsets.only(top: 2),
-              child: Icon(Icons.star_rounded, size: 16, color: Colors.amber),
+              child: Icon(Icons.star_rounded, size: AppIconSize.small, color: Colors.amber),
             ),
           if (isLowRated) const SizedBox(width: 8),
           Expanded(
@@ -132,16 +119,11 @@ class _ReviewRow extends StatelessWidget {
                     Text(
                       _targetLabel(),
                       style: theme.textTheme.labelMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                          ?.copyWith(fontWeight: AppWeight.title),
                     ),
                     if (feedback.reportedIncorrect) ...[
                       const SizedBox(width: 6),
-                      Chip(
-                        label: Text(l10n.feedbackReportedBadge),
-                        avatar: const Icon(Icons.flag_outlined, size: 14),
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
+                      StatusBadge(label: l10n.feedbackReportedBadge, icon: Icons.flag_outlined),
                     ],
                   ],
                 ),

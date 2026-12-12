@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ErrorRetryWidget extends StatelessWidget {
   final String message;
+  final Widget? secondaryAction;
+  final bool retrying;
   final String? retryLabel;
   final VoidCallback? onRetry;
 
@@ -11,6 +15,8 @@ class ErrorRetryWidget extends StatelessWidget {
     required this.message,
     this.retryLabel,
     this.onRetry,
+    this.secondaryAction,
+    this.retrying = false,
   });
 
   @override
@@ -18,23 +24,40 @@ class ErrorRetryWidget extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: theme.colorScheme.error),
-            const SizedBox(height: 16),
-            Text(message, style: theme.textTheme.bodyLarge, textAlign: TextAlign.center),
-            if (onRetry != null) ...[
-              const SizedBox(height: 24),
-              FilledButton.tonalIcon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: Text(retryLabel ?? l10n.retry),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.error_outline,
+                size: AppIconSize.hero,
+                color: theme.colorScheme.error,
               ),
+              const SizedBox(height: 16),
+              Text(
+                message,
+                style: theme.textTheme.bodyLarge,
+                textAlign: TextAlign.center,
+              ),
+              if (onRetry != null) ...[
+                const SizedBox(height: 24),
+                if (secondaryAction != null) secondaryAction!,
+                FilledButton.icon(
+                  onPressed: retrying ? null : onRetry,
+                  icon: retrying
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: LoadingIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
+                  label: Text(retryLabel ?? l10n.retry),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 
 enum ScreenBreakpoint {
   xs,
@@ -10,8 +13,10 @@ enum ScreenBreakpoint {
   bool get isSm => this == ScreenBreakpoint.sm;
   bool get isMd => this == ScreenBreakpoint.md;
   bool get isLg => this == ScreenBreakpoint.lg;
-  bool get isMobile => this == ScreenBreakpoint.xs || this == ScreenBreakpoint.sm;
-  bool get isTablet => this == ScreenBreakpoint.md || this == ScreenBreakpoint.lg;
+  bool get isMobile =>
+      this == ScreenBreakpoint.xs || this == ScreenBreakpoint.sm;
+  bool get isTablet =>
+      this == ScreenBreakpoint.md || this == ScreenBreakpoint.lg;
 }
 
 class ResponsiveUtils {
@@ -27,6 +32,55 @@ class ResponsiveUtils {
     return ScreenBreakpoint.lg;
   }
 
+  static const double formMaxWidth = 840;
+  static const double flowMaxWidth = 1024;
+  static const double dashboardMaxWidth = 1120;
+
+  static EdgeInsets centeredPadding(
+    BuildContext context,
+    EdgeInsets padding,
+    double maxContentWidth,
+  ) {
+    final extra = math.max(
+      0.0,
+      (MediaQuery.sizeOf(context).width -
+              padding.horizontal -
+              maxContentWidth) /
+          2,
+    );
+    return padding + EdgeInsets.symmetric(horizontal: extra);
+  }
+
+  static double iconSize(BuildContext context, double base) =>
+      MediaQuery.textScalerOf(context).scale(base).clamp(base, base * 1.5);
+
+  /// Equal-height cards within each row, with the final row sharing all columns.
+  static Widget cardRows(
+    List<Widget> cards, {
+    required int columns,
+    double gap = 12,
+  }) {
+    return Column(
+      spacing: gap,
+      children: [
+        for (var start = 0; start < cards.length; start += columns)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: gap,
+              children: [
+                for (final card in cards.skip(start).take(columns))
+                  Expanded(child: card),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  static double columnInset(BuildContext context, double width) =>
+      math.max(0, (MediaQuery.sizeOf(context).width - width) / 2);
+
   static EdgeInsets screenPadding(BuildContext context) {
     final bp = breakpointOf(context);
     switch (bp) {
@@ -40,6 +94,14 @@ class ResponsiveUtils {
         return const EdgeInsets.all(32);
     }
   }
+
+  static EdgeInsets sheetPadding(
+    BuildContext context, {
+    double vertical = 16,
+  }) => EdgeInsets.symmetric(
+    horizontal: math.max(16, screenPadding(context).left),
+    vertical: vertical,
+  );
 
   static EdgeInsets listPadding(BuildContext context) {
     final bp = breakpointOf(context);
@@ -65,7 +127,7 @@ class ResponsiveUtils {
       case ScreenBreakpoint.md:
         return const EdgeInsets.all(20);
       case ScreenBreakpoint.lg:
-        return const EdgeInsets.all(24);
+        return const EdgeInsets.all(20);
     }
   }
 
@@ -127,7 +189,10 @@ class ResponsiveUtils {
 
   static const double minTouchTarget = 48.0;
 
-  static Widget ensureMinTouchTarget({required Widget child, VoidCallback? onTap}) {
+  static Widget ensureMinTouchTarget({
+    required Widget child,
+    VoidCallback? onTap,
+  }) {
     return Semantics(
       button: onTap != null,
       child: SizedBox(
@@ -138,7 +203,10 @@ class ResponsiveUtils {
     );
   }
 
-  static Widget loaderInTouchTarget({double size = 20, double strokeWidth = 2}) {
+  static Widget loaderInTouchTarget({
+    double size = 20,
+    double strokeWidth = 2,
+  }) {
     return SizedBox(
       width: minTouchTarget,
       height: minTouchTarget,
@@ -146,7 +214,7 @@ class ResponsiveUtils {
         child: SizedBox(
           width: size,
           height: size,
-          child: CircularProgressIndicator(strokeWidth: strokeWidth),
+          child: LoadingIndicator(strokeWidth: strokeWidth),
         ),
       ),
     );

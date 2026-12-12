@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -50,14 +53,14 @@ class SourcePracticeSheet extends StatelessWidget {
                 height: 4,
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(AppRadius.mark),
                 ),
               ),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             Text(
               l10n.practiceBySource,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
             Text(
@@ -91,7 +94,7 @@ class SourcePracticeSheet extends StatelessWidget {
                             ? cs.error
                             : cs.tertiary;
                     return ListTile(
-                      leading: CircleAvatar(
+                      leading: RowLeading.avatar(
                         backgroundColor: Theme.of(context).colorScheme.primaryContainer,
                         child: Icon(
                           source.status == ProcessingStatus.failed
@@ -112,11 +115,11 @@ class SourcePracticeSheet extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
                                   color: statusColor.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(4),
+                                  borderRadius: BorderRadius.circular(AppRadius.xs),
                                 ),
                                 child: Text(
                                   _statusLabel(source.status, l10n),
-                                  style: TextStyle(fontSize: 11, color: statusColor, fontWeight: FontWeight.w500),
+                                  style: Theme.of(context).textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                                 ),
                               ),
                               if (source.questionCount > 0) ...[

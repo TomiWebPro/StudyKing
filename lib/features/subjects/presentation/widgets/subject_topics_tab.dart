@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -455,7 +456,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
                         Flexible(
                           child: Text(topic.title,
                             style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
+                              fontWeight: AppWeight.medium,
                             )),
                         ),
                       ],

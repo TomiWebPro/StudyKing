@@ -44,7 +44,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final button = tester.widget<ElevatedButton>(find.byType(ElevatedButton).first);
+      final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Generate Plan').first);
       expect(button.onPressed, isNotNull);
     });
 
@@ -517,14 +517,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.smart_toy_outlined), findsWidgets);
-
-      await tester.ensureVisible(find.byIcon(Icons.smart_toy_outlined).first);
+      final menu = find.byType(PopupMenuButton<bool>).first;
+      await tester.ensureVisible(menu);
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.smart_toy_outlined).first, warnIfMissed: false);
+      await tester.tap(menu);
       await tester.pumpAndSettle();
-
-      expect(find.text('Tutor Screen').evaluate().length, greaterThanOrEqualTo(0));
+      await tester.tap(find.text('Start tutoring'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tutor Screen'), findsOneWidget);
     });
 
     testWidgets('responsive layout shows side-by-side fields on wide screens', (tester) async {

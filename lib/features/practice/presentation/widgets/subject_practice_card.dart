@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -17,29 +21,21 @@ class SubjectPracticeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = ColorUtils.getSubjectColor(context, subject.name);
-    final bp = ResponsiveUtils.breakpointOf(context);
-    final iconContainerSize = bp.isXs ? 48.0 : 56.0;
     return Semantics(
       button: true,
       label: subject.name,
       child: Card(
-        margin: const EdgeInsets.only(bottom: 12),
+        margin: EdgeInsets.only(
+          bottom: ResponsiveUtils.verticalSpacing(context),
+        ),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.circularMd,
           child: Padding(
             padding: ResponsiveUtils.cardPadding(context),
             child: Row(
               children: [
-                Container(
-                  width: iconContainerSize,
-                  height: iconContainerSize,
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.school, color: color, size: 32),
-                ),
+                RowLeading.tile(context, Icons.school, color),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
@@ -47,30 +43,41 @@ class SubjectPracticeCard extends StatelessWidget {
                     children: [
                       Text(
                         subject.name,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: AppWeight.title),
                       ),
                       if (subject.code != null)
                         Text(
                           subject.code ?? '',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
                         ),
-                      SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+                      SizedBox(
+                        height: ResponsiveUtils.verticalSpacing(context),
+                      ),
                       Row(
                         children: [
                           Icon(
-                            Icons.quiz,
-                            size: 16,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            Icons.quiz_outlined,
+                            size: AppIconSize.small,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            AppLocalizations.of(context)!.practiceAvailable,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          Flexible(
+                            child: Text(
+                              AppLocalizations.of(context)!.practiceAvailable,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
                             ),
                           ),
                         ],
@@ -79,9 +86,9 @@ class SubjectPracticeCard extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  Icons.play_circle,
+                  Icons.chevron_right,
                   color: Theme.of(context).colorScheme.primary,
-                  size: 32,
+                  size: AppIconSize.action,
                 ),
               ],
             ),

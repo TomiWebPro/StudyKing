@@ -9,6 +9,113 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get tutorComposerHintCompact => 'Chat';
+
+  @override
+  String get lessonsLoadFailed => 'Could not load lessons.';
+
+  @override
+  String get roadmapsEmptyHelp =>
+      'Create a learning roadmap to organize your goals and track milestones.';
+
+  @override
+  String get mentorShortHint => 'Ask me';
+
+  @override
+  String get severalSubjectsPlan => 'Several subjects';
+
+  @override
+  String get oneSubjectPlan => 'One subject';
+
+  @override
+  String get roadmapsTab => 'Roadmaps';
+
+  @override
+  String get focusTab => 'Focus';
+
+  @override
+  String get subjectsTab => 'Subjects';
+
+  @override
+  String get homeTab => 'Home';
+
+  @override
+  String topicMasteryCount(int count, String level) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countString topics',
+      one: '1 topic',
+    );
+    return '$_temp0 · $level';
+  }
+
+  @override
+  String get validHours => 'Enter 1 to 24 hours';
+
+  @override
+  String get positiveDays => 'Enter at least one day';
+
+  @override
+  String get hoursHelper => 'Hours each day (1–24)';
+
+  @override
+  String get daysHelper => 'Number of study days';
+
+  @override
+  String feedbackStars(int count) {
+    return '$count out of 5 stars';
+  }
+
+  @override
+  String get speakerDisable => 'Disable voice output';
+
+  @override
+  String get speakerEnable => 'Enable voice output';
+
+  @override
+  String get lessonUnavailable => 'No content yet';
+
+  @override
+  String get planTab => 'Plan';
+
+  @override
+  String get additionalModes => 'More ways to practice';
+
+  @override
+  String heatmapDays(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days',
+      one: '1 day',
+    );
+    return 'Activity on $_temp0. Adjust to explore by day.';
+  }
+
+  @override
+  String get heatMore => 'More';
+
+  @override
+  String get heatLess => 'Less';
+
+  @override
+  String get senderMentor => 'Mentor';
+
+  @override
+  String get tutorComposerHintShort => 'Message';
+
+  @override
+  String get mentorCapabilityScheduleShort => 'Schedule';
+
+  @override
+  String get mentorCapabilityTopicsShort => 'Study topics';
+
+  @override
   String get appTitle => 'StudyKing';
 
   @override

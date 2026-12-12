@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -43,6 +46,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   bool _useMultiSyllabus = false;
   List<Subject> _allSubjects = [];
   bool _subjectsLoadFailed = false;
+  bool _showValidation = false;
 
   @override
   void initState() {
@@ -87,29 +91,36 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     final l10nGen = AppLocalizations.of(context)!;
 
     if (_useMultiSyllabus) {
-      final validEntries = _syllabusEntries.where((e) =>
-          e.selectedSubjectId != null &&
-          e.selectedSubjectId!.isNotEmpty &&
-          int.tryParse(e.daysController.text) != null &&
-          int.tryParse(e.hoursController.text) != null &&
-          int.parse(e.daysController.text) > 0 &&
-          int.parse(e.hoursController.text) > 0).toList();
+      final validEntries = _syllabusEntries
+          .where(
+            (e) =>
+                e.selectedSubjectId != null &&
+                e.selectedSubjectId!.isNotEmpty &&
+                int.tryParse(e.daysController.text) != null &&
+                int.tryParse(e.hoursController.text) != null &&
+                int.parse(e.daysController.text) > 0 &&
+                int.parse(e.hoursController.text) > 0,
+          )
+          .toList();
 
       if (validEntries.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)));
         return;
       }
 
       for (final entry in validEntries) {
         final topicRepo = ref.read(topicRepositoryProvider);
         await topicRepo.init();
-        final topicsResult = await topicRepo.getBySubject(entry.selectedSubjectId!);
+        final topicsResult = await topicRepo.getBySubject(
+          entry.selectedSubjectId!,
+        );
         final topics = topicsResult.data ?? [];
         if (topics.isEmpty) {
-          final subjectName = entry.selectedSubjectTitle ?? entry.selectedSubjectId!;
+          final subjectName =
+              entry.selectedSubjectTitle ?? entry.selectedSubjectId!;
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text(l10nGen.subjectNoTopics(subjectName))),
@@ -119,20 +130,25 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         }
       }
 
-      final syllabusGoals = validEntries.map((e) => SyllabusGoal(
-        subjectId: e.selectedSubjectId!,
-        subjectTitle: e.selectedSubjectTitle ?? e.subjectController.text.trim(),
-        targetDays: int.parse(e.daysController.text),
-        targetHoursPerDay: int.parse(e.hoursController.text),
-      )).toList();
+      final syllabusGoals = validEntries
+          .map(
+            (e) => SyllabusGoal(
+              subjectId: e.selectedSubjectId!,
+              subjectTitle:
+                  e.selectedSubjectTitle ?? e.subjectController.text.trim(),
+              targetDays: int.parse(e.daysController.text),
+              targetHoursPerDay: int.parse(e.hoursController.text),
+            ),
+          )
+          .toList();
 
       // Duplicate subjects must be rejected — same rule as add-subject path.
       final subjectIds = syllabusGoals.map((g) => g.subjectId).toSet();
       if (subjectIds.length != syllabusGoals.length) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10nGen.subjectAlreadyInPlan)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10nGen.subjectAlreadyInPlan)));
         return;
       }
 
@@ -146,17 +162,21 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       if (overallHours > 24) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10nGen.planHoursExceedsDailyCap(overallHours, 24))),
+          SnackBar(
+            content: Text(l10nGen.planHoursExceedsDailyCap(overallHours, 24)),
+          ),
         );
       }
 
-      await ref.read(plannerProvider.notifier).generatePlanFromSyllabus(
-        syllabusGoals: syllabusGoals,
-        daysValue: dims.days.clamp(1, 365),
-        hoursValue: overallHours,
-        name: _planNameController.text.trim(),
-        l10n: l10nGen,
-      );
+      await ref
+          .read(plannerProvider.notifier)
+          .generatePlanFromSyllabus(
+            syllabusGoals: syllabusGoals,
+            daysValue: dims.days.clamp(1, 365),
+            hoursValue: overallHours,
+            name: _planNameController.text.trim(),
+            l10n: l10nGen,
+          );
       return;
     }
 
@@ -170,11 +190,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         daysValue == null ||
         hoursValue == null ||
         daysValue <= 0 ||
-        hoursValue <= 0) {
+        hoursValue <= 0 ||
+        hoursValue > 24) {
+      setState(() => _showValidation = true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)));
       return;
     }
 
@@ -186,7 +208,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(l10nGen.errorWithMessage(l10nGen.subjectNoTopics(selectedSubject.name))),
+          content: Text(
+            l10nGen.errorWithMessage(
+              l10nGen.subjectNoTopics(selectedSubject.name),
+            ),
+          ),
           duration: const Duration(seconds: 6),
           action: SnackBarAction(
             label: l10nGen.addTopic,
@@ -203,7 +229,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       return;
     }
 
-    await ref.read(plannerProvider.notifier).generatePlan(
+    await ref
+        .read(plannerProvider.notifier)
+        .generatePlan(
           course: selectedSubject.name,
           daysValue: daysValue,
           hoursValue: hoursValue,
@@ -218,17 +246,31 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     final state = ref.watch(plannerProvider);
 
     if (state.isGenerating && state.plan == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: LoadingIndicator());
     }
 
-    final padding = ResponsiveUtils.screenPadding(context);
+    final padding = ResponsiveUtils.centeredPadding(
+      context,
+      ResponsiveUtils.screenPadding(context),
+      ResponsiveUtils.formMaxWidth,
+    );
+    if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isMobile) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: padding,
+          child: _buildPlanHeader(context, state, l10n),
+        ),
+      );
+    }
     return FocusTraversalGroup(
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
             padding: padding,
-            sliver: SliverToBoxAdapter(child: _buildPlanHeader(context, state, l10n)),
+            sliver: SliverToBoxAdapter(
+              child: _buildPlanHeader(context, state, l10n),
+            ),
           ),
           SliverPadding(
             padding: padding.copyWith(top: 0),
@@ -248,249 +290,280 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     AppLocalizations l10n,
   ) {
     return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (state.isGenerating)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: LinearProgressIndicator(),
-              ),
-            if (state.pendingActions.isNotEmpty) ...[
-              const PendingActionsSection(),
-              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            ],
-            if (state.adherenceDeviation != null &&
-                state.adherenceDeviation!.requiresRegeneration) ...[
-              const AdherenceBanner(),
-              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            ],
-            if (state.plan != null) ...[
-              _PlanProgressSection(),
-              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            ],
-            if (state.scheduledLessons.isNotEmpty) ...[
-              const ScheduledLessonsSection(),
-              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            ],
-            if (state.missedLessons.isNotEmpty) ...[
-              const MissedLessonsSection(),
-              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            ],
-            if (_subjectsLoadFailed)
-              Container(
-                width: double.infinity,
-                padding: ResponsiveUtils.cardPadding(context),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(l10n.somethingWentWrong, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(l10n.createStudyPlan,
-                      style: Theme.of(context).textTheme.titleLarge),
-                ),
-                TextButton.icon(
-                  icon: Icon(_useMultiSyllabus ? Icons.subject : Icons.menu_book),
-                  label: Text(_useMultiSyllabus ? l10n.courseSubject : l10n.subjects),
-                  onPressed: () => setState(() => _useMultiSyllabus = !_useMultiSyllabus),
-                ),
-              ],
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (state.isGenerating)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: LinearProgressIndicator(
+              minHeight: AppTheme.regularProgressHeight,
+              borderRadius: AppTheme.progressRadius,
             ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            if (_useMultiSyllabus)
-              MultiSyllabusInput(
-                entries: _syllabusEntries,
-                allSubjects: _allSubjects,
-                onAddEntry: () => setState(() => _syllabusEntries.add(SyllableEntry())),
-                onRemoveEntry: (index) {
-                  setState(() {
-                    _syllabusEntries[index].dispose();
-                    _syllabusEntries.removeAt(index);
-                  });
-                },
-                onSubjectChanged: (index, subjectId) {
-                  setState(() {
-                    _syllabusEntries[index].selectedSubjectId = subjectId;
-                    _syllabusEntries[index].selectedSubjectTitle = _allSubjects
-                        .where((s) => s.id == subjectId)
-                        .firstOrNull
-                        ?.name;
-                    _syllabusEntries[index].subjectController.text =
-                        _syllabusEntries[index].selectedSubjectTitle ?? '';
-                  });
-                },
-              )
-            else ...[
-              if (_allSubjects.isEmpty)
-                Card(
-                  margin: const EdgeInsets.only(bottom: 16),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+        if (state.pendingActions.isNotEmpty) ...[
+          const PendingActionsSection(),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        ],
+        if (state.adherenceDeviation != null &&
+            state.adherenceDeviation!.requiresRegeneration) ...[
+          const AdherenceBanner(),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        ],
+        if (state.plan != null) ...[
+          _PlanProgressSection(),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        ],
+        if (state.scheduledLessons.isNotEmpty) ...[
+          const ScheduledLessonsSection(),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        ],
+        if (state.missedLessons.isNotEmpty) ...[
+          const MissedLessonsSection(),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        ],
+        if (_subjectsLoadFailed)
+          Container(
+            width: double.infinity,
+            padding: ResponsiveUtils.cardPadding(context),
+            margin: const EdgeInsets.only(bottom: 16),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Text(
+              l10n.somethingWentWrong,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        Text(
+          l10n.createStudyPlan,
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<bool>(
+            segments: [
+              ButtonSegment(
+                value: false,
+                label: Text(l10n.oneSubjectPlan, textAlign: TextAlign.center),
+              ),
+              ButtonSegment(
+                value: true,
+                label: Text(
+                  l10n.severalSubjectsPlan,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
+            direction:
+                MediaQuery.textScalerOf(context).scale(14) > 20 &&
+                    ResponsiveUtils.breakpointOf(context).isXs
+                ? Axis.vertical
+                : Axis.horizontal,
+            selected: {_useMultiSyllabus},
+            onSelectionChanged: (selection) =>
+                setState(() => _useMultiSyllabus = selection.single),
+          ),
+        ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        if (_useMultiSyllabus)
+          MultiSyllabusInput(
+            entries: _syllabusEntries,
+            allSubjects: _allSubjects,
+            onAddEntry: () =>
+                setState(() => _syllabusEntries.add(SyllableEntry())),
+            onRemoveEntry: (index) {
+              setState(() {
+                _syllabusEntries[index].dispose();
+                _syllabusEntries.removeAt(index);
+              });
+            },
+            onSubjectChanged: (index, subjectId) {
+              setState(() {
+                _syllabusEntries[index].selectedSubjectId = subjectId;
+                _syllabusEntries[index].selectedSubjectTitle = _allSubjects
+                    .where((s) => s.id == subjectId)
+                    .firstOrNull
+                    ?.name;
+                _syllabusEntries[index].subjectController.text =
+                    _syllabusEntries[index].selectedSubjectTitle ?? '';
+              });
+            },
+          )
+        else ...[
+          if (_allSubjects.isEmpty)
+            Card(
+              margin: const EdgeInsets.only(bottom: 16),
+              child: Padding(
+                padding: ResponsiveUtils.cardPadding(context),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Icon(Icons.info_outline,
-                                color: Theme.of(context).colorScheme.primary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                l10n.noSubjectsYet,
-                                style: Theme.of(context).textTheme.titleSmall,
-                              ),
-                            ),
-                          ],
+                        Icon(
+                          Icons.info_outline,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          l10n.addSubjectFirst,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton.icon(
-                          icon: const Icon(Icons.add),
-                          label: Text(l10n.createSubject),
-                          onPressed: () => Navigator.pushNamed(
-                            context,
-                            AppRoutes.subjectSelection,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.noSubjectsYet,
+                            style: Theme.of(context).textTheme.titleSmall,
                           ),
                         ),
                       ],
                     ),
-                  ),
-                )
-              else ...[
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedSubjectId,
-                  decoration: InputDecoration(
-                    labelText: l10n.courseSubject,
-                    border: const OutlineInputBorder(),
-                  ),
-                  hint: Text(l10n.courseHint),
-                  isExpanded: true,
-                  items: _allSubjects.map((s) => DropdownMenuItem(
-                    value: s.id,
-                    child: Text(s.name, overflow: TextOverflow.ellipsis),
-                  )).toList(),
-                  onChanged: (v) => setState(() => _selectedSubjectId = v),
+                    const SizedBox(height: 12),
+                    Text(
+                      l10n.addSubjectFirst,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: Text(l10n.createSubject),
+                      onPressed: () => Navigator.pushNamed(
+                        context,
+                        AppRoutes.subjectSelection,
+                      ),
+                    ),
+                  ],
                 ),
-                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final narrow = ResponsiveUtils.breakpointOf(context).isMobile;
-                    if (narrow) {
-                      return Column(
-                        children: [
-                          TextField(
-                            controller: _daysController,
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: l10n.days,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                          TextField(
-                            controller: _hoursController,
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: l10n.hoursPerDay,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-                    return Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _daysController,
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: l10n.days,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: ResponsiveUtils.horizontalSpacing(context)),
-                        Expanded(
-                          child: TextField(
-                            controller: _hoursController,
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: l10n.hoursPerDay,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ],
-            ],
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            TextField(
-              controller: _planNameController,
-              decoration: InputDecoration(
-                labelText: l10n.planName,
-                hintText: l10n.newStudyPlan,
-                border: const OutlineInputBorder(),
               ),
+            )
+          else ...[
+            DropdownButtonFormField<String>(
+              isDense: true,
+              style: Theme.of(context).textTheme.bodyLarge,
+              initialValue: _selectedSubjectId,
+              decoration: InputDecoration(labelText: l10n.courseSubject),
+              hint: Text(l10n.courseHint),
+              isExpanded: true,
+              items: _allSubjects
+                  .map(
+                    (s) => DropdownMenuItem(
+                      value: s.id,
+                      child: Text(s.name, overflow: TextOverflow.ellipsis),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) => setState(() => _selectedSubjectId = v),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            Semantics(
-              button: true,
-              label: state.isGenerating ? l10n.generating : l10n.generatePlan,
-              child: ElevatedButton.icon(
-                onPressed: state.isGenerating ? null : _generatePlan,
-                icon: state.isGenerating
-                    ? ResponsiveUtils.loaderInTouchTarget(size: 20)
-                    : const Icon(Icons.calendar_today),
-                label: Text(state.isGenerating
-                    ? l10n.generating
-                    : l10n.generatePlan),
-              ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < ResponsiveUtils.xsMax;
+                Widget numberField(
+                  TextEditingController controller, {
+                  required bool days,
+                }) {
+                  final number = int.tryParse(controller.text);
+                  final invalid =
+                      number == null || number < 1 || (!days && number > 24);
+                  return TextField(
+                    controller: controller,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) {
+                      if (_showValidation) setState(() {});
+                    },
+                    decoration: InputDecoration(
+                      labelText: days ? l10n.days : l10n.hoursPerDay,
+                      helperText: days ? l10n.daysHelper : l10n.hoursHelper,
+                      helperMaxLines: 2,
+                      errorMaxLines: 2,
+                      errorText: _showValidation && invalid
+                          ? (days ? l10n.positiveDays : l10n.validHours)
+                          : null,
+                    ),
+                  );
+                }
+
+                final fields = [
+                  numberField(_daysController, days: true),
+                  numberField(_hoursController, days: false),
+                ];
+                if (narrow) {
+                  return Column(
+                    spacing: ResponsiveUtils.verticalSpacing(context),
+                    children: fields,
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: ResponsiveUtils.horizontalSpacing(context),
+                  children: [
+                    for (final field in fields) Expanded(child: field),
+                  ],
+                );
+              },
             ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            if (state.error != null)
-              Container(
-                padding: ResponsiveUtils.cardPadding(context),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(state.error!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-            if (state.plan != null) ...[
-              if (state.plan!.syllabusGoals.isNotEmpty)
-                SubjectProgressTabs(fixedStudentId: widget.fixedStudentId)
-              else ...[
-                PlanSummaryCard(
-                  summary: state.plan!.summary,
-                  syllabusGoals: state.plan!.syllabusGoals,
-                ),
-                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-              ],
-              const PaceAdjustmentCard(),
-              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            ],
           ],
+        ],
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        TextField(
+          controller: _planNameController,
+          decoration: InputDecoration(
+            labelText: l10n.planName,
+            hintText: l10n.newStudyPlan,
+          ),
+        ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        SizedBox(
+          width: ResponsiveUtils.breakpointOf(context).isXs
+              ? double.infinity
+              : null,
+          child: FilledButton.icon(
+            onPressed: state.isGenerating ? null : _generatePlan,
+            icon: state.isGenerating
+                ? ResponsiveUtils.loaderInTouchTarget(size: AppIconSize.inline)
+                : const Icon(Icons.auto_awesome),
+            label: Text(
+              state.isGenerating ? l10n.generating : l10n.generatePlan,
+            ),
+          ),
+        ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        if (state.error != null)
+          Container(
+            padding: ResponsiveUtils.cardPadding(context),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Text(
+              state.error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+        if (state.plan != null) ...[
+          if (state.plan!.syllabusGoals.isNotEmpty)
+            SubjectProgressTabs(fixedStudentId: widget.fixedStudentId)
+          else ...[
+            PlanSummaryCard(
+              summary: state.plan!.summary,
+              syllabusGoals: state.plan!.syllabusGoals,
+            ),
+            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+          ],
+          const PaceAdjustmentCard(),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        ],
+      ],
     );
   }
 
-  void _openTutorMode(String topicId, String topicTitle, String subjectId,
-      {int durationMinutes = 45, String? scheduledSessionId}) {
+  void _openTutorMode(
+    String topicId,
+    String topicTitle,
+    String subjectId, {
+    int durationMinutes = 45,
+    String? scheduledSessionId,
+  }) {
     if (topicId.isEmpty || !mounted) return;
     Navigator.pushNamed(
       context,
@@ -506,7 +579,10 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   }
 
   Future<void> _openLessonBooking(
-      String topicId, String topicTitle, String subjectId) async {
+    String topicId,
+    String topicTitle,
+    String subjectId,
+  ) async {
     if (!mounted) return;
     final l10nCtx = AppLocalizations.of(context)!;
     final plannerService = ref.read(plannerServiceProvider);
@@ -520,7 +596,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         subjectId: subjectId,
         plannerService: plannerService,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref.read(plannerProvider.notifier).scheduleLesson(
+          await ref
+              .read(plannerProvider.notifier)
+              .scheduleLesson(
                 topicId: topicId,
                 topicTitle: topicTitle,
                 subjectId: subjectId,
@@ -544,13 +622,20 @@ class _PlanProgressSection extends ConsumerWidget {
         if (data.totalPlanDays == 0) {
           return Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: ResponsiveUtils.cardPadding(context),
               child: Row(
                 children: [
-                  Icon(Icons.bar_chart, color: Theme.of(context).colorScheme.onSurfaceVariant, size: 20),
+                  Icon(
+                    Icons.bar_chart,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    size: AppIconSize.inline,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(l10n.noDataUploaded, style: Theme.of(context).textTheme.bodyMedium),
+                    child: Text(
+                      l10n.noDataUploaded,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
                   ),
                 ],
               ),
@@ -559,12 +644,10 @@ class _PlanProgressSection extends ConsumerWidget {
         }
         return ProgressOverlayWidget(data: data);
       },
-      loading: () => const Padding(
-        padding: EdgeInsets.all(16),
-        child: LoadingIndicator(),
-      ),
+      loading: () =>
+          const Padding(padding: EdgeInsets.all(16), child: LoadingIndicator()),
       error: (err, _) => Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: ErrorRetryWidget(
           message: l10n.somethingWentWrong,
           onRetry: () => ref.invalidate(planProgressProvider),

@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -24,14 +28,18 @@ class SyllabusProgressCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (masteryStatesOverride != null && totalTopicsOverride != null) {
-      return _buildContent(context, masteryStatesOverride!, totalTopicsOverride!);
+      return _buildContent(
+        context,
+        masteryStatesOverride!,
+        totalTopicsOverride!,
+      );
     }
     return FutureBuilder<_ProgressData>(
       future: _loadProgress(),
       builder: (context, snapshot) {
         final l10n = AppLocalizations.of(context)!;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return _buildLoading(l10n);
+          return _buildLoading(context, l10n);
         }
         final data = snapshot.data;
         if (data == null) {
@@ -65,14 +73,17 @@ class SyllabusProgressCard extends StatelessWidget {
     return _ProgressData(masteryStates: states, totalTopics: totalTopics);
   }
 
-  Widget _buildLoading(AppLocalizations l10n) {
+  Widget _buildLoading(BuildContext context, AppLocalizations l10n) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const LinearProgressIndicator(),
+            const LinearProgressIndicator(
+              minHeight: AppTheme.regularProgressHeight,
+              borderRadius: AppTheme.progressRadius,
+            ),
             const SizedBox(height: 12),
             Text(l10n.loadingSyllabusProgress),
           ],
@@ -84,7 +95,7 @@ class SyllabusProgressCard extends StatelessWidget {
   Widget _buildEmpty(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Text(
           AppLocalizations.of(context)!.noDataUploaded,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -95,9 +106,15 @@ class SyllabusProgressCard extends StatelessWidget {
     );
   }
 
-  Widget _buildContent(BuildContext context, List<MasteryState> masteryStates, int totalTopics) {
+  Widget _buildContent(
+    BuildContext context,
+    List<MasteryState> masteryStates,
+    int totalTopics,
+  ) {
     final l10n = AppLocalizations.of(context)!;
-    final subjectMasteryStates = masteryStates.where((s) => s.topicId.isNotEmpty).toList();
+    final subjectMasteryStates = masteryStates
+        .where((s) => s.topicId.isNotEmpty)
+        .toList();
 
     final masteredCount = subjectMasteryStates
         .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
@@ -113,14 +130,20 @@ class SyllabusProgressCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.menu_book, color: Theme.of(context).colorScheme.primary, size: 20),
+                Icon(
+                  Icons.menu_book,
+                  color: Theme.of(context).colorScheme.primary,
+                  size: AppIconSize.inline,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     goal.subjectTitle.isNotEmpty
                         ? '${goal.subjectTitle} ${l10n.syllabusLabel}'
                         : l10n.syllabusLabel,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: AppWeight.emphasis,
+                    ),
                   ),
                 ),
               ],
@@ -137,9 +160,14 @@ class SyllabusProgressCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  formatPercent(
+                    progress * 100,
+                    l10n.localeName,
+                    minFractionDigits: 0,
+                    maxFractionDigits: 0,
+                  ),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                     color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
@@ -147,11 +175,14 @@ class SyllabusProgressCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(AppRadius.xs),
               child: LinearProgressIndicator(
                 value: progress,
-                minHeight: 6,
-                backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                minHeight: AppTheme.regularProgressHeight,
+                borderRadius: AppTheme.progressRadius,
+                backgroundColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest,
                 valueColor: AlwaysStoppedAnimation<Color>(
                   _getProgressColor(context, progress),
                 ),
@@ -171,17 +202,17 @@ class SyllabusProgressCard extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   ActionChip(
-                    avatar: const Icon(Icons.upload_file, size: 16),
+                    avatar: const Icon(Icons.upload_file, size: AppIconSize.small),
                     label: Text(l10n.uploadMaterials),
                     onPressed: () {},
                   ),
                   ActionChip(
-                    avatar: const Icon(Icons.quiz, size: 16),
+                    avatar: const Icon(Icons.quiz_outlined, size: AppIconSize.small),
                     label: Text(l10n.practiceQuestions),
                     onPressed: () {},
                   ),
                   ActionChip(
-                    avatar: const Icon(Icons.school, size: 16),
+                    avatar: const Icon(Icons.school, size: AppIconSize.small),
                     label: Text(l10n.startLesson),
                     onPressed: () {},
                   ),

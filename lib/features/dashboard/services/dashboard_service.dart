@@ -164,6 +164,7 @@ class DashboardService {
       final badges = badgesResult.data ?? [];
       return Result.success(badges.map((b) {
         return BadgeDisplay(
+          id: b['id'] as String?,
           name: (b['name'] as String?) ?? '',
           description: (b['description'] as String?) ?? '',
           category: (b['category'] as String?) ?? 'general',

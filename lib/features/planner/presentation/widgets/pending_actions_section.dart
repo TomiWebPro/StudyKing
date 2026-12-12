@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'pending_action_card.dart';
@@ -21,7 +22,7 @@ class PendingActionsSection extends ConsumerWidget {
           Row(
             children: [
               Icon(Icons.notifications_active,
-                  size: 18, color: Theme.of(context).colorScheme.primary),
+                  size: AppIconSize.inline, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 8),
               Text(l10n.pendingActions,
                   style: Theme.of(context).textTheme.titleMedium),

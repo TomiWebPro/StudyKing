@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -54,7 +55,7 @@ class SubjectProgressTabs extends ConsumerWidget {
                 children: [
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
+                    leading: RowLeading.avatar(
                       child: Text(goal.subjectTitle.isNotEmpty
                           ? goal.subjectTitle[0]
                           : 'S'),

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -23,14 +25,23 @@ class RoadmapsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
-    final activeRoadmaps = state.roadmaps.where((r) => r.status == 'active').toList();
-    final completedRoadmapsList = state.roadmaps.where((r) => r.status == 'completed').toList();
+    final activeRoadmaps = state.roadmaps
+        .where((r) => r.status == 'active')
+        .toList();
+    final completedRoadmapsList = state.roadmaps
+        .where((r) => r.status == 'completed')
+        .toList();
 
+    final padding = ResponsiveUtils.centeredPadding(
+      context,
+      ResponsiveUtils.screenPadding(context),
+      ResponsiveUtils.formMaxWidth,
+    );
     return FocusTraversalGroup(
       child: Column(
         children: [
           Padding(
-            padding: ResponsiveUtils.screenPadding(context),
+            padding: padding,
             child: SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -42,48 +53,33 @@ class RoadmapsTab extends ConsumerWidget {
           ),
           if (state.roadmaps.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              padding: padding.copyWith(top: 4, bottom: 4),
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: Text(
                   l10n.myRoadmaps,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                   ),
                 ),
               ),
             ),
           if (state.isLoadingRoadmaps)
-            const Expanded(
-              child: LoadingIndicator(),
-            )
+            const Expanded(child: LoadingIndicator())
           else if (state.roadmaps.isEmpty)
             Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.map,
-                        size: ResponsiveUtils.emptyStateIconSize(context),
-                        color: Theme.of(context)
-                            .colorScheme
-                            .onSurfaceVariant
-                            .withValues(alpha: 0.5)),
-                    const SizedBox(height: 16),
-                    Text(l10n.noRoadmapsYet,
-                        style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    Text(l10n.roadmapGoalHint,
-                        style: Theme.of(context).textTheme.bodyMedium),
-                  ],
-                ),
+              child: EmptyStateWidget(
+                icon: Icons.map,
+                title: l10n.noRoadmapsYet,
+                subtitle: l10n.roadmapsEmptyHelp,
               ),
             )
           else
             Expanded(
               child: ListView.builder(
-                padding: ResponsiveUtils.screenPadding(context),
-                itemCount: (activeRoadmaps.isNotEmpty ? 1 : 0) +
+                padding: padding,
+                itemCount:
+                    (activeRoadmaps.isNotEmpty ? 1 : 0) +
                     (completedRoadmapsList.isNotEmpty ? 1 : 0) +
                     state.roadmaps.length,
                 itemBuilder: (context, index) {
@@ -94,10 +90,11 @@ class RoadmapsTab extends ConsumerWidget {
                         padding: const EdgeInsets.only(top: 4, bottom: 4),
                         child: Text(
                           '${l10n.activeRoadmaps} (${activeRoadmaps.length})',
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                fontWeight: AppWeight.title,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
                         ),
                       );
                     }
@@ -110,7 +107,7 @@ class RoadmapsTab extends ConsumerWidget {
                       child: Text(
                         '${l10n.completedRoadmaps} (${completedRoadmapsList.length})',
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                           color: Theme.of(context).colorScheme.tertiary,
                         ),
                       ),
@@ -128,21 +125,28 @@ class RoadmapsTab extends ConsumerWidget {
                     roadmap = activeRoadmaps[adjustedIndex];
                   } else if (adjustedIndex - activeRoadmaps.length <
                       completedRoadmapsList.length) {
-                    roadmap = completedRoadmapsList[
-                        adjustedIndex - activeRoadmaps.length];
+                    roadmap =
+                        completedRoadmapsList[adjustedIndex -
+                            activeRoadmaps.length];
                   } else {
                     final other = state.roadmaps
-                        .where((r) =>
-                            r.status != 'active' && r.status != 'completed')
+                        .where(
+                          (r) =>
+                              r.status != 'active' && r.status != 'completed',
+                        )
                         .toList();
-                    final otherIndex = adjustedIndex -
+                    final otherIndex =
+                        adjustedIndex -
                         activeRoadmaps.length -
                         completedRoadmapsList.length;
                     if (otherIndex >= 0 && otherIndex < other.length) {
                       roadmap = other[otherIndex];
                     } else {
-                      roadmap = state.roadmaps[
-                          adjustedIndex.clamp(0, state.roadmaps.length - 1)];
+                      roadmap =
+                          state.roadmaps[adjustedIndex.clamp(
+                            0,
+                            state.roadmaps.length - 1,
+                          )];
                     }
                   }
                   return RoadmapCard(

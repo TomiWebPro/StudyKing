@@ -418,64 +418,64 @@ void main() {
     test('mentor and tutor section', () {
       expect(l10n.mentor, 'Mentor');
       expect(l10n.aiTutor, 'Tutor IA');
-      expect(l10n.startAiTutoring, 'Iniciar Tutoría IA');
-      expect(l10n.endLesson, 'Finalizar Lección');
+      expect(l10n.startAiTutoring, 'Iniciar tutoría IA');
+      expect(l10n.endLesson, 'Finalizar lección');
       expect(l10n.typeYourMessage, 'Escriba su mensaje...');
       expect(l10n.send, 'Enviar');
-      expect(l10n.progressReport, 'Informe de Progreso');
+      expect(l10n.progressReport, 'Informe de progreso');
       expect(l10n.askMentorAnything, 'Pregúntele a su mentor...');
       expect(l10n.mentorGreeting, 'Mentor IA');
       expect(l10n.mentorSubtitle, 'Su asistente académico personal IA');
       expect(l10n.startingLesson, 'Iniciando su lección...');
       expect(l10n.lessonTimeEnded,
           'El tiempo de lección terminó. Toque \'Finalizar Lección\' para terminar.');
-      expect(l10n.lessonComplete, 'Lección Completada');
+      expect(l10n.lessonComplete, 'Lección completada');
       expect(l10n.errorOccurred, 'Ocurrió un error. Intente de nuevo.');
       expect(l10n.errorWithResponse, 'Lo siento, encontré un error. Intente de nuevo.');
-      expect(l10n.inProgress, 'En Progreso');
+      expect(l10n.inProgress, 'En progreso');
       expect(l10n.completed, 'Completado');
-      expect(l10n.notStarted, 'No Iniciado');
+      expect(l10n.notStarted, 'No iniciado');
     });
 
     test('roadmap section', () {
       expect(l10n.roadmaps, 'Rutas de aprendizaje');
-      expect(l10n.createRoadmap, 'Crear Roadmap');
-      expect(l10n.roadmapGoal, 'Meta de Aprendizaje');
+      expect(l10n.createRoadmap, 'Crear ruta de aprendizaje');
+      expect(l10n.roadmapGoal, 'Meta de aprendizaje');
       expect(l10n.roadmapGoalHint, 'p. ej., Quiero aprender Python en 90 días');
-      expect(l10n.generateRoadmap, 'Generar Roadmap');
-      expect(l10n.myRoadmaps, 'Mis Roadmaps');
+      expect(l10n.generateRoadmap, 'Generar ruta de aprendizaje');
+      expect(l10n.myRoadmaps, 'Mis rutas de aprendizaje');
       expect(l10n.milestones, 'Hitos');
       expect(l10n.milestone, 'Hito');
-      expect(l10n.targetCompletion, 'Finalización Prevista');
-      expect(l10n.noRoadmapsYet, 'Aún no hay roadmaps');
+      expect(l10n.targetCompletion, 'Finalización prevista');
+      expect(l10n.noRoadmapsYet, 'Aún no hay rutas de aprendizaje');
       expect(l10n.timeline, 'Cronología');
     });
 
     test('notification settings section', () {
-      expect(l10n.enableNotifications, 'Habilitar Notificaciones');
-      expect(l10n.notificationPreferences, 'Preferencias de Notificaciones');
-      expect(l10n.dailyReminders, 'Recordatorios Diarios');
-      expect(l10n.revisionReminders, 'Recordatorios de Revisión');
-      expect(l10n.notifChannelLessons, 'Notificaciones de Lecciones');
-      expect(l10n.overworkAlerts, 'Alertas de Sobrecarga');
-      expect(l10n.planAdjustmentNotifications, 'Alertas de Ajuste de Plan');
-      expect(l10n.quietHours, 'Horas de Silencio');
-      expect(l10n.quietHoursStart, 'Inicio Horas de Silencio');
-      expect(l10n.quietHoursEnd, 'Fin Horas de Silencio');
+      expect(l10n.enableNotifications, 'Habilitar notificaciones');
+      expect(l10n.notificationPreferences, 'Preferencias de notificaciones');
+      expect(l10n.dailyReminders, 'Recordatorios diarios');
+      expect(l10n.revisionReminders, 'Recordatorios de revisión');
+      expect(l10n.notifChannelLessons, 'Notificaciones de lecciones');
+      expect(l10n.overworkAlerts, 'Alertas de sobrecarga');
+      expect(l10n.planAdjustmentNotifications, 'Alertas de ajuste de plan');
+      expect(l10n.quietHours, 'Horas de silencio');
+      expect(l10n.quietHoursStart, 'Inicio horas de silencio');
+      expect(l10n.quietHoursEnd, 'Fin horas de silencio');
     });
 
     test('comprehensive export section', () {
-      expect(l10n.exportComprehensiveReport, 'Exportar Informe Completo');
-      expect(l10n.comprehensiveCsv, 'CSV Completo');
-      expect(l10n.comprehensivePdf, 'PDF Completo');
-      expect(l10n.comprehensiveJson, 'JSON Completo');
+      expect(l10n.exportComprehensiveReport, 'Exportar informe completo');
+      expect(l10n.comprehensiveCsv, 'CSV completo');
+      expect(l10n.comprehensivePdf, 'PDF completo');
+      expect(l10n.comprehensiveJson, 'JSON completo');
       expect(l10n.comprehensiveReportExported, 'Informe completo exportado');
     });
 
     test('roadmap metrics section', () {
-      expect(l10n.activeRoadmaps, 'Roadmaps Activos');
-      expect(l10n.completedRoadmaps, 'Roadmaps Completados');
-      expect(l10n.progressBySubject, 'Progreso por Materia');
+      expect(l10n.activeRoadmaps, 'Rutas de aprendizaje activas');
+      expect(l10n.completedRoadmaps, 'Rutas de aprendizaje completadas');
+      expect(l10n.progressBySubject, 'Progreso por materia');
     });
 
     test('answer feedback section', () {
@@ -493,19 +493,19 @@ void main() {
 
     test('focus mode and timer section', () {
       expect(l10n.focusMode, 'Estudio');
-      expect(l10n.newFocusSession, 'Nueva Sesión de Enfoque');
+      expect(l10n.newFocusSession, 'Nueva sesión de enfoque');
       expect(l10n.refreshStats, 'Actualizar estadísticas');
-      expect(l10n.dailyLimitReached, 'Límite Diario Alcanzado');
+      expect(l10n.dailyLimitReached, 'Límite diario alcanzado');
       expect(l10n.dailyLimitReachedBody,
           'Ha alcanzado su límite diario de estudio. ¡Bien hecho! Descanse y vuelva mañana.');
       expect(l10n.breakTime, '¡Descanso!');
-      expect(l10n.focusTime, 'Tiempo de Enfoque');
+      expect(l10n.focusTime, 'Tiempo de enfoque');
       expect(l10n.timerRemaining, 'restante');
       expect(l10n.timerPaused, 'PAUSADO');
       expect(l10n.timerDone, '¡TERMINADO!');
       expect(l10n.resume, 'Reanudar');
       expect(l10n.pause, 'Pausar');
-      expect(l10n.markComplete, 'Marcar como Completado');
+      expect(l10n.markComplete, 'Marcar como completado');
     });
 
     test('CSV column labels', () {
@@ -514,54 +514,54 @@ void main() {
       expect(l10n.csvAllAttempts, 'TODOS LOS INTENTOS');
       expect(l10n.csvWeeklyTrend, 'TENDENCIA SEMANAL');
       expect(l10n.csvBadges, 'INSIGNIAS');
-      expect(l10n.csvColTotalAttempts, 'Intentos Totales');
+      expect(l10n.csvColTotalAttempts, 'Intentos totales');
       expect(l10n.csvColCorrect, 'Correctas');
       expect(l10n.csvColAccuracy, 'Precisión (%)');
       expect(l10n.csvColAvgTime, 'Tiempo Prom. (s)');
-      expect(l10n.csvColTotalHours, 'Horas Totales');
-      expect(l10n.csvColWeeklyActivity, 'Actividad Semanal');
-      expect(l10n.csvColDailyActivity, 'Actividad Diaria');
-      expect(l10n.csvColTopicsStudied, 'Temas Estudiados');
-      expect(l10n.csvColTopicId, 'ID del Tema');
-      expect(l10n.csvColMasteryLevel, 'Nivel de Dominio');
-      expect(l10n.csvColLastPracticed, 'Última Práctica');
-      expect(l10n.csvColReviewUrgency, 'Urgencia de Revisión');
-      expect(l10n.csvColQuestionId, 'ID de Pregunta');
-      expect(l10n.csvColSubjectId, 'ID de Materia');
+      expect(l10n.csvColTotalHours, 'Horas totales');
+      expect(l10n.csvColWeeklyActivity, 'Actividad semanal');
+      expect(l10n.csvColDailyActivity, 'Actividad diaria');
+      expect(l10n.csvColTopicsStudied, 'Temas estudiados');
+      expect(l10n.csvColTopicId, 'ID del tema');
+      expect(l10n.csvColMasteryLevel, 'Nivel de dominio');
+      expect(l10n.csvColLastPracticed, 'Última práctica');
+      expect(l10n.csvColReviewUrgency, 'Urgencia de revisión');
+      expect(l10n.csvColQuestionId, 'ID de pregunta');
+      expect(l10n.csvColSubjectId, 'ID de materia');
       expect(l10n.csvColTime, 'Tiempo (s)');
-      expect(l10n.csvColTimestamp, 'Marca de Tiempo');
+      expect(l10n.csvColTimestamp, 'Marca de tiempo');
       expect(l10n.csvColWeek, 'Semana');
       expect(l10n.csvColAttempts, 'Intentos');
       expect(l10n.csvColImprovement, 'Mejora');
-      expect(l10n.csvColBadgeName, 'Nombre de Insignia');
+      expect(l10n.csvColBadgeName, 'Nombre de insignia');
       expect(l10n.csvColBadgeDescription, 'Descripción');
-      expect(l10n.csvColDateUnlocked, 'Fecha de Desbloqueo');
+      expect(l10n.csvColDateUnlocked, 'Fecha de desbloqueo');
     });
 
     test('PDF report labels', () {
-      expect(l10n.pdfProgressReport, 'Informe de Progreso StudyKing');
-      expect(l10n.pdfOverallStatistics, 'Estadísticas Generales');
+      expect(l10n.pdfProgressReport, 'Informe de progreso StudyKing');
+      expect(l10n.pdfOverallStatistics, 'Estadísticas generales');
       expect(l10n.pdfMetric, 'Métrica');
       expect(l10n.pdfValue, 'Valor');
-      expect(l10n.pdfTopicMasteryBreakdown, 'Desglose de Dominio de Temas');
+      expect(l10n.pdfTopicMasteryBreakdown, 'Desglose de dominio de temas');
       expect(l10n.pdfTableAttempts, 'Intentos');
       expect(l10n.pdfTableLevel, 'Nivel');
       expect(l10n.pdfTableTopic, 'Tema');
-      expect(l10n.pdfBadgesEarned, 'Insignias Obtenidas');
-      expect(l10n.pdfRecentActivitySummary, 'Resumen de Actividad Reciente');
+      expect(l10n.pdfBadgesEarned, 'Insignias obtenidas');
+      expect(l10n.pdfRecentActivitySummary, 'Resumen de actividad reciente');
       expect(l10n.pdfNoMasteryData, 'Aún no hay datos de dominio.');
       expect(l10n.pdfNoBadges, 'Aún no hay insignias. ¡Sigue estudiando!');
     });
 
     test('upload content section', () {
-      expect(l10n.uploadContent, 'Subir Contenido');
+      expect(l10n.uploadContent, 'Subir contenido');
       expect(l10n.addStudyMaterials, 'Agregue materiales de estudio a su biblioteca');
       expect(l10n.titleRequired, 'Título *');
       expect(l10n.titleHint, 'p. ej. Notas del Capítulo 5');
       expect(l10n.subjectOptional, 'Materia (opcional)');
       expect(l10n.none, 'Ninguno');
-      expect(l10n.pasteText, 'Pegar Texto');
-      expect(l10n.urlLink, 'URL / Enlace');
+      expect(l10n.pasteText, 'Pegar texto');
+      expect(l10n.urlLink, 'URL / enlace');
       expect(l10n.urlRequired, 'URL *');
       expect(l10n.urlHint, 'https://example.com/notas');
       expect(l10n.contentRequired, 'Contenido *');
@@ -572,25 +572,25 @@ void main() {
     });
 
     test('plan summary and LLM task manager section', () {
-      expect(l10n.planSummary, 'Resumen del Plan');
+      expect(l10n.planSummary, 'Resumen del plan');
       expect(l10n.total, 'Total');
       expect(l10n.newTopics, 'nuevos');
       expect(l10n.reviewTopics, 'revisión');
       expect(l10n.coverage, 'Cobertura');
-      expect(l10n.studyDay, 'Día de Estudio');
+      expect(l10n.studyDay, 'Día de estudio');
       expect(l10n.rest, 'Descanso');
       expect(l10n.startTutoring, 'Iniciar tutoría');
       expect(l10n.failedToGeneratePlan, 'Error al generar el plan');
-      expect(l10n.llmTaskManager, 'Administrador de Tareas LLM');
+      expect(l10n.llmTaskManager, 'Administrador de tareas LLM');
       expect(l10n.noLlmTasksYet, 'Aún no hay tareas LLM');
       expect(l10n.cancelTask, 'Cancelar');
-      expect(l10n.testConnection, 'Probar Conexión');
+      expect(l10n.testConnection, 'Probar conexión');
       expect(l10n.testing, 'Probando...');
       expect(l10n.noPlanForToday, 'Sin plan para hoy');
-      expect(l10n.adjustPlan, 'Ajustar Plan');
+      expect(l10n.adjustPlan, 'Ajustar plan');
       expect(l10n.dismiss, 'Descartar');
-      expect(l10n.voiceInput, 'Entrada de Voz');
-      expect(l10n.captureImage, 'Capturar Imagen');
+      expect(l10n.voiceInput, 'Entrada de voz');
+      expect(l10n.captureImage, 'Capturar imagen');
       expect(l10n.camera, 'Cámara');
     });
 
@@ -606,7 +606,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (Precisión < 60 %)');
+      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)');
       expect(l10n.instrumentationDataExported, 'Datos de instrumentación exportados');
     });
   });

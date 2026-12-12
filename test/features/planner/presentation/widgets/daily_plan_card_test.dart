@@ -132,6 +132,8 @@ void main() {
         ),
       ));
 
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.event), findsOneWidget);
     });
 
@@ -216,6 +218,8 @@ void main() {
         ),
       ));
 
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.event), findsOneWidget);
       expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);
     });
@@ -237,6 +241,8 @@ void main() {
         ),
       ));
 
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.event));
       expect(capturedTopicId, 'topic-1');
       expect(capturedTopicTitle, 'Algebra');

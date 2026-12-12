@@ -1,4 +1,127 @@
 {
+  "tutorComposerHintCompact": "Chat",
+  "@tutorComposerHintCompact": {
+    "description": "Chat"
+  },
+  "lessonsLoadFailed": "Could not load lessons.",
+  "@lessonsLoadFailed": {
+    "description": "Could not load lessons."
+  },
+  "roadmapsEmptyHelp": "Create a learning roadmap to organize your goals and track milestones.",
+  "@roadmapsEmptyHelp": {
+    "description": "Create a learning roadmap to organize your goals and track milestones."
+  },
+  "mentorShortHint": "Ask me",
+  "@mentorShortHint": {
+    "description": "Ask me"
+  },
+  "severalSubjectsPlan": "Several subjects",
+  "@severalSubjectsPlan": {
+    "description": "Several subjects"
+  },
+  "oneSubjectPlan": "One subject",
+  "@oneSubjectPlan": {
+    "description": "One subject"
+  },
+  "roadmapsTab": "Roadmaps",
+  "@roadmapsTab": {
+    "description": "Roadmaps"
+  },
+  "focusTab": "Focus",
+  "@focusTab": {
+    "description": "Focus"
+  },
+  "subjectsTab": "Subjects",
+  "@subjectsTab": {
+    "description": "Subjects"
+  },
+  "homeTab": "Home",
+  "@homeTab": {
+    "description": "Home"
+  },
+  "topicMasteryCount": "{count, plural, one{1 topic} other{{count} topics}} · {level}",
+  "@topicMasteryCount": {
+    "description": "{count, plural, one{1 topic} other{{count} topics}} · {level}",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      },
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "validHours": "Enter 1 to 24 hours",
+  "@validHours": {
+    "description": "Enter 1 to 24 hours"
+  },
+  "positiveDays": "Enter at least one day",
+  "@positiveDays": {
+    "description": "Enter at least one day"
+  },
+  "hoursHelper": "Hours each day (1–24)",
+  "@hoursHelper": {
+    "description": "Hours each day (1–24)"
+  },
+  "daysHelper": "Number of study days",
+  "@daysHelper": {
+    "description": "Number of study days"
+  },
+  "feedbackStars": "{count} out of 5 stars",
+  "@feedbackStars": {
+    "description": "{count} out of 5 stars",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "speakerDisable": "Disable voice output",
+  "@speakerDisable": {
+    "description": "Disable voice output"
+  },
+  "speakerEnable": "Enable voice output",
+  "@speakerEnable": {
+    "description": "Enable voice output"
+  },
+  "lessonUnavailable": "No content yet",
+  "@lessonUnavailable": {
+    "description": "No content yet"
+  },
+  "planTab": "Plan",
+  "@planTab": {
+    "description": "Plan"
+  },
+  "additionalModes": "More ways to practice",
+  "@additionalModes": {
+    "description": "More ways to practice"
+  },
+  "heatmapDays": "Activity on {count, plural, =1{1 day} other{{count} days}}. Adjust to explore by day.",
+  "@heatmapDays": {
+    "description": "Activity on {count} days. Adjust to explore by day.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "heatMore": "More",
+  "@heatMore": {
+    "description": "More"
+  },
+  "heatLess": "Less",
+  "@heatLess": {
+    "description": "Less"
+  },
+  "senderMentor": "Mentor",
+  "@senderMentor": {"description": "Sender label on the AI mentor chat bubble"},
+  "tutorComposerHintShort": "Message",
+  "@tutorComposerHintShort": {"description": "Short tutor input hint on phones"},
+  "mentorCapabilityScheduleShort": "Schedule",
+  "@mentorCapabilityScheduleShort": {"description": "Mentor action to schedule a lesson"},
+  "mentorCapabilityTopicsShort": "Study topics",
+  "@mentorCapabilityTopicsShort": {"description": "Mentor action to choose a study topic"},
   "@@locale": "en",
   "appTitle": "StudyKing",
   "@appTitle": {

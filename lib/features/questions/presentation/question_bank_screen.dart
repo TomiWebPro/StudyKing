@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -670,7 +671,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       selectedType == QuestionType.multiChoice.name) ...[
                     const SizedBox(height: 16),
                     const Divider(),
-                    Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+                    Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
                     const SizedBox(height: 8),
                     ...[
                       if (selectedType == QuestionType.singleChoice.name)
@@ -1130,7 +1131,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                         selectedType == QuestionType.multiChoice.name) ...[
                       const SizedBox(height: 16),
                       const Divider(),
-                      Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+                      Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
                       const SizedBox(height: 8),
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(

@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class LearningInsightsCard extends StatelessWidget {
@@ -20,13 +23,13 @@ class LearningInsightsCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary, size: 20),
+                Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
                 Text(l10n.learningStyleInsightsTitle, style: Theme.of(context).textTheme.titleMedium),
               ],
@@ -70,14 +73,14 @@ class LearningInsightsCard extends StatelessWidget {
   Widget _buildInsightRow(BuildContext context, IconData icon, String label, String value) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        Icon(icon, size: AppIconSize.small, color: Theme.of(context).colorScheme.onSurfaceVariant),
         const SizedBox(width: 8),
         Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         )),
         const Spacer(),
         Text(value, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontWeight: FontWeight.bold,
+          fontWeight: AppWeight.emphasis,
         )),
       ],
     );

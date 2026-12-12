@@ -87,6 +87,8 @@ class VoiceService {
         onStatus: _handleSpeechStatus,
       );
       _isAvailable = available;
+      // Refresh microphone controls mounted before initialization finished.
+      if (available) _emitListeningState(_isListening);
       if (!available) {
         _emitError('Microphone permission is required.');
       }
@@ -105,6 +107,7 @@ class VoiceService {
   /// silently dropped.
   void _handleSpeechError(SpeechRecognitionError error) {
     _isAvailable = false;
+    _emitListeningState(false);
     _emitError('Speech recognition error');
   }
 
@@ -149,6 +152,7 @@ class VoiceService {
         onStatus: _handleSpeechStatus,
       );
       _isAvailable = hasPermission;
+      if (hasPermission) _emitListeningState(_isListening);
       if (!hasPermission) {
         _emitError('Microphone permission denied. Grant access in Settings.');
       }

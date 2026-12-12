@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -425,13 +427,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                 children: [
                   Text(
                     '${_currentIndex + 1}/${_questions.length}',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.title),
                   ),
                   Row(
                     children: [
                       Icon(
                         Icons.timer,
-                        size: 16,
+                        size: AppIconSize.small,
                         color: timeRemaining.inMinutes < 5
                             ? Theme.of(context).colorScheme.error
                             : null,
@@ -440,7 +442,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       Text(
                         formatDurationFromContext(context, timeRemaining),
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                           color: timeRemaining.inMinutes < 5
                               ? Theme.of(context).colorScheme.error
                               : null,
@@ -546,7 +548,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.quiz_outlined, size: 48,
+                Icon(Icons.quiz_outlined, size: AppIconSize.display,
                     color: Theme.of(context).colorScheme.primaryContainer),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                 Text(l10n.noQuestionsPracticeHint,
@@ -576,7 +578,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           children: [
             Text(
               l10n.examConfiguration,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             _buildDurationSelector(),
@@ -612,7 +614,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(l10n.examDuration, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text(l10n.examDuration, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title)),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Wrap(
           spacing: 8,
@@ -620,7 +622,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             label: Text(l10n.durationMinutes(d)),
             selected: _durationMinutes == d,
             onSelected: (_) => setState(() => _durationMinutes = d),
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
           )).toList(),
         ),
       ],
@@ -632,7 +634,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(l10n.difficultyDistribution,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title)),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Text(l10n.difficultyDistributionHint,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -718,7 +720,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           SizedBox(
             width: 32,
             child: Text(formatDecimal(value.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis)),
           ),
         ],
       ),
@@ -731,7 +733,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(l10n.numberOfQuestions, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text(l10n.numberOfQuestions, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title)),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Wrap(
           spacing: 8,
@@ -745,7 +747,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
               }),
               _loadQuestions(),
             },
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
           )).toList(),
         ),
       ],
@@ -772,7 +774,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           children: [
             Text(
               l10n.practiceComplete,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             _buildResultRow(l10n.totalQuestions, formatDecimal(result.questionResults.length.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),
@@ -803,7 +805,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             if (result.topicBreakdown.isNotEmpty) ...[
               Text(
                 l10n.topicBreakdown,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
               ),
               SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
               ...result.topicBreakdown.entries.map((e) => _buildResultRow(
@@ -814,7 +816,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             ],
             Text(
               l10n.questionsAtAGlance,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
             ...result.questionResults.map((qr) {
@@ -828,7 +830,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                   children: [
                     Icon(
                       qr.isCorrect ? Icons.check_circle : Icons.cancel,
-                      size: 16,
+                      size: AppIconSize.small,
                       color: qr.isCorrect
                           ? Theme.of(context).colorScheme.primary
                           : Theme.of(context).colorScheme.error,
@@ -846,7 +848,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     Text(
                       timeStr,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: isSlow ? FontWeight.bold : null,
+                        fontWeight: isSlow ? AppWeight.emphasis : null,
                         color: isSlow
                             ? Theme.of(context).colorScheme.error
                             : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -902,7 +904,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: Theme.of(context).textTheme.bodyLarge),
-          Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.bold)),
+          Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
         ],
       ),
     );

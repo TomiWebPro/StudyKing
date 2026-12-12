@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -9,12 +11,15 @@ import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorProgressTrackerProvider, mentorModelIdProvider;
+import 'package:studyking/features/mentor/providers/mentor_providers.dart'
+    show mentorProgressTrackerProvider, mentorModelIdProvider;
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show spacedRepetitionServiceProvider, masteryGraphServiceProvider;
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show spacedRepetitionServiceProvider, masteryGraphServiceProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show questionRepositoryProvider;
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -78,10 +83,10 @@ class _FakeQuestionRepository extends QuestionRepository {
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   _FakeSpacedRepetitionService()
-      : super(
-          questionRepo: _FakeQuestionRepository(),
-          attemptRepo: _FakeAttemptRepository(),
-        );
+    : super(
+        questionRepo: _FakeQuestionRepository(),
+        attemptRepo: _FakeAttemptRepository(),
+      );
 
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
@@ -99,12 +104,16 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async {
     return Result.success([]);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getMasterySnapshot(
+    String studentId,
+  ) async {
     return Result.success({
       'totalTopics': 0,
       'masteredTopics': 0,
@@ -115,19 +124,22 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   }
 
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async {
     return Result.success([]);
   }
 }
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: '',
-          ),
-        );
+    : super(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        ),
+      );
 
   @override
   Stream<String> chatStream({
@@ -157,11 +169,11 @@ class _FakeAttemptRepository extends AttemptRepository {
 
 class _FakeStudyProgressTracker extends StudyProgressTracker {
   _FakeStudyProgressTracker()
-      : super(
-          attemptRepo: _FakeAttemptRepository(),
-          masteryService: _FakeMasteryGraphService(),
-          l10n: lookupAppLocalizations(const Locale('en')),
-        );
+    : super(
+        attemptRepo: _FakeAttemptRepository(),
+        masteryService: _FakeMasteryGraphService(),
+        l10n: lookupAppLocalizations(const Locale('en')),
+      );
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
@@ -169,8 +181,11 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
   }
 
   @override
-  Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(int weeks,
-      {String? studentId, DateTime? now}) async {
+  Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(
+    int weeks, {
+    String? studentId,
+    DateTime? now,
+  }) async {
     return Result.success([]);
   }
 
@@ -191,15 +206,9 @@ Widget _buildTestApp({OnboardingService? onboardingService}) {
       spacedRepetitionServiceProvider.overrideWithValue(
         _FakeSpacedRepetitionService(),
       ),
-      questionRepositoryProvider.overrideWithValue(
-        _FakeQuestionRepository(),
-      ),
-      masteryGraphServiceProvider.overrideWithValue(
-        _FakeMasteryGraphService(),
-      ),
-      llmServiceProvider.overrideWithValue(
-        _FakeLlmService(),
-      ),
+      questionRepositoryProvider.overrideWithValue(_FakeQuestionRepository()),
+      masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
+      llmServiceProvider.overrideWithValue(_FakeLlmService()),
       mentorProgressTrackerProvider.overrideWithValue(
         _FakeStudyProgressTracker(),
       ),
@@ -212,6 +221,7 @@ Widget _buildTestApp({OnboardingService? onboardingService}) {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
+      routes: {AppRoutes.settings: (_) => const SettingsScreen()},
       home: const MainScreen(fixedStudentId: 'test-student'),
     ),
   );
@@ -263,7 +273,7 @@ void main() {
       await pumpAndSettleSafe(tester);
 
       expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.byType(NavigationDestination), findsNWidgets(6));
+      expect(find.byType(NavigationDestination), findsNWidgets(5));
     });
 
     testWidgets('starts with subjects tab selected', (tester) async {
@@ -274,7 +284,9 @@ void main() {
       expect(navBar.selectedIndex, 0);
     });
 
-    testWidgets('switching to practice tab updates selected index', (tester) async {
+    testWidgets('switching to practice tab updates selected index', (
+      tester,
+    ) async {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
@@ -285,7 +297,9 @@ void main() {
       expect(navBar.selectedIndex, 2);
     });
 
-    testWidgets('switching to mentor tab updates selected index', (tester) async {
+    testWidgets('switching to mentor tab updates selected index', (
+      tester,
+    ) async {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
@@ -296,26 +310,60 @@ void main() {
       expect(navBar.selectedIndex, 3);
     });
 
-    testWidgets('switching to focus mode tab updates selected index', (tester) async {
+    testWidgets('switching to focus mode tab updates selected index', (
+      tester,
+    ) async {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
-      await tester.tap(find.text('Study'));
+      await tester.tap(find.text('Focus'));
       await pumpAndSettleSafe(tester);
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 4);
     });
 
-    testWidgets('switching to settings tab updates selected index', (tester) async {
+    testWidgets('settings opens from the dashboard menu', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
       await pumpAndSettleSafe(tester);
 
-      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(navBar.selectedIndex, 5);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0,
+      );
+    });
+
+    testWidgets('desktop Settings covers the rail until Back', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_buildTestApp());
+      await pumpAndSettleSafe(tester);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(find.byType(NavigationRail), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NavigationRail>(find.byType(NavigationRail))
+            .selectedIndex,
+        0,
+      );
     });
 
     testWidgets('FAB opens dashboard screen', (tester) async {
@@ -370,13 +418,15 @@ void main() {
             () => Hive.deleteBoxFromDisk(HiveBoxNames.settings),
           );
 
-          await tester.pumpWidget(_buildTestApp(
-            onboardingService: OnboardingService(
-              storage: InMemoryOnboardingStorage({
-                OnboardingService.onboardingKey: true,
-              }),
+          await tester.pumpWidget(
+            _buildTestApp(
+              onboardingService: OnboardingService(
+                storage: InMemoryOnboardingStorage({
+                  OnboardingService.onboardingKey: true,
+                }),
+              ),
             ),
-          ));
+          );
           // The first frame's postframe callback runs
           // _handleFirstLaunch; it reaches
           // `await Hive.openBox(HiveBoxNames.settings)`, which
@@ -394,9 +444,11 @@ void main() {
           // continuations only run when pump flushes microtasks.
           // Pre-fix, the chain then called setState on the
           // disposed State ("setState() called after dispose()").
-          for (var i = 0;
-              i < 100 && !Hive.isBoxOpen(HiveBoxNames.settings);
-              i++) {
+          for (
+            var i = 0;
+            i < 100 && !Hive.isBoxOpen(HiveBoxNames.settings);
+            i++
+          ) {
             await tester.runAsync(
               () => Future<void>.delayed(const Duration(milliseconds: 10)),
             );

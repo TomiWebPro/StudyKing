@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -19,7 +23,7 @@ class WorkloadCard extends StatelessWidget {
 
     if (workload == null || workload!.totalQuestions == 0) {
       return Padding(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -47,32 +51,17 @@ class WorkloadCard extends StatelessWidget {
         .toList();
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: ResponsiveUtils.cardPadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Semantics(
-              headingLevel: 3,
-              child: Row(
-                children: [
-                  Icon(Icons.trending_up, color: Theme.of(context).colorScheme.primary),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.remainingWorkload,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ],
-              ),
-            ),
+        children: [
+          SectionHeader(icon: Icons.trending_up, title: l10n.remainingWorkload),
           const Divider(),
           Row(
             children: [
               RichText(
                 text: TextSpan(
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
+                  style: AppTheme.kpiStyle(context),
                   children: [
                     TextSpan(text: l10n.lessonsCount(totalLessons.toInt())),
                   ],
@@ -89,27 +78,38 @@ class WorkloadCard extends StatelessWidget {
           ),
           if (topicsNeedingAttention.isNotEmpty) ...[
             const SizedBox(height: 12),
-            ...topicsNeedingAttention.take(5).map((topic) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline, size: 14, color: Theme.of(context).colorScheme.error),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      resolveTopicName(topic.topicId),
-                      style: Theme.of(context).textTheme.bodySmall,
+            ...topicsNeedingAttention
+                .take(5)
+                .map(
+                  (topic) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          size: AppIconSize.small,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            resolveTopicName(topic.topicId),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        Text(
+                          _masteryLabel(topic.masteryLevel, l10n),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
                     ),
                   ),
-                  Text(
-                    _masteryLabel(topic.masteryLevel, l10n),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            )),
+                ),
           ],
         ],
       ),

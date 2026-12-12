@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -12,19 +14,17 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 ///
 /// Returns an empty list when the underlying call fails so the sheet can fall
 /// back to its empty state instead of crashing.
-final _weakTopicsProvider =
-    FutureProvider.autoDispose.family<List<MasteryState>, String>(
-  (ref, studentId) async {
-    final service = ref.watch(masteryGraphServiceProvider);
-    await service.init();
-    final result = await service.getWeakTopics(studentId);
-    if (result.isFailure) return <MasteryState>[];
-    return result.data ?? <MasteryState>[];
-  },
-);
+final _weakTopicsProvider = FutureProvider.autoDispose
+    .family<List<MasteryState>, String>((ref, studentId) async {
+      final service = ref.watch(masteryGraphServiceProvider);
+      await service.init();
+      final result = await service.getWeakTopics(studentId);
+      if (result.isFailure) return <MasteryState>[];
+      return result.data ?? <MasteryState>[];
+    });
 
 /// Presents only the subjects that actually contain weak topics, each annotated
-/// with a weak-topic count badge, so the student is guided to where they need
+/// with a weak-topic count, so the student is guided to where they need
 /// review most. Falls back to the [AppLocalizations.noWeakAreasFound] empty
 /// state when no weak topics exist.
 class WeakAreasSheet extends ConsumerWidget {
@@ -40,11 +40,12 @@ class WeakAreasSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final studentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+    final studentId =
+        ref.read(studentIdServiceProvider).getStudentId().data ?? '';
     final weakTopicsAsync = ref.watch(_weakTopicsProvider(studentId));
 
     return weakTopicsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const Center(child: LoadingIndicator()),
       error: (_, __) => _buildEmptyState(context, l10n),
       data: (weakTopics) => _buildContent(context, l10n, weakTopics),
     );
@@ -73,34 +74,31 @@ class WeakAreasSheet extends ConsumerWidget {
     }
 
     return SubjectSelectionSheet(
+      title: l10n.weakAreas,
       subjects: weakSubjects,
       onSubjectSelected: onSubjectSelected,
       subtitleBuilder: (subject) =>
           l10n.weakTopicsCount(weakBySubject[subject.id]!),
-      trailingBuilder: (subject) => _WeakTopicBadge(
-        label: l10n.weakTopicsCount(weakBySubject[subject.id]!),
-      ),
     );
   }
 
   Widget _buildEmptyState(BuildContext context, AppLocalizations l10n) {
     final theme = Theme.of(context);
     return SafeArea(
-      child: Container(
-        padding: const EdgeInsets.all(24),
+      child: SingleChildScrollView(
+        padding: ResponsiveUtils.sheetPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              Icons.check_circle_outline,
-              size: 48,
-              color: theme.colorScheme.primary,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              l10n.noWeakAreasFound,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium,
+            Text(l10n.weakAreas, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(Icons.check_circle, color: theme.colorScheme.primary),
+                const SizedBox(width: 12),
+                Expanded(child: Text(l10n.noWeakAreasFound)),
+              ],
             ),
           ],
         ),
@@ -108,7 +106,8 @@ class WeakAreasSheet extends ConsumerWidget {
     );
   }
 
-  static Future<void> show(BuildContext context, {
+  static Future<void> show(
+    BuildContext context, {
     required List<Subject> subjects,
     required void Function(Subject) onSubjectSelected,
   }) {
@@ -119,27 +118,6 @@ class WeakAreasSheet extends ConsumerWidget {
         subjects: subjects,
         onSubjectSelected: onSubjectSelected,
       ),
-    );
-  }
-}
-
-class _WeakTopicBadge extends StatelessWidget {
-  final String label;
-
-  const _WeakTopicBadge({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Chip(
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
-      label: Text(label),
-      labelStyle: theme.textTheme.labelSmall?.copyWith(
-        color: theme.colorScheme.onPrimaryContainer,
-      ),
-      backgroundColor: theme.colorScheme.primaryContainer,
-      padding: EdgeInsets.zero,
     );
   }
 }

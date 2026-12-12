@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -68,7 +69,7 @@ class ReviewAnswersScreen extends StatelessWidget {
                     child: Text(
                       '$index',
                       style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: AppWeight.title,
                         color: isCorrect
                             ? theme.colorScheme.onPrimaryContainer
                             : theme.colorScheme.onErrorContainer,
@@ -131,7 +132,7 @@ class ReviewAnswersScreen extends StatelessWidget {
             label,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
+              fontWeight: AppWeight.title,
             ),
           ),
         ),

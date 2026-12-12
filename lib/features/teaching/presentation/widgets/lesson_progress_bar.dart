@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -10,6 +14,7 @@ class LessonProgressBar extends StatelessWidget {
   final int exerciseCount;
   final int correctCount;
   final String topicTitle;
+  final bool showTopic;
   final LessonPlan? lessonPlan;
 
   const LessonProgressBar({
@@ -19,26 +24,26 @@ class LessonProgressBar extends StatelessWidget {
     required this.exerciseCount,
     required this.correctCount,
     required this.topicTitle,
+    this.showTopic = true,
     this.lessonPlan,
   });
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final progress =
-        (elapsedMinutes / plannedDurationMinutes).clamp(0.0, 1.0);
-    final remaining = (plannedDurationMinutes - elapsedMinutes)
-        .clamp(0, plannedDurationMinutes);
+    final progress = (elapsedMinutes / plannedDurationMinutes).clamp(0.0, 1.0);
+    final remaining = (plannedDurationMinutes - elapsedMinutes).clamp(
+      0,
+      plannedDurationMinutes,
+    );
     final isOvertime = elapsedMinutes > plannedDurationMinutes;
 
     return Container(
-      padding: ResponsiveUtils.cardPadding(context),
+      padding: ResponsiveUtils.screenPadding(context),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         border: Border(
-          bottom: BorderSide(
-            color: Theme.of(context).dividerColor,
-          ),
+          bottom: BorderSide(color: Theme.of(context).dividerColor),
         ),
       ),
       child: Column(
@@ -46,49 +51,63 @@ class LessonProgressBar extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    topicTitle,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                    overflow: TextOverflow.ellipsis,
+              if (!showTopic)
+                const Spacer()
+              else
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      topicTitle,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.title,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
-              ),
               Text(
                 isOvertime
-                    ? l10n.overtimeLabel(elapsedMinutes - plannedDurationMinutes)
+                    ? l10n.overtimeLabel(
+                        elapsedMinutes - plannedDurationMinutes,
+                      )
                     : l10n.remainingMinLabel(remaining),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: isOvertime
-                          ? Theme.of(context).colorScheme.error
-                          : remaining <= 5
-                              ? Theme.of(context).colorScheme.error
-                              : Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  color: isOvertime
+                      ? Theme.of(context).colorScheme.error
+                      : remaining <= 5
+                      ? Theme.of(context).colorScheme.error
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontWeight: AppWeight.title,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           Semantics(
-            label: formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            excludeSemantics: true,
+            label: l10n.lessonProgress,
+            value: formatPercent(
+              progress * 100,
+              l10n.localeName,
+              minFractionDigits: 0,
+              maxFractionDigits: 0,
+            ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(AppRadius.xs),
               child: LinearProgressIndicator(
                 value: progress,
-                minHeight: 6,
-                backgroundColor:
-                    Theme.of(context).colorScheme.surfaceContainerHighest,
+                minHeight: AppTheme.regularProgressHeight,
+                borderRadius: AppTheme.progressRadius,
+                backgroundColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest,
                 valueColor: AlwaysStoppedAnimation<Color>(
                   isOvertime
                       ? Theme.of(context).colorScheme.error
                       : remaining <= 5
-                          ? Theme.of(context).colorScheme.tertiary
-                          : Theme.of(context).colorScheme.primary,
+                      ? Theme.of(context).colorScheme.tertiary
+                      : Theme.of(context).colorScheme.primary,
                 ),
               ),
             ),
@@ -98,24 +117,24 @@ class LessonProgressBar extends StatelessWidget {
             _buildSectionTimeline(context),
           ],
           const SizedBox(height: 8),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _statChip(context, Icons.quiz_outlined, l10n.questionsCountLabel(exerciseCount)),
-              const SizedBox(width: 12),
               _statChip(
                 context,
-                Icons.check_circle_outline,
+                Icons.quiz_outlined,
+                l10n.questionsCountLabel(exerciseCount),
+              ),
+
+              _statChip(
+                context,
+                Icons.check_circle,
                 l10n.correctCountLabel(correctCount),
                 color: correctCount > 0
                     ? Theme.of(context).colorScheme.primary
                     : null,
-              ),
-              const Spacer(),
-              Text(
-                formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
               ),
             ],
           ),
@@ -148,33 +167,34 @@ class LessonProgressBar extends StatelessWidget {
                   isCompleted
                       ? Icons.check_circle
                       : isCurrentSection
-                          ? Icons.play_circle_filled
-                          : Icons.circle_outlined,
-                  size: 14,
+                      ? Icons.play_circle_filled
+                      : Icons.circle_outlined,
+                  size: AppIconSize.small,
                   color: isCompleted
                       ? Theme.of(context).colorScheme.primary
                       : isCurrentSection
-                          ? Theme.of(context).colorScheme.tertiary
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ? Theme.of(context).colorScheme.tertiary
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  section.title,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontWeight: isCurrentSection ? FontWeight.w600 : null,
-                        color: isCompleted
-                            ? Theme.of(context).colorScheme.onSurfaceVariant
-                            : isCurrentSection
-                                ? Theme.of(context).colorScheme.onSurface
-                                : Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                Expanded(
+                  child: Text(
+                    section.title,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontWeight: isCurrentSection ? AppWeight.title : null,
+                      color: isCompleted
+                          ? Theme.of(context).colorScheme.onSurfaceVariant
+                          : isCurrentSection
+                          ? Theme.of(context).colorScheme.onSurface
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-                const Spacer(),
                 Text(
                   l10n.durationMinutes(section.durationMinutes),
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -184,21 +204,26 @@ class LessonProgressBar extends StatelessWidget {
     );
   }
 
-  Widget _statChip(BuildContext context, IconData icon, String label, {Color? color}) {
+  Widget _statChip(
+    BuildContext context,
+    IconData icon,
+    String label, {
+    Color? color,
+  }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
           icon,
-          size: 14,
+          size: AppIconSize.small,
           color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
         ),
         const SizedBox(width: 4),
         Text(
           label,
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+            color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       ],
     );

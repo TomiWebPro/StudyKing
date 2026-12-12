@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show settingsProvider;
@@ -141,7 +143,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                         ? SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: LoadingIndicator(strokeWidth: 2),
                           )
                         : Text(l10n.skip),
                   ),
@@ -175,7 +177,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                               ? SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(
+                                  child: LoadingIndicator(
                                     strokeWidth: 2,
                                     color: Theme.of(
                                       context,
@@ -269,7 +271,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 Text(
                   l10n.aiConfiguration,
                   style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -301,7 +303,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                           l10n.whatIsApiKey,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: AppWeight.title,
                           ),
                         ),
                       ],
@@ -343,7 +345,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
           Text(
             title,
             style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: AppWeight.emphasis,
             ),
             textAlign: TextAlign.center,
           ),

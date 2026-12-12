@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -50,17 +53,12 @@ class TopicDetailScreen extends ConsumerWidget {
         ],
       ),
       body: allMasteryAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: LoadingIndicator()),
         error: (e, _) => Center(child: Text(l10n.errorLoadingSourceWithDetail('$e'))),
         data: (allMastery) {
           final state = allMastery.where((s) => s.topicId == topicId).firstOrNull;
           if (state == null) {
-            return Center(
-              child: Text(
-                l10n.noTopicDataYet,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            );
+            return EmptyStateWidget(icon: Icons.insights, title: l10n.noTopicDataYet);
           }
           return _TopicDetailBody(
             state: state,
@@ -248,7 +246,7 @@ class _TopicDetailBody extends StatelessWidget {
                   )),
                   const SizedBox(height: 4),
                   Text(value, style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                     color: color,
                   )),
                 ],
@@ -268,7 +266,7 @@ class _TopicDetailBody extends StatelessWidget {
         child: Column(
           children: [
             Text(value, style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: AppWeight.emphasis,
               color: color,
             )),
             const SizedBox(height: 2),

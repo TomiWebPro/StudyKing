@@ -633,7 +633,7 @@ void main() {
         expect(result.isSuccess, isTrue);
         final specifics =
             showCallArguments()['platformSpecifics'] as Map<Object?, Object?>;
-        expect(specifics['channelName'], 'Mensajes del Mentor');
+        expect(specifics['channelName'], 'Mensajes del mentor');
       });
     });
 
@@ -704,7 +704,7 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         final args = showCallArguments();
-        expect(args['title'], 'Sesión Completada');
+        expect(args['title'], 'Sesión completada');
         expect(args['body'], 'Sesión completada: 25m');
         final specifics = args['platformSpecifics'] as Map<Object?, Object?>;
         expect(specifics['channelName'], 'Notificaciones de StudyKing');

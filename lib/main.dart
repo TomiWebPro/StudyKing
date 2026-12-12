@@ -46,7 +46,6 @@ import 'core/data/repositories/plan_adherence_repository.dart';
 import 'features/planner/services/planner_service.dart';
 import 'features/settings/data/models/user_profile_model.dart';
 import 'features/settings/data/models/accessibility_preferences.dart';
-import 'features/settings/presentation/settings_screen.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
@@ -77,9 +76,11 @@ Future<void> _runAutoBackupCheck() async {
   try {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
     final box = Hive.box(HiveBoxNames.settings);
-    final intervalDays = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    final intervalDays =
+        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
     if (intervalDays <= 0) return;
-    final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
+    final lastBackupStr =
+        box.get('lastAutoBackupDate', defaultValue: '') as String;
     if (lastBackupStr.isEmpty) return;
     final lastBackup = DateTime.tryParse(lastBackupStr);
     if (lastBackup == null) return;
@@ -111,7 +112,9 @@ Future<void> _runAutoBackupCheck() async {
 /// Builds an [LlmConfiguration] from persisted [SettingsBox] values for
 /// constructing the [MentorService] used by the [EngagementScheduler].
 LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
-  final apiKey = _effectiveApiKey.isNotEmpty ? _effectiveApiKey : settings.apiKey;
+  final apiKey = _effectiveApiKey.isNotEmpty
+      ? _effectiveApiKey
+      : settings.apiKey;
   final providerName = settings.llmProviderName.isNotEmpty
       ? settings.llmProviderName
       : 'openRouter';
@@ -141,7 +144,9 @@ LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
     apiKey: apiKey,
     baseUrl: settings.apiBaseUrl,
     model: modelId,
-    requestTimeout: Duration(seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt()),
+    requestTimeout: Duration(
+      seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt(),
+    ),
     backupProvider: backupProvider,
     backupApiKey: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
     backupBaseUrl: backupBaseUrl?.isNotEmpty == true ? backupBaseUrl : null,
@@ -216,10 +221,11 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         } else if (profile != null && profile.language.isEmpty) {
           // First launch with existing profile but no saved language.
           // Detect the device locale and persist it so it is never re-detected.
-          final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-          final detectedLang = AppLocale.fromLocale(deviceLocale)
-              .locale
-              .languageCode;
+          final deviceLocale =
+              WidgetsBinding.instance.platformDispatcher.locale;
+          final detectedLang = AppLocale.fromLocale(
+            deviceLocale,
+          ).locale.languageCode;
           setInitialLanguageCode(detectedLang);
           await initSettingsRepo.saveProfileData(
             profile.copyWith(language: detectedLang),
@@ -247,31 +253,39 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       // widget tree renders with default settings before _loadSettings() completes.
       preloadSettings(settings);
       final secureKey = (await _secureApiKeyService!.getApiKey()).data ?? '';
-      final secureBackupKey = (await _secureApiKeyService!.getBackupApiKey()).data ?? '';
+      final secureBackupKey =
+          (await _secureApiKeyService!.getBackupApiKey()).data ?? '';
       if (secureKey.isEmpty && settings.apiKey.isNotEmpty) {
         await _secureApiKeyService!.saveApiKey(settings.apiKey);
         _mainLogger.i('Migrated API key from Hive to secure storage');
       }
       _effectiveApiKey = secureKey.isNotEmpty ? secureKey : settings.apiKey;
-      _effectiveBackupApiKey = secureBackupKey.isNotEmpty ? secureBackupKey : settings.backupApiKey;
+      _effectiveBackupApiKey = secureBackupKey.isNotEmpty
+          ? secureBackupKey
+          : settings.backupApiKey;
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
 
     try {
       final masteryService = MasteryGraphService();
-      _mainLogger.w('Using English locale fallback for EngagementScheduler during startup');
+      _mainLogger.w(
+        'Using English locale fallback for EngagementScheduler during startup',
+      );
       final defaultL10n = lookupAppLocalizations(const Locale('en'));
 
       // Build LLM config + MentorService so proactive wellbeing nudges can fire
       // from the daily check timer (Vision: mentor off-period engagement).
-      final config = settings != null ? _buildLlmConfigFromSettings(settings) : null;
+      final config = settings != null
+          ? _buildLlmConfigFromSettings(settings)
+          : null;
       // Both the proactive MentorService and the EngagementScheduler must
       // address the persisted student; falling back to the scheduler's
       // `'default'` id silently attributes every nudge to a student that
       // never exists.
       final schedulerStudentId =
-          studentIdService.getStudentId().data ?? EngagementSchedulerConfig.fallbackStudentId;
+          studentIdService.getStudentId().data ??
+          EngagementSchedulerConfig.fallbackStudentId;
       MentorService? mentorService;
       if (config != null) {
         final provider = config.provider;
@@ -354,18 +368,21 @@ class DestinationData {
   });
 }
 
-List<DestinationData> _buildDestinations(AppLocalizations l10n, {bool isWideScreen = false}) {
+List<DestinationData> _buildDestinations(
+  AppLocalizations l10n, {
+  bool isWideScreen = false,
+}) {
   final all = [
     DestinationData(
       icon: Icons.dashboard_outlined,
       selectedIcon: Icons.dashboard,
-      label: l10n.dashboard,
+      label: isWideScreen ? l10n.dashboard : l10n.homeTab,
       tooltip: l10n.dashboard,
     ),
     DestinationData(
       icon: Icons.school_outlined,
       selectedIcon: Icons.school,
-      label: l10n.subjects,
+      label: isWideScreen ? l10n.subjects : l10n.subjectsTab,
       tooltip: l10n.subjects,
     ),
     DestinationData(
@@ -383,14 +400,8 @@ List<DestinationData> _buildDestinations(AppLocalizations l10n, {bool isWideScre
     DestinationData(
       icon: Icons.menu_book_outlined,
       selectedIcon: Icons.menu_book,
-      label: l10n.focusMode,
+      label: isWideScreen ? l10n.focusMode : l10n.focusTab,
       tooltip: l10n.focusMode,
-    ),
-    DestinationData(
-      icon: Icons.settings_outlined,
-      selectedIcon: Icons.settings,
-      label: l10n.settings,
-      tooltip: l10n.settings,
     ),
   ];
   return all;
@@ -403,7 +414,8 @@ class StudyKingApp extends ConsumerStatefulWidget {
   ConsumerState<StudyKingApp> createState() => _StudyKingAppState();
 }
 
-class _StudyKingAppState extends ConsumerState<StudyKingApp> with WidgetsBindingObserver {
+class _StudyKingAppState extends ConsumerState<StudyKingApp>
+    with WidgetsBindingObserver {
   bool _providersInited = false;
   bool _initialized = false;
   Timer? _autoBackupTimer;
@@ -457,29 +469,37 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp> with WidgetsBinding
       _engagementScheduler?.updateSettings(settings);
       if (!_providersInited) {
         _providersInited = true;
-        ref.read(apiKeyProvider.notifier).state = _effectiveApiKey.isNotEmpty ? _effectiveApiKey : settings.apiKey;
+        ref.read(apiKeyProvider.notifier).state = _effectiveApiKey.isNotEmpty
+            ? _effectiveApiKey
+            : settings.apiKey;
         ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
         final providerName = settings.llmProviderName;
         if (providerName.isNotEmpty) {
-          ref.read(llmProviderProvider.notifier).state = LlmProvider.values.firstWhere(
-            (p) => p.name == providerName,
-            orElse: () => LlmProvider.openRouter,
-          );
+          ref.read(llmProviderProvider.notifier).state = LlmProvider.values
+              .firstWhere(
+                (p) => p.name == providerName,
+                orElse: () => LlmProvider.openRouter,
+              );
         }
         final backupProviderName = settings.backupLlmProviderName;
         if (backupProviderName.isNotEmpty) {
-          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider.values.firstWhere(
-            (p) => p.name == backupProviderName,
-            orElse: () => LlmProvider.openRouter,
-          );
+          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider
+              .values
+              .firstWhere(
+                (p) => p.name == backupProviderName,
+                orElse: () => LlmProvider.openRouter,
+              );
         }
-        final effectiveBackupApiKey = _effectiveBackupApiKey.isNotEmpty ? _effectiveBackupApiKey : settings.backupApiKey;
+        final effectiveBackupApiKey = _effectiveBackupApiKey.isNotEmpty
+            ? _effectiveBackupApiKey
+            : settings.backupApiKey;
         if (effectiveBackupApiKey.isNotEmpty) {
           ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
         }
         if (settings.backupBaseUrl.isNotEmpty) {
-          ref.read(backupBaseUrlProvider.notifier).state = settings.backupBaseUrl;
+          ref.read(backupBaseUrlProvider.notifier).state =
+              settings.backupBaseUrl;
         }
         if (settings.backupModel.isNotEmpty) {
           ref.read(backupModelProvider.notifier).state = settings.backupModel;
@@ -488,11 +508,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp> with WidgetsBinding
       }
     });
     final locale = ref.watch(localeProvider);
-    
+
     final systemBoldText = MediaQuery.boldTextOf(context) || settings.boldText;
     final systemHighContrast = MediaQuery.highContrastOf(context);
 
-    final effectiveFontSize = settings.fontSize.clamp(UiConfig.minFontSize, UiConfig.maxFontSize);
+    final effectiveFontSize = settings.fontSize.clamp(
+      UiConfig.minFontSize,
+      UiConfig.maxFontSize,
+    );
 
     final useHighContrast = systemHighContrast || settings.highContrastEnabled;
 
@@ -509,14 +532,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp> with WidgetsBinding
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
       builder: (context, child) {
-        final systemTextScale = MediaQuery.textScalerOf(context).scale(1.0);
-        final scaledFontSize = effectiveFontSize / 16.0;
-        final totalScale =
-            (systemTextScale * scaledFontSize).clamp(1.0, 2.0);
         return MediaQuery(
           data: MediaQuery.of(context).copyWith(
             boldText: systemBoldText,
-            textScaler: TextScaler.linear(totalScale),
+            disableAnimations:
+                settings.reduceMotion ||
+                MediaQuery.disableAnimationsOf(context),
           ),
           child: child!,
         );
@@ -537,14 +558,27 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp> with WidgetsBinding
         ),
       },
       theme: useHighContrast
-          ? AppTheme.highContrastLightTheme(fontSize: effectiveFontSize, largeTouchTargets: settings.largeTouchTargets)
-          : AppTheme.lightTheme(fontSize: effectiveFontSize, largeTouchTargets: settings.largeTouchTargets),
+          ? AppTheme.highContrastLightTheme(
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            )
+          : AppTheme.lightTheme(
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            ),
       darkTheme: useHighContrast
-          ? AppTheme.highContrastDarkTheme(fontSize: effectiveFontSize, largeTouchTargets: settings.largeTouchTargets)
-          : AppTheme.darkTheme(fontSize: effectiveFontSize, largeTouchTargets: settings.largeTouchTargets),
+          ? AppTheme.highContrastDarkTheme(
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            )
+          : AppTheme.darkTheme(
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            ),
       themeMode: settings.themeModeEnum,
       home: const MainScreen(),
-      onGenerateRoute: (settings) => onGenerateRoute(settings, ref.read(studentIdServiceProvider)),
+      onGenerateRoute: (settings) =>
+          onGenerateRoute(settings, ref.read(studentIdServiceProvider)),
     );
   }
 }
@@ -553,7 +587,11 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
   const _AppScrollBehavior();
 
   @override
-  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) {
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
     switch (getPlatform(context)) {
       case TargetPlatform.iOS:
       case TargetPlatform.macOS:
@@ -562,21 +600,18 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
       case TargetPlatform.fuchsia:
       case TargetPlatform.linux:
       case TargetPlatform.windows:
-        return Scrollbar(
-          controller: details.controller,
-          child: child,
-        );
+        return Scrollbar(controller: details.controller, child: child);
     }
   }
 
   @override
   Set<PointerDeviceKind> get dragDevices => {
-        PointerDeviceKind.touch,
-        PointerDeviceKind.mouse,
-        PointerDeviceKind.stylus,
-        PointerDeviceKind.trackpad,
-        PointerDeviceKind.unknown,
-      };
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.unknown,
+  };
 }
 
 class MainScreen extends ConsumerStatefulWidget {
@@ -593,9 +628,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   bool _showApiKeyBanner = false;
   bool _apiKeyBannerDismissed = false;
   static const String _bannerDismissedTimeKey = 'apiKeyBannerDismissedTime';
-  static const String _bannerPermanentlyDismissedKey = 'apiKeyBannerPermanentlyDismissed';
+  static const String _bannerPermanentlyDismissedKey =
+      'apiKeyBannerPermanentlyDismissed';
 
-  final _navigatorKeys = List.generate(6, (_) => GlobalKey<NavigatorState>());
+  final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
   late final List<Widget> _tabNavigators;
 
   @override
@@ -607,7 +643,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _handleFirstLaunch() async {
     try {
-      final result = await ref.read(onboardingServiceProvider).isOnboardingNeeded();
+      final result = await ref
+          .read(onboardingServiceProvider)
+          .isOnboardingNeeded();
       final isFirst = result.data ?? false;
       if (isFirst && mounted) {
         await showDialog(
@@ -621,12 +659,16 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         final settingsBox = await Hive.openBox(HiveBoxNames.settings);
         if (!mounted) return;
         final apiKey = settingsBox.get('apiKey', defaultValue: '') as String;
-        final permanentlyDismissed = settingsBox.get(_bannerPermanentlyDismissedKey, defaultValue: false) as bool;
+        final permanentlyDismissed =
+            settingsBox.get(_bannerPermanentlyDismissedKey, defaultValue: false)
+                as bool;
         final dismissedTime = settingsBox.get(_bannerDismissedTimeKey) as int?;
-        final shouldShow = apiKey.isEmpty &&
+        final shouldShow =
+            apiKey.isEmpty &&
             !permanentlyDismissed &&
             (dismissedTime == null ||
-                DateTime.now().millisecondsSinceEpoch - dismissedTime > Timeouts.week.inMilliseconds);
+                DateTime.now().millisecondsSinceEpoch - dismissedTime >
+                    Timeouts.week.inMilliseconds);
         if (shouldShow) {
           setState(() => _showApiKeyBanner = true);
         }
@@ -646,7 +688,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService.shared.getDaysSinceLastActivity();
+      final daysSinceLastActivity = StudentIdService.shared
+          .getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
@@ -678,7 +721,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (needsExtension == true && mounted) {
-        await plannerService.planService.extendPlan(studentId, daysSinceLastActivity);
+        await plannerService.planService.extendPlan(
+          studentId,
+          daysSinceLastActivity,
+        );
       }
     } catch (e) {
       _mainLogger.w('Plan auto-extension check failed: $e');
@@ -694,13 +740,17 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
       final session = sessions.first;
       final l10n = AppLocalizations.of(context)!;
-      final timeStr = DateFormat.jm(l10n.localeName).format(session.startTime.toLocal());
+      final timeStr = DateFormat.jm(
+        l10n.localeName,
+      ).format(session.startTime.toLocal());
 
       final action = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.orphanedSessionFound),
-          content: Text(l10n.orphanedSessionMessage(session.topicTitle, timeStr)),
+          content: Text(
+            l10n.orphanedSessionMessage(session.topicTitle, timeStr),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'dismiss'),
@@ -730,7 +780,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(studentId: StudentIdService.shared.getStudentId().data ?? ''),
+        rootScreen: DashboardScreen(
+          studentId: StudentIdService.shared.getStudentId().data ?? '',
+        ),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(
@@ -753,19 +805,16 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         rootScreen: const FocusTimerScreen(),
         navigatorKey: _navigatorKeys[4],
       ),
-      TabNavigator(
-        key: const ValueKey('tab_settings'),
-        rootScreen: const SettingsScreen(),
-        navigatorKey: _navigatorKeys[5],
-      ),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
-    final reduceMotion = ref.watch(settingsProvider).reduceMotion;
+
+    final reduceMotion =
+        ref.watch(settingsProvider).reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _engagementScheduler?.updateLocalization(l10n);
@@ -775,9 +824,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     final bodyContent = reduceMotion
         ? KeyedSubtree(
             key: ValueKey(_selectedIndex),
-            child: RepaintBoundary(
-              child: _tabNavigators[_selectedIndex],
-            ),
+            child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
           )
         : AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
@@ -785,51 +832,84 @@ class _MainScreenState extends ConsumerState<MainScreen> {
             switchOutCurve: Curves.easeOut,
             child: KeyedSubtree(
               key: ValueKey(_selectedIndex),
-              child: RepaintBoundary(
-                child: _tabNavigators[_selectedIndex],
-              ),
+              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
             ),
           );
 
+    return StudyKingShell(
+      selectedIndex: _selectedIndex,
+      onSelected: (index) => setState(() => _selectedIndex = index),
+      bodyContent: bodyContent,
+      banner: _showApiKeyBanner && !_apiKeyBannerDismissed
+          ? ApiKeyBanner(
+              onDismiss: () {
+                setState(() => _apiKeyBannerDismissed = true);
+                Hive.openBox(HiveBoxNames.settings).then((box) {
+                  box.put(
+                    _bannerDismissedTimeKey,
+                    DateTime.now().millisecondsSinceEpoch,
+                  );
+                });
+              },
+              onDontShowAgain: () {
+                setState(() => _apiKeyBannerDismissed = true);
+                Hive.openBox(HiveBoxNames.settings).then((box) {
+                  box.put(_bannerPermanentlyDismissedKey, true);
+                });
+              },
+            )
+          : null,
+    );
+  }
+}
+
+/// Shared navigation chrome. Destinations use the same indices at all widths.
+class StudyKingShell extends StatelessWidget {
+  const StudyKingShell({
+    super.key,
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.bodyContent,
+    this.banner,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final Widget bodyContent;
+  final Widget? banner;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     return Semantics(
       explicitChildNodes: true,
       child: Scaffold(
         body: Column(
           children: [
-            if (_showApiKeyBanner && !_apiKeyBannerDismissed)
-              ApiKeyBanner(
-                onDismiss: () {
-                  setState(() => _apiKeyBannerDismissed = true);
-                  Hive.openBox(HiveBoxNames.settings).then((box) {
-                    box.put(_bannerDismissedTimeKey, DateTime.now().millisecondsSinceEpoch);
-                  });
-                },
-                onDontShowAgain: () {
-                  setState(() => _apiKeyBannerDismissed = true);
-                  Hive.openBox(HiveBoxNames.settings).then((box) {
-                    box.put(_bannerPermanentlyDismissedKey, true);
-                  });
-                },
-              ),
+            if (banner != null) banner!,
             Expanded(
               child: isWideScreen
                   ? Row(
                       children: [
                         NavigationRail(
-                          selectedIndex: _selectedIndex,
-                          onDestinationSelected: (index) {
-                            setState(() {
-                              _selectedIndex = index;
-                            });
-                          },
-                          labelType: NavigationRailLabelType.all,
-                          destinations: _buildDestinations(l10n, isWideScreen: true).map((d) {
-                            return NavigationRailDestination(
-                              icon: Icon(d.icon),
-                              selectedIcon: Icon(d.selectedIcon),
-                              label: Text(d.label),
-                            );
-                          }).toList(),
+                          selectedIndex: selectedIndex,
+                          onDestinationSelected: onSelected,
+                          scrollable: true,
+                          labelType:
+                              MediaQuery.textScalerOf(context).scale(14) > 21
+                              ? NavigationRailLabelType.selected
+                              : NavigationRailLabelType.all,
+                          destinations:
+                              _buildDestinations(l10n, isWideScreen: true).map((
+                                d,
+                              ) {
+                                return NavigationRailDestination(
+                                  icon: Icon(d.icon),
+                                  selectedIcon: Icon(d.selectedIcon),
+                                  label: Text(d.label, maxLines: 1),
+                                );
+                              }).toList(),
                         ),
                         const VerticalDivider(width: 1, thickness: 1),
                         Expanded(child: bodyContent),
@@ -841,21 +921,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         ),
         bottomNavigationBar: isWideScreen
             ? null
-            : NavigationBar(
-                selectedIndex: _selectedIndex,
-                onDestinationSelected: (index) {
-                  setState(() {
-                    _selectedIndex = index;
-                  });
-                },
-                labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
-                destinations: _buildDestinations(l10n).map((d) {
-                  return NavigationDestination(
-                    icon: Icon(d.icon),
-                    selectedIcon: Icon(d.selectedIcon),
-                    label: d.label,
-                  );
-                }).toList(),
+            : MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.05,
+                child: NavigationBar(
+                  selectedIndex: selectedIndex,
+                  onDestinationSelected: onSelected,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  destinations: _buildDestinations(l10n).map((d) {
+                    return NavigationDestination(
+                      icon: Icon(d.icon),
+                      selectedIcon: Icon(d.selectedIcon),
+                      tooltip: d.tooltip,
+                      label: d.label,
+                    );
+                  }).toList(),
+                ),
               ),
       ),
     );

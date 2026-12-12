@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -38,7 +41,7 @@ class ExportSection extends ConsumerWidget {
           child: Text(
             l10n.exportComprehensiveReport,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
           ),
         ),
@@ -58,17 +61,17 @@ class ExportSection extends ConsumerWidget {
           children: [
             TextButton.icon(
               onPressed: () => _exportCSV(context, exportService, studentId),
-              icon: const Icon(Icons.table_chart, size: 18),
+              icon: const Icon(Icons.table_chart, size: AppIconSize.inline),
               label: Text(l10n.exportCsv),
             ),
             TextButton.icon(
               onPressed: () => _exportPDF(context, exportService, studentId),
-              icon: const Icon(Icons.picture_as_pdf, size: 18),
+              icon: const Icon(Icons.picture_as_pdf, size: AppIconSize.inline),
               label: Text(l10n.exportPdf),
             ),
             TextButton.icon(
               onPressed: () => _exportJSON(context, exportService, studentId),
-              icon: const Icon(Icons.code, size: 18),
+              icon: const Icon(Icons.code, size: AppIconSize.inline),
               label: Text(l10n.labelJson),
             ),
           ],
@@ -80,48 +83,48 @@ class ExportSection extends ConsumerWidget {
           children: [
             TextButton.icon(
               onPressed: () => _exportProgressCSV(context, tracker, studentId),
-              icon: Icon(Icons.download, size: 16,
+              icon: Icon(Icons.download, size: AppIconSize.small,
                   color: Theme.of(context).colorScheme.onSurfaceVariant),
               label: Text(
                 l10n.exportProgressCsv,
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12),
+                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
             TextButton.icon(
               onPressed: () => Navigator.pushNamed(context, AppRoutes.sessionHistory),
-              icon: Icon(Icons.history, size: 16,
+              icon: Icon(Icons.history, size: AppIconSize.small,
                   color: Theme.of(context).colorScheme.onSurfaceVariant),
               label: Text(
                 l10n.sessionHistory,
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12),
+                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
             TextButton.icon(
               onPressed: () =>
                   _exportInstrumentation(context, instrumentation, studentId),
-              icon: Icon(Icons.analytics, size: 16,
+              icon: Icon(Icons.analytics, size: AppIconSize.small,
                   color: Theme.of(context).colorScheme.onSurfaceVariant),
               label: Text(
                 l10n.instrumentation,
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12),
+                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
             TextButton.icon(
               onPressed: () =>
                   _exportBackupDirect(context, ref),
-              icon: Icon(Icons.backup, size: 16,
+              icon: Icon(Icons.backup, size: AppIconSize.small,
                   color: Theme.of(context).colorScheme.primary),
               label: Text(
                 l10n.exportBackup,
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.primary,
-                    fontSize: 12),
+                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
           ],
@@ -154,7 +157,7 @@ class ExportSection extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
               child: Text(
                 details,
@@ -334,14 +337,14 @@ class ExportSection extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.warning_amber, size: 20, color: Theme.of(ctx).colorScheme.error),
+                      Icon(Icons.warning_amber_rounded, size: AppIconSize.inline, color: Theme.of(ctx).colorScheme.error),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(

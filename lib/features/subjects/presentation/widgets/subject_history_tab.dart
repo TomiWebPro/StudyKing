@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -115,7 +116,7 @@ class SubjectHistoryTab extends StatelessWidget {
                         maxFractionDigits: 0,
                       ),
                       style: TextStyle(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: AppWeight.emphasis,
                         color: _scoreColor(context, score),
                       ),
                     ),

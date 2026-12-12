@@ -88,7 +88,7 @@ void main() {
 
       expect(find.byIcon(Icons.library_add), findsOneWidget);
       expect(find.byIcon(Icons.upload_file), findsOneWidget);
-      expect(find.byIcon(Icons.quiz), findsOneWidget);
+      expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
       expect(find.byIcon(Icons.smart_toy), findsOneWidget);
     });
 

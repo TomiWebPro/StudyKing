@@ -533,6 +533,7 @@ class StudyProgressTracker {
       final badges = badgesResult.data ?? [];
       final l10n = _l10n;
       final result = badges.map((b) => {
+        'id': b.id,
         'name': badgeName(b.id, l10n),
         'description': badgeDescription(b.id, l10n),
         'unlockedAt': b.unlockedAt.toIso8601String(),

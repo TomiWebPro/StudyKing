@@ -80,9 +80,10 @@ class AppErrorHandler {
               children: [
                 Icon(Icons.refresh, color: cs.onErrorContainer),
                 const SizedBox(width: 12),
-                Expanded(child: Text(errorMessage)),
+                Expanded(child: Text(errorMessage, style: TextStyle(color: cs.onErrorContainer))),
                 TextButton(
                   onPressed: retryCallback,
+                  style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
                   child: Text(l10n?.retry ?? _kRetryText),
                 ),
               ],
@@ -95,7 +96,7 @@ class AppErrorHandler {
                   color: cs.onErrorContainer,
                 ),
                 const SizedBox(width: 12),
-                Expanded(child: Text(errorMessage)),
+                Expanded(child: Text(errorMessage, style: TextStyle(color: cs.onErrorContainer))),
               ],
             ),
       backgroundColor: cs.errorContainer,

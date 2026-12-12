@@ -81,7 +81,12 @@ void main() {
       await tester.pumpAndSettle();
 
       final stars = find.byIcon(Icons.star_outline_rounded);
-      expect(stars, findsWidgets);
+      expect(stars, findsNWidgets(5));
+      for (var index = 0; index < 5; index++) {
+        final button = find.ancestor(of: stars.at(index), matching: find.byType(IconButton));
+        expect(tester.widget<IconButton>(button).tooltip, l10n.feedbackStars(index + 1));
+        expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+      }
       await tester.tap(stars.at(3));
       await tester.pumpAndSettle();
 

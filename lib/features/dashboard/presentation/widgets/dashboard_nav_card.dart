@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/utils/responsive.dart';
 
 class DashboardNavCard extends StatelessWidget {
   final IconData icon;
@@ -19,39 +22,56 @@ class DashboardNavCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: Semantics(
-        button: true,
-        label: title,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: MergeSemantics(
-              child: Row(
-                children: [
-                  Icon(icon, color: iconColor, size: 32),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title,
-                            style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 4),
-                        Text(subtitle,
-                            style: theme.textTheme.bodySmall),
-                      ],
-                    ),
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: Card(
+          child: Semantics(
+            button: true,
+            label: '$title, $subtitle',
+            excludeSemantics: true,
+            onTap: onTap,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              child: Padding(
+                padding: ResponsiveUtils.cardPadding(context),
+                child: MergeSemantics(
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: iconColor,
+                        size: ResponsiveUtils.iconSize(
+                          context,
+                          AppIconSize.large,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, style: theme.textTheme.titleMedium),
+                            const SizedBox(height: 4),
+                            Text(subtitle, style: theme.textTheme.bodySmall),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        size: ResponsiveUtils.iconSize(
+                          context,
+                          AppIconSize.action,
+                        ),
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ],
                   ),
-                  Icon(
-                    Directionality.of(context) == TextDirection.rtl
-                        ? Icons.chevron_left
-                        : Icons.chevron_right,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ],
+                ),
               ),
             ),
           ),

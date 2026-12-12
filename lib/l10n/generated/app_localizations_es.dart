@@ -9,6 +9,113 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
+  String get tutorComposerHintCompact => 'Chat';
+
+  @override
+  String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
+
+  @override
+  String get roadmapsEmptyHelp =>
+      'Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.';
+
+  @override
+  String get mentorShortHint => 'Pregunte';
+
+  @override
+  String get severalSubjectsPlan => 'Varias materias';
+
+  @override
+  String get oneSubjectPlan => 'Una materia';
+
+  @override
+  String get roadmapsTab => 'Rutas';
+
+  @override
+  String get focusTab => 'Estudio';
+
+  @override
+  String get subjectsTab => 'Materias';
+
+  @override
+  String get homeTab => 'Inicio';
+
+  @override
+  String topicMasteryCount(int count, String level) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countString temas',
+      one: '1 tema',
+    );
+    return '$_temp0 · $level';
+  }
+
+  @override
+  String get validHours => 'Ingrese de 1 a 24 horas';
+
+  @override
+  String get positiveDays => 'Ingrese al menos un día';
+
+  @override
+  String get hoursHelper => 'Horas por día (1–24)';
+
+  @override
+  String get daysHelper => 'Número de días de estudio';
+
+  @override
+  String feedbackStars(int count) {
+    return '$count de 5 estrellas';
+  }
+
+  @override
+  String get speakerDisable => 'Desactivar lectura en voz alta';
+
+  @override
+  String get speakerEnable => 'Activar lectura en voz alta';
+
+  @override
+  String get lessonUnavailable => 'Sin contenido aún';
+
+  @override
+  String get planTab => 'Plan';
+
+  @override
+  String get additionalModes => 'Más formas de practicar';
+
+  @override
+  String heatmapDays(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count días',
+      one: '1 día',
+    );
+    return 'Actividad en $_temp0. Ajuste para explorar por día.';
+  }
+
+  @override
+  String get heatMore => 'Más';
+
+  @override
+  String get heatLess => 'Menos';
+
+  @override
+  String get senderMentor => 'Mentor IA';
+
+  @override
+  String get tutorComposerHintShort => 'Mensaje';
+
+  @override
+  String get mentorCapabilityScheduleShort => 'Agendar';
+
+  @override
+  String get mentorCapabilityTopicsShort => 'Elegir tema';
+
+  @override
   String get appTitle => 'StudyKing';
 
   @override
@@ -21,13 +128,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get settings => 'Ajustes';
 
   @override
-  String get studyPlanner => 'Planificador de Estudio';
+  String get studyPlanner => 'Planificador de estudio';
 
   @override
-  String get createStudyPlan => 'Crear Plan de Estudio';
+  String get createStudyPlan => 'Crear plan de estudio';
 
   @override
-  String get courseSubject => 'Curso/Materia';
+  String get courseSubject => 'Curso/materia';
 
   @override
   String get courseHint => 'p. ej., Química Orgánica';
@@ -36,10 +143,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get days => 'Días';
 
   @override
-  String get hoursPerDay => 'Horas/Día';
+  String get hoursPerDay => 'Horas/día';
 
   @override
-  String get generatePlan => 'Generar Plan';
+  String get generatePlan => 'Generar plan';
 
   @override
   String get generating => 'Generando...';
@@ -48,7 +155,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get generatingReport => 'Generando informe...';
 
   @override
-  String get yourStudySchedule => 'Su Horario de Estudio';
+  String get yourStudySchedule => 'Su horario de estudio';
 
   @override
   String topicLabel(int number) {
@@ -151,16 +258,16 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get practiceMode => 'Modo de Práctica';
+  String get practiceMode => 'Modo de práctica';
 
   @override
-  String get practiceOptions => 'Opciones de Práctica';
+  String get practiceOptions => 'Opciones de práctica';
 
   @override
-  String get noSubjects => 'Sin Materias';
+  String get noSubjects => 'Sin materias';
 
   @override
-  String get noPracticeSessionsYet => 'Sin Sesiones de Práctica';
+  String get noPracticeSessionsYet => 'Sin sesiones de práctica';
 
   @override
   String get addSubjectsAndQuestionsToStartPracticing =>
@@ -171,13 +278,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Agregue materias desde la pestaña Materias';
 
   @override
-  String get addSubject => 'Agregar Materia';
+  String get addSubject => 'Agregar materia';
 
   @override
-  String get practiceModes => 'Modos de Práctica';
+  String get practiceModes => 'Modos de práctica';
 
   @override
-  String get quickPractice => 'Práctica Rápida';
+  String get quickPractice => 'Práctica rápida';
 
   @override
   String randomQuestions(int count) {
@@ -194,10 +301,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get comingSoon => 'Próximamente';
 
   @override
-  String get spacedRepetition => 'Repetición Espaciada';
+  String get spacedRepetition => 'Repetición espaciada';
 
   @override
-  String get topicFocus => 'Enfoque por Tema';
+  String get topicFocus => 'Enfoque por tema';
 
   @override
   String get practiceSpecificTopics => 'Practique temas específicos';
@@ -209,7 +316,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get focusOnMistakes => 'Concéntrese en sus errores';
 
   @override
-  String get yourSubjects => 'Sus Materias';
+  String get yourSubjects => 'Sus materias';
 
   @override
   String get readyForPractice => 'Listo para practicar';
@@ -218,19 +325,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get practiceAvailable => 'Práctica disponible';
 
   @override
-  String get selectSubject => 'Seleccionar Materia';
+  String get selectSubject => 'Seleccionar materia';
 
   @override
-  String get practiceModeTitle => 'Modo de Práctica';
+  String get practiceModeTitle => 'Modo de práctica';
 
   @override
-  String get autoSelect => 'Selección Automática';
+  String get autoSelect => 'Selección automática';
 
   @override
   String get aiPicksOptimalQuestions => 'La IA selecciona preguntas óptimas';
 
   @override
-  String get chooseSubject => 'Elegir Materia';
+  String get chooseSubject => 'Elegir materia';
 
   @override
   String get noCode => 'Sin código';
@@ -247,7 +354,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Aún no hay datos de dominio para este sílabo.';
 
   @override
-  String get atRiskQuestions => 'Preguntas en Riesgo';
+  String get atRiskQuestions => 'Preguntas en riesgo';
 
   @override
   String get atRiskQuestionsDescription =>
@@ -258,7 +365,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay preguntas disponibles para sus áreas por mejorar.';
 
   @override
-  String get noQuestionsAvailable => 'No Hay Preguntas Disponibles';
+  String get noQuestionsAvailable => 'No hay preguntas disponibles';
 
   @override
   String get noQuestionsForSelectedSubject =>
@@ -274,7 +381,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get correct => 'Correctas';
 
   @override
-  String get yourAnswer => 'Su Respuesta';
+  String get yourAnswer => 'Su respuesta';
 
   @override
   String yourAnswerCharacters(int count) {
@@ -282,7 +389,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get submitAnswer => 'Enviar Respuesta';
+  String get submitAnswer => 'Enviar respuesta';
 
   @override
   String get correctFeedback => '¡Correcto!';
@@ -297,31 +404,31 @@ class AppLocalizationsEs extends AppLocalizations {
   String get next => 'Siguiente';
 
   @override
-  String get sessionResults => 'Resultados de la Sesión';
+  String get sessionResults => 'Resultados de la sesión';
 
   @override
   String get practiceComplete => '¡Práctica Completada!';
 
   @override
-  String get totalQuestions => 'Total de Preguntas';
+  String get totalQuestions => 'Total de preguntas';
 
   @override
-  String get correctAnswers => 'Respuestas Correctas';
+  String get correctAnswers => 'Respuestas correctas';
 
   @override
   String get accuracy => 'Exactitud';
 
   @override
-  String get examConfiguration => 'Configuración del Examen';
+  String get examConfiguration => 'Configuración del examen';
 
   @override
-  String get startExam => 'Comenzar Examen';
+  String get startExam => 'Comenzar examen';
 
   @override
-  String get examDuration => 'Duración del Examen';
+  String get examDuration => 'Duración del examen';
 
   @override
-  String get numberOfQuestions => 'Número de Preguntas';
+  String get numberOfQuestions => 'Número de preguntas';
 
   @override
   String get incorrectLabel => 'Incorrectas';
@@ -334,13 +441,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'El examen se envió automáticamente cuando se agotó el tiempo.';
 
   @override
-  String get topicBreakdown => 'Desglose por Tema';
+  String get topicBreakdown => 'Desglose por tema';
 
   @override
-  String get answerSourceBreakdown => 'Origen de las Respuestas';
+  String get answerSourceBreakdown => 'Origen de las respuestas';
 
   @override
-  String get masteryDelta => 'Cambio de Dominio';
+  String get masteryDelta => 'Cambio de dominio';
 
   @override
   String startingPractice(String mode) {
@@ -348,7 +455,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get backToPractice => 'Volver a la Práctica';
+  String get backToPractice => 'Volver a la práctica';
 
   @override
   String get swipeToDelete => 'Deslizar para eliminar';
@@ -361,7 +468,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Las respuestas correctas no pueden exceder el total de preguntas';
 
   @override
-  String get practiceAgain => 'Practicar de Nuevo';
+  String get practiceAgain => 'Practicar de nuevo';
 
   @override
   String get allCaughtUp => '¡Todo al día!';
@@ -384,7 +491,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reviewDueQuestions => 'Repasar preguntas pendientes';
 
   @override
-  String get selectTopic => 'Seleccionar Tema';
+  String get selectTopic => 'Seleccionar tema';
 
   @override
   String get noTopicsAvailable => 'No hay temas disponibles';
@@ -393,7 +500,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get questionsDueForReview => 'preguntas pendientes de repaso';
 
   @override
-  String get spacedRepetitionMode => 'Repetición Espaciada';
+  String get spacedRepetitionMode => 'Repetición espaciada';
 
   @override
   String get colorBlue => 'Azul';
@@ -417,10 +524,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get colorAmber => 'Ámbar';
 
   @override
-  String get colorDeepOrange => 'Naranja Oscuro';
+  String get colorDeepOrange => 'Naranja oscuro';
 
   @override
-  String get colorBlueGrey => 'Gris Azulado';
+  String get colorBlueGrey => 'Gris azulado';
 
   @override
   String get profile => 'Perfil';
@@ -437,7 +544,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get chooseAvatar => 'Elegir Avatar';
+  String get chooseAvatar => 'Elegir avatar';
 
   @override
   String get confirm => 'Confirmar';
@@ -451,19 +558,19 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get fullName => 'Nombre Completo';
+  String get fullName => 'Nombre completo';
 
   @override
   String get enterYourName => 'Ingrese su nombre';
 
   @override
-  String get learningGoal => 'Objetivo de Aprendizaje';
+  String get learningGoal => 'Objetivo de aprendizaje';
 
   @override
   String get learningGoalHint => 'p. ej., Exámenes Finales, Certificaciones';
 
   @override
-  String get accountInformation => 'Información de la Cuenta';
+  String get accountInformation => 'Información de la cuenta';
 
   @override
   String get language => 'Idioma';
@@ -485,7 +592,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get delete => 'Eliminar';
 
   @override
-  String get deleteAccount => 'Eliminar Cuenta';
+  String get deleteAccount => 'Eliminar cuenta';
 
   @override
   String get deleteAccountConfirmation =>
@@ -495,19 +602,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get save => 'Guardar';
 
   @override
-  String get userManagement => 'Gestión de Usuarios';
+  String get userManagement => 'Gestión de usuarios';
 
   @override
-  String get currentUser => 'Usuario Actual';
+  String get currentUser => 'Usuario actual';
 
   @override
   String get manageYourProfile => 'Administre su perfil';
 
   @override
-  String get quickAccess => 'Acceso Rápido';
+  String get quickAccess => 'Acceso rápido';
 
   @override
-  String get quickGuide => 'Guía Rápida';
+  String get quickGuide => 'Guía rápida';
 
   @override
   String get aiPoweredStudyAssistant => 'Asistente de estudio impulsado por IA';
@@ -528,7 +635,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get system => 'Sistema';
 
   @override
-  String get fontSize => 'Tamaño de Fuente';
+  String get fontSize => 'Tamaño de fuente';
 
   @override
   String get small => 'Pequeño';
@@ -543,7 +650,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get leaveAnyway => 'Salir de todas formas';
 
   @override
-  String get extraLarge => 'Extra Grande';
+  String get extraLarge => 'Extra grande';
 
   @override
   String get aiConfiguration => 'Configuración de IA';
@@ -564,7 +671,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get selectModelFromApi => 'Seleccione un modelo desde la API';
 
   @override
-  String get requestTimeout => 'Tiempo de Espera';
+  String get requestTimeout => 'Tiempo de espera';
 
   @override
   String secondsValue(int count) {
@@ -578,16 +685,16 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get studyPreferences => 'Preferencias de Estudio';
+  String get studyPreferences => 'Preferencias de estudio';
 
   @override
-  String get studyReminders => 'Recordatorios de Estudio';
+  String get studyReminders => 'Recordatorios de estudio';
 
   @override
   String get enableNotificationAlerts => 'Activar alertas de notificación';
 
   @override
-  String get sessionDuration => 'Duración de la Sesión';
+  String get sessionDuration => 'Duración de la sesión';
 
   @override
   String minutesValue(int count) {
@@ -601,10 +708,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get studyAnalytics => 'Analítica de Estudio';
+  String get studyAnalytics => 'Analítica de estudio';
 
   @override
-  String get totalStudySessions => 'Sesiones de Estudio Totales';
+  String get totalStudySessions => 'Sesiones de estudio totales';
 
   @override
   String sessionsCount(int count) {
@@ -618,7 +725,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get totalStudyTime => 'Tiempo Total de Estudio';
+  String get totalStudyTime => 'Tiempo total de estudio';
 
   @override
   String get aboutSection => 'Acerca de';
@@ -630,10 +737,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get versionInfo => 'Versión 0.1.0';
 
   @override
-  String get signOut => 'Cerrar Sesión';
+  String get signOut => 'Cerrar sesión';
 
   @override
-  String get apiKeyRequired => 'Clave API Requerida';
+  String get apiKeyRequired => 'Clave API requerida';
 
   @override
   String get pleaseConfigureApiKey =>
@@ -697,46 +804,46 @@ class AppLocalizationsEs extends AppLocalizations {
   String get questionsLabel => 'Preguntas';
 
   @override
-  String get mySubjects => 'Mis Materias';
+  String get mySubjects => 'Mis materias';
 
   @override
-  String get addNewSubject => 'Agregar Nueva Materia';
+  String get addNewSubject => 'Agregar nueva materia';
 
   @override
-  String get subjectName => 'Nombre de la Materia';
+  String get subjectName => 'Nombre de la materia';
 
   @override
   String get subjectNameHint => 'p. ej., Física';
 
   @override
-  String get subjectCodeOptional => 'Código de Materia (Opcional)';
+  String get subjectCodeOptional => 'Código de materia (opcional)';
 
   @override
   String get subjectCodeHint => 'p. ej., BIO-101';
 
   @override
-  String get themeColor => 'Color del Tema';
+  String get themeColor => 'Color del tema';
 
   @override
-  String get subjectColor => 'Color de la Materia';
+  String get subjectColor => 'Color de la materia';
 
   @override
-  String get examDateOptional => 'Fecha de Examen (Opcional)';
+  String get examDateOptional => 'Fecha de examen (opcional)';
 
   @override
-  String get backupAndRestore => 'Copia de Seguridad';
+  String get backupAndRestore => 'Copia de seguridad';
 
   @override
   String get backupAndRestoreTooltip => 'Copia de seguridad y restaurar';
 
   @override
-  String get exportBackup => 'Exportar Copia';
+  String get exportBackup => 'Exportar copia';
 
   @override
   String get exportAllDataDescription => 'Exportar todos tus datos de estudio';
 
   @override
-  String get importBackup => 'Importar Copia';
+  String get importBackup => 'Importar copia';
 
   @override
   String get importFromFileDescription => 'Restaurar desde un archivo de copia';
@@ -748,7 +855,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupExportFailed => 'Error al exportar la copia';
 
   @override
-  String get importConfirmTitle => 'Importar Copia de Seguridad';
+  String get importConfirmTitle => 'Importar copia de seguridad';
 
   @override
   String importPreview(int boxes, int records) {
@@ -783,7 +890,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get selectDate => 'Seleccionar fecha';
 
   @override
-  String get createSubject => 'Crear Materia';
+  String get createSubject => 'Crear materia';
 
   @override
   String get subjectCreatedSuccessfully => 'Materia creada exitosamente';
@@ -806,19 +913,19 @@ class AppLocalizationsEs extends AppLocalizations {
       'Por favor ingrese un nombre para la materia';
 
   @override
-  String get descriptionOptional => 'Descripción (Opcional)';
+  String get descriptionOptional => 'Descripción (opcional)';
 
   @override
   String get descriptionHint => 'Breve descripción de la materia';
 
   @override
-  String get teacherOptional => 'Profesor (Opcional)';
+  String get teacherOptional => 'Profesor (opcional)';
 
   @override
   String get teacherHint => 'p. ej., Dr. Juan García';
 
   @override
-  String get syllabusScopeOptional => 'Plan de Estudios/Alcance (Opcional)';
+  String get syllabusScopeOptional => 'Plan de estudios/alcance (opcional)';
 
   @override
   String get syllabusHint => 'Breve resumen del plan de estudios';
@@ -841,26 +948,26 @@ class AppLocalizationsEs extends AppLocalizations {
   String get practiceSessions => 'Sesiones de práctica';
 
   @override
-  String get startPractice => 'Comenzar Práctica';
+  String get startPractice => 'Comenzar práctica';
 
   @override
   String get noPracticeHistory => 'Sin historial de práctica';
 
   @override
-  String get viewAllSessions => 'Ver Todas las Sesiones';
+  String get viewAllSessions => 'Ver todas las sesiones';
 
   @override
-  String get editSubject => 'Editar Materia';
+  String get editSubject => 'Editar materia';
 
   @override
-  String get deleteSubject => 'Eliminar Materia';
+  String get deleteSubject => 'Eliminar materia';
 
   @override
   String get deleteSubjectConfirmation =>
       '¿Está seguro de que desea eliminar esta materia? Esto también eliminará todas las lecciones y preguntas asociadas.';
 
   @override
-  String get sessionDetails => 'Detalles de la Sesión';
+  String get sessionDetails => 'Detalles de la sesión';
 
   @override
   String get close => 'Cerrar';
@@ -894,7 +1001,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Comience a aprender creando temas y preguntas';
 
   @override
-  String get addTopic => 'Agregar Tema';
+  String get addTopic => 'Agregar tema';
 
   @override
   String get lesson => 'Lección';
@@ -933,10 +1040,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get practiceProgress => 'Progreso de la Práctica';
+  String get practiceProgress => 'Progreso de la práctica';
 
   @override
-  String get overallScore => 'Puntuación General';
+  String get overallScore => 'Puntuación general';
 
   @override
   String get keepPracticing => '¡Siga practicando para mejorar su puntuación!';
@@ -959,22 +1066,22 @@ class AppLocalizationsEs extends AppLocalizations {
   String get end => 'Finalizar';
 
   @override
-  String get sessionComplete => 'Sesión Completada';
+  String get sessionComplete => 'Sesión completada';
 
   @override
   String get howManyQuestions => '¿Cuántas preguntas respondió?';
 
   @override
-  String get questionsAnswered => 'Preguntas Respondidas';
+  String get questionsAnswered => 'Preguntas respondidas';
 
   @override
   String get skip => 'Omitir';
 
   @override
-  String get askTutorHelp => 'Pedir Ayuda al Tutor';
+  String get askTutorHelp => 'Pedir ayuda al tutor';
 
   @override
-  String get graphRenderer => 'Renderizador de Gráficos';
+  String get graphRenderer => 'Renderizador de gráficos';
 
   @override
   String get refreshGraph => 'Actualizar gráfico';
@@ -983,10 +1090,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get validateGraphType => 'Validar tipo de gráfico';
 
   @override
-  String get uploadData => 'Subir Datos';
+  String get uploadData => 'Subir datos';
 
   @override
-  String get uploadDataFile => 'Subir Archivo de Datos';
+  String get uploadDataFile => 'Subir archivo de datos';
 
   @override
   String get orPasteDataDirectly => 'O pegue los datos directamente:';
@@ -995,22 +1102,22 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pasteDataHint => 'Pegue datos separados por comas...';
 
   @override
-  String get graphTypeDetection => 'Detección de Tipo de Gráfico';
+  String get graphTypeDetection => 'Detección de tipo de gráfico';
 
   @override
   String get autoDetectFromData => 'Detección automática desde datos:';
 
   @override
-  String get lineGraph => 'Gráfico de Líneas';
+  String get lineGraph => 'Gráfico de líneas';
 
   @override
-  String get barChart => 'Gráfico de Barras';
+  String get barChart => 'Gráfico de barras';
 
   @override
-  String get scatterPlot => 'Diagrama de Dispersión';
+  String get scatterPlot => 'Diagrama de dispersión';
 
   @override
-  String get pieChart => 'Gráfico Circular';
+  String get pieChart => 'Gráfico circular';
 
   @override
   String get llmValidation => 'Validación con LLM';
@@ -1055,14 +1162,14 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get uploadDataFileDialog => 'Subir Archivo de Datos';
+  String get uploadDataFileDialog => 'Subir archivo de datos';
 
   @override
   String get fileUploadImplemented =>
       'La funcionalidad de carga de archivos se implementaría aquí.';
 
   @override
-  String get graphValidation => 'Validación de Gráfico';
+  String get graphValidation => 'Validación de gráfico';
 
   @override
   String typeLabel(String graphType) {
@@ -1109,19 +1216,19 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get lessonScheduler => 'Planificador de Lecciones';
+  String get lessonScheduler => 'Planificador de lecciones';
 
   @override
-  String get upcomingLessons => 'Próximas Lecciones';
+  String get upcomingLessons => 'Próximas lecciones';
 
   @override
-  String get selectSubjectLabel => 'Seleccionar Materia';
+  String get selectSubjectLabel => 'Seleccionar materia';
 
   @override
-  String get generateQuestionTypes => 'Generar Tipos de Preguntas';
+  String get generateQuestionTypes => 'Generar tipos de preguntas';
 
   @override
-  String get lessonProgress => 'Progreso de la Lección';
+  String get lessonProgress => 'Progreso de la lección';
 
   @override
   String percentComplete(int percent, int completed, int total) {
@@ -1129,7 +1236,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get scheduleLesson => 'Programar Lección';
+  String get scheduleLesson => 'Programar lección';
 
   @override
   String get selectCalendarDate =>
@@ -1139,13 +1246,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get done => 'Hecho';
 
   @override
-  String get createNewLesson => 'Crear Nueva Lección';
+  String get createNewLesson => 'Crear nueva lección';
 
   @override
-  String get editExistingLesson => 'Editar Lección Existente';
+  String get editExistingLesson => 'Editar lección existente';
 
   @override
-  String get mcq => 'Opción Múltiple';
+  String get mcq => 'Opción múltiple';
 
   @override
   String get inputLabel => 'Entrada';
@@ -1154,7 +1261,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get graphLabel => 'Gráfico';
 
   @override
-  String get quickGuideHelp => 'Ayuda de Guía Rápida';
+  String get quickGuideHelp => 'Ayuda de guía rápida';
 
   @override
   String get help => 'Ayuda';
@@ -1175,7 +1282,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get messageInputHint => 'Escriba su pregunta aquí';
 
   @override
-  String get quickGuideHelpTitle => 'Ayuda de Guía Rápida';
+  String get quickGuideHelpTitle => 'Ayuda de guía rápida';
 
   @override
   String get gotIt => 'Entendido';
@@ -1185,7 +1292,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Agregue una respuesta antes de enviar.';
 
   @override
-  String get nextQuestion => 'Siguiente Pregunta';
+  String get nextQuestion => 'Siguiente pregunta';
 
   @override
   String get type => 'Tipo';
@@ -1231,13 +1338,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Este tipo de pregunta aún no es compatible en esta vista.';
 
   @override
-  String get multipleChoice => 'Opción Múltiple';
+  String get multipleChoice => 'Opción múltiple';
 
   @override
-  String get multipleSelect => 'Selección Múltiple';
+  String get multipleSelect => 'Selección múltiple';
 
   @override
-  String get textAnswer => 'Respuesta de Texto';
+  String get textAnswer => 'Respuesta de texto';
 
   @override
   String get math => 'Matemáticas';
@@ -1252,19 +1359,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get graphQuestion => 'Gráfico';
 
   @override
-  String get stepByStep => 'Paso a Paso';
+  String get stepByStep => 'Paso a paso';
 
   @override
-  String get audioRecording => 'Grabación de Audio';
+  String get audioRecording => 'Grabación de audio';
 
   @override
   String get canvas => 'Lienzo';
 
   @override
-  String get fileUpload => 'Subir Archivo';
+  String get fileUpload => 'Subir archivo';
 
   @override
-  String get graphDrawing => 'Dibujo de Gráfico';
+  String get graphDrawing => 'Dibujo de gráfico';
 
   @override
   String difficultyLabel(String level) {
@@ -1322,7 +1429,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get saveDrawing => 'Guardar Dibujo';
+  String get saveDrawing => 'Guardar dibujo';
 
   @override
   String get submitText => 'Enviar texto';
@@ -1344,7 +1451,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiConfiguration => 'Configuración de API';
 
   @override
-  String get configureApiKeys => 'Configurar Claves API';
+  String get configureApiKeys => 'Configurar claves API';
 
   @override
   String get configureApiKeysDescription =>
@@ -1354,7 +1461,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get openRouterApiKey => 'Clave API de OpenRouter';
 
   @override
-  String get apiBaseUrl => 'URL Base de la API';
+  String get apiBaseUrl => 'URL base de la API';
 
   @override
   String get apiKeyHint => 'sk-or-v1-...';
@@ -1371,7 +1478,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'La URL del endpoint para el servicio de IA';
 
   @override
-  String get saveApiKeys => 'Guardar Claves API';
+  String get saveApiKeys => 'Guardar claves API';
 
   @override
   String get apiKeyCannotBeEmpty => 'La clave API no puede estar vacía';
@@ -1384,16 +1491,16 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se puede guardar la configuración de API. Intente de nuevo.';
 
   @override
-  String get currentSession => 'Sesión Actual';
+  String get currentSession => 'Sesión actual';
 
   @override
-  String get noActiveSession => 'Sin Sesión Activa';
+  String get noActiveSession => 'Sin sesión activa';
 
   @override
-  String get tapStartToBegin => 'Toque Iniciar para comenzar a rastrear';
+  String get tapStartToBegin => 'Toque iniciar para comenzar a rastrear';
 
   @override
-  String get recentSessions => 'Sesiones Recientes';
+  String get recentSessions => 'Sesiones recientes';
 
   @override
   String ofLabel(int count1, int count2) {
@@ -1401,7 +1508,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get viewAll => 'Ver Todo';
+  String get viewAll => 'Ver todo';
 
   @override
   String get noSessionsYet => 'Sin sesiones todavía';
@@ -1410,10 +1517,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get startYourFirstSession => '¡Comience su primera sesión!';
 
   @override
-  String get filterByDate => 'Filtrar por Fecha';
+  String get filterByDate => 'Filtrar por fecha';
 
   @override
-  String get filterBySubject => 'Filtrar por Materia';
+  String get filterBySubject => 'Filtrar por materia';
 
   @override
   String get clearFilters => 'Limpiar filtros';
@@ -1422,7 +1529,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get clearFilterLabel => 'Limpiar';
 
   @override
-  String get totalTime => 'Tiempo Total';
+  String get totalTime => 'Tiempo total';
 
   @override
   String get average => 'Promedio';
@@ -1450,7 +1557,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get deleteSession => 'Eliminar Sesión';
+  String get deleteSession => 'Eliminar sesión';
 
   @override
   String get deleteSessionConfirmation =>
@@ -1479,28 +1586,28 @@ class AppLocalizationsEs extends AppLocalizations {
   String get selectDateToFilter => 'Seleccione una fecha para filtrar sesiones';
 
   @override
-  String get filterBySubjectTitle => 'Filtrar por Materia';
+  String get filterBySubjectTitle => 'Filtrar por materia';
 
   @override
-  String get sessionHistory => 'Historial de Sesiones';
+  String get sessionHistory => 'Historial de sesiones';
 
   @override
   String get dashboard => 'Panel';
 
   @override
-  String get studyDashboard => 'Panel de Estudio';
+  String get studyDashboard => 'Panel de estudio';
 
   @override
-  String get studyTime => 'Tiempo de Estudio';
+  String get studyTime => 'Tiempo de estudio';
 
   @override
-  String get planAdherence => 'Cumplimiento del Plan';
+  String get planAdherence => 'Cumplimiento del plan';
 
   @override
-  String get masteryOverview => 'Resumen de Dominio';
+  String get masteryOverview => 'Resumen de dominio';
 
   @override
-  String get topicPerformance => 'Rendimiento por Tema';
+  String get topicPerformance => 'Rendimiento por tema';
 
   @override
   String get achievements => 'Logros';
@@ -1509,16 +1616,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get exportCsv => 'Exportar CSV';
 
   @override
-  String get instrumentation => 'Estadísticas de Progreso';
+  String get instrumentation => 'Estadísticas de progreso';
 
   @override
   String get overall => 'General';
 
   @override
-  String get thisWeek => 'Esta Semana';
+  String get thisWeek => 'Esta semana';
 
   @override
-  String get totalTopics => 'Temas Totales';
+  String get totalTopics => 'Temas totales';
 
   @override
   String get mastered => 'Dominados';
@@ -1527,7 +1634,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get topics => 'Temas';
 
   @override
-  String get practiceAllWeakAreas => 'Practicar Todas las áreas por mejorar';
+  String get practiceAllWeakAreas => 'Practicar todas las áreas por mejorar';
 
   @override
   String get practiceThisTopic => 'Practicar este tema';
@@ -1543,7 +1650,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get masteryLevelBrowsing => 'Explorando';
 
   @override
-  String get masteryLevelDeveloping => 'En Desarrollo';
+  String get masteryLevelDeveloping => 'En desarrollo';
 
   @override
   String get masteryLevelProficient => 'Competente';
@@ -1552,10 +1659,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get masteryLevelExpert => 'Experto';
 
   @override
-  String get masteryLevel => 'Nivel de Dominio';
+  String get masteryLevel => 'Nivel de dominio';
 
   @override
-  String get bestStreak => 'Mejor Racha';
+  String get bestStreak => 'Mejor racha';
 
   @override
   String progressCsvGenerated(int length) {
@@ -1583,10 +1690,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Áreas por mejorar (Precisión < 60 %)';
+  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 60 %)';
 
   @override
-  String get uploadContent => 'Subir Contenido';
+  String get uploadContent => 'Subir contenido';
 
   @override
   String get addStudyMaterials =>
@@ -1605,10 +1712,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get none => 'Ninguno';
 
   @override
-  String get pasteText => 'Pegar Texto';
+  String get pasteText => 'Pegar texto';
 
   @override
-  String get urlLink => 'URL / Enlace';
+  String get urlLink => 'URL / enlace';
 
   @override
   String get urlRequired => 'URL *';
@@ -1638,7 +1745,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get planSummary => 'Resumen del Plan';
+  String get planSummary => 'Resumen del plan';
 
   @override
   String get total => 'Total';
@@ -1658,7 +1765,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get studyDay => 'Día de Estudio';
+  String get studyDay => 'Día de estudio';
 
   @override
   String get rest => 'Descanso';
@@ -1680,7 +1787,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get failedToGeneratePlan => 'Error al generar el plan';
 
   @override
-  String get llmTaskManager => 'Administrador de Tareas LLM';
+  String get llmTaskManager => 'Administrador de tareas LLM';
 
   @override
   String activeCount(int count) {
@@ -1720,7 +1827,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get cancelTask => 'Cancelar';
 
   @override
-  String get testConnection => 'Probar Conexión';
+  String get testConnection => 'Probar conexión';
 
   @override
   String get testing => 'Probando...';
@@ -1760,16 +1867,16 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get adjustPlan => 'Ajustar Plan';
+  String get adjustPlan => 'Ajustar plan';
 
   @override
   String get dismiss => 'Descartar';
 
   @override
-  String get voiceInput => 'Entrada de Voz';
+  String get voiceInput => 'Entrada de voz';
 
   @override
-  String get captureImage => 'Capturar Imagen';
+  String get captureImage => 'Capturar imagen';
 
   @override
   String get camera => 'Cámara';
@@ -1788,16 +1895,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get avgSession => 'Sesión Prom.';
 
   @override
-  String get totalSessionsLabel => 'Sesiones Totales';
+  String get totalSessionsLabel => 'Sesiones totales';
 
   @override
-  String get currentStreakLabel => 'Racha Actual';
+  String get currentStreakLabel => 'Racha actual';
 
   @override
-  String get sessionsByDayOfWeek => 'Sesiones por Día de la Semana';
+  String get sessionsByDayOfWeek => 'Sesiones por día de la semana';
 
   @override
-  String get performanceMetrics => 'Métricas de Rendimiento';
+  String get performanceMetrics => 'Métricas de rendimiento';
 
   @override
   String daysCount(int count) {
@@ -1821,10 +1928,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mentor => 'Mentor';
 
   @override
-  String get startAiTutoring => 'Iniciar Tutoría IA';
+  String get startAiTutoring => 'Iniciar tutoría IA';
 
   @override
-  String get endLesson => 'Finalizar Lección';
+  String get endLesson => 'Finalizar lección';
 
   @override
   String get typeYourMessage => 'Escriba su mensaje...';
@@ -1833,7 +1940,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get send => 'Enviar';
 
   @override
-  String get progressReport => 'Informe de Progreso';
+  String get progressReport => 'Informe de progreso';
 
   @override
   String get askMentorAnything => 'Pregúntele a su mentor...';
@@ -1852,19 +1959,19 @@ class AppLocalizationsEs extends AppLocalizations {
       'El tiempo de lección terminó. Toque \'Finalizar Lección\' para terminar.';
 
   @override
-  String get lessonComplete => 'Lección Completada';
+  String get lessonComplete => 'Lección completada';
 
   @override
   String get errorOccurred => 'Ocurrió un error. Intente de nuevo.';
 
   @override
-  String get inProgress => 'En Progreso';
+  String get inProgress => 'En progreso';
 
   @override
   String get completed => 'Completado';
 
   @override
-  String get notStarted => 'No Iniciado';
+  String get notStarted => 'No iniciado';
 
   @override
   String blocksCount(int count) {
@@ -1907,13 +2014,13 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get examMode => 'Modo de Examen';
+  String get examMode => 'Modo de examen';
 
   @override
   String get examModeDescription => 'Simulación de examen cronometrado';
 
   @override
-  String get sourcePractice => 'Práctica por Fuente';
+  String get sourcePractice => 'Práctica por fuente';
 
   @override
   String get sourcePracticeDescription => 'Practique por fuente';
@@ -1943,7 +2050,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get veryConfident => 'Muy seguro';
 
   @override
-  String get reviewMistakes => 'Revisar Errores';
+  String get reviewMistakes => 'Revisar errores';
 
   @override
   String reviewMistakesDescription(int count) {
@@ -1954,16 +2061,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noMistakesToReview => 'No hay errores que revisar';
 
   @override
-  String get redoIncorrectQuestions => 'Rehacer Preguntas Incorrectas';
+  String get redoIncorrectQuestions => 'Rehacer preguntas incorrectas';
 
   @override
   String get noAnswerProvided => 'No se proporcionó respuesta';
 
   @override
-  String get correctAnswer => 'Respuesta Correcta';
+  String get correctAnswer => 'Respuesta correcta';
 
   @override
-  String get practiceBySource => 'Practicar por Fuente';
+  String get practiceBySource => 'Practicar por fuente';
 
   @override
   String get practiceBySourceDescription =>
@@ -1983,7 +2090,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get todaysPlan => 'Plan de Hoy';
+  String get todaysPlan => 'Plan de hoy';
 
   @override
   String get noStudyPlanToday => 'No hay plan de estudio para hoy';
@@ -2016,14 +2123,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noAtRiskTopics => 'No hay temas en riesgo. ¡Siga así!';
 
   @override
-  String get readyToAdvance => 'Listo para Avanzar';
+  String get readyToAdvance => 'Listo para avanzar';
 
   @override
   String get keepPracticingToUnlock =>
       '¡Siga practicando para desbloquear temas avanzados!';
 
   @override
-  String get totalTopicsLabel => 'Total de Temas';
+  String get totalTopicsLabel => 'Total de temas';
 
   @override
   String get masteredLabel => 'Dominados';
@@ -2069,7 +2176,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get semanticsMessageInput => 'Campo de mensaje para Guía Rápida';
+  String get semanticsMessageInput => 'Campo de mensaje para guía rápida';
 
   @override
   String get fallbackExplainResponse =>
@@ -2119,7 +2226,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get unknownProviderName => 'Desconocido';
 
   @override
-  String get examDateOptionalLabel => 'Fecha de Examen (Opcional):';
+  String get examDateOptionalLabel => 'Fecha de examen (opcional):';
 
   @override
   String get lessonFallbackTitle => 'Lección';
@@ -2147,14 +2254,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get accessibility => 'Accesibilidad';
 
   @override
-  String get highContrastMode => 'Modo de Alto Contraste';
+  String get highContrastMode => 'Modo de alto contraste';
 
   @override
   String get highContrastDescription =>
       'Aumente el contraste para mejor visibilidad';
 
   @override
-  String get largeTouchTargets => 'Objetivos Táctiles Grandes';
+  String get largeTouchTargets => 'Objetivos táctiles grandes';
 
   @override
   String get largeTouchTargetsDescription =>
@@ -2215,19 +2322,19 @@ class AppLocalizationsEs extends AppLocalizations {
       'Ocurrió un error inesperado. Intente de nuevo.';
 
   @override
-  String get retryConnection => 'Reintentar Conexión';
+  String get retryConnection => 'Reintentar conexión';
 
   @override
-  String get retryAfterWait => 'Reintentar Después';
+  String get retryAfterWait => 'Reintentar después';
 
   @override
-  String get weeklyActivity => 'Actividad Semanal';
+  String get weeklyActivity => 'Actividad semanal';
 
   @override
   String get dailyActivity => 'Hoy';
 
   @override
-  String get heatmapTitle => 'Actividad Diaria';
+  String get heatmapTitle => 'Actividad diaria';
 
   @override
   String get heatmapNoActivity => 'Sin actividad';
@@ -2253,19 +2360,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get confidence => 'Confianza';
 
   @override
-  String get forgettingRisk => 'Riesgo de Olvido';
+  String get forgettingRisk => 'Riesgo de olvido';
 
   @override
-  String get reviewUrgency => 'Urgencia de Repaso';
+  String get reviewUrgency => 'Urgencia de repaso';
 
   @override
-  String get lastAttempted => 'Último Intento';
+  String get lastAttempted => 'Último intento';
 
   @override
-  String get lastUpdated => 'Última Actualización';
+  String get lastUpdated => 'Última actualización';
 
   @override
-  String get accuracyTrend => 'Tendencia de Precisión';
+  String get accuracyTrend => 'Tendencia de precisión';
 
   @override
   String get loadingSyllabusProgress =>
@@ -2277,7 +2384,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get overallMastery => 'Dominio General';
+  String get overallMastery => 'Dominio general';
 
   @override
   String get avgTime => 'Tiempo Prom.';
@@ -2286,7 +2393,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get badges => 'Insignias';
 
   @override
-  String get sessionHistoryExport => 'Historial de Sesiones';
+  String get sessionHistoryExport => 'Historial de sesiones';
 
   @override
   String get progressExportedCsv => 'Progreso exportado a CSV';
@@ -2320,7 +2427,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get discard => 'Descartar';
 
   @override
-  String get goToSettings => 'Ir a Configuración';
+  String get goToSettings => 'Ir a configuración';
 
   @override
   String get failedToLoadLesson =>
@@ -2583,19 +2690,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get roadmaps => 'Rutas de aprendizaje';
 
   @override
-  String get createRoadmap => 'Crear Roadmap';
+  String get createRoadmap => 'Crear ruta de aprendizaje';
 
   @override
-  String get roadmapGoal => 'Meta de Aprendizaje';
+  String get roadmapGoal => 'Meta de aprendizaje';
 
   @override
   String get roadmapGoalHint => 'p. ej., Quiero aprender Python en 90 días';
 
   @override
-  String get generateRoadmap => 'Generar Roadmap';
+  String get generateRoadmap => 'Generar ruta de aprendizaje';
 
   @override
-  String get myRoadmaps => 'Mis Roadmaps';
+  String get myRoadmaps => 'Mis rutas de aprendizaje';
 
   @override
   String get milestones => 'Hitos';
@@ -2609,10 +2716,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get targetCompletion => 'Finalización Prevista';
+  String get targetCompletion => 'Finalización prevista';
 
   @override
-  String get noRoadmapsYet => 'Aún no hay roadmaps';
+  String get noRoadmapsYet => 'Aún no hay rutas de aprendizaje';
 
   @override
   String get timeline => 'Cronología';
@@ -2628,43 +2735,43 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get enableNotifications => 'Habilitar Notificaciones';
+  String get enableNotifications => 'Habilitar notificaciones';
 
   @override
-  String get notificationPreferences => 'Preferencias de Notificaciones';
+  String get notificationPreferences => 'Preferencias de notificaciones';
 
   @override
-  String get dailyReminders => 'Recordatorios Diarios';
+  String get dailyReminders => 'Recordatorios diarios';
 
   @override
-  String get revisionReminders => 'Recordatorios de Revisión';
+  String get revisionReminders => 'Recordatorios de revisión';
 
   @override
-  String get overworkAlerts => 'Alertas de Sobrecarga';
+  String get overworkAlerts => 'Alertas de sobrecarga';
 
   @override
-  String get planAdjustmentNotifications => 'Alertas de Ajuste de Plan';
+  String get planAdjustmentNotifications => 'Alertas de ajuste de plan';
 
   @override
-  String get quietHours => 'Horas de Silencio';
+  String get quietHours => 'Horas de silencio';
 
   @override
-  String get quietHoursStart => 'Inicio Horas de Silencio';
+  String get quietHoursStart => 'Inicio horas de silencio';
 
   @override
-  String get quietHoursEnd => 'Fin Horas de Silencio';
+  String get quietHoursEnd => 'Fin horas de silencio';
 
   @override
-  String get exportComprehensiveReport => 'Exportar Informe Completo';
+  String get exportComprehensiveReport => 'Exportar informe completo';
 
   @override
-  String get comprehensiveCsv => 'CSV Completo';
+  String get comprehensiveCsv => 'CSV completo';
 
   @override
-  String get comprehensivePdf => 'PDF Completo';
+  String get comprehensivePdf => 'PDF completo';
 
   @override
-  String get comprehensiveJson => 'JSON Completo';
+  String get comprehensiveJson => 'JSON completo';
 
   @override
   String get comprehensiveReportExported => 'Informe completo exportado';
@@ -2694,13 +2801,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Configuración → Copia de seguridad y Restauración.';
 
   @override
-  String get activeRoadmaps => 'Roadmaps Activos';
+  String get activeRoadmaps => 'Rutas de aprendizaje activas';
 
   @override
-  String get completedRoadmaps => 'Roadmaps Completados';
+  String get completedRoadmaps => 'Rutas de aprendizaje completadas';
 
   @override
-  String get progressBySubject => 'Progreso por Materia';
+  String get progressBySubject => 'Progreso por materia';
 
   @override
   String weekNumber(int number) {
@@ -2772,7 +2879,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get focusMode => 'Estudio';
 
   @override
-  String get newFocusSession => 'Nueva Sesión de Enfoque';
+  String get newFocusSession => 'Nueva sesión de enfoque';
 
   @override
   String get refreshStats => 'Actualizar estadísticas';
@@ -2783,7 +2890,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get dailyLimitReached => 'Límite Diario Alcanzado';
+  String get dailyLimitReached => 'Límite diario alcanzado';
 
   @override
   String get dailyLimitReachedBody =>
@@ -2812,7 +2919,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get focusTime => 'Tiempo de Enfoque';
+  String get focusTime => 'Tiempo de enfoque';
 
   @override
   String get timerRemaining => 'restante';
@@ -2833,7 +2940,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pause => 'Pausar';
 
   @override
-  String get markComplete => 'Marcar como Completado';
+  String get markComplete => 'Marcar como completado';
 
   @override
   String get csvOverallStats => 'ESTADÍSTICAS GENERALES';
@@ -2851,7 +2958,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get csvBadges => 'INSIGNIAS';
 
   @override
-  String get csvColTotalAttempts => 'Intentos Totales';
+  String get csvColTotalAttempts => 'Intentos totales';
 
   @override
   String get csvColCorrect => 'Correctas';
@@ -2863,40 +2970,40 @@ class AppLocalizationsEs extends AppLocalizations {
   String get csvColAvgTime => 'Tiempo Prom. (s)';
 
   @override
-  String get csvColTotalHours => 'Horas Totales';
+  String get csvColTotalHours => 'Horas totales';
 
   @override
-  String get csvColWeeklyActivity => 'Actividad Semanal';
+  String get csvColWeeklyActivity => 'Actividad semanal';
 
   @override
-  String get csvColDailyActivity => 'Actividad Diaria';
+  String get csvColDailyActivity => 'Actividad diaria';
 
   @override
-  String get csvColTopicsStudied => 'Temas Estudiados';
+  String get csvColTopicsStudied => 'Temas estudiados';
 
   @override
-  String get csvColTopicId => 'ID del Tema';
+  String get csvColTopicId => 'ID del tema';
 
   @override
-  String get csvColMasteryLevel => 'Nivel de Dominio';
+  String get csvColMasteryLevel => 'Nivel de dominio';
 
   @override
-  String get csvColLastPracticed => 'Última Práctica';
+  String get csvColLastPracticed => 'Última práctica';
 
   @override
-  String get csvColReviewUrgency => 'Urgencia de Revisión';
+  String get csvColReviewUrgency => 'Urgencia de revisión';
 
   @override
-  String get csvColQuestionId => 'ID de Pregunta';
+  String get csvColQuestionId => 'ID de pregunta';
 
   @override
-  String get csvColSubjectId => 'ID de Materia';
+  String get csvColSubjectId => 'ID de materia';
 
   @override
   String get csvColTime => 'Tiempo (s)';
 
   @override
-  String get csvColTimestamp => 'Marca de Tiempo';
+  String get csvColTimestamp => 'Marca de tiempo';
 
   @override
   String get csvColWeek => 'Semana';
@@ -2908,16 +3015,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get csvColImprovement => 'Mejora';
 
   @override
-  String get csvColBadgeName => 'Nombre de Insignia';
+  String get csvColBadgeName => 'Nombre de insignia';
 
   @override
   String get csvColBadgeDescription => 'Descripción';
 
   @override
-  String get csvColDateUnlocked => 'Fecha de Desbloqueo';
+  String get csvColDateUnlocked => 'Fecha de desbloqueo';
 
   @override
-  String get pdfProgressReport => 'Informe de Progreso StudyKing';
+  String get pdfProgressReport => 'Informe de progreso StudyKing';
 
   @override
   String pdfGenerated(String date) {
@@ -2930,7 +3037,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get pdfOverallStatistics => 'Estadísticas Generales';
+  String get pdfOverallStatistics => 'Estadísticas generales';
 
   @override
   String get pdfMetric => 'Métrica';
@@ -2939,7 +3046,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pdfValue => 'Valor';
 
   @override
-  String get pdfTopicMasteryBreakdown => 'Desglose de Dominio de Temas';
+  String get pdfTopicMasteryBreakdown => 'Desglose de dominio de temas';
 
   @override
   String get pdfTableAttempts => 'Intentos';
@@ -2951,10 +3058,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pdfTableTopic => 'Tema';
 
   @override
-  String get pdfBadgesEarned => 'Insignias Obtenidas';
+  String get pdfBadgesEarned => 'Insignias obtenidas';
 
   @override
-  String get pdfRecentActivitySummary => 'Resumen de Actividad Reciente';
+  String get pdfRecentActivitySummary => 'Resumen de actividad reciente';
 
   @override
   String get pdfNoMasteryData => 'Aún no hay datos de dominio.';
@@ -2978,7 +3085,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get gettingStarted => 'Primeros Pasos';
+  String get gettingStarted => 'Primeros pasos';
 
   @override
   String get gettingStartedDesc =>
@@ -2989,31 +3096,31 @@ class AppLocalizationsEs extends AppLocalizations {
       'Cree su primera materia para organizar su material de estudio';
 
   @override
-  String get uploadMaterial => 'Subir Material de Estudio';
+  String get uploadMaterial => 'Subir material de estudio';
 
   @override
-  String get uploadAndAnalyze => 'Subir y Analizar';
+  String get uploadAndAnalyze => 'Subir y analizar';
 
   @override
   String get uploadMaterialDesc =>
       'Suba PDFs, notas y bancos de preguntas para comenzar';
 
   @override
-  String get takePracticeQuiz => 'Realice su Primer Cuestionario de Práctica';
+  String get takePracticeQuiz => 'Realice su primer cuestionario de práctica';
 
   @override
   String get takePracticeQuizDesc =>
       'Ponga a prueba sus conocimientos con preguntas de práctica adaptativas';
 
   @override
-  String get scheduleAiTutor => 'Programe una Sesión con el Tutor de IA';
+  String get scheduleAiTutor => 'Programar una sesión con el tutor de IA';
 
   @override
   String get scheduleAiTutorDesc =>
       'Reciba tutoría personalizada uno a uno con IA';
 
   @override
-  String get nextStep => 'Siguiente Paso';
+  String get nextStep => 'Siguiente paso';
 
   @override
   String topicsAutoCreated(int count) {
@@ -3039,19 +3146,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noOptionsAvailable => 'No hay opciones disponibles';
 
   @override
-  String get subjectProgress => 'Progreso de la Materia';
+  String get subjectProgress => 'Progreso de la materia';
 
   @override
-  String get pendingActions => 'Acciones Pendientes';
+  String get pendingActions => 'Acciones pendientes';
 
   @override
-  String get scheduledLessons => 'Lecciones Programadas';
+  String get scheduledLessons => 'Lecciones programadas';
 
   @override
-  String get regeneratePlan => 'Regenerar Plan';
+  String get regeneratePlan => 'Regenerar plan';
 
   @override
-  String get viewAllLessons => 'Ver Todas las Lecciones';
+  String get viewAllLessons => 'Ver todas las lecciones';
 
   @override
   String get change => 'Cambiar';
@@ -3078,10 +3185,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get somethingWentWrong => 'Algo salió mal';
 
   @override
-  String get openPlanner => 'Abrir Planificador';
+  String get openPlanner => 'Abrir planificador';
 
   @override
-  String get studyPlanOverview => 'Resumen del Plan de Estudio';
+  String get studyPlanOverview => 'Resumen del plan de estudio';
 
   @override
   String moreLessonsCount(int count) {
@@ -3089,31 +3196,31 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get badgeFirstStepName => 'Primer Paso';
+  String get badgeFirstStepName => 'Primer paso';
 
   @override
   String get badgeFirstStepDesc => '¡Respondió su primera pregunta!';
 
   @override
-  String get badgeAccuracyGoldName => 'Precisión de Oro';
+  String get badgeAccuracyGoldName => 'Precisión de oro';
 
   @override
   String get badgeAccuracyGoldDesc => '¡Alcanzó más del 90% de precisión!';
 
   @override
-  String get badgeDailyScholarName => 'Estudioso Diario';
+  String get badgeDailyScholarName => 'Estudioso diario';
 
   @override
   String get badgeDailyScholarDesc => '¡Estudió de manera constante hoy!';
 
   @override
-  String get badgeDedicatedLearnerName => 'Aprendiz Dedicado';
+  String get badgeDedicatedLearnerName => 'Aprendiz dedicado';
 
   @override
   String get badgeDedicatedLearnerDesc => '¡Estudió más de 10 horas en total!';
 
   @override
-  String get badgeWeeklyWarriorName => 'Guerrero Semanal';
+  String get badgeWeeklyWarriorName => 'Guerrero semanal';
 
   @override
   String get badgeWeeklyWarriorDesc => '¡Activo durante una semana completa!';
@@ -3125,25 +3232,25 @@ class AppLocalizationsEs extends AppLocalizations {
   String get notifChannelGeneralDesc => 'Notificaciones generales de StudyKing';
 
   @override
-  String get notifChannelRevision => 'Recordatorios de Revisión';
+  String get notifChannelRevision => 'Recordatorios de revisión';
 
   @override
-  String get notifChannelWellbeing => 'Alertas de Bienestar';
+  String get notifChannelWellbeing => 'Alertas de bienestar';
 
   @override
-  String get notifChannelPlanning => 'Sugerencias de Planificación';
+  String get notifChannelPlanning => 'Sugerencias de planificación';
 
   @override
-  String get notifChannelLessons => 'Notificaciones de Lecciones';
+  String get notifChannelLessons => 'Notificaciones de lecciones';
 
   @override
-  String get notifChannelMastery => 'Alertas de Dominio';
+  String get notifChannelMastery => 'Alertas de dominio';
 
   @override
-  String get notifChannelBadges => 'Notificaciones de Insignias';
+  String get notifChannelBadges => 'Notificaciones de insignias';
 
   @override
-  String get notifChannelDailyReminder => 'Recordatorios de Estudio Diarios';
+  String get notifChannelDailyReminder => 'Recordatorios de estudio diarios';
 
   @override
   String get notifChannelDailyReminderDesc =>
@@ -3153,7 +3260,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get notifTitleTimeToReview => '¡Hora de Repasar!';
 
   @override
-  String get notifTitleTakeBreak => 'Tome un Descanso';
+  String get notifTitleTakeBreak => 'Tome un descanso';
 
   @override
   String notifBodyOverwork(String hours) {
@@ -3165,7 +3272,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get notifTitlePlanAdjustment => 'Ajuste de Plan';
+  String get notifTitlePlanAdjustment => 'Ajuste de plan';
 
   @override
   String notifBodyPlanAdjustment(int days) {
@@ -3173,10 +3280,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get notifTitleUpcomingLesson => 'Próxima Lección';
+  String get notifTitleUpcomingLesson => 'Próxima lección';
 
   @override
-  String get notifTitleTopicsNeedAttention => 'Temas que Requieren Atención';
+  String get notifTitleTopicsNeedAttention => 'Temas que requieren atención';
 
   @override
   String notifBodyLowMastery(String topics) {
@@ -3286,7 +3393,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get adapSuggestionAdvancedTopics => 'Listo para temas avanzados';
 
   @override
-  String get badgeCenturyClubName => 'Club del Centenario';
+  String get badgeCenturyClubName => 'Club del centenario';
 
   @override
   String get badgeCenturyClubDesc => '¡Respondió más de 100 preguntas!';
@@ -3352,7 +3459,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Notificaciones sobre insignias y logros obtenidos';
 
   @override
-  String get notifChannelMentor => 'Mensajes del Mentor';
+  String get notifChannelMentor => 'Mensajes del mentor';
 
   @override
   String get notifChannelMentorDesc =>
@@ -3439,7 +3546,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get shareSessionsText => 'Sesiones de Estudio';
+  String get shareSessionsText => 'Sesiones de estudio';
 
   @override
   String get summary => 'Resumen';
@@ -3451,16 +3558,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get focusTimerDescription => 'Inicie una sesión de estudio enfocada';
 
   @override
-  String get dailyStudyCap => 'Límite Diario de Estudio';
+  String get dailyStudyCap => 'Límite diario de estudio';
 
   @override
-  String get tokenUsageSummary => 'Resumen de Uso de Tokens';
+  String get tokenUsageSummary => 'Resumen de uso de tokens';
 
   @override
-  String get totalTokens => 'Tokens Totales';
+  String get totalTokens => 'Tokens totales';
 
   @override
-  String get totalCost => 'Costo Total';
+  String get totalCost => 'Costo total';
 
   @override
   String get failed => 'Fallidas';
@@ -3521,24 +3628,24 @@ class AppLocalizationsEs extends AppLocalizations {
       'Error al generar el plan basado en el programa';
 
   @override
-  String get failedToCreateRoadmap => 'Error al crear la hoja de ruta';
+  String get failedToCreateRoadmap => 'Error al crear la ruta de aprendizaje';
 
   @override
   String get failedToUpdateMilestone => 'Error al actualizar el hito';
 
   @override
   String roadmapCreated(String goal) {
-    return '¡Hoja de ruta \"$goal\" creada!';
+    return '¡Ruta de aprendizaje \"$goal\" creada!';
   }
 
   @override
-  String get roadmapDeleted => 'Hoja de ruta eliminada';
+  String get roadmapDeleted => 'Ruta de aprendizaje eliminada';
 
   @override
-  String get roadmapDeleteConfirm => '¿Eliminar esta hoja de ruta?';
+  String get roadmapDeleteConfirm => '¿Eliminar esta ruta de aprendizaje?';
 
   @override
-  String get roadmapUpdated => 'Hoja de ruta actualizada';
+  String get roadmapUpdated => 'Ruta de aprendizaje actualizada';
 
   @override
   String get milestoneUpdated => 'Hito actualizado';
@@ -3591,10 +3698,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Error al agregar la materia al plan de estudio';
 
   @override
-  String get progressOverview => 'Resumen de Progreso';
+  String get progressOverview => 'Resumen de progreso';
 
   @override
-  String get todaysProgress => 'Progreso de Hoy';
+  String get todaysProgress => 'Progreso de hoy';
 
   @override
   String get weekly => 'Semanal';
@@ -3698,24 +3805,24 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get tapToExpand => 'Toca para expandir';
+  String get tapToExpand => 'Toque para expandir';
 
   @override
-  String get tapToCollapse => 'Toca para colapsar';
+  String get tapToCollapse => 'Toque para colapsar';
 
   @override
   String get sendHint =>
-      'Presiona Enter para enviar, Ctrl+Enter para nueva línea';
+      'Presione Enter para enviar, Ctrl+Enter para nueva línea';
 
   @override
-  String get shareProgressReport => 'Informe de Progreso de StudyKing';
+  String get shareProgressReport => 'Informe de progreso de StudyKing';
 
   @override
-  String get shareSessionHistory => 'Historial de Sesiones de StudyKing';
+  String get shareSessionHistory => 'Historial de sesiones de StudyKing';
 
   @override
   String get shareInstrumentationData =>
-      'Datos de Instrumentación de StudyKing';
+      'Datos de instrumentación de StudyKing';
 
   @override
   String get instrumentationDashboard => '=== Panel de Instrumentación ===';
@@ -3748,7 +3855,8 @@ class AppLocalizationsEs extends AppLocalizations {
       'Tu compañero de aprendizaje con IA. StudyKing te ayuda a dominar cualquier materia con planificación inteligente, práctica adaptativa y tutoría con IA.';
 
   @override
-  String get onboardingSubjectsDesc => 'Añade y organiza tus materias y temas';
+  String get onboardingSubjectsDesc =>
+      'Agregue y organice sus materias y temas';
 
   @override
   String get onboardingPracticeDesc =>
@@ -3781,10 +3889,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'StudyKing necesita una clave API para usar funciones de IA. Configúrala ahora.';
 
   @override
-  String get configureNow => 'Configurar Ahora';
+  String get configureNow => 'Configurar ahora';
 
   @override
-  String get dataStorageNotice => 'Almacenamiento Local de Datos';
+  String get dataStorageNotice => 'Almacenamiento local de datos';
 
   @override
   String get dataStorageDescription =>
@@ -3804,7 +3912,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Por favor, crea primero una materia y un plan de estudio antes de usar el Tutor de IA. El tutor necesita el contexto de un tema para proporcionar lecciones efectivas.';
 
   @override
-  String get aiTaskMonitor => 'Monitor de Tareas de IA';
+  String get aiTaskMonitor => 'Monitor de tareas de IA';
 
   @override
   String get viewActiveAiTasks =>
@@ -3815,7 +3923,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get addSubjectFirst =>
-      'Añade una materia primero para empezar a practicar';
+      'Agregue una materia primero para empezar a practicar';
 
   @override
   String get failedToLoadSubjects => 'Error al cargar las materias';
@@ -3830,16 +3938,16 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Finalizar tu lección? Tu progreso se guardará.';
 
   @override
-  String get continueLesson => 'Continuar Lección';
+  String get continueLesson => 'Continuar lección';
 
   @override
   String get backNavigationConfirm => '¿Finalizar lección y guardar progreso?';
 
   @override
-  String get discardAndExit => 'Descartar y Salir';
+  String get discardAndExit => 'Descartar y salir';
 
   @override
-  String get saveAndExit => 'Guardar y Salir';
+  String get saveAndExit => 'Guardar y salir';
 
   @override
   String get lessonSavedMessage => 'Tu lección se ha guardado correctamente.';
@@ -3849,7 +3957,7 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea cancelar esta lección?';
 
   @override
-  String get orphanedSessionFound => 'Lección Incompleta Encontrada';
+  String get orphanedSessionFound => 'Lección incompleta encontrada';
 
   @override
   String orphanedSessionMessage(String topicTitle, String time) {
@@ -3933,7 +4041,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get absenceDetectedTitle => 'Ausencia Detectada';
+  String get absenceDetectedTitle => 'Ausencia detectada';
 
   @override
   String absenceDetectedBody(int days) {
@@ -4119,7 +4227,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorPlanDaysPrompt(int days) {
-    return 'Puedo ayudar a crear un plan de estudio. ¿Le gustaría que configure una hoja de ruta de $days días? Por favor, confirme y proporcione la materia o el objetivo en el que le gustaría enfocarse.';
+    return 'Puedo ayudar a crear un plan de estudio. ¿Le gustaría que configure una ruta de aprendizaje de $days días? Por favor, confirme y proporcione la materia o el objetivo en el que le gustaría enfocarse.';
   }
 
   @override
@@ -4289,16 +4397,16 @@ class AppLocalizationsEs extends AppLocalizations {
       'Aún no tiene preguntas de práctica. Suba materiales de estudio para generar preguntas.';
 
   @override
-  String get uploadMaterials => 'Subir Materiales';
+  String get uploadMaterials => 'Subir materiales';
 
   @override
-  String get questionsToday => 'Preguntas Hoy';
+  String get questionsToday => 'Preguntas hoy';
 
   @override
-  String get currentStreak => 'Racha Actual';
+  String get currentStreak => 'Racha actual';
 
   @override
-  String get dueForReview => 'Pendientes de Repaso';
+  String get dueForReview => 'Pendientes de repaso';
 
   @override
   String get practiceAtLeastTen =>
@@ -4333,7 +4441,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Tiene una sesión de enfoque activa. Al finalizarla temprano se guardará su progreso hasta ahora.';
 
   @override
-  String get endSession => 'Finalizar Sesión';
+  String get endSession => 'Finalizar sesión';
 
   @override
   String get sourceWithNoQuestions =>
@@ -4358,7 +4466,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get sectionIntroduction => 'Introducción';
 
   @override
-  String get sectionMainContent => 'Contenido Principal';
+  String get sectionMainContent => 'Contenido principal';
 
   @override
   String get sectionPractice => 'Práctica';
@@ -4388,7 +4496,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get sessionTypeManual => 'Manual';
 
   @override
-  String get addCourseSubject => 'Agregar Curso/Materia';
+  String get addCourseSubject => 'Agregar curso/materia';
 
   @override
   String hoursPerDayAbbrev(String hours) {
@@ -4444,7 +4552,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxLessons => 'Lecciones';
 
   @override
-  String get backupBoxLessonBlocks => 'Bloques de Lecciones';
+  String get backupBoxLessonBlocks => 'Bloques de lecciones';
 
   @override
   String get backupBoxSessionsTyped => 'Sesiones';
@@ -4453,34 +4561,34 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxSessions => 'Sesiones (antiguas)';
 
   @override
-  String get backupBoxMasteryStates => 'Estados de Dominio';
+  String get backupBoxMasteryStates => 'Estados de dominio';
 
   @override
-  String get backupBoxQuestionMasteryStates => 'Dominio de Preguntas';
+  String get backupBoxQuestionMasteryStates => 'Dominio de preguntas';
 
   @override
-  String get backupBoxQuestionEvaluations => 'Evaluaciones de Preguntas';
+  String get backupBoxQuestionEvaluations => 'Evaluaciones de preguntas';
 
   @override
-  String get backupBoxLearningPlans => 'Planes de Estudio';
+  String get backupBoxLearningPlans => 'Planes de estudio';
 
   @override
-  String get backupBoxPlanAdherence => 'Adhesión al Plan';
+  String get backupBoxPlanAdherence => 'Adhesión al plan';
 
   @override
-  String get backupBoxPlanAdherenceMetrics => 'Métricas del Plan';
+  String get backupBoxPlanAdherenceMetrics => 'Métricas del plan';
 
   @override
-  String get backupBoxMasteryImprovementMetrics => 'Métricas de Dominio';
+  String get backupBoxMasteryImprovementMetrics => 'Métricas de dominio';
 
   @override
   String get backupBoxConversations => 'Conversaciones';
 
   @override
-  String get backupBoxTutorSessions => 'Sesiones de Tutoría';
+  String get backupBoxTutorSessions => 'Sesiones de tutoría';
 
   @override
-  String get backupBoxTopicDependencies => 'Dependencias de Temas';
+  String get backupBoxTopicDependencies => 'Dependencias de temas';
 
   @override
   String get backupBoxSettings => 'Ajustes';
@@ -4498,13 +4606,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxBadges => 'Insignias';
 
   @override
-  String get backupBoxEngagementNudges => 'Notificaciones de Compromiso';
+  String get backupBoxEngagementNudges => 'Notificaciones de compromiso';
 
   @override
-  String get backupBoxFocusSessions => 'Sesiones de Enfoque';
+  String get backupBoxFocusSessions => 'Sesiones de enfoque';
 
   @override
-  String get backupBoxPendingActions => 'Acciones Pendientes';
+  String get backupBoxPendingActions => 'Acciones pendientes';
 
   @override
   String get backupBoxProgress => 'Progreso';
@@ -4513,16 +4621,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxTasks => 'Tareas';
 
   @override
-  String get backupBoxStudentAvailability => 'Disponibilidad del Estudiante';
+  String get backupBoxStudentAvailability => 'Disponibilidad del estudiante';
 
   @override
-  String get backupBoxRoadmaps => 'Hoja de Ruta';
+  String get backupBoxRoadmaps => 'Ruta de aprendizaje';
 
   @override
   String get backupBoxLlmTasks => 'Tareas del LLM';
 
   @override
-  String get backupBoxLlmUsageRecords => 'Registros de Uso del LLM';
+  String get backupBoxLlmUsageRecords => 'Registros de uso del LLM';
 
   @override
   String get backupBoxAgentMemory => 'Memoria del agente';
@@ -4633,7 +4741,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'La página que buscas no existe o el enlace no es válido.';
 
   @override
-  String get goToDashboard => 'Ir al Panel';
+  String get goToDashboard => 'Ir al panel';
 
   @override
   String get sending => 'Enviando';
@@ -4646,13 +4754,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Reciba un recordatorio diario para estudiar a su hora preferida';
 
   @override
-  String get reminderTime => 'Hora del Recordatorio';
+  String get reminderTime => 'Hora del recordatorio';
 
   @override
-  String get dailyReminderTimeHelp => 'Hora del Recordatorio Diario';
+  String get dailyReminderTimeHelp => 'Hora del recordatorio diario';
 
   @override
-  String get checkNudgesNow => 'Revisar Avisos Ahora';
+  String get checkNudgesNow => 'Revisar avisos ahora';
 
   @override
   String get runNudgeChecks => 'Ejecutar avisos inmediatamente';
@@ -4664,7 +4772,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get nudgeCheckFailed => 'Revisión de avisos fallida';
 
   @override
-  String get dailyCapWarningTitle => 'Advertencia de Límite Diario';
+  String get dailyCapWarningTitle => 'Advertencia de límite diario';
 
   @override
   String dailyCapWarningBody(int selectedMinutes, int remaining) {
@@ -4672,29 +4780,29 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get continueAnyway => 'Continuar de Todas Formas';
+  String get continueAnyway => 'Continuar de todas formas';
 
   @override
   String get focusFirstVisitHelp =>
       'El Modo de Enfoque tiene dos modos: Práctica (centro de estudio con sesiones de práctica integradas y completas) y Temporizador (temporizador de enfoque silencioso). Los tipos de sesión (Práctica Rápida, Repetición Espaciada, Áreas Débiles, Enfoque Libre) afectan qué preguntas aparecen en la práctica integrada. El modo Temporizador es para enfoque sin distracciones sin preguntas. Las estadísticas de sesión aparecen abajo.';
 
   @override
-  String get contentManagement => 'Gestión de Contenido';
+  String get contentManagement => 'Gestión de contenido';
 
   @override
-  String get myUploads => 'Mis Cargas';
+  String get myUploads => 'Mis cargas';
 
   @override
   String get viewMyUploads => 'Ver sus materiales cargados';
 
   @override
-  String get questionBank => 'Banco de Preguntas';
+  String get questionBank => 'Banco de preguntas';
 
   @override
   String get browseAndManageQuestions => 'Explorar y gestionar preguntas';
 
   @override
-  String get failedUploads => 'Cargas Fallidas';
+  String get failedUploads => 'Cargas fallidas';
 
   @override
   String sourceCountFailed(int count) {
@@ -4711,13 +4819,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noFailedUploads => 'Sin cargas fallidas';
 
   @override
-  String get breakDuration => 'Duración del Descanso';
+  String get breakDuration => 'Duración del descanso';
 
   @override
-  String get sessionTracking => 'Seguimiento de Sesiones';
+  String get sessionTracking => 'Seguimiento de sesiones';
 
   @override
-  String get manualSessionTracker => 'Rastreador de Sesiones Manual';
+  String get manualSessionTracker => 'Rastreador de sesiones manual';
 
   @override
   String get manualSessionTrackerDescription =>
@@ -4728,7 +4836,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Revisar sesiones de estudio anteriores';
 
   @override
-  String get exportProgressCsv => 'Exportar Progreso CSV';
+  String get exportProgressCsv => 'Exportar progreso CSV';
 
   @override
   String get featureLabelIngestion => 'Ingestión';
@@ -4942,13 +5050,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get summarizing => 'Resumiendo';
 
   @override
-  String get generatingQuestions => 'Generando Preguntas';
+  String get generatingQuestions => 'Generando preguntas';
 
   @override
-  String get generatingFlashcards => 'Generando Tarjetas';
+  String get generatingFlashcards => 'Generando tarjetas';
 
   @override
-  String get contentLibrary => 'Biblioteca de Contenido';
+  String get contentLibrary => 'Biblioteca de contenido';
 
   @override
   String get sortOrder => 'Ordenar';
@@ -4993,7 +5101,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get reprocessSource => 'Reprocesar Fuente';
+  String get reprocessSource => 'Reprocesar fuente';
 
   @override
   String get reprocessingWarning =>
@@ -5003,7 +5111,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reprocessing => 'Reprocesando...';
 
   @override
-  String get sourceDetail => 'Detalle de Fuente';
+  String get sourceDetail => 'Detalle de fuente';
 
   @override
   String get status => 'Estado';
@@ -5021,13 +5129,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get processingFailed => 'Procesamiento fallido';
 
   @override
-  String get topicClassification => 'Clasificación de Tema';
+  String get topicClassification => 'Clasificación de tema';
 
   @override
   String get notYetClassified => 'Aún no clasificado';
 
   @override
-  String get classifyNow => 'Clasificar Ahora';
+  String get classifyNow => 'Clasificar ahora';
 
   @override
   String get summarySection => 'Resumen';
@@ -5062,7 +5170,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta fuente aún no tiene texto extraído, así que no se puede generar una guía de estudio.';
 
   @override
-  String get extractedText => 'Texto Extraído';
+  String get extractedText => 'Texto extraído';
 
   @override
   String extractedTextCount(int count) {
@@ -5076,7 +5184,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noExtractedText => 'No hay texto extraído disponible';
 
   @override
-  String get sourceContentSection => 'Contenido de la Fuente';
+  String get sourceContentSection => 'Contenido de la fuente';
 
   @override
   String sourceContentCount(int count) {
@@ -5121,7 +5229,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get figureImageUnavailable => 'Imagen no disponible';
 
   @override
-  String get generatedQuestions => 'Preguntas Generadas';
+  String get generatedQuestions => 'Preguntas generadas';
 
   @override
   String generatedQuestionsCount(int count) {
@@ -5162,13 +5270,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get sources => 'Fuentes';
 
   @override
-  String get viewSources => 'Ver Fuentes';
+  String get viewSources => 'Ver fuentes';
 
   @override
   String get noSourcesForSubject => 'No hay fuentes para esta materia';
 
   @override
-  String get remainingWorkload => 'Carga de Trabajo Restante';
+  String get remainingWorkload => 'Carga de trabajo restante';
 
   @override
   String get explanation => 'Explicación';
@@ -5185,7 +5293,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get difficultyDistribution => 'Distribución de Dificultad';
+  String get difficultyDistribution => 'Distribución de dificultad';
 
   @override
   String get difficultyDistributionHint =>
@@ -5201,13 +5309,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get hardQuestions => 'Difícil';
 
   @override
-  String get totalSelected => 'Total Seleccionado';
+  String get totalSelected => 'Total seleccionado';
 
   @override
   String get practiceAction => 'Practicar';
 
   @override
-  String get viewDetailsAction => 'Ver Detalles';
+  String get viewDetailsAction => 'Ver detalles';
 
   @override
   String mentorScheduleTopic(String topicTitle) {
@@ -5240,7 +5348,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noExamHistory => 'No hay historial de exámenes disponible';
 
   @override
-  String get examHistory => 'Historial de Exámenes';
+  String get examHistory => 'Historial de exámenes';
 
   @override
   String durationMinutesSeconds(int minutes, int seconds) {
@@ -5310,7 +5418,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorContextActiveRoadmaps(int count) {
-    return 'Roadmaps activos: $count';
+    return 'Rutas de aprendizaje activas: $count';
   }
 
   @override
@@ -5392,19 +5500,19 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get createQuestion => 'Crear Pregunta';
+  String get createQuestion => 'Crear pregunta';
 
   @override
   String get questionTextHint => 'Ingrese el texto de la pregunta';
 
   @override
-  String get answerOptions => 'Opciones de Respuesta';
+  String get answerOptions => 'Opciones de respuesta';
 
   @override
-  String get addOption => 'Agregar Opción';
+  String get addOption => 'Agregar opción';
 
   @override
-  String get correctAnswerLabel => 'Respuesta Correcta';
+  String get correctAnswerLabel => 'Respuesta correcta';
 
   @override
   String get selectCorrectAnswer => 'Seleccionar respuesta correcta';
@@ -5413,7 +5521,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get questionCreated => 'Pregunta creada exitosamente';
 
   @override
-  String get manageQuestions => 'Gestionar Preguntas';
+  String get manageQuestions => 'Gestionar preguntas';
 
   @override
   String get backupContainsSensitiveData =>
@@ -5430,17 +5538,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get selectBoxesToRestore => 'Seleccionar secciones para restaurar';
 
   @override
-  String get selectAll => 'Seleccionar Todo';
+  String get selectAll => 'Seleccionar todo';
 
   @override
-  String get deselectAll => 'Deseleccionar Todo';
+  String get deselectAll => 'Deseleccionar todo';
 
   @override
   String get selectedBoxesWillBeOverwritten =>
       'Las secciones seleccionadas serán completamente sobrescritas.';
 
   @override
-  String get autoBackup => 'Copia de Seguridad Automática';
+  String get autoBackup => 'Copia de seguridad automática';
 
   @override
   String get autoBackupDescription =>
@@ -5469,7 +5577,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get questionBankLink => 'Banco de Preguntas';
+  String get questionBankLink => 'Banco de preguntas';
 
   @override
   String get overwriteRestore => 'Sobrescribir todo';
@@ -5481,7 +5589,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupCompleted => 'Copia de seguridad completada automáticamente';
 
   @override
-  String get viewInSettings => 'Abrir Configuración';
+  String get viewInSettings => 'Abrir configuración';
 
   @override
   String get phaseGreeting => 'Saludo';
@@ -5496,7 +5604,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get phaseFeedback => 'Retroalimentación';
 
   @override
-  String get phaseAdaptiveReview => 'Revisión Adaptativa';
+  String get phaseAdaptiveReview => 'Revisión adaptativa';
 
   @override
   String get phaseClosing => 'Cierre';
@@ -5507,7 +5615,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get signOutComplete => 'Cerrar sesión – Hecho';
+  String get signOutComplete => 'Cerrar sesión – hecho';
 
   @override
   String importFailedWithError(String error) {
@@ -5573,7 +5681,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get requiredTopic => 'Tema Requerido';
+  String get requiredTopic => 'Tema requerido';
 
   @override
   String get requiredTopicOn => 'El estudiante debe dominar este tema';
@@ -5587,10 +5695,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get parentTopic => 'Tema Padre';
+  String get parentTopic => 'Tema padre';
 
   @override
-  String get rootTopic => 'Ninguno (Tema Raíz)';
+  String get rootTopic => 'Ninguno (tema raíz)';
 
   @override
   String sortOrderValue(int order) {
@@ -5608,7 +5716,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get editTopicTitle => 'Editar Tema';
+  String get editTopicTitle => 'Editar tema';
 
   @override
   String topicUpdated(String title) {
@@ -5629,7 +5737,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get deleteTopicTitle => 'Eliminar Tema';
+  String get deleteTopicTitle => 'Eliminar tema';
 
   @override
   String deleteTopicConfirm(String topic) {
@@ -5645,25 +5753,25 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get topicTitleLabel => 'Título del Tema';
+  String get topicTitleLabel => 'Título del tema';
 
   @override
   String get topicTitleHint => 'p. ej., Estructura Atómica';
 
   @override
-  String get topicDescriptionLabel => 'Descripción del Tema';
+  String get topicDescriptionLabel => 'Descripción del tema';
 
   @override
   String get topicDescriptionHint => 'Describa el alcance del tema';
 
   @override
-  String get syllabusTextLabel => 'Texto del Plan de Estudios';
+  String get syllabusTextLabel => 'Texto del plan de estudios';
 
   @override
   String get syllabusTextHint => 'Puntos del plan de estudios cubiertos';
 
   @override
-  String get addTopicTitle => 'Agregar Tema';
+  String get addTopicTitle => 'Agregar tema';
 
   @override
   String topicCountTemplate(int count) {
@@ -5699,7 +5807,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get hasParent => 'Tiene padre';
 
   @override
-  String get addTopicTooltip => 'Agregar Tema';
+  String get addTopicTooltip => 'Agregar tema';
 
   @override
   String downstreamTopicWarning(int count) {
@@ -5716,7 +5824,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get prerequisitesNotMet => 'Prerrequisitos no cumplidos';
 
   @override
-  String get practicePrerequisites => 'Practicar Prerrequisitos';
+  String get practicePrerequisites => 'Practicar prerrequisitos';
 
   @override
   String prerequisiteMasteryRequired(String topicNames) {
@@ -5766,13 +5874,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get slides => 'Diapositivas';
 
   @override
-  String get connectionHealth => 'Estado de la Conexión';
+  String get connectionHealth => 'Estado de la conexión';
 
   @override
   String get notTested => 'No probado';
 
   @override
-  String get messageFailedRetry => 'Mensaje fallido. Toca para reintentar.';
+  String get messageFailedRetry => 'Mensaje fallido. Toque para reintentar.';
 
   @override
   String get share => 'Compartir';
@@ -5832,7 +5940,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get mentorCheckIn => 'Control del Mentor';
+  String get mentorCheckIn => 'Control del mentor';
 
   @override
   String get nextUp => 'Próximo';
@@ -5918,11 +6026,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get endOfPendingMessages => '--- Fin de mensajes pendientes ---';
 
   @override
-  String get lessonPractice => 'Práctica de Lección';
+  String get lessonPractice => 'Práctica de lección';
 
   @override
   String lessonPracticeWithTopic(String topic) {
-    return 'Práctica de Lección: $topic';
+    return 'Práctica de lección: $topic';
   }
 
   @override
@@ -5931,7 +6039,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get mentorMessages => 'Mensajes del Mentor';
+  String get mentorMessages => 'Mensajes del mentor';
 
   @override
   String get readyToContinueLearning => '¿Listo para seguir aprendiendo?';
@@ -5983,7 +6091,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get voiceListeningHint => 'Escuchando. Hable ahora.';
 
   @override
-  String get boldText => 'Texto en Negrita';
+  String get boldText => 'Texto en negrita';
 
   @override
   String get boldTextDescription =>
@@ -5993,26 +6101,26 @@ class AppLocalizationsEs extends AppLocalizations {
   String get voiceInputNotAvailable => 'Entrada de voz no disponible';
 
   @override
-  String get microphonePermissionRequired => 'Permiso de Micrófono Requerido';
+  String get microphonePermissionRequired => 'Permiso de micrófono requerido';
 
   @override
   String get showOnboardingTour => 'Mostrar tour de introducción';
 
   @override
-  String get saveOnly => 'Solo Guardar';
+  String get saveOnly => 'Solo guardar';
 
   @override
-  String get proceedAnyway => 'Continuar de Todos Modos';
+  String get proceedAnyway => 'Continuar de todos modos';
 
   @override
-  String get modelCapabilityWarningTitle => 'Aviso de Capacidad del Modelo';
+  String get modelCapabilityWarningTitle => 'Aviso de capacidad del modelo';
 
   @override
   String get modelCapabilityWarningBody =>
       'Es posible que su modelo seleccionado no admita el análisis de imágenes o audio. ¿Continuar de todos modos?';
 
   @override
-  String get ocrEngineMode => 'Modo del Motor OCR';
+  String get ocrEngineMode => 'Modo del motor OCR';
 
   @override
   String get ocrEngineModeDescription =>
@@ -6038,7 +6146,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get practiceAllQuestions => 'Practicar Todas las Preguntas';
+  String get practiceAllQuestions => 'Practicar todas las preguntas';
 
   @override
   String get noQuestionsToPractice => 'Sin preguntas para practicar';
@@ -6059,7 +6167,7 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Ahora puede practicar las preguntas generadas en la pestaña de Práctica!';
 
   @override
-  String get uploadInProgressTitle => 'Subida en Progreso';
+  String get uploadInProgressTitle => 'Subida en progreso';
 
   @override
   String get uploadInProgressBody =>
@@ -6076,24 +6184,24 @@ class AppLocalizationsEs extends AppLocalizations {
       'Marca esta carga como un plan de estudios para la generación estructurada de temas';
 
   @override
-  String get backupProvider => 'Proveedor de Respaldo';
+  String get backupProvider => 'Proveedor de respaldo';
 
   @override
   String get backupProviderDescription =>
       'Proveedor de IA secundario opcional para conmutación por error';
 
   @override
-  String get backupApiKey => 'Clave API de Respaldo';
+  String get backupApiKey => 'Clave API de respaldo';
 
   @override
   String get backupApiKeyDescription =>
       'Clave API para el proveedor de respaldo';
 
   @override
-  String get backupBaseUrl => 'URL Base de Respaldo';
+  String get backupBaseUrl => 'URL base de respaldo';
 
   @override
-  String get backupModel => 'Modelo de Respaldo';
+  String get backupModel => 'Modelo de respaldo';
 
   @override
   String get backupModelHint => 'p. ej., gpt-4o-mini';
@@ -6127,14 +6235,14 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Verás tus estadísticas aquí una vez que empieces a aprender!';
 
   @override
-  String get topicsCreatedTitle => 'Temas Creados';
+  String get topicsCreatedTitle => 'Temas creados';
 
   @override
   String get topicsCreatedDescription =>
       'Los temas se crearon automáticamente según nuestro plan de estudios estándar. Puede revisarlos y editarlos en cualquier momento.';
 
   @override
-  String get reviewAndEdit => 'Revisar y Editar';
+  String get reviewAndEdit => 'Revisar y editar';
 
   @override
   String topicSubtopicsCount(int count) {
@@ -6142,17 +6250,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'Clave API Requerida';
+  String get apiKeyRequiredForUploadTitle => 'Clave API requerida';
 
   @override
   String get apiKeyRequiredForUpload =>
       'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?';
 
   @override
-  String get configureApiKey => 'Configurar Clave API';
+  String get configureApiKey => 'Configurar clave API';
 
   @override
-  String get maybeLater => 'Quizás Después';
+  String get maybeLater => 'Quizás después';
 
   @override
   String get recommended => 'Recomendado';
@@ -6184,10 +6292,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Dime qué quieres aprender y por cuánto tiempo. Crearé un plan personalizado.';
 
   @override
-  String get quickPlan => 'Plan Rápido';
+  String get quickPlan => 'Plan rápido';
 
   @override
-  String get startPracticing => 'Comenzar a Practicar';
+  String get startPracticing => 'Comenzar a practicar';
 
   @override
   String get setupCompleteTitle => '¡Gran trabajo de configuración!';
@@ -6233,10 +6341,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupEncryptionPasswordHint => 'Dejar vacío sin cifrado';
 
   @override
-  String get practiceTheseTopics => 'Practicar Estos Temas';
+  String get practiceTheseTopics => 'Practicar estos temas';
 
   @override
-  String get practiceLessonBlocks => 'Repasar Bloques de Lección';
+  String get practiceLessonBlocks => 'Repasar bloques de lección';
 
   @override
   String get tutorInitFailedGeneric =>
@@ -6247,7 +6355,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Error al iniciar el mentor. Verifique su configuración de API en Ajustes e intente de nuevo.';
 
   @override
-  String get tagline => 'Compañero de Aprendizaje con IA';
+  String get tagline => 'Compañero de aprendizaje con IA';
 
   @override
   String get preparingTutorLesson => 'Preparando tu lección...';
@@ -6264,7 +6372,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mentorNoPracticeDataShort => 'Aún no hay datos de práctica.';
 
   @override
-  String get mentorHelpTitle => 'Lo Que Puedo Hacer';
+  String get mentorHelpTitle => 'Lo que puedo hacer';
 
   @override
   String get mentorCapabilitiesIntro =>
@@ -6272,7 +6380,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mentorCapabilityProgress =>
-      'Revisar tu progreso de estudio y precisión';
+      'Revisar su progreso de estudio y precisión';
 
   @override
   String get mentorCapabilitySchedule => 'Programar y reprogramar lecciones';
@@ -6286,14 +6394,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mentorCapabilityTopics =>
-      'Ayudarte a decidir qué estudiar a continuación';
+      'Ayudarle a decidir qué estudiar a continuación';
 
   @override
   String get mentorCapabilityNudge =>
       'Enviar recordatorios y controles de bienestar';
 
   @override
-  String get mentorCapabilityProgressShort => 'Ver Progreso';
+  String get mentorCapabilityProgressShort => 'Ver progreso';
 
   @override
   String get mentorHelpScheduleHint =>
@@ -6303,7 +6411,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mentorHelpTopicsHint => '¿Qué debería estudiar a continuación?';
 
   @override
-  String get srSectionTitle => 'Repetición Espaciada';
+  String get srSectionTitle => 'Repetición espaciada';
 
   @override
   String get srMinInterval => 'Intervalo mínimo';
@@ -6319,17 +6427,17 @@ class AppLocalizationsEs extends AppLocalizations {
       'Por favor seleccione un modelo antes de guardar.';
 
   @override
-  String get providerChangedTitle => 'Proveedor Cambiado';
+  String get providerChangedTitle => 'Proveedor cambiado';
 
   @override
   String get providerChangedBody =>
       'Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.';
 
   @override
-  String get practiceQuestions => 'Preguntas de Práctica';
+  String get practiceQuestions => 'Preguntas de práctica';
 
   @override
-  String get startLesson => 'Comenzar Lección';
+  String get startLesson => 'Comenzar lección';
 
   @override
   String get feedbackSectionTitle => '¿Te fue útil?';
@@ -6344,7 +6452,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get feedbackStarRatingLabel => 'Califica la calidad';
 
   @override
-  String get feedbackCommentHint => 'Añade un comentario (opcional)';
+  String get feedbackCommentHint => 'Agregue un comentario (opcional)';
 
   @override
   String get feedbackReportIncorrect => 'Reportar contenido incorrecto';
@@ -6484,16 +6592,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get learningStyleInsightsTitle =>
-      'Información del Estilo de Aprendizaje';
+      'Información del estilo de aprendizaje';
 
   @override
-  String get preferredContentLabel => 'Contenido Preferido';
+  String get preferredContentLabel => 'Contenido preferido';
 
   @override
-  String get optimalSessionLabel => 'Sesión Óptima';
+  String get optimalSessionLabel => 'Sesión óptima';
 
   @override
-  String get visualLearnerLabel => 'Aprendiz Visual';
+  String get visualLearnerLabel => 'Aprendiz visual';
 
   @override
   String get yesLabel => 'Sí';
@@ -6655,7 +6763,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'Generar lecciones, variantes de preguntas y una base de conocimiento mientras está ausente';
 
   @override
-  String get prepCategoryPdfIngestion => 'PDF → Base de conocimiento';
+  String get prepCategoryPdfIngestion => 'PDF → base de conocimiento';
 
   @override
   String get prepCategoryQuestionVariants => 'Expansión del banco de preguntas';
@@ -6745,10 +6853,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get viewQueue => 'Ver Cola';
+  String get viewQueue => 'Ver cola';
 
   @override
-  String get backgroundQueue => 'Cola de Segundo Plano';
+  String get backgroundQueue => 'Cola de segundo plano';
 
   @override
   String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';

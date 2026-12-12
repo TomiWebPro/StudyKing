@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -13,8 +16,10 @@ import 'package:studyking/features/questions/presentation/widgets/file_upload_wi
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
-import 'package:studyking/core/providers/service_providers.dart' show visionInterpretationServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show settingsProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show visionInterpretationServiceProvider;
 import 'package:studyking/features/practice/services/question_type_localizer.dart';
 
 class PracticeSessionQuestionCard extends ConsumerWidget {
@@ -41,7 +46,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       child: TextField(
         decoration: InputDecoration(
           labelText: l10n.yourAnswer,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
           filled: true,
         ),
         minLines: 3,
@@ -60,7 +67,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       child: TextField(
         decoration: InputDecoration(
           labelText: l10n.yourAnswerCharacters(currentAnswer?.length ?? 0),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
           filled: true,
         ),
         minLines: 3,
@@ -79,7 +88,12 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
 
     final selected = <String>{};
     if (currentAnswer != null && currentAnswer!.isNotEmpty) {
-      selected.addAll(currentAnswer!.split('||').map((e) => e.trim()).where((e) => e.isNotEmpty));
+      selected.addAll(
+        currentAnswer!
+            .split('||')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty),
+      );
     }
 
     return ConstrainedBox(
@@ -103,7 +117,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                       } else {
                         updated.remove(option);
                       }
-                      onAnswerSelected(updated.isEmpty ? null : updated.join('||'));
+                      onAnswerSelected(
+                        updated.isEmpty ? null : updated.join('||'),
+                      );
                     },
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,
@@ -122,7 +138,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         boxShadow: [
           BoxShadow(
             color: Theme.of(context).shadowColor.withValues(alpha: 0.05),
@@ -139,16 +155,21 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
             runSpacing: 8,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Text(
                   question.type.localizedLabel(l10n),
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                   ),
                 ),
               ),
@@ -156,16 +177,19 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
               // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
               if (question.validationStatus == ValidationStatus.pending) ...[
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                   child: Text(
                     l10n.aiGeneratedUnverified,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onTertiaryContainer,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
                   ),
                 ),
@@ -175,9 +199,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
           Text(
             question.text,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.medium),
           ),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
           _buildQuestionWidget(context, ref),
@@ -207,7 +231,10 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         return _buildMultiChoiceContent(context);
 
       case QuestionType.mathExpression:
-        return MathExpressionWidget(expression: question.text, isSolution: false);
+        return MathExpressionWidget(
+          expression: question.text,
+          isSolution: false,
+        );
 
       case QuestionType.canvas:
         return _buildCanvasAnswer(context, ref);
@@ -267,10 +294,12 @@ class _CanvasAnswerWithVision extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_CanvasAnswerWithVision> createState() => _CanvasAnswerWithVisionState();
+  ConsumerState<_CanvasAnswerWithVision> createState() =>
+      _CanvasAnswerWithVisionState();
 }
 
-class _CanvasAnswerWithVisionState extends ConsumerState<_CanvasAnswerWithVision> {
+class _CanvasAnswerWithVisionState
+    extends ConsumerState<_CanvasAnswerWithVision> {
   static final Logger _logger = const Logger('CanvasAnswerWithVision');
   bool _isInterpreting = false;
   String? _recognizedPreview;
@@ -293,7 +322,9 @@ class _CanvasAnswerWithVisionState extends ConsumerState<_CanvasAnswerWithVision
         setState(() => _isInterpreting = false);
         return;
       }
-      final result = await ref.read(visionInterpretationServiceProvider).interpretImage(bytes);
+      final result = await ref
+          .read(visionInterpretationServiceProvider)
+          .interpretImage(bytes);
       if (!mounted) return;
       if (result.isSuccess) {
         final text = result.data!;
@@ -327,7 +358,8 @@ class _CanvasAnswerWithVisionState extends ConsumerState<_CanvasAnswerWithVision
       children: [
         CanvasDrawingWidget(
           instruction: widget.instruction,
-          onDrawingComplete: (data) => widget.onAnswerSelected(base64Encode(data)),
+          onDrawingComplete: (data) =>
+              widget.onAnswerSelected(base64Encode(data)),
           onTextRecognized: (text) => widget.onAnswerSelected(text),
           showInputModeSelector: true,
           initialDrawing: null,
@@ -335,15 +367,19 @@ class _CanvasAnswerWithVisionState extends ConsumerState<_CanvasAnswerWithVision
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
-          onPressed: (widget.isSubmitted || _isInterpreting) ? null : _pickAndInterpretImage,
+          onPressed: (widget.isSubmitted || _isInterpreting)
+              ? null
+              : _pickAndInterpretImage,
           icon: _isInterpreting
               ? const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.photo_camera),
-          label: Text(_isInterpreting ? l10n.interpretingImage : l10n.uploadPhotoOfWork),
+          label: Text(
+            _isInterpreting ? l10n.interpretingImage : l10n.uploadPhotoOfWork,
+          ),
         ),
         if (_recognizedPreview != null)
           Padding(
@@ -359,8 +395,8 @@ class _CanvasAnswerWithVisionState extends ConsumerState<_CanvasAnswerWithVision
             child: Text(
               l10n.visionInterpretationFailed,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.error,
-                  ),
+                color: Theme.of(context).colorScheme.error,
+              ),
             ),
           ),
       ],

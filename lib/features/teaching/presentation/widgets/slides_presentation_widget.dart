@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -180,10 +183,9 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
           Expanded(
             child: Text(
               l10n.pageIndicator(_currentIndex + 1, widget.blocks.length),
-              style: const TextStyle(
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                 color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
+                fontWeight: AppWeight.title,
               ),
               textAlign: TextAlign.center,
             ),
@@ -224,9 +226,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
         children: [
           IconButton(
             icon: Icon(
-              Directionality.of(context) == TextDirection.rtl
-                  ? Icons.chevron_right
-                  : Icons.chevron_left,
+              Icons.chevron_left,
               color: Colors.white,
             ),
             tooltip: l10n.previous,
@@ -237,9 +237,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
           const SizedBox(width: 16),
           IconButton(
             icon: Icon(
-              Directionality.of(context) == TextDirection.rtl
-                  ? Icons.chevron_left
-                  : Icons.chevron_right,
+              Icons.chevron_right,
               color: Colors.white,
             ),
             tooltip: l10n.next,
@@ -268,7 +266,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
               color: _currentIndex == index
                   ? Colors.white
                   : Colors.white.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(AppRadius.xs),
             ),
           ),
         ),
@@ -324,7 +322,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 : Theme.of(context).dividerColor,
             width: isSelected ? 3 : 1,
           ),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           color: Theme.of(context).colorScheme.surfaceContainerLow,
         ),
         child: Column(
@@ -343,7 +341,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     end: Alignment.bottomRight,
                   ),
                   borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(7),
+                    top: Radius.circular(AppRadius.sm),
                   ),
                 ),
                 child: Column(
@@ -351,7 +349,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                   children: [
                     Icon(
                       _slideTypeIcon(block.slideType),
-                      size: 24,
+                      size: AppIconSize.action,
                       color: Theme.of(context).colorScheme.onPrimaryContainer,
                     ),
                     const SizedBox(height: 4),
@@ -377,7 +375,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     ? Theme.of(context).colorScheme.primaryContainer
                     : null,
                 borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(7),
+                  bottom: Radius.circular(AppRadius.sm),
                 ),
               ),
               child: Text(
@@ -387,7 +385,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                           ? Theme.of(context).colorScheme.onPrimaryContainer
                           : Theme.of(context).colorScheme.onSurfaceVariant,
                       fontWeight:
-                          isSelected ? FontWeight.bold : FontWeight.normal,
+                          isSelected ? AppWeight.emphasis : AppWeight.regular,
                     ),
                 textAlign: TextAlign.center,
               ),
@@ -406,7 +404,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
       SlideType.formula => Icons.functions,
       SlideType.example => Icons.calculate,
       SlideType.summary => Icons.checklist,
-      SlideType.quiz => Icons.quiz,
+      SlideType.quiz => Icons.quiz_outlined,
       SlideType.reference => Icons.library_books,
       SlideType.tableOfContents => Icons.list,
       null => Icons.slideshow,

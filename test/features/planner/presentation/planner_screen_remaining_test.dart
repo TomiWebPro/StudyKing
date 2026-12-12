@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/features/planner/presentation/widgets/scheduled_lessons_section.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -41,7 +42,7 @@ void main() {
 
       expect(find.text('Pending Actions'), findsOneWidget);
       expect(find.text('Algebra'), findsOneWidget);
-      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
       expect(find.byIcon(Icons.cancel_outlined), findsOneWidget);
     });
 
@@ -70,7 +71,7 @@ void main() {
 
       expect(find.text('Physics'), findsWidgets);
 
-      await tester.tap(find.byIcon(Icons.check_circle_outline));
+      await tester.tap(find.byIcon(Icons.check_circle));
       await tester.pumpAndSettle();
 
       final action = await pendingRepo.get('action-2');
@@ -120,7 +121,7 @@ void main() {
 
       expect(find.text('Add Course/Subject'), findsNothing);
 
-      await tester.tap(find.text('Subjects'));
+      await tester.tap(find.text('Several subjects'));
       await tester.pumpAndSettle();
 
       expect(find.text('Add Course/Subject'), findsOneWidget);
@@ -133,7 +134,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Subjects'));
+      await tester.tap(find.text('Several subjects'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Add Course/Subject'));
@@ -165,7 +166,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Subjects'));
+      await tester.tap(find.text('Several subjects'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Generate Plan'));
@@ -187,7 +188,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Subjects'));
+      await tester.tap(find.text('Several subjects'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Add Course/Subject'));
@@ -288,6 +289,9 @@ void main() {
   });
 
   group('PlannerScreen - Scheduled lessons', () {
+    final actions = find.descendant(of: find.byType(ScheduledLessonsSection),
+      matching: find.byType(PopupMenuButton<String>));
+
     testWidgets('shows scheduled lessons section when lessons exist', (tester) async {
       final planRepo = FakePlanRepository();
       final existingPlan = PersonalLearningPlan(
@@ -326,7 +330,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Scheduled Lessons'), findsOneWidget);
-      expect(find.byIcon(Icons.play_circle_filled), findsOneWidget);
+      expect(actions, findsOneWidget);
     });
 
     testWidgets('completed lesson shows check icon and line-through title', (tester) async {
@@ -367,7 +371,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.play_circle_filled), findsNothing);
+      expect(actions, findsNothing);
       expect(find.byIcon(Icons.cancel_outlined), findsNothing);
     });
 
@@ -416,7 +420,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.play_circle_filled));
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start tutoring'));
       await tester.pumpAndSettle();
 
       expect(find.text('Tutor Screen'), findsOneWidget);
@@ -459,7 +465,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.cancel_outlined));
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
       expect(find.text('Are you sure you want to cancel this lesson?'), findsOneWidget);
@@ -598,7 +606,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TextField), findsNWidgets(3));
-      expect(find.widgetWithText(ElevatedButton, 'Generate Plan'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Generate Plan'), findsOneWidget);
     });
   });
 }

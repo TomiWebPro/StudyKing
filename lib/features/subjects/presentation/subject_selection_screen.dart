@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -275,7 +276,7 @@ class _SubjectSelectionScreenState
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(topic.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Text(topic.title, style: const TextStyle(fontWeight: AppWeight.title)),
                           if (topic.subtopics.isNotEmpty)
                             Text(
                               l10n.topicSubtopicsCount(topic.subtopics.length),

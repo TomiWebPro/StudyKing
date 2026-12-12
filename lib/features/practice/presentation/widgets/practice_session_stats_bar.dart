@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -25,12 +27,12 @@ class PracticeSessionStatsBar extends StatelessWidget {
   Widget _buildMiniStat(BuildContext context, String label, String value, IconData icon, [Color? color]) {
     return Column(
       children: [
-        Icon(icon, size: 16, color: color ?? Theme.of(context).colorScheme.primary),
+        Icon(icon, size: AppIconSize.small, color: color ?? Theme.of(context).colorScheme.primary),
         const SizedBox(height: 4),
         Text(
           value,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.bold,
+            fontWeight: AppWeight.emphasis,
           ),
         ),
       ],

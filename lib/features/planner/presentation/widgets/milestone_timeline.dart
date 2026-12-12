@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -28,7 +29,7 @@ class MilestoneTimeline extends StatelessWidget {
           margin: const EdgeInsets.only(top: 8),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: BorderRadius.circular(AppRadius.mark),
           ),
         ),
         ...roadmap.milestones.map((milestone) {
@@ -71,7 +72,7 @@ class MilestoneTimeline extends StatelessWidget {
                     l10n.milestoneShort(milestone.order),
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: color,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: AppWeight.medium,
                     ),
                   ),
                 ],
@@ -105,7 +106,7 @@ class MilestoneTimeline extends StatelessWidget {
           style: Theme.of(context)
               .textTheme
               .titleSmall
-              ?.copyWith(fontWeight: FontWeight.w600),
+              ?.copyWith(fontWeight: AppWeight.title),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         SizedBox(
@@ -160,7 +161,7 @@ class MilestoneTimeline extends StatelessWidget {
                       : isPast
                           ? Theme.of(context).colorScheme.errorContainer
                           : Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                   child: Text(
                     '${ms.title}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',

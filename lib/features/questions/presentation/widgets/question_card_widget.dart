@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/data/enums.dart';
@@ -357,7 +358,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: LoadingIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.photo_camera),
               label: Text(_isInterpreting ? l10n.interpretingImage : l10n.uploadPhotoOfWork),

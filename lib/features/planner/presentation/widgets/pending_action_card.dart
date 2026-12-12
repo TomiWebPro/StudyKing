@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
@@ -29,7 +31,7 @@ class PendingActionCard extends StatelessWidget {
             Icon(
               _actionIcon,
               color: theme.colorScheme.primary,
-              size: 24,
+              size: AppIconSize.action,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -39,7 +41,7 @@ class PendingActionCard extends StatelessWidget {
                   Text(
                     _actionTitle(l10n),
                     style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
                   ),
                   if (action.topicTitle.isNotEmpty) ...[
@@ -57,7 +59,7 @@ class PendingActionCard extends StatelessWidget {
               button: true,
               label: l10n.accept,
               child: IconButton(
-                icon: Icon(Icons.check_circle_outline,
+                icon: Icon(Icons.check_circle,
                     color: theme.colorScheme.primary),
                 tooltip: l10n.accept,
                 onPressed: onAccept,

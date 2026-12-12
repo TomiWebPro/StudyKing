@@ -1,3 +1,5 @@
+import 'package:studyking/core/utils/localization_helpers.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -65,8 +67,6 @@ class BadgeDefinitions {
   static const List<BadgeDefinition> all = [
     BadgeDefinition(
       id: 'first_attempt',
-      name: 'First Step',
-      description: 'Answered your first question!',
       iconName: 'emoji_events',
       category: 'milestone',
       checkKey: 'totalAttempts',
@@ -75,8 +75,6 @@ class BadgeDefinitions {
     ),
     BadgeDefinition(
       id: 'century',
-      name: 'Century Club',
-      description: 'Answered 100+ questions!',
       iconName: 'military_tech',
       category: 'milestone',
       checkKey: 'totalAttempts',
@@ -85,8 +83,6 @@ class BadgeDefinitions {
     ),
     BadgeDefinition(
       id: 'accuracy_gold',
-      name: 'Accuracy Gold',
-      description: 'Achieved 90%+ accuracy!',
       iconName: 'workspace_premium',
       category: 'performance',
       checkKey: 'accuracy',
@@ -95,8 +91,6 @@ class BadgeDefinitions {
     ),
     BadgeDefinition(
       id: 'daily_streak',
-      name: 'Daily Scholar',
-      description: 'Studied consistently today!',
       iconName: 'local_fire_department',
       category: 'consistency',
       checkKey: 'dailyActivity',
@@ -105,8 +99,6 @@ class BadgeDefinitions {
     ),
     BadgeDefinition(
       id: 'ten_hours',
-      name: 'Dedicated Learner',
-      description: 'Studied 10+ hours total!',
       iconName: 'schedule',
       category: 'milestone',
       checkKey: 'totalStudyTimeHours',
@@ -115,8 +107,6 @@ class BadgeDefinitions {
     ),
     BadgeDefinition(
       id: 'week_streak',
-      name: 'Weekly Warrior',
-      description: 'Active for a full week!',
       iconName: 'calendar_month',
       category: 'consistency',
       checkKey: 'weeklyActivity',
@@ -141,8 +131,11 @@ enum CheckOperator { greaterOrEqual, greaterThan, lessOrEqual, lessThan }
 
 class BadgeDefinition {
   final String id;
-  final String name;
-  final String description;
+  // Legacy storage and callers that have no BuildContext use the English catalog.
+  final String? _name;
+  final String? _description;
+  String get name => _name ?? badgeName(id, AppLocalizationsEn());
+  String get description => _description ?? badgeDescription(id, AppLocalizationsEn());
   final String iconName;
   final String category;
   final String checkKey;
@@ -151,14 +144,14 @@ class BadgeDefinition {
 
   const BadgeDefinition({
     required this.id,
-    required this.name,
-    required this.description,
+    String? name,
+    String? description,
     required this.iconName,
     required this.category,
     required this.checkKey,
     required this.checkOperator,
     required this.checkValue,
-  });
+  }) : _name = name, _description = description;
 
   bool isSatisfiedBy(Map<String, dynamic> stats) {
     final value = stats[checkKey];

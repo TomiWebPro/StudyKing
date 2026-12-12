@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -501,7 +503,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               child: Text(
                 l10n.configureApiKeys,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
               ),
             ),
@@ -537,7 +539,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               child: Text(
                 l10n.backupProvider,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                 ),
               ),
             ),
@@ -618,7 +620,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           child: Text(
             title,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: AppWeight.emphasis,
             ),
           ),
         ),
@@ -664,7 +666,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 child: Text(
                   l10n.aiProvider,
                   style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                   ),
                 ),
               ),
@@ -679,7 +681,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 l10n.recommended,
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onPrimaryContainer,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: AppWeight.emphasis,
                   fontSize: 10,
                 ),
               ),
@@ -784,7 +786,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 Text(
                   l10n.providerSetupGuide(_providerLabel(_selectedProvider)),
                   style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -821,7 +823,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 child: Text(
                   l10n.aiModel,
                   style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                   ),
                 ),
               ),
@@ -832,7 +834,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 child: SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingIndicator(strokeWidth: 2),
                 ),
               )
             else
@@ -896,7 +898,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           child: Text(
             l10n.aiModel,
             style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: AppWeight.emphasis,
             ),
           ),
         ),
@@ -957,7 +959,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 Text(
                   l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider)),
                   style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                   ),
                 ),
                 const SizedBox(height: 2),

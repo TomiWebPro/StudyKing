@@ -20,9 +20,12 @@
 // See: AGENTS.md — hand-written fakes, ProviderScope overrides, no Hive I/O.
 
 import 'package:flutter/material.dart';
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
+import 'package:studyking/main.dart' show StudyKingShell;
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_to_image/flutter_to_image.dart';
+
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -49,30 +52,42 @@ import 'package:studyking/features/dashboard/providers/dashboard_data_providers.
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider, readinessScorerProvider, spacedRepetitionServiceProvider;
+    show
+        masteryGraphServiceProvider,
+        readinessScorerProvider,
+        spacedRepetitionServiceProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
-import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart'
+    show sessionRepositoryProvider;
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
-import 'package:studyking/features/subjects/providers/subject_repository_provider.dart' show subjectRepositoryProvider;
-import 'package:studyking/features/subjects/providers/topic_repository_provider.dart' show topicRepositoryProvider;
-import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
+import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
+    show subjectRepositoryProvider;
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
+    show subjectListProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show PersonalLearningPlan;
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart'
+    show PersonalLearningPlan;
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider;
-import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart'
+    show focusSessionRepositoryProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show learningMethodAnalyticsServiceProvider;
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
-import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart' show lessonFeedbackRepositoryProvider;
+import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart'
+    show lessonFeedbackRepositoryProvider;
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart'
+    show plannerServiceProvider;
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -130,19 +145,26 @@ class FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async {
     return Result.success(allMastery);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async {
-    return Result.success(snapshot ?? {
-      'totalTopics': 0,
-      'masteredTopics': 0,
-      'weakTopics': 0,
-      'averageAccuracy': 0.0,
-      'avgReadiness': 0.0,
-    });
+  Future<Result<Map<String, dynamic>>> getMasterySnapshot(
+    String studentId,
+  ) async {
+    return Result.success(
+      snapshot ??
+          {
+            'totalTopics': 0,
+            'masteredTopics': 0,
+            'weakTopics': 0,
+            'averageAccuracy': 0.0,
+            'avgReadiness': 0.0,
+          },
+    );
   }
 
   @override
@@ -150,9 +172,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     String? subjectId,
   }) async {
-    return Result.success(
-      allMastery.where((m) => m.accuracy < 0.6).toList(),
-    );
+    return Result.success(allMastery.where((m) => m.accuracy < 0.6).toList());
   }
 }
 
@@ -166,27 +186,33 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
     this.weeklyTrend = const [],
     this.badges = const [],
   }) : super(
-          attemptRepo: _FakeTrackerAttemptRepo(),
-          l10n: lookupAppLocalizations(const Locale('en')),
-        );
+         attemptRepo: _FakeTrackerAttemptRepo(),
+         l10n: lookupAppLocalizations(const Locale('en')),
+       );
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
-    return Result.success(overallStats ?? {
-      'totalAttempts': 0,
-      'correctAttempts': 0,
-      'accuracy': 0,
-      'avgTimePerQuestion': 0,
-      'totalStudyTimeHours': '0.0',
-      'weeklyActivity': 0,
-      'dailyActivity': 0,
-      'topicsStudied': 0,
-    });
+    return Result.success(
+      overallStats ??
+          {
+            'totalAttempts': 0,
+            'correctAttempts': 0,
+            'accuracy': 0,
+            'avgTimePerQuestion': 0,
+            'totalStudyTimeHours': '0.0',
+            'weeklyActivity': 0,
+            'dailyActivity': 0,
+            'topicsStudied': 0,
+          },
+    );
   }
 
   @override
-  Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(int weeks,
-      {String? studentId, DateTime? now}) async {
+  Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(
+    int weeks, {
+    String? studentId,
+    DateTime? now,
+  }) async {
     return Result.success(weeklyTrend);
   }
 
@@ -211,7 +237,9 @@ class FakeInstrumentationService extends InstrumentationService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<Map<String, dynamic>>> getInstrumentationDashboard(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getInstrumentationDashboard(
+    String studentId,
+  ) async {
     return Result.success({
       'planAdherence': {
         'averageAdherence': 0.0,
@@ -235,7 +263,12 @@ class FakeTopicRepository extends TopicRepository {
   final bool returnNull;
   final List<Topic>? allTopics;
 
-  FakeTopicRepository({this.topic, this.failGet = false, this.returnNull = false, this.allTopics});
+  FakeTopicRepository({
+    this.topic,
+    this.failGet = false,
+    this.returnNull = false,
+    this.allTopics,
+  });
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -288,16 +321,16 @@ class _FakeDashboardQuestionRepo extends QuestionRepository {
   Future<Result<void>> init() async => Result.success(null);
   @override
   Future<Result<List<Question>>> getAll() async => Result.success([
-        Question(
-          id: 'q1',
-          text: 'Test question',
-          type: QuestionType.singleChoice,
-          subjectId: 'subj-1',
-          topicId: 'topic-weak-1',
-          createdAt: _kFixedDate,
-          updatedAt: _kFixedDate,
-        ),
-      ]);
+    Question(
+      id: 'q1',
+      text: 'Test question',
+      type: QuestionType.singleChoice,
+      subjectId: 'subj-1',
+      topicId: 'topic-weak-1',
+      createdAt: _kFixedDate,
+      updatedAt: _kFixedDate,
+    ),
+  ]);
 }
 
 class _FakeReadinessScorer extends ReadinessScorer {
@@ -309,11 +342,11 @@ class _FakeReadinessScorer extends ReadinessScorer {
 
 class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   _FakeDashboardSpacedRepetitionService()
-      : super(
-          questionRepo: _FakeDashboardQuestionRepo(),
-          attemptRepo: _FakeDashboardAttemptRepo(),
-          srEngine: _FakeDashboardSpacedRepetitionEngine(),
-        );
+    : super(
+        questionRepo: _FakeDashboardQuestionRepo(),
+        attemptRepo: _FakeDashboardAttemptRepo(),
+        srEngine: _FakeDashboardSpacedRepetitionEngine(),
+      );
 
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
@@ -321,7 +354,9 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   }
 
   @override
-  Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
+  Future<Result<List<Question>>> getQuestionsDueForReview({
+    DateTime? asOf,
+  }) async {
     return Result.success([]);
   }
 }
@@ -343,28 +378,31 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     double average = 0.0,
     double weekly = 0.0,
     List<PlanAdherenceModel> records = const [],
-  })  : _average = average,
-        _weekly = weekly,
-        _records = records;
+  }) : _average = average,
+       _weekly = weekly,
+       _records = records;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<double>> getAverageAdherence(String studentId) async => Result.success(_average);
+  Future<Result<double>> getAverageAdherence(String studentId) async =>
+      Result.success(_average);
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async =>
-      Result.success(_records.isNotEmpty
-          ? _records
-          : [
-              PlanAdherenceModel(
-                id: 'test',
-                studentId: studentId,
-                date: _kFixedDate,
-                adherenceScore: _weekly,
-              ),
-            ]);
+      Result.success(
+        _records.isNotEmpty
+            ? _records
+            : [
+                PlanAdherenceModel(
+                  id: 'test',
+                  studentId: studentId,
+                  date: _kFixedDate,
+                  adherenceScore: _weekly,
+                ),
+              ],
+      );
 }
 
 /// Fake SourceRepository that returns empty data — prevents Hive access
@@ -416,12 +454,15 @@ class FakeFocusSessionRepository extends FocusSessionRepository {
 
 /// Fake LearningMethodAnalyticsService that returns empty insights,
 /// preventing Hive access in dashboardLearningInsightsProvider.
-class FakeLearningMethodAnalyticsService extends LearningMethodAnalyticsService {
+class FakeLearningMethodAnalyticsService
+    extends LearningMethodAnalyticsService {
   @override
   Future<void> init() async {}
 
   @override
-  Future<Result<Map<String, dynamic>>> getLearningInsights(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getLearningInsights(
+    String studentId,
+  ) async {
     return Result.success({});
   }
 }
@@ -433,7 +474,8 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   Future<void> init() async {}
 
   @override
-  Future<Result<List<LessonFeedbackModel>>> getAll() async => Result.success([]);
+  Future<Result<List<LessonFeedbackModel>>> getAll() async =>
+      Result.success([]);
 }
 
 /// Builds `DashboardScreen` wrapped in `MaterialApp` + `ProviderScope` with
@@ -444,83 +486,116 @@ Widget _buildDashboardApp({
   required Locale locale,
   required ThemeMode theme,
   double textScale = 1.0,
+  bool shell = false,
+  String? variant,
   String studentId = 'student-1',
 }) {
-  final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+  final dark = theme == ThemeMode.dark;
+  final large = variant == 'largeTargets';
+  final themeData = variant == 'highContrast'
+      ? (dark
+            ? AppTheme.highContrastDarkTheme()
+            : AppTheme.highContrastLightTheme())
+      : (dark
+            ? AppTheme.darkTheme(largeTouchTargets: large)
+            : AppTheme.lightTheme(largeTouchTargets: large));
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => SettingsController(SettingsRepository())),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(SettingsRepository()),
+      ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
-      masteryGraphServiceProvider.overrideWithValue(FakeMasteryGraphService(
-        snapshot: {
-          'totalTopics': 20,
-          'masteredTopics': 8,
-          'weakTopics': 3,
-          'averageAccuracy': 0.75,
-          'avgReadiness': 0.6,
-        },
-        allMastery: [
-          _masteryState(topicId: 'topic-1', accuracy: 0.3, totalAttempts: 5),
-          _masteryState(topicId: 'topic-2', accuracy: 0.85, totalAttempts: 10),
-        ],
-      )),
-      dashboardStudyProgressTrackerProvider.overrideWithValue(FakeStudyProgressTracker(
-        overallStats: {
-          'totalAttempts': 100,
-          'correctAttempts': 80,
-          'accuracy': 80,
-          'avgTimePerQuestion': 12,
-          'totalStudyTimeHours': '12.5',
-          'weeklyActivity': 25,
-          'dailyActivity': 15,
-          'topicsStudied': 8,
-        },
-        // Intentionally empty: the daily-activity heatmap grid is anchored to
-        // today, so a populated trend would make the golden date-dependent.
-        weeklyTrend: const [],
-        badges: [
-          {
-            'id': 'first',
-            'name': 'First Step',
-            'description': 'First question!',
-            'unlockedAt': DateTime(2025, 1, 1).toIso8601String(),
+      masteryGraphServiceProvider.overrideWithValue(
+        FakeMasteryGraphService(
+          snapshot: {
+            'totalTopics': 20,
+            'masteredTopics': 8,
+            'weakTopics': 3,
+            'averageAccuracy': 0.75,
+            'avgReadiness': 0.6,
           },
-          {
-            'id': 'streak',
-            'name': 'Daily Scholar',
-            'description': 'Studied today!',
-            'unlockedAt': DateTime(2025, 1, 2).toIso8601String(),
+          allMastery: [
+            _masteryState(topicId: 'topic-1', accuracy: 0.3, totalAttempts: 5),
+            _masteryState(
+              topicId: 'topic-2',
+              accuracy: 0.85,
+              totalAttempts: 10,
+            ),
+          ],
+        ),
+      ),
+      dashboardStudyProgressTrackerProvider.overrideWithValue(
+        FakeStudyProgressTracker(
+          overallStats: {
+            'totalAttempts': 100,
+            'correctAttempts': 80,
+            'accuracy': 80,
+            'avgTimePerQuestion': 12,
+            'totalStudyTimeHours': '12.5',
+            'weeklyActivity': 25,
+            'dailyActivity': 15,
+            'topicsStudied': 8,
           },
-        ],
-      )),
-      dashboardInstrumentationServiceProvider.overrideWithValue(FakeInstrumentationService()),
-      topicRepositoryProvider.overrideWithValue(FakeTopicRepository(topic: Topic(
-        id: 'topic-1',
-        subjectId: 'subj-1',
-        title: 'Algebra Basics',
-        description: '',
-        syllabusText: '',
-      ))),
+          // Intentionally empty: the daily-activity heatmap grid is anchored to
+          // today, so a populated trend would make the golden date-dependent.
+          weeklyTrend: const [],
+          badges: [
+            {
+              'id': 'first_attempt',
+              'name': 'First Step',
+              'description': 'First question!',
+              'unlockedAt': DateTime(2025, 1, 1).toIso8601String(),
+            },
+            {
+              'id': 'daily_streak',
+              'name': 'Daily Scholar',
+              'description': 'Studied today!',
+              'unlockedAt': DateTime(2025, 1, 2).toIso8601String(),
+            },
+          ],
+        ),
+      ),
+      dashboardInstrumentationServiceProvider.overrideWithValue(
+        FakeInstrumentationService(),
+      ),
+      topicRepositoryProvider.overrideWithValue(
+        FakeTopicRepository(
+          topic: Topic(
+            id: 'topic-1',
+            subjectId: 'subj-1',
+            title: 'Algebra Basics',
+            description: '',
+            syllabusText: '',
+          ),
+        ),
+      ),
       engagementAdherenceRepoProvider.overrideWithValue(
         FakePlanAdherenceRepository(average: 0.85, weekly: 0.75),
       ),
-      spacedRepetitionServiceProvider.overrideWithValue(_FakeDashboardSpacedRepetitionService()),
+      spacedRepetitionServiceProvider.overrideWithValue(
+        _FakeDashboardSpacedRepetitionService(),
+      ),
       subjectRepositoryProvider.overrideWithValue(_FakeDashboardSubjectRepo()),
       readinessScorerProvider.overrideWithValue(_FakeReadinessScorer()),
-      questionRepositoryProvider.overrideWithValue(_FakeDashboardQuestionRepo()),
+      questionRepositoryProvider.overrideWithValue(
+        _FakeDashboardQuestionRepo(),
+      ),
       sourceRepositoryProvider.overrideWithValue(FakeSourceRepository()),
       plannerServiceProvider.overrideWithValue(FakePlannerService()),
-      learningMethodAnalyticsServiceProvider
-          .overrideWithValue(FakeLearningMethodAnalyticsService()),
-      lessonFeedbackRepositoryProvider
-          .overrideWithValue(FakeLessonFeedbackRepository()),
-      focusSessionRepositoryProvider
-          .overrideWith((ref) async => FakeFocusSessionRepository()),
+      learningMethodAnalyticsServiceProvider.overrideWithValue(
+        FakeLearningMethodAnalyticsService(),
+      ),
+      lessonFeedbackRepositoryProvider.overrideWithValue(
+        FakeLessonFeedbackRepository(),
+      ),
+      focusSessionRepositoryProvider.overrideWith(
+        (ref) async => FakeFocusSessionRepository(),
+      ),
       subjectListProvider.overrideWith((ref) async => <Subject>[]),
     ],
     child: MaterialApp(
-      debugShowCheckedModeBanner: !exportingScreenshots,
+      debugShowCheckedModeBanner: false,
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -530,74 +605,69 @@ Widget _buildDashboardApp({
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
           textScaler: TextScaler.linear(textScale),
+          boldText: variant == 'boldText',
         ),
         child: child!,
       ),
       // DashboardScreen does not own a Scaffold; wrap it so AppBar/Tooltip
       // overlays and scroll physics behave as in production.
-      home: Scaffold(body: DashboardScreen(studentId: studentId)),
+      initialRoute: variant == 'settings' ? '/settings' : '/',
+      routes: {'/settings': (_) => const SettingsScreen()},
+      home: shell
+          ? StudyKingShell(
+              selectedIndex: 0,
+              onSelected: (_) {},
+              bodyContent: DashboardScreen(studentId: studentId),
+            )
+          : Scaffold(body: DashboardScreen(studentId: studentId)),
     ),
   );
 }
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  // Ensure the binding exists before setUp so that FlutterError.onError
-  // is available to override. Note: TestWidgetsFlutterBinding's _runTest
-  // overwrites FlutterError.onError *inside* each test body (after setUp),
-  // so the no-op override must be applied inside the test body itself.
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-
-  group('DashboardScreen goldens', () {
-    // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
-    // x light/dark. MaterialApp carries the locale + theme, so each cell builds
-    // a fresh tree with the correct locale/theme; the package only imposes the
-    // requested canvas size + pixel ratio.
-    testWidgets('matches goldens across locale x width x theme', (tester) async {
-      // Override the test framework's error handler (set by _runTest *after*
-      // setUp) with a true no-op. Layout overflow at narrow phone widths
-      // (375px) is expected for the dashboard — it is visible in the golden PNG
-      // itself, not something that should fail the test. The test framework's
-      // default handler stores each error in _pendingExceptionDetails and
-      // reports "Multiple exceptions (N)" at test completion; our no-op prevents
-      // that accumulation, allowing renderWidgetToPng to capture pixels.
-      final originalOnError = FlutterError.onError;
-      FlutterError.onError = (FlutterErrorDetails details) {
-        // Intentionally empty: suppress all Flutter errors (layout overflow, etc.)
-        // during golden rendering.
-      };
-
-      try {
-        const locales = [Locale('en'), Locale('es')];
-        final sizes = screenshotScreenSizes(const [
-          Size(375, 800),
-          Size(1200, 800),
-        ]);
-        const themes = [ThemeMode.light, ThemeMode.dark];
-
-        for (final locale in locales) {
-          for (final size in sizes) {
-            for (final theme in themes) {
-              // Clear any exceptions that the framework's default handler may
-              // have already queued before our no-op override took effect.
-              // This ensures the loop starts clean for each matrix cell.
-              tester.binding.takeException();
-              final png = await renderWidgetToPng(
-                _buildDashboardApp(locale: locale, theme: theme),
-                size: size,
-                pixelRatio: 2.0,
-              );
-              expect(png, isNotEmpty);
-              final path = buildGoldenPath('dashboard_screen', locale, size, theme);
-              await expectVisualGolden(png, path);
-            }
-          }
-        }
-      } finally {
-        // Restore the test framework's handler so subsequent tests are unaffected.
-        FlutterError.onError = originalOnError;
-      }
-    });
-  });
+  visualMatrix(
+    'app_shell',
+    (locale, mode, scale) => _buildDashboardApp(
+      locale: locale,
+      theme: mode,
+      textScale: scale,
+      shell: true,
+    ),
+    sizes: const [phone, landscape, desktop],
+    sweep: const [phone, landscape, desktop],
+  );
+  for (final variant in [
+    'settings',
+    'highContrast',
+    'largeTargets',
+    'boldText',
+  ]) {
+    visualMatrix(
+      'app_shell_$variant',
+      (locale, mode, scale) => _buildDashboardApp(
+        locale: locale,
+        theme: mode,
+        textScale: scale,
+        shell: true,
+        variant: variant,
+      ),
+      sizes: const [phone, desktop],
+      sweep: const [],
+    );
+  }
+  visualMatrix(
+    'dashboard_screen',
+    (locale, mode, scale) =>
+        _buildDashboardApp(locale: locale, theme: mode, textScale: scale),
+    sizes: const [
+      phone,
+      landscape,
+      Size(768, 1024),
+      desktop,
+      Size(1440, 900),
+      Size(1920, 1080),
+    ],
+    sweep: const [phone, landscape, desktop],
+  );
 }

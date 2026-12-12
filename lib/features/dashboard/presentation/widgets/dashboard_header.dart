@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class DashboardHeader extends StatelessWidget {
+class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
   final VoidCallback onExportTap;
 
   const DashboardHeader({super.key, required this.onExportTap});
@@ -10,50 +14,38 @@ class DashboardHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return Row(
-      children: [
-        Icon(Icons.dashboard, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Semantics(
-            headingLevel: 1,
-            child: Text(
-              l10n.studyDashboard,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Semantics(
-          button: true,
-          label: l10n.exportReports,
-          child: IconButton(
-            icon: const Icon(Icons.file_download_outlined),
-            tooltip: l10n.exportReports,
-            onPressed: onExportTap,
-          ),
-        ),
-        Semantics(
-          button: true,
-          label: l10n.backupAndRestoreTooltip,
-          child: IconButton(
-            icon: const Icon(Icons.backup_outlined),
-            tooltip: l10n.backupAndRestoreTooltip,
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.settings),
-          ),
-        ),
-        Semantics(
-          button: true,
-          label: l10n.quickGuide,
-          child: IconButton(
-            icon: const Icon(Icons.help_outline),
-            tooltip: l10n.quickGuide,
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.quickGuide),
-          ),
-        ),
+    final actions = <(IconData, String, VoidCallback)>[
+      (Icons.file_download_outlined, l10n.exportReports, onExportTap),
+      (
+        Icons.settings_outlined,
+        l10n.settings,
+        () => Navigator.of(
+          context,
+          rootNavigator: true,
+        ).pushNamed(AppRoutes.settings),
+      ),
+      (
+        Icons.help_outline,
+        l10n.quickGuide,
+        () => Navigator.pushNamed(context, AppRoutes.quickGuide),
+      ),
+    ];
+    return ScreenAppBar(
+      maxWidth: ResponsiveUtils.dashboardMaxWidth,
+      title: Semantics(headingLevel: 1, child: Text(l10n.studyDashboard)),
+      actions: [
+        if (ResponsiveUtils.breakpointOf(context).isXs)
+          PopupMenuButton<int>(
+            tooltip: l10n.moreOptions,
+            onSelected: (index) => actions[index].$3(),
+            itemBuilder: (context) => [
+              for (final (index, action) in actions.indexed)
+                PopupMenuItem(value: index, child: Text(action.$2)),
+            ],
+          )
+        else
+          for (final (icon, label, callback) in actions)
+            IconButton(icon: Icon(icon), tooltip: label, onPressed: callback),
       ],
     );
   }

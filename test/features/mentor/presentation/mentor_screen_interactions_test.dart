@@ -158,6 +158,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Voice Input'), findsNothing);
+      expect(find.byIcon(Icons.mic_none), findsNothing);
+      expect(find.byIcon(Icons.mic), findsNothing);
     });
 
     testWidgets('voice button shows mic icon when listening', (tester) async {

@@ -444,19 +444,19 @@ void main() {
     });
 
     test('getting started section', () {
-      expect(l10n.gettingStarted, 'Primeros Pasos');
+      expect(l10n.gettingStarted, 'Primeros pasos');
       expect(l10n.gettingStartedDesc,
           'Complete estos pasos para aprovechar al máximo StudyKing');
       expect(l10n.addSubjectDesc,
           'Cree su primera materia para organizar su material de estudio');
-      expect(l10n.uploadMaterial, 'Subir Material de Estudio');
+      expect(l10n.uploadMaterial, 'Subir material de estudio');
       expect(l10n.uploadMaterialDesc,
           'Suba PDFs, notas y bancos de preguntas para comenzar');
       expect(l10n.takePracticeQuiz,
-          'Realice su Primer Cuestionario de Práctica');
+          'Realice su primer cuestionario de práctica');
       expect(l10n.takePracticeQuizDesc,
           'Ponga a prueba sus conocimientos con preguntas de práctica adaptativas');
-      expect(l10n.scheduleAiTutor, 'Programe una Sesión con el Tutor de IA');
+      expect(l10n.scheduleAiTutor, 'Programar una sesión con el tutor de IA');
       expect(l10n.scheduleAiTutorDesc,
           'Reciba tutoría personalizada uno a uno con IA');
     });
@@ -472,11 +472,11 @@ void main() {
     });
 
     test('planner section', () {
-      expect(l10n.subjectProgress, 'Progreso de la Materia');
-      expect(l10n.pendingActions, 'Acciones Pendientes');
-      expect(l10n.scheduledLessons, 'Lecciones Programadas');
-      expect(l10n.regeneratePlan, 'Regenerar Plan');
-      expect(l10n.viewAllLessons, 'Ver Todas las Lecciones');
+      expect(l10n.subjectProgress, 'Progreso de la materia');
+      expect(l10n.pendingActions, 'Acciones pendientes');
+      expect(l10n.scheduledLessons, 'Lecciones programadas');
+      expect(l10n.regeneratePlan, 'Regenerar plan');
+      expect(l10n.viewAllLessons, 'Ver todas las lecciones');
       expect(l10n.change, 'Cambiar');
       expect(l10n.scheduling, 'Programando...');
       expect(l10n.accept, 'Aceptar');
@@ -485,22 +485,22 @@ void main() {
       expect(l10n.planAdjustmentTitle, 'Ajuste de plan sugerido');
       expect(l10n.actionNeeded, 'Acción necesaria');
       expect(l10n.somethingWentWrong, 'Algo salió mal');
-      expect(l10n.openPlanner, 'Abrir Planificador');
-      expect(l10n.studyPlanOverview, 'Resumen del Plan de Estudio');
+      expect(l10n.openPlanner, 'Abrir planificador');
+      expect(l10n.studyPlanOverview, 'Resumen del plan de estudio');
     });
 
     test('badge names and descriptions', () {
-      expect(l10n.badgeFirstStepName, 'Primer Paso');
+      expect(l10n.badgeFirstStepName, 'Primer paso');
       expect(l10n.badgeFirstStepDesc, '¡Respondió su primera pregunta!');
 
-      expect(l10n.badgeAccuracyGoldName, 'Precisión de Oro');
+      expect(l10n.badgeAccuracyGoldName, 'Precisión de oro');
       expect(l10n.badgeAccuracyGoldDesc, '¡Alcanzó más del 90% de precisión!');
-      expect(l10n.badgeDailyScholarName, 'Estudioso Diario');
+      expect(l10n.badgeDailyScholarName, 'Estudioso diario');
       expect(l10n.badgeDailyScholarDesc, '¡Estudió de manera constante hoy!');
-      expect(l10n.badgeDedicatedLearnerName, 'Aprendiz Dedicado');
+      expect(l10n.badgeDedicatedLearnerName, 'Aprendiz dedicado');
       expect(l10n.badgeDedicatedLearnerDesc,
           '¡Estudió más de 10 horas en total!');
-      expect(l10n.badgeWeeklyWarriorName, 'Guerrero Semanal');
+      expect(l10n.badgeWeeklyWarriorName, 'Guerrero semanal');
       expect(l10n.badgeWeeklyWarriorDesc,
           '¡Activo durante una semana completa!');
     });
@@ -509,25 +509,25 @@ void main() {
       expect(l10n.notifChannelGeneral, 'Notificaciones de StudyKing');
       expect(l10n.notifChannelGeneralDesc,
           'Notificaciones generales de StudyKing');
-      expect(l10n.notifChannelRevision, 'Recordatorios de Revisión');
-      expect(l10n.notifChannelWellbeing, 'Alertas de Bienestar');
-      expect(l10n.notifChannelPlanning, 'Sugerencias de Planificación');
-      expect(l10n.notifChannelLessons, 'Notificaciones de Lecciones');
-      expect(l10n.notifChannelMastery, 'Alertas de Dominio');
-      expect(l10n.notifChannelBadges, 'Notificaciones de Insignias');
+      expect(l10n.notifChannelRevision, 'Recordatorios de revisión');
+      expect(l10n.notifChannelWellbeing, 'Alertas de bienestar');
+      expect(l10n.notifChannelPlanning, 'Sugerencias de planificación');
+      expect(l10n.notifChannelLessons, 'Notificaciones de lecciones');
+      expect(l10n.notifChannelMastery, 'Alertas de dominio');
+      expect(l10n.notifChannelBadges, 'Notificaciones de insignias');
       expect(l10n.notifChannelDailyReminder,
-          'Recordatorios de Estudio Diarios');
+          'Recordatorios de estudio diarios');
       expect(l10n.notifChannelDailyReminderDesc,
           'Recordatorios diarios para estudiar');
     });
 
     test('notification titles', () {
       expect(l10n.notifTitleTimeToReview, '¡Hora de Repasar!');
-      expect(l10n.notifTitleTakeBreak, 'Tome un Descanso');
-      expect(l10n.notifTitlePlanAdjustment, 'Ajuste de Plan');
-      expect(l10n.notifTitleUpcomingLesson, 'Próxima Lección');
+      expect(l10n.notifTitleTakeBreak, 'Tome un descanso');
+      expect(l10n.notifTitlePlanAdjustment, 'Ajuste de plan');
+      expect(l10n.notifTitleUpcomingLesson, 'Próxima lección');
       expect(l10n.notifTitleTopicsNeedAttention,
-          'Temas que Requieren Atención');
+          'Temas que requieren atención');
       expect(l10n.notifTitleBadgeUnlocked, '¡Insignia Desbloqueada!');
     });
 
@@ -595,7 +595,7 @@ void main() {
     });
 
     test('badge century club aliases', () {
-      expect(l10n.badgeCenturyClubName, 'Club del Centenario');
+      expect(l10n.badgeCenturyClubName, 'Club del centenario');
       expect(l10n.badgeCenturyClubDesc, '¡Respondió más de 100 preguntas!');
     });
 
@@ -607,15 +607,15 @@ void main() {
     });
 
     test('miscellaneous section', () {
-      expect(l10n.shareSessionsText, 'Sesiones de Estudio');
+      expect(l10n.shareSessionsText, 'Sesiones de estudio');
       expect(l10n.summary, 'Resumen');
       expect(l10n.noLimit, 'Sin límite');
       expect(l10n.focusTimerDescription,
           'Inicie una sesión de estudio enfocada');
-      expect(l10n.dailyStudyCap, 'Límite Diario de Estudio');
-      expect(l10n.tokenUsageSummary, 'Resumen de Uso de Tokens');
-      expect(l10n.totalTokens, 'Tokens Totales');
-      expect(l10n.totalCost, 'Costo Total');
+      expect(l10n.dailyStudyCap, 'Límite diario de estudio');
+      expect(l10n.tokenUsageSummary, 'Resumen de uso de tokens');
+      expect(l10n.totalTokens, 'Tokens totales');
+      expect(l10n.totalCost, 'Costo total');
       expect(l10n.failed, 'Fallidas');
       expect(l10n.subjectIdHint, 'p. ej. sub_física');
     });
@@ -652,39 +652,39 @@ void main() {
       expect(l10n.notifChannelGeneralDesc,
           'Notificaciones generales de StudyKing');
       expect(l10n.notifChannelDailyReminder,
-          'Recordatorios de Estudio Diarios');
+          'Recordatorios de estudio diarios');
       expect(l10n.notifChannelDailyReminderDesc,
           'Recordatorios diarios para estudiar');
-      expect(l10n.notifChannelRevision, 'Recordatorios de Revisión');
+      expect(l10n.notifChannelRevision, 'Recordatorios de revisión');
       expect(l10n.notifChannelRevisionDesc,
           'Recordatorios para repasar temas que necesitan práctica');
-      expect(l10n.notifChannelWellbeing, 'Alertas de Bienestar');
+      expect(l10n.notifChannelWellbeing, 'Alertas de bienestar');
       expect(l10n.notifChannelWellbeingDesc,
           'Alertas sobre equilibrio estudio-vida y sobrecarga');
       expect(l10n.notifChannelPlanning,
-          'Sugerencias de Planificación');
+          'Sugerencias de planificación');
       expect(l10n.notifChannelPlanningDesc,
           'Sugerencias sobre ajustes al plan de estudio');
       expect(l10n.notifChannelLessons,
-          'Notificaciones de Lecciones');
+          'Notificaciones de lecciones');
       expect(l10n.notifChannelLessonsDesc,
           'Notificaciones sobre próximas lecciones');
-      expect(l10n.notifChannelMastery, 'Alertas de Dominio');
+      expect(l10n.notifChannelMastery, 'Alertas de dominio');
       expect(l10n.notifChannelMasteryDesc,
           'Alertas sobre bajo dominio de temas y áreas por mejorar');
       expect(l10n.notifChannelBadges,
-          'Notificaciones de Insignias');
+          'Notificaciones de insignias');
       expect(l10n.notifChannelBadgesDesc,
           'Notificaciones sobre insignias y logros obtenidos');
     });
 
     test('notification title aliases', () {
       expect(l10n.notifTitleTimeToReview, '¡Hora de Repasar!');
-      expect(l10n.notifTitleTakeBreak, 'Tome un Descanso');
-      expect(l10n.notifTitlePlanAdjustment, 'Ajuste de Plan');
-      expect(l10n.notifTitleUpcomingLesson, 'Próxima Lección');
+      expect(l10n.notifTitleTakeBreak, 'Tome un descanso');
+      expect(l10n.notifTitlePlanAdjustment, 'Ajuste de plan');
+      expect(l10n.notifTitleUpcomingLesson, 'Próxima lección');
       expect(l10n.notifTitleTopicsNeedAttention,
-          'Temas que Requieren Atención');
+          'Temas que requieren atención');
       expect(l10n.notifTitleBadgeUnlocked, '¡Insignia Desbloqueada!');
     });
 

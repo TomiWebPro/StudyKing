@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -19,26 +20,57 @@ Widget _buildTestApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
 }
 
 SyllabusBreakdown _breakdown(String subjectId, String subjectTitle) {
-  return SyllabusBreakdown(
-    subjectId: subjectId,
-    subjectTitle: subjectTitle,
-  );
+  return SyllabusBreakdown(subjectId: subjectId, subjectTitle: subjectTitle);
 }
 
 void main() {
   group('SyllabusSwitcher', () {
-    testWidgets('renders "All" chip plus one chip per syllabus',
-        (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: _buildTestApp(
-          SyllabusSwitcher(
-            breakdowns: [
-              _breakdown('s1', 'Mathematics'),
-              _breakdown('s2', 'Physics'),
-            ],
+    testWidgets('chips have padded targets and respect large controls', (
+      tester,
+    ) async {
+      double? standard;
+      for (final large in [false, true]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.lightTheme(largeTouchTargets: large),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: SyllabusSwitcher(
+                  breakdowns: [
+                    _breakdown('s1', 'Mathematics'),
+                    _breakdown('s2', 'Physics'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final chip = find.widgetWithText(ChoiceChip, 'Mathematics');
+        final size = tester.getSize(chip);
+        expect(size.shortestSide, greaterThanOrEqualTo(48));
+        if (standard != null) expect(size.height, greaterThan(standard));
+        standard = size.height;
+      }
+    });
+
+    testWidgets('renders "All" chip plus one chip per syllabus', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: _buildTestApp(
+            SyllabusSwitcher(
+              breakdowns: [
+                _breakdown('s1', 'Mathematics'),
+                _breakdown('s2', 'Physics'),
+              ],
+            ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(ChoiceChip, 'All syllabi'), findsOneWidget);
@@ -47,65 +79,77 @@ void main() {
     });
 
     testWidgets('"All" chip is selected by default', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: _buildTestApp(
-          SyllabusSwitcher(
-            breakdowns: [
-              _breakdown('s1', 'Mathematics'),
-              _breakdown('s2', 'Physics'),
-            ],
+      await tester.pumpWidget(
+        ProviderScope(
+          child: _buildTestApp(
+            SyllabusSwitcher(
+              breakdowns: [
+                _breakdown('s1', 'Mathematics'),
+                _breakdown('s2', 'Physics'),
+              ],
+            ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
-      final allChip = tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All syllabi'));
+      final allChip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'All syllabi'),
+      );
       expect(allChip.selected, isTrue);
 
       final mathChip = tester.widget<ChoiceChip>(
-          find.widgetWithText(ChoiceChip, 'Mathematics'));
+        find.widgetWithText(ChoiceChip, 'Mathematics'),
+      );
       expect(mathChip.selected, isFalse);
     });
 
-    testWidgets('tapping a syllabus chip selects it and deselects "All"',
-        (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: _buildTestApp(
-          SyllabusSwitcher(
-            breakdowns: [
-              _breakdown('s1', 'Mathematics'),
-              _breakdown('s2', 'Physics'),
-            ],
+    testWidgets('tapping a syllabus chip selects it and deselects "All"', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: _buildTestApp(
+            SyllabusSwitcher(
+              breakdowns: [
+                _breakdown('s1', 'Mathematics'),
+                _breakdown('s2', 'Physics'),
+              ],
+            ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(ChoiceChip, 'Mathematics'));
       await tester.pumpAndSettle();
 
-      final allChip = tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All syllabi'));
+      final allChip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'All syllabi'),
+      );
       expect(allChip.selected, isFalse);
 
       final mathChip = tester.widget<ChoiceChip>(
-          find.widgetWithText(ChoiceChip, 'Mathematics'));
+        find.widgetWithText(ChoiceChip, 'Mathematics'),
+      );
       expect(mathChip.selected, isTrue);
     });
 
-    testWidgets('tapping "All" after a selection clears the selection',
-        (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: _buildTestApp(
-          SyllabusSwitcher(
-            breakdowns: [
-              _breakdown('s1', 'Mathematics'),
-              _breakdown('s2', 'Physics'),
-            ],
+    testWidgets('tapping "All" after a selection clears the selection', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: _buildTestApp(
+            SyllabusSwitcher(
+              breakdowns: [
+                _breakdown('s1', 'Mathematics'),
+                _breakdown('s2', 'Physics'),
+              ],
+            ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(ChoiceChip, 'Physics'));
@@ -114,8 +158,9 @@ void main() {
       await tester.tap(find.widgetWithText(ChoiceChip, 'All syllabi'));
       await tester.pumpAndSettle();
 
-      final allChip = tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All syllabi'));
+      final allChip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'All syllabi'),
+      );
       expect(allChip.selected, isTrue);
     });
 

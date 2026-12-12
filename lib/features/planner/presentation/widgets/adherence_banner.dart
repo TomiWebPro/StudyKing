@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -25,7 +27,7 @@ class AdherenceBanner extends ConsumerWidget {
           color: deviation.requiresEscalation
               ? Theme.of(context).colorScheme.errorContainer
               : Theme.of(context).colorScheme.tertiaryContainer,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
         ),
         child: Row(
           children: [
@@ -52,7 +54,7 @@ class AdherenceBanner extends ConsumerWidget {
                       if (isAbsence) ...[
                         TextButton.icon(
                           onPressed: () => _showCatchUpSheet(context, ref, l10n, state),
-                          icon: const Icon(Icons.play_arrow, size: 16),
+                          icon: const Icon(Icons.play_arrow, size: AppIconSize.small),
                           label: Text(l10n.catchUp),
                         ),
                       ] else ...[
@@ -60,7 +62,7 @@ class AdherenceBanner extends ConsumerWidget {
                           onPressed: () => ref
                               .read(plannerProvider.notifier)
                               .redistributeWorkload(missedMinutes, l10n),
-                          icon: const Icon(Icons.replay, size: 16),
+                          icon: const Icon(Icons.refresh, size: AppIconSize.small),
                           label: Text(l10n.redistribute),
                         ),
                         const SizedBox(width: 8),
@@ -69,7 +71,7 @@ class AdherenceBanner extends ConsumerWidget {
                             onPressed: () => ref
                                 .read(plannerProvider.notifier)
                                 .regenerateFromAdherence(l10n),
-                            icon: const Icon(Icons.refresh, size: 16),
+                            icon: const Icon(Icons.refresh, size: AppIconSize.small),
                             label: Text(l10n.regeneratePlan),
                           ),
                       ],
@@ -111,7 +113,7 @@ class AdherenceBanner extends ConsumerWidget {
                   Navigator.pop(ctx);
                   notifier.catchUpWithStrategy('redistribute:all', daysAway, l10n);
                 },
-                icon: const Icon(Icons.replay),
+                icon: const Icon(Icons.refresh),
                 label: Text(l10n.catchUpRedistribute),
               ),
             ),

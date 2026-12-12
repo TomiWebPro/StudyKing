@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -230,7 +231,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             children: [
               Text(
                 l10n.sessionHistoryExport,
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis),
               ),
               const SizedBox(height: 16),
               _exportTile(l10n, ctx, Icons.table_chart, l10n.exportCsv, l10n.sessionHistoryDescription, 'csv'),
@@ -244,7 +245,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 child: Text(
                   l10n.exportComprehensiveReport,
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: AppWeight.emphasis,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -510,29 +511,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
 
   Widget _buildEmptyState(ThemeData theme) {
     final l10n = AppLocalizations.of(context)!;
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.history, size: ResponsiveUtils.emptyStateIconSize(context), color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-          const SizedBox(height: 16),
-          Text(
-            _selectedDate != null || _selectedSubject != null
-                ? l10n.noSessionsFoundForFilters
-                : l10n.noSessionsYet,
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: theme.textTheme.bodyMedium?.color ?? theme.textTheme.bodySmall?.color ?? theme.colorScheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _selectedDate != null || _selectedSubject != null
-                ? l10n.tryAdjustingFilters
-                : l10n.startStudyingToTrack,
-            style: theme.textTheme.bodyMedium,
-          ),
-        ],
-      ),
+    final filtered = _selectedDate != null || _selectedSubject != null;
+    return EmptyStateWidget(
+      icon: Icons.history,
+      title: filtered ? l10n.noSessionsFoundForFilters : l10n.noSessionsYet,
+      subtitle: filtered ? l10n.tryAdjustingFilters : l10n.startStudyingToTrack,
     );
   }
 
@@ -620,7 +603,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                   Text(
                     l10n.sessionNumber(_allSessions.length - position),
                     style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -683,7 +666,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                     Text(
                       formatDurationFromContext(context, session.actualDuration),
                       style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: AppWeight.emphasis,
                         color: theme.colorScheme.primary,
                       ),
                     ),

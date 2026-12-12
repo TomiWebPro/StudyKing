@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -42,15 +46,26 @@ class ConversationInput extends StatefulWidget {
 }
 
 class _ConversationInputState extends State<ConversationInput> {
-  bool _isSendingInternal = false;
+  Timer? _sendCooldown;
+  bool get _isSendingInternal => _sendCooldown?.isActive ?? false;
+
+  @override
+  void dispose() {
+    _sendCooldown?.cancel();
+    super.dispose();
+  }
 
   void _debouncedSend() {
-    if (!widget.isEnabled || widget.isLoading || _isSendingInternal) return;
-    _isSendingInternal = true;
-    widget.onSend();
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (mounted) setState(() => _isSendingInternal = false);
+    if (!widget.isEnabled ||
+        widget.isLoading ||
+        _isSendingInternal ||
+        widget.controller.text.trim().isEmpty) {
+      return;
+    }
+    _sendCooldown = Timer(const Duration(milliseconds: 100), () {
+      setState(() => _sendCooldown = null);
     });
+    widget.onSend();
   }
 
   Widget _buildActionButton(BuildContext context, ColorScheme colorScheme) {
@@ -59,8 +74,8 @@ class _ConversationInputState extends State<ConversationInput> {
     final label = canStop
         ? l10n.stopResponse
         : widget.isLoading
-            ? l10n.sending
-            : widget.sendTooltip;
+        ? l10n.sending
+        : widget.sendTooltip;
 
     return Semantics(
       label: label,
@@ -69,26 +84,35 @@ class _ConversationInputState extends State<ConversationInput> {
         icon: canStop
             ? const Icon(Icons.stop_rounded)
             : widget.isLoading
-                ? Semantics(
-                    liveRegion: true,
-                    label: l10n.sending,
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colorScheme.onPrimary,
-                      ),
-                    ),
-                  )
-                : const Icon(Icons.send_rounded),
+            ? Semantics(
+                liveRegion: true,
+                label: l10n.sending,
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: LoadingIndicator(
+                    strokeWidth: 2,
+                    color: colorScheme.onPrimary,
+                  ),
+                ),
+              )
+            : const Icon(Icons.send_rounded),
         onPressed: canStop
             ? widget.onStop
-            : widget.isEnabled && !widget.isLoading && !_isSendingInternal
-                ? _debouncedSend
-                : null,
+            : widget.isEnabled &&
+                  !widget.isLoading &&
+                  !_isSendingInternal &&
+                  widget.controller.text.trim().isNotEmpty
+            ? _debouncedSend
+            : null,
         tooltip: label,
         style: IconButton.styleFrom(
+          disabledBackgroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.12,
+          ),
+          disabledForegroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.38,
+          ),
           backgroundColor: colorScheme.primary,
           foregroundColor: colorScheme.onPrimary,
           minimumSize: const Size(48, 48),
@@ -103,8 +127,19 @@ class _ConversationInputState extends State<ConversationInput> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, shift: true):
-            () {},
+        const SingleActivator(LogicalKeyboardKey.enter): _debouncedSend,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (!widget.isEnabled || widget.isLoading) return;
+          final value = widget.controller.value;
+          final selection = value.selection.isValid
+              ? value.selection
+              : TextSelection.collapsed(offset: value.text.length);
+          widget.controller.value = value
+              .replaced(selection, '\n')
+              .copyWith(
+                selection: TextSelection.collapsed(offset: selection.start + 1),
+              );
+        },
       },
       child: FocusTraversalGroup(
         child: Column(
@@ -121,7 +156,7 @@ class _ConversationInputState extends State<ConversationInput> {
                 border: Border(
                   top: BorderSide(
                     color: colorScheme.outlineVariant,
-                    width: 0.5,
+                    width: Theme.of(context).dividerTheme.thickness ?? 1,
                   ),
                 ),
               ),
@@ -142,30 +177,22 @@ class _ConversationInputState extends State<ConversationInput> {
                       enabled: widget.isEnabled && !widget.isLoading,
                       decoration: InputDecoration(
                         hintText: widget.hintText,
+                        hintMaxLines: 1,
+                        constraints: const BoxConstraints(minHeight: 48),
                         hintStyle: TextStyle(
                           color: colorScheme.onSurfaceVariant,
                         ),
-                        filled: true,
-                        fillColor: colorScheme.surfaceContainerHighest
-                            .withValues(alpha: 0.8),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
+                        // Chat retains its pill silhouette with the standard field colors.
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+                          borderRadius: AppRadius.circularXl,
+                          borderSide: BorderSide(color: colorScheme.outline),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
+                          borderRadius: AppRadius.circularXl,
                           borderSide: BorderSide(
                             color: colorScheme.primary,
-                            width: 1.5,
+                            width: 2,
                           ),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
                         ),
                       ),
                       onSubmitted: (_) => _debouncedSend(),
@@ -175,29 +202,36 @@ class _ConversationInputState extends State<ConversationInput> {
                   if (widget.trailing != null)
                     ...widget.trailing!
                   else
-                    _buildActionButton(context, colorScheme),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: widget.controller,
+                      builder: (context, value, child) =>
+                          _buildActionButton(context, colorScheme),
+                    ),
                 ],
               ),
             ),
-            Padding(
-              padding: EdgeInsetsDirectional.only(
-                start: ResponsiveUtils.screenPadding(context).left,
-                end: ResponsiveUtils.screenPadding(context).right,
-                bottom: MediaQuery.paddingOf(context).bottom + 4,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      AppLocalizations.of(context)!.sendHint,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+            if (ResponsiveUtils.breakpointOf(context).isXs)
+              SizedBox(height: MediaQuery.paddingOf(context).bottom + 4)
+            else
+              Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: ResponsiveUtils.screenPadding(context).left,
+                  end: ResponsiveUtils.screenPadding(context).right,
+                  bottom: MediaQuery.paddingOf(context).bottom + 4,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        AppLocalizations.of(context)!.sendHint,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),

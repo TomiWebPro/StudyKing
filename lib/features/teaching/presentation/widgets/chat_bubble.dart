@@ -1,5 +1,10 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -32,33 +37,45 @@ class ChatBubble extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final isStudent = message.role == MessageRole.student;
     final isTutor = message.role == MessageRole.tutor;
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final isMentor = message.role == MessageRole.mentor;
+    final sender = switch (message.role) {
+      MessageRole.student => l10n.senderYou,
+      MessageRole.tutor => l10n.senderTutor,
+      MessageRole.mentor => l10n.senderMentor,
+      _ => l10n.senderSystem,
+    };
 
     return Padding(
       padding: EdgeInsetsDirectional.only(
-        start: ResponsiveUtils.horizontalSpacing(context),
-        end: ResponsiveUtils.horizontalSpacing(context),
+        start: ResponsiveUtils.screenPadding(context).horizontal / 2,
+        end: ResponsiveUtils.screenPadding(context).horizontal / 2,
         bottom: 8,
       ),
       child: Row(
-        mainAxisAlignment:
-            isStudent ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment: isStudent
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!isStudent) _buildAvatar(context, isTutor),
+          if (!isStudent) _buildAvatar(context, isTutor, isMentor: isMentor),
           const SizedBox(width: 8),
           Flexible(
             child: Container(
+              constraints: const BoxConstraints(maxWidth: 640),
               padding: ResponsiveUtils.cardPadding(context),
               decoration: BoxDecoration(
                 color: isStudent
                     ? Theme.of(context).colorScheme.primaryContainer
                     : Theme.of(context).colorScheme.surfaceContainerHighest,
                 borderRadius: BorderRadiusDirectional.only(
-                  topStart: const Radius.circular(16),
-                  topEnd: const Radius.circular(16),
-                  bottomStart: Radius.circular(isStudent ? (isRtl ? 4 : 16) : (isRtl ? 16 : 4)),
-                  bottomEnd: Radius.circular(isStudent ? (isRtl ? 16 : 4) : (isRtl ? 4 : 16)),
+                  topStart: const Radius.circular(AppRadius.lg),
+                  topEnd: const Radius.circular(AppRadius.lg),
+                  bottomStart: Radius.circular(
+                    isStudent ? AppRadius.lg : AppRadius.xs,
+                  ),
+                  bottomEnd: Radius.circular(
+                    isStudent ? AppRadius.xs : AppRadius.lg,
+                  ),
                 ),
               ),
               child: Column(
@@ -68,36 +85,25 @@ class ChatBubble extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        isStudent ? l10n.senderYou : (isTutor ? l10n.senderTutor : l10n.senderSystem),
+                        sender,
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: isStudent
-                                  ? Theme.of(context)
-                                      .colorScheme
-                                      .onPrimaryContainer
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          color: isStudent
+                              ? Theme.of(context).colorScheme.onPrimaryContainer
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontWeight: AppWeight.title,
+                        ),
                       ),
                     ),
                   _buildContent(context),
-                  if (!isStudent && onSpeak != null && !message.isStreaming)
-                    Align(
-                      alignment: AlignmentDirectional.bottomEnd,
-                      child: IconButton(
-                        icon: const Icon(Icons.volume_up, size: 16),
-                        onPressed: onSpeak,
-                        tooltip: l10n.readAloud,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                      ),
-                    ),
                   if (!isStudent &&
                       !message.isStreaming &&
-                      (onThumbsUp != null || onThumbsDown != null))
-                    _buildMessageFeedback(context),
+                      (onSpeak != null ||
+                          onThumbsUp != null ||
+                          onThumbsDown != null))
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: _buildMessageFeedback(context),
+                    ),
                 ],
               ),
             ),
@@ -115,39 +121,83 @@ class ChatBubble extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (onSpeak != null)
+          IconButton(
+            icon: Icon(
+              Icons.volume_up,
+              size: ResponsiveUtils.iconSize(context, AppIconSize.small),
+            ),
+            onPressed: onSpeak,
+            tooltip: l10n.readAloud,
+            visualDensity: VisualDensity.standard,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          ),
         if (onThumbsUp != null)
           IconButton(
-            icon: const Icon(Icons.thumb_up_outlined, size: 16),
+            icon: Icon(
+              Icons.thumb_up_outlined,
+              size: ResponsiveUtils.iconSize(context, AppIconSize.small),
+            ),
             onPressed: onThumbsUp,
             tooltip: l10n.feedbackThumbsUp,
             color: theme.colorScheme.onSurfaceVariant,
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           ),
         if (onThumbsDown != null)
           IconButton(
-            icon: const Icon(Icons.thumb_down_outlined, size: 16),
+            icon: Icon(
+              Icons.thumb_down_outlined,
+              size: ResponsiveUtils.iconSize(context, AppIconSize.small),
+            ),
             onPressed: onThumbsDown,
             tooltip: l10n.feedbackThumbsDown,
             color: theme.colorScheme.onSurfaceVariant,
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           ),
       ],
     );
   }
 
-  Widget _buildAvatar(BuildContext context, bool isTutor) {
-    return CircleAvatar(
-      radius: 16,
+  Widget _buildAvatar(
+    BuildContext context,
+    bool isTutor, {
+    bool isMentor = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    if (message.role == MessageRole.student) {
+      return RowLeading.avatar(
+        compact: MediaQuery.textScalerOf(context).scale(16) < 20,
+        backgroundColor: colors.primary,
+        child: Icon(
+          Icons.person,
+          size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+          color: colors.onPrimary,
+        ),
+      );
+    }
+    if (isMentor) {
+      return RowLeading.avatar(
+        compact: MediaQuery.textScalerOf(context).scale(16) < 20,
+        backgroundColor: colors.tertiaryContainer,
+        child: Icon(
+          Icons.auto_awesome,
+          size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+          color: colors.onTertiaryContainer,
+        ),
+      );
+    }
+    return RowLeading.avatar(
+      compact: MediaQuery.textScalerOf(context).scale(16) < 20,
       backgroundColor: isTutor
           ? Theme.of(context).colorScheme.secondaryContainer
           : Theme.of(context).colorScheme.primaryContainer,
       child: Icon(
         isTutor ? Icons.smart_toy : Icons.person,
-        size: 18,
+        size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
         color: isTutor
             ? Theme.of(context).colorScheme.onSecondaryContainer
             : Theme.of(context).colorScheme.onPrimaryContainer,
@@ -157,9 +207,35 @@ class ChatBubble extends StatelessWidget {
 
   Widget _buildContent(BuildContext context) {
     final content = message.content;
+    if (message.role == MessageRole.mentor && message.id == 'welcome') {
+      final lines = AppLocalizations.of(context)!.mentorWelcomeBody.split('\n');
+      final text = Theme.of(context).textTheme;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in lines)
+            if (line.startsWith('• '))
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('• ', style: text.bodyMedium),
+                  Expanded(
+                    child: Text(line.substring(2), style: text.bodyMedium),
+                  ),
+                ],
+              )
+            else if (line.isEmpty)
+              const SizedBox(height: 8)
+            else
+              Text(line, style: text.titleSmall),
+        ],
+      );
+    }
 
     if (message.isStreaming && content.isEmpty) {
-      return _TypingIndicator(reduceMotion: reduceMotion);
+      return _TypingIndicator(
+        reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
+      );
     }
 
     if (message.type == MessageType.feedback || message.isEvaluation) {
@@ -169,10 +245,10 @@ class ChatBubble extends StatelessWidget {
     final textWidget = RichContentRenderer(
       content: content,
       textStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: message.role == MessageRole.student
-                ? Theme.of(context).colorScheme.onPrimaryContainer
-                : Theme.of(context).colorScheme.onSurface,
-          ),
+        color: message.role == MessageRole.student
+            ? Theme.of(context).colorScheme.onPrimaryContainer
+            : Theme.of(context).colorScheme.onSurface,
+      ),
     );
 
     if (message.isStreaming) {
@@ -182,15 +258,14 @@ class ChatBubble extends StatelessWidget {
       );
     }
 
-    return Semantics(
-      label: message.content,
-      child: textWidget,
-    );
+    return Semantics(label: message.content, child: textWidget);
   }
 
   String _evaluationSemanticLabel(BuildContext context, double score) {
     final l10n = AppLocalizations.of(context)!;
-    final label = score >= 0.7 ? l10n.correctFeedback : (score <= 0.3 ? l10n.incorrectFeedback : l10n.partialLabel);
+    final label = score >= 0.7
+        ? l10n.correctFeedback
+        : (score <= 0.3 ? l10n.incorrectFeedback : l10n.partialLabel);
     return '$label, ${formatPercent(score * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}';
   }
 
@@ -203,8 +278,8 @@ class ChatBubble extends StatelessWidget {
       final evalColor = score >= 0.7
           ? cs.primary
           : score <= 0.3
-              ? cs.error
-              : cs.tertiary;
+          ? cs.error
+          : cs.tertiary;
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -214,28 +289,38 @@ class ChatBubble extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  score >= 0.7 ? Icons.check_circle : (score <= 0.3 ? Icons.cancel : Icons.info),
-                  size: 18,
+                  score >= 0.7
+                      ? Icons.check_circle
+                      : (score <= 0.3 ? Icons.cancel : Icons.info),
+                  size: AppIconSize.inline,
                   color: evalColor,
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  formatPercent(score * 100, AppLocalizations.of(context)!.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  formatPercent(
+                    score * 100,
+                    AppLocalizations.of(context)!.localeName,
+                    minFractionDigits: 0,
+                    maxFractionDigits: 0,
+                  ),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: evalColor,
-                      ),
+                    fontWeight: AppWeight.emphasis,
+                    color: evalColor,
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(AppRadius.xs),
             child: LinearProgressIndicator(
               value: score,
-              minHeight: 6,
-              backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+              minHeight: AppTheme.regularProgressHeight,
+              borderRadius: AppTheme.progressRadius,
+              backgroundColor: Theme.of(
+                context,
+              ).colorScheme.surfaceContainerHighest,
               valueColor: AlwaysStoppedAnimation<Color>(evalColor),
             ),
           ),
@@ -244,8 +329,8 @@ class ChatBubble extends StatelessWidget {
             Text(
               explanation,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ],
@@ -269,24 +354,31 @@ class _TypingIndicator extends StatefulWidget {
 
 class _TypingIndicatorState extends State<_TypingIndicator>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
 
   @override
   void initState() {
     super.initState();
-    if (!widget.reduceMotion) {
-      _controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 1200),
-      )..repeat();
+    if (!widget.reduceMotion) _controller.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_TypingIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.reduceMotion == oldWidget.reduceMotion) return;
+    if (widget.reduceMotion) {
+      _controller.stop();
+    } else {
+      _controller.repeat();
     }
   }
 
   @override
   void dispose() {
-    if (!widget.reduceMotion) {
-      _controller.dispose();
-    }
+    _controller.dispose();
     super.dispose();
   }
 
@@ -311,15 +403,20 @@ class _TypingIndicatorState extends State<_TypingIndicator>
     return SizedBox(
       width: 40,
       child: Row(
-        children: List.generate(3, (i) => Container(
-          margin: const EdgeInsets.symmetric(horizontal: 2),
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-            shape: BoxShape.circle,
+        children: List.generate(
+          3,
+          (i) => Container(
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: 0.6),
+              shape: BoxShape.circle,
+            ),
           ),
-        )),
+        ),
       ),
     );
   }
@@ -336,10 +433,9 @@ class _TypingIndicatorState extends State<_TypingIndicator>
           width: 8,
           height: 8,
           decoration: BoxDecoration(
-            color: Theme.of(context)
-                .colorScheme
-                .onSurface
-                .withValues(alpha: opacity),
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: opacity),
             shape: BoxShape.circle,
           ),
         );

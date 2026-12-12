@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -140,13 +141,13 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.tertiaryContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Row(
         children: [
           Icon(
             Icons.auto_awesome,
-            size: 20,
+            size: AppIconSize.inline,
             color: theme.colorScheme.onTertiaryContainer,
           ),
           const SizedBox(width: 8),
@@ -227,7 +228,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
               children: [
                 Icon(
                   Icons.error_outline,
-                  size: 48,
+                  size: AppIconSize.display,
                   color: Theme.of(context).colorScheme.error,
                 ),
                 const SizedBox(height: 16),
@@ -242,7 +243,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                   children: [
                     OutlinedButton.icon(
                       onPressed: () => Navigator.pop(context),
-                      icon: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.arrow_forward : Icons.arrow_back),
+                      icon: Icon(Icons.arrow_back),
                       label: Text(l10n.goBack),
                     ),
                     const SizedBox(width: 12),
@@ -262,7 +263,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     if (_lesson == null) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.args.topicTitle)),
-        body: const LoadingIndicator(),
+        body: SingleChildScrollView(padding: ResponsiveUtils.screenPadding(context), child: const CardListSkeleton()),
       );
     }
     final lesson = _lesson!;
@@ -276,7 +277,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.hourglass_top, size: 64, color: Theme.of(context).colorScheme.primary),
+              Icon(Icons.hourglass_top, size: AppIconSize.hero, color: Theme.of(context).colorScheme.primary),
               const SizedBox(height: 16),
               Text(l10n.generating, style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
@@ -381,7 +382,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                   label: l10n.aiTutor,
                   child: FilledButton.icon(
                     onPressed: _openTutorMode,
-                    icon: const Icon(Icons.smart_toy, size: 18),
+                    icon: const Icon(Icons.smart_toy, size: AppIconSize.inline),
                     label: Text(l10n.aiTutor),
                   ),
                 ),
@@ -476,7 +477,7 @@ class _LessonRecapCard extends StatelessWidget {
                 alignment: AlignmentDirectional.centerStart,
                 child: FilledButton.tonalIcon(
                   onPressed: onPractice,
-                  icon: const Icon(Icons.quiz_outlined, size: 18),
+                  icon: const Icon(Icons.quiz_outlined, size: AppIconSize.inline),
                   label: Text(l10n.recapPracticeCta),
                 ),
               ),
@@ -501,7 +502,7 @@ class _RecapMetric extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 class AppRadius {
   AppRadius._();
 
+  /// Chart marks and heatmap cells.
+  static const double mark = 2;
   static const double xs = 4;
   static const double sm = 8;
   static const double md = 12;

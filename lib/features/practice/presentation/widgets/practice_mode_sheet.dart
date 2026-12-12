@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -28,7 +29,7 @@ class PracticeModeSheet extends StatelessWidget {
             Text(
               l10n.practiceModeTitle,
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: AppWeight.emphasis,
               ),
             ),
             const SizedBox(height: 16),
@@ -46,7 +47,7 @@ class PracticeModeSheet extends StatelessWidget {
               Text(
                 l10n.chooseSubject,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
+                  fontWeight: AppWeight.title,
                 ),
               ),
               const SizedBox(height: 12),

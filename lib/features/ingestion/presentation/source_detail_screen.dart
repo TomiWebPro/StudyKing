@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -639,7 +640,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                               Text(
                                 guide.title,
                                 style: theme.textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w600),
+                                    ?.copyWith(fontWeight: AppWeight.title),
                               ),
                               const SizedBox(height: 8),
                               RichContentRenderer(
@@ -659,7 +660,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: LoadingIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.auto_stories_outlined),
                     label: Text(
@@ -780,7 +781,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                           ),
                           title: Text(q.text, maxLines: 2, overflow: TextOverflow.ellipsis),
                           subtitle: Text(l10n.questionSubtitle(questionTypeLabel(q.type, l10n), q.difficultyText ?? difficultyWord(q.difficulty, l10n))),
-                          trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+                          trailing: Icon(Icons.chevron_right),
                           onTap: () {
                             Navigator.pushNamed(context, AppRoutes.questionBank, arguments: q.id);
                           },
@@ -972,7 +973,7 @@ class _InfoRow extends StatelessWidget {
             width: 120,
             child: Text(label, style: TextStyle(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
+              fontWeight: AppWeight.medium,
             )),
           ),
           Expanded(child: Text(value)),
@@ -993,7 +994,7 @@ class _SectionHeader extends StatelessWidget {
       header: true,
       child: Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis)),
       ),
     );
   }
@@ -1061,7 +1062,7 @@ class _FigureCard extends StatelessWidget {
                 Text(
                   caption,
                   style: theme.textTheme.bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w500),
+                      ?.copyWith(fontWeight: AppWeight.medium),
                 ),
                 const SizedBox(height: 4),
                 Text(

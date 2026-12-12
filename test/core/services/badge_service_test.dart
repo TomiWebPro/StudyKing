@@ -427,7 +427,7 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, hasLength(1));
         expect(notif.unlocked, hasLength(1));
-        expect(notif.unlocked.first.name, equals('Primer Paso'));
+        expect(notif.unlocked.first.name, equals('Primer paso'));
         expect(
           notif.unlocked.first.description,
           equals('¡Respondió su primera pregunta!'),

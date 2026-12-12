@@ -1,0 +1,111 @@
+import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+
+class StatTile extends StatelessWidget {
+  const StatTile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.accent,
+    this.startAligned = false,
+    this.valueColor,
+    this.minLabelHeight = 0,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color? accent;
+  final bool startAligned;
+  final Color? valueColor;
+  final double minLabelHeight;
+
+  /// Keep the three figures aligned when they fit. In narrow layouts give
+  /// each label a full row so scaled words never collide with their neighbors.
+  static Widget group(List<StatTile> tiles) => LayoutBuilder(
+    builder: (context, constraints) {
+      final font = Theme.of(context).textTheme.bodySmall!.fontSize!;
+      final labelSize = MediaQuery.textScalerOf(context).scale(font);
+      if (constraints.maxWidth / tiles.length < labelSize * 7.5) {
+        return Column(
+          spacing: 8,
+          children: [for (final tile in tiles) tile._inline(context)],
+        );
+      }
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final tile in tiles) Expanded(child: tile)],
+        ),
+      );
+    },
+  );
+
+  Widget _inline(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      spacing: 8,
+      children: [
+        _icon(context),
+        Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * .34,
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: AppTheme.kpiStyle(context, color: valueColor),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _icon(BuildContext context) => Icon(
+    icon,
+    size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+    color: accent ?? Theme.of(context).colorScheme.primary,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final alignment = startAligned ? TextAlign.start : TextAlign.center;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: startAligned
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      spacing: 4,
+      children: [
+        _icon(context),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            maxLines: 1,
+            softWrap: false,
+            textAlign: alignment,
+            style: AppTheme.kpiStyle(context, color: valueColor),
+          ),
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: minLabelHeight),
+          child: Text(
+            label,
+            textAlign: alignment,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

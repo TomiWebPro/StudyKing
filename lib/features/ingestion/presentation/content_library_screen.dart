@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -594,7 +595,7 @@ class _SourceListTile extends StatelessWidget {
                       ),
                       child: Text(
                         statusLabel,
-                        style: theme.textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: FontWeight.w500),
+                        style: theme.textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                       ),
                     ),
                     if (source.statusEnum == ProcessingStatus.failed) ...[
@@ -624,7 +625,7 @@ class _SourceListTile extends StatelessWidget {
                     },
                   ),
                 const SizedBox(width: 4),
-                Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+                Icon(Icons.chevron_right),
               ],
             ),
             onTap: onTap,

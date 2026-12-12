@@ -63,7 +63,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No lessons flagged for review'), findsOneWidget);
-      expect(find.text('Lessons needing review'), findsNothing);
+      expect(find.text('Lessons needing review'), findsOneWidget);
     });
 
     testWidgets('shows reported and low-rated feedback with target labels',

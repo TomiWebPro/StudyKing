@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -13,7 +16,7 @@ class CalendarViewWidget extends StatefulWidget {
       onDayTap;
 
   /// Anchor for the weekday-header computation; defaults to
-  /// `DateTime.now()`. Injectable so tests can pin a date inside a
+  /// `SystemClock().now()`. Injectable so tests can pin a date inside a
   /// DST-transition week (same seam as SessionAnalyticsWidget).
   final DateTime? asOf;
 
@@ -35,7 +38,8 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
   @override
   void initState() {
     super.initState();
-    _currentMonth = DateTime(DateTime.now().year, DateTime.now().month);
+    final now = widget.asOf ?? SystemClock().now();
+    _currentMonth = DateTime(now.year, now.month);
   }
 
   @override
@@ -100,7 +104,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
           button: true,
           label: l10n.previous,
           child: IconButton(
-            icon: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_right : Icons.chevron_left),
+            icon: Icon(Icons.chevron_left),
             tooltip: l10n.previous,
             onPressed: () {
               setState(() {
@@ -121,7 +125,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
           button: true,
           label: l10n.next,
           child: IconButton(
-            icon: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+            icon: Icon(Icons.chevron_right),
             tooltip: l10n.next,
             onPressed: () {
               setState(() {
@@ -135,7 +139,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
   }
 
   Widget _buildDayHeaders(ThemeData theme, AppLocalizations l10n) {
-    final now = widget.asOf ?? DateTime.now();
+    final now = widget.asOf ?? SystemClock().now();
     // Calendar-day arithmetic, not 24h Durations: across a DST
     // transition a local midnight is 23h/25h from the next one, so
     // `weekStart.add(Duration(days: i))` drifts off the calendar day
@@ -155,7 +159,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                     overflow: TextOverflow.ellipsis,
                     maxLines: 2,
                     style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                   )),
                 ),
               ))
@@ -175,7 +179,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
 
   Widget _buildDayCell(
       BuildContext context, ThemeData theme, AppLocalizations l10n, DateTime date, int day) {
-    final now = DateTime.now();
+    final now = widget.asOf ?? SystemClock().now();
     final today = now.dateOnly;
     final isToday = date == today;
     final milestoneDates = _getMilestoneDates();
@@ -201,7 +205,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 widget.onDayTap!(first.topicId, first.topicTitle, first.subjectId);
               }
             : null,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
         child: Container(
           margin: const EdgeInsets.all(2),
           decoration: BoxDecoration(
@@ -212,7 +216,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                     : hasTopics
                         ? theme.colorScheme.primary.withValues(alpha: 0.08)
                         : null,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
             border: isToday
                 ? Border.all(color: theme.colorScheme.primary, width: 2)
                 : null,
@@ -223,9 +227,8 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
               children: [
                 Text(
                   '$day',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: isToday ? FontWeight.bold : FontWeight.normal,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: isToday ? AppWeight.emphasis : AppWeight.regular,
                     color: isRestDay
                         ? theme.colorScheme.onSurfaceVariant
                         : null,

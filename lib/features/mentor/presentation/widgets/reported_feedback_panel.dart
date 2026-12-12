@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
@@ -34,14 +37,18 @@ class ReportedFeedbackPanel extends ConsumerWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.flag_outlined,
-                    size: 18, color: theme.colorScheme.primary),
+                Icon(
+                  Icons.flag_outlined,
+                  size: AppIconSize.inline,
+                  color: theme.colorScheme.primary,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     l10n.mentorReportedFeedbackHeading,
-                    style: theme.textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: AppWeight.title,
+                    ),
                   ),
                 ),
               ],
@@ -55,11 +62,15 @@ class ReportedFeedbackPanel extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             reportedAsync.when(
-              loading: () => const LinearProgressIndicator(minHeight: 4),
+              loading: () => const LinearProgressIndicator(
+                minHeight: AppTheme.thinProgressHeight,
+                borderRadius: AppTheme.progressRadius,
+              ),
               error: (_, __) => Text(
                 l10n.errorOccurred,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.error),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
               ),
               data: (items) {
                 if (items.isEmpty) {
@@ -76,12 +87,14 @@ class ReportedFeedbackPanel extends ConsumerWidget {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: items
-                      .map((item) => _ReportedFeedbackTile(
-                            item: item,
-                            targetLabel: _targetLabel(l10n, item.targetType),
-                            l10n: l10n,
-                            theme: theme,
-                          ))
+                      .map(
+                        (item) => _ReportedFeedbackTile(
+                          item: item,
+                          targetLabel: _targetLabel(l10n, item.targetType),
+                          l10n: l10n,
+                          theme: theme,
+                        ),
+                      )
                       .toList(),
                 );
               },
@@ -111,15 +124,15 @@ class _ReportedFeedbackTile extends StatelessWidget {
     final sentimentIcon = item.sentimentEnum == FeedbackSentiment.positive
         ? Icons.thumb_up_outlined
         : item.sentimentEnum == FeedbackSentiment.negative
-            ? Icons.thumb_down_outlined
-            : Icons.remove_outlined;
+        ? Icons.thumb_down_outlined
+        : Icons.remove_outlined;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(sentimentIcon, size: 18, color: theme.colorScheme.error),
+          Icon(sentimentIcon, size: AppIconSize.inline, color: theme.colorScheme.error),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -129,7 +142,7 @@ class _ReportedFeedbackTile extends StatelessWidget {
                   children: [
                     Chip(
                       label: Text(targetLabel),
-                      avatar: const Icon(Icons.flag_outlined, size: 14),
+                      avatar: const Icon(Icons.flag_outlined, size: AppIconSize.small),
                       visualDensity: VisualDensity.compact,
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
@@ -141,7 +154,7 @@ class _ReportedFeedbackTile extends StatelessWidget {
                             i < item.starRating
                                 ? Icons.star_rounded
                                 : Icons.star_outline_rounded,
-                            size: 14,
+                            size: AppIconSize.small,
                             color: i < item.starRating
                                 ? Colors.amber
                                 : theme.colorScheme.onSurfaceVariant,

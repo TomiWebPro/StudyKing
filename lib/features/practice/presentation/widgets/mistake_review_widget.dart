@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -72,7 +76,7 @@ class MistakeReviewWidget extends StatelessWidget {
                 height: 4,
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(AppRadius.mark),
                 ),
               ),
             ),
@@ -83,7 +87,7 @@ class MistakeReviewWidget extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   l10n.reviewMistakes,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
                 ),
               ],
             ),
@@ -176,14 +180,13 @@ class _MistakeCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 14,
+                RowLeading.avatar(compact: true,
                   backgroundColor: Theme.of(context).colorScheme.errorContainer,
                   child: Text(
                     '${index + 1}',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onErrorContainer,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: AppWeight.emphasis,
                     ),
                   ),
                 ),
@@ -191,7 +194,7 @@ class _MistakeCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     mistake.question.text,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title),
                   ),
                 ),
               ],
@@ -207,14 +210,14 @@ class _MistakeCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         Icons.sell_outlined,
-                        size: 14,
+                        size: AppIconSize.small,
                         color: Theme.of(context).colorScheme.onSecondaryContainer,
                       ),
                       const SizedBox(width: 4),
@@ -222,7 +225,7 @@ class _MistakeCard extends StatelessWidget {
                         mistake.conceptLabel!,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSecondaryContainer,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                         ),
                       ),
                     ],
@@ -258,7 +261,7 @@ class _MistakeCard extends StatelessWidget {
               children: [
                 Icon(
                   Icons.copy_all,
-                  size: 16,
+                  size: AppIconSize.small,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
@@ -278,7 +281,7 @@ class _MistakeCard extends StatelessWidget {
                     Expanded(
                       child: FilledButton.tonalIcon(
                         onPressed: () => onTryVariant!(mistake),
-                        icon: const Icon(Icons.copy_all, size: 18),
+                        icon: const Icon(Icons.copy_all, size: AppIconSize.inline),
                         label: Text(l10n.tryVariant),
                       ),
                     ),
@@ -288,7 +291,7 @@ class _MistakeCard extends StatelessWidget {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () => onScheduleLesson!(mistake),
-                        icon: const Icon(Icons.event, size: 18),
+                        icon: const Icon(Icons.event, size: AppIconSize.inline),
                         label: Text(l10n.scheduleLesson),
                       ),
                     ),
@@ -330,7 +333,7 @@ class _MistakeCard extends StatelessWidget {
             value,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: color,
-              fontWeight: color != null ? FontWeight.w600 : null,
+              fontWeight: color != null ? AppWeight.title : null,
             ),
           ),
         ),
@@ -343,14 +346,14 @@ class _MistakeCard extends StatelessWidget {
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.lightbulb,
-            size: 16,
+            size: AppIconSize.small,
             color: Theme.of(context).colorScheme.tertiary,
           ),
           const SizedBox(width: 8),

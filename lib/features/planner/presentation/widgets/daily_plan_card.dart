@@ -1,49 +1,45 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
 class DailyPlanCard extends StatelessWidget {
   final DailyPlan day;
+  final DateTime? asOf;
   final void Function(String topicId, String topicTitle, String subjectId)
-      onStartTutoring;
+  onStartTutoring;
   final void Function(String topicId, String topicTitle, String subjectId)?
-      onScheduleLesson;
+  onScheduleLesson;
   final VoidCallback? onCatchUp;
 
   const DailyPlanCard({
     super.key,
     required this.day,
+    this.asOf,
     required this.onStartTutoring,
     this.onScheduleLesson,
     this.onCatchUp,
   });
 
-  bool get _isPast {
-    final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day);
-    return day.date.isBefore(todayStart);
-  }
-
-  bool get _isToday {
-    final now = DateTime.now();
-    final dayStart = DateTime(day.date.year, day.date.month, day.date.day);
-    final todayStart = DateTime(now.year, now.month, now.day);
-    return dayStart == todayStart;
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final isPast = _isPast;
-    final isToday = _isToday;
+    final today = DateUtils.dateOnly(asOf ?? SystemClock().now());
+    final isPast = day.date.isBefore(today);
+    final isToday = DateUtils.isSameDay(day.date, today);
     final opacity = isPast && day.isCompleted ? 0.6 : 1.0;
 
     return Opacity(
       opacity: opacity,
       child: Card(
-        margin: const EdgeInsets.only(bottom: 8),
+        margin: EdgeInsets.only(
+          bottom: ResponsiveUtils.verticalSpacing(context),
+        ),
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
           child: Column(
@@ -51,117 +47,132 @@ class DailyPlanCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 14,
+                  RowLeading.avatar(
+                    compact: true,
                     backgroundColor: day.isCompleted
                         ? theme.colorScheme.primary
                         : theme.colorScheme.primaryContainer,
                     child: day.isCompleted
-                        ? Icon(Icons.check, size: 14, color: theme.colorScheme.onPrimary)
-                        : Text('${day.dayNumber}',
-                            style: theme.textTheme.bodySmall),
+                        ? Icon(
+                            Icons.check,
+                            size: AppIconSize.small,
+                            color: theme.colorScheme.onPrimary,
+                          )
+                        : Text(
+                            '${day.dayNumber}',
+                            style: theme.textTheme.bodySmall,
+                          ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       day.focus ?? l10n.studyDay,
                       style: theme.textTheme.titleSmall?.copyWith(
-                        decoration: day.isCompleted ? TextDecoration.lineThrough : null,
+                        decoration: day.isCompleted
+                            ? TextDecoration.lineThrough
+                            : null,
                       ),
                     ),
                   ),
                   if (isToday && !day.isCompleted)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(l10n.today,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer,
-                          )),
+                    StatusBadge(
+                      label: l10n.today,
+                      background: theme.colorScheme.primaryContainer,
+                      foreground: theme.colorScheme.onPrimaryContainer,
                     ),
                   if (isPast && !day.isCompleted && !day.isRestDay)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(l10n.missedLessonLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onErrorContainer,
-                          )),
+                    StatusBadge(
+                      label: l10n.missedLessonLabel,
+                      background: theme.colorScheme.errorContainer,
+                      foreground: theme.colorScheme.onErrorContainer,
                     ),
-                  if (day.isRestDay)
-                    Chip(
-                      label: Text(l10n.rest, style: theme.textTheme.labelSmall),
-                      padding: EdgeInsets.zero,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
+                  if (day.isRestDay) StatusBadge(label: l10n.rest),
                   if (!day.isRestDay)
                     Text(
                       l10n.questionsAndMinutes(
-                          day.targetQuestions, day.targetMinutes),
+                        day.targetQuestions,
+                        day.targetMinutes,
+                      ),
                       style: theme.textTheme.bodySmall,
                     ),
                 ],
               ),
               if (!day.isRestDay && day.priorityTopics.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                ...day.priorityTopics.map((topic) => SizedBox(
-                      height: 48,
-                      child: ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.school,
-                            size: 18,
-                            color: theme.colorScheme.primary),
-                        title: Text(topic.topicTitle,
-                            style: theme.textTheme.bodyMedium),
-                        subtitle: Text(
-                          l10n.topicQuestionsAndMinutes(
-                              topic.estimatedQuestions, topic.estimatedMinutes),
-                          style: theme.textTheme.bodySmall,
+                ...day.priorityTopics.map(
+                  (topic) => SizedBox(
+                    height: 48,
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        Icons.school,
+                        size: AppIconSize.action,
+                        color: theme.colorScheme.primary,
+                      ),
+                      title: Text(
+                        topic.topicTitle,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      subtitle: Text(
+                        l10n.topicQuestionsAndMinutes(
+                          topic.estimatedQuestions,
+                          topic.estimatedMinutes,
                         ),
-                        trailing: topic.topicId.isNotEmpty && !isPast
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (onScheduleLesson != null)
-                                    Semantics(
-                                      button: true,
-                                      label: l10n.scheduleLesson,
-                                      child: IconButton(
-                                        icon: const Icon(Icons.event, size: 20),
-                                        tooltip: l10n.scheduleLesson,
-                                        onPressed: () => onScheduleLesson!(
-                                            topic.topicId,
-                                            topic.topicTitle,
-                                            topic.subjectId),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      trailing: topic.topicId.isNotEmpty && !isPast
+                          ? onScheduleLesson == null
+                                ? IconButton(
+                                    icon: const Icon(Icons.smart_toy_outlined),
+                                    tooltip: l10n.startTutoring,
+                                    onPressed: () => onStartTutoring(
+                                      topic.topicId,
+                                      topic.topicTitle,
+                                      topic.subjectId,
+                                    ),
+                                  )
+                                : PopupMenuButton<bool>(
+                                    tooltip: l10n.moreOptions,
+                                    onSelected: (schedule) =>
+                                        (schedule
+                                        ? onScheduleLesson!
+                                        : onStartTutoring)(
+                                          topic.topicId,
+                                          topic.topicTitle,
+                                          topic.subjectId,
+                                        ),
+                                    itemBuilder: (context) => [
+                                      PopupMenuItem(
+                                        value: false,
+                                        child: ListTile(
+                                          leading: const Icon(
+                                            Icons.smart_toy_outlined,
+                                          ),
+                                          title: Text(l10n.startTutoring),
+                                        ),
                                       ),
-                                    ),
-                                  Semantics(
-                                    button: true,
-                                    label: l10n.startTutoring,
-                                    child: IconButton(
-                                      icon: const Icon(Icons.smart_toy_outlined, size: 20),
-                                      tooltip: l10n.startTutoring,
-                                      onPressed: () => onStartTutoring(
-                                          topic.topicId, topic.topicTitle, topic.subjectId),
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : (isPast && !day.isCompleted && onCatchUp != null
+                                      PopupMenuItem(
+                                        value: true,
+                                        child: ListTile(
+                                          leading: const Icon(Icons.event),
+                                          title: Text(l10n.scheduleLesson),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                          : (isPast && !day.isCompleted && onCatchUp != null
                                 ? TextButton.icon(
                                     onPressed: onCatchUp,
-                                    icon: const Icon(Icons.refresh, size: 16),
+                                    icon: const Icon(
+                                      Icons.refresh,
+                                      size: AppIconSize.small,
+                                    ),
                                     label: Text(l10n.catchUp),
                                   )
                                 : null),
-                      ),
-                    )),
+                    ),
+                  ),
+                ),
               ],
             ],
           ),

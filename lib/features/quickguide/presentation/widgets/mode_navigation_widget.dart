@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -27,7 +28,7 @@ class ModeNavigationWidget extends StatelessWidget {
             child: Text(
               l10n.chooseStudyMode,
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: AppWeight.title,
               ),
             ),
           ),
@@ -152,7 +153,7 @@ class ModeNavigationWidget extends StatelessWidget {
                   child: Text(
                     title,
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
                   ),
                 ),

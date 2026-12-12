@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -55,9 +57,10 @@ class BadgesCard extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: badges.map((badge) {
+            final translated = badge.id == null ? null : badgeName(badge.id!, l10n);
             return Chip(
-              avatar: Icon(Icons.emoji_events, color: Theme.of(context).colorScheme.primary, size: 18),
-              label: Text(badge.name),
+              avatar: Icon(Icons.emoji_events, color: Theme.of(context).colorScheme.primary, size: AppIconSize.inline),
+              label: Text(translated == null || translated == badge.id ? badge.name : translated),
               backgroundColor: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
             );
           }).toList(),

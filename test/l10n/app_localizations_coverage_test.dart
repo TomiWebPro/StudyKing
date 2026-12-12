@@ -297,10 +297,10 @@ void main() {
 
     test('analytics and metrics section', () {
       expect(l10n.avgSession, 'Sesión Prom.');
-      expect(l10n.totalSessionsLabel, 'Sesiones Totales');
-      expect(l10n.currentStreakLabel, 'Racha Actual');
-      expect(l10n.sessionsByDayOfWeek, 'Sesiones por Día de la Semana');
-      expect(l10n.performanceMetrics, 'Métricas de Rendimiento');
+      expect(l10n.totalSessionsLabel, 'Sesiones totales');
+      expect(l10n.currentStreakLabel, 'Racha actual');
+      expect(l10n.sessionsByDayOfWeek, 'Sesiones por día de la semana');
+      expect(l10n.performanceMetrics, 'Métricas de rendimiento');
     });
 
     test('topic and lesson empty states', () {
@@ -322,20 +322,20 @@ void main() {
     });
 
     test('study plan section', () {
-      expect(l10n.todaysPlan, 'Plan de Hoy');
+      expect(l10n.todaysPlan, 'Plan de hoy');
       expect(l10n.noStudyPlanToday, 'No hay plan de estudio para hoy');
     });
 
     test('at risk and ready to advance', () {
       expect(l10n.atRiskTopics, 'Temas en riesgo');
       expect(l10n.noAtRiskTopics, 'No hay temas en riesgo. ¡Siga así!');
-      expect(l10n.readyToAdvance, 'Listo para Avanzar');
+      expect(l10n.readyToAdvance, 'Listo para avanzar');
       expect(l10n.keepPracticingToUnlock, '¡Siga practicando para desbloquear temas avanzados!');
     });
 
     test('mastery overview section', () {
-      expect(l10n.masteryOverview, 'Resumen de Dominio');
-      expect(l10n.totalTopicsLabel, 'Total de Temas');
+      expect(l10n.masteryOverview, 'Resumen de dominio');
+      expect(l10n.totalTopicsLabel, 'Total de temas');
       expect(l10n.masteredLabel, 'Dominados');
       expect(l10n.weakLabel, 'Por mejorar');
     });
@@ -346,7 +346,7 @@ void main() {
       expect(l10n.suggestedPromptQuiz, 'Examíname de historia');
       expect(l10n.suggestedPromptMath, 'Ayuda con problemas de matemáticas');
       expect(l10n.quickGuideHelpContent, 'Guía Rápida es su asistente de estudio con IA. Puede:\n\n\u2022 Hacer preguntas sobre cualquier materia\n\u2022 Solicitar explicaciones de conceptos\n\u2022 Obtener ayuda con problemas de práctica\n\n¡Solo escriba su pregunta y presione enviar!');
-      expect(l10n.semanticsMessageInput, 'Campo de mensaje para Guía Rápida');
+      expect(l10n.semanticsMessageInput, 'Campo de mensaje para guía rápida');
     });
 
     test('quick guide system prompt', () {
@@ -369,7 +369,7 @@ void main() {
     test('model and miscellaneous helpers', () {
       expect(l10n.unknownModelId, 'unknown-model');
       expect(l10n.unknownProviderName, 'Desconocido');
-      expect(l10n.examDateOptionalLabel, 'Fecha de Examen (Opcional):');
+      expect(l10n.examDateOptionalLabel, 'Fecha de examen (opcional):');
       expect(l10n.lessonFallbackTitle, 'Lección');
       expect(l10n.questionTypeDefault, 'Pregunta');
       expect(l10n.durationSeparator, ' ');

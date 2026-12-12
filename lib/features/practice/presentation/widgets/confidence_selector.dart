@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -54,13 +56,14 @@ class ConfidenceSelector extends StatelessWidget {
       children: [
         Text(
           l10n.howConfident,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.title),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) / 2),
         Semantics(
-          label: '${l10n.howConfident}: $value ${l10n.confidenceRatingOf} 5, $currentLabel',
+          label:
+              '${l10n.howConfident}: $value ${l10n.confidenceRatingOf} 5, $currentLabel',
           child: Wrap(
             spacing: ResponsiveUtils.horizontalSpacing(context),
             runSpacing: ResponsiveUtils.verticalSpacing(context) / 2,
@@ -73,14 +76,23 @@ class ConfidenceSelector extends StatelessWidget {
                 selected: isSelected,
                 child: InkWell(
                   onTap: () => onChanged(rating),
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(AppRadius.xl),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
-                    width: (MediaQuery.sizeOf(context).width / 6).clamp(32.0, ResponsiveUtils.minTouchTarget),
-                    height: (MediaQuery.sizeOf(context).width / 6).clamp(32.0, ResponsiveUtils.minTouchTarget),
+                    width: (MediaQuery.sizeOf(context).width / 6).clamp(
+                      32.0,
+                      ResponsiveUtils.minTouchTarget,
+                    ),
+                    height: (MediaQuery.sizeOf(context).width / 6).clamp(
+                      32.0,
+                      ResponsiveUtils.minTouchTarget,
+                    ),
                     decoration: BoxDecoration(
                       color: isSelected
-                          ? getConfidenceColor(rating, cs).withValues(alpha: 0.2)
+                          ? getConfidenceColor(
+                              rating,
+                              cs,
+                            ).withValues(alpha: 0.2)
                           : cs.surfaceContainerHighest,
                       shape: BoxShape.circle,
                       border: Border.all(
@@ -94,7 +106,9 @@ class ConfidenceSelector extends StatelessWidget {
                       child: Text(
                         '$rating',
                         style: TextStyle(
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                          fontWeight: isSelected
+                              ? AppWeight.emphasis
+                              : AppWeight.regular,
                           color: isSelected
                               ? getConfidenceColor(rating, cs)
                               : cs.onSurface,
@@ -111,9 +125,9 @@ class ConfidenceSelector extends StatelessWidget {
         Center(
           child: Text(
             currentLabel,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           ),
         ),
       ],

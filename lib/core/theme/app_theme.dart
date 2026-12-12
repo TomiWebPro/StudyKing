@@ -1,29 +1,104 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'llm_task_status.dart';
 
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
-      displayLarge: TextStyle(fontSize: fontSize * 2.5, height: 1.2),
-      displayMedium: TextStyle(fontSize: fontSize * 2.0, height: 1.25),
-      displaySmall: TextStyle(fontSize: fontSize * 1.75, height: 1.3),
-      headlineLarge: TextStyle(fontSize: fontSize * 1.75, height: 1.3),
-      headlineMedium: TextStyle(fontSize: fontSize * 1.5, height: 1.35),
-      headlineSmall: TextStyle(fontSize: fontSize * 1.25, height: 1.4),
-      titleLarge: TextStyle(fontSize: fontSize * 1.5, height: 1.3),
-      titleMedium: TextStyle(fontSize: fontSize * 1.25, height: 1.35),
-      titleSmall: TextStyle(fontSize: fontSize * 1.125, height: 1.35),
-      bodyLarge: TextStyle(fontSize: fontSize, height: 1.5),
-      bodyMedium: TextStyle(fontSize: fontSize, height: 1.4),
-      bodySmall: TextStyle(fontSize: fontSize * 0.875, height: 1.3),
-      labelLarge: TextStyle(fontSize: fontSize * 0.875, height: 1.4),
-      labelMedium: TextStyle(fontSize: fontSize * 0.75, height: 1.35),
-      labelSmall: TextStyle(fontSize: fontSize * 0.625, height: 1.3),
-    );
+      displayLarge: TextStyle(
+        fontSize: fontSize * 44 / 16,
+        height: 1.2,
+        fontWeight: AppWeight.emphasis,
+      ),
+      displayMedium: TextStyle(
+        fontSize: fontSize * 36 / 16,
+        height: 1.25,
+        fontWeight: AppWeight.emphasis,
+      ),
+      displaySmall: TextStyle(
+        fontSize: fontSize * 32 / 16,
+        height: 1.3,
+        fontWeight: AppWeight.emphasis,
+      ),
+      headlineLarge: TextStyle(
+        fontSize: fontSize * 28 / 16,
+        height: 1.3,
+        fontWeight: AppWeight.title,
+      ),
+      headlineMedium: TextStyle(
+        fontSize: fontSize * 26 / 16,
+        height: 1.35,
+        fontWeight: AppWeight.title,
+      ),
+      headlineSmall: TextStyle(
+        fontSize: fontSize * 24 / 16,
+        height: 1.4,
+        fontWeight: AppWeight.title,
+      ),
+      titleLarge: TextStyle(
+        fontSize: fontSize * 22 / 16,
+        height: 1.3,
+        fontWeight: AppWeight.title,
+      ),
+      titleMedium: TextStyle(
+        fontSize: fontSize * 18 / 16,
+        height: 1.35,
+        fontWeight: AppWeight.title,
+      ),
+      titleSmall: TextStyle(
+        fontSize: fontSize * 17 / 16,
+        height: 1.35,
+        fontWeight: AppWeight.title,
+      ),
+      bodyLarge: TextStyle(
+        fontSize: fontSize * 16 / 16,
+        height: 1.5,
+        fontWeight: AppWeight.regular,
+      ),
+      bodyMedium: TextStyle(
+        fontSize: fontSize * 15 / 16,
+        height: 1.4,
+        fontWeight: AppWeight.regular,
+      ),
+      bodySmall: TextStyle(
+        fontSize: fontSize * 13 / 16,
+        height: 1.3,
+        fontWeight: AppWeight.regular,
+      ),
+      labelLarge: TextStyle(
+        fontSize: fontSize * 14 / 16,
+        height: 1.4,
+        fontWeight: AppWeight.medium,
+      ),
+      labelMedium: TextStyle(
+        fontSize: fontSize * 12 / 16,
+        height: 1.35,
+        fontWeight: AppWeight.medium,
+      ),
+      labelSmall: TextStyle(
+        fontSize: fontSize * 11 / 16,
+        height: 1.3,
+        fontWeight: AppWeight.medium,
+      ),
+    ).apply(fontFamily: 'Roboto');
   }
 
   static const double _largeTargetMin = 48;
   static const double _defaultTargetMin = 0;
+
+  static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
+    final theme = Theme.of(context);
+    return theme.textTheme.titleLarge?.copyWith(
+      color: color ?? theme.colorScheme.primary,
+      fontWeight: AppWeight.emphasis,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+  }
+
+  static const double thinProgressHeight = 4;
+  static const double regularProgressHeight = 6;
+  static const progressRadius = BorderRadius.all(Radius.circular(AppRadius.xs));
 
   static ThemeData _baseTheme({
     required ColorScheme colorScheme,
@@ -32,6 +107,7 @@ class AppTheme {
   }) {
     return ThemeData(
       useMaterial3: true,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: colorScheme.surface,
       disabledColor: colorScheme.onSurface.withValues(alpha: 0.38),
@@ -44,12 +120,43 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 3,
       ),
-      textTheme: createTextTheme(fontSize),
+      textTheme: createTextTheme(fontSize).copyWith(
+        bodySmall: createTextTheme(
+          fontSize,
+        ).bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+      ),
+      listTileTheme: ListTileThemeData(
+        subtitleTextStyle: createTextTheme(
+          fontSize,
+        ).bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(
+            Size.square(largeTouchTargets ? 56 : 48),
+          ),
+          visualDensity: VisualDensity.standard,
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: AppRadius.roundedSm,
+        labelStyle: createTextTheme(fontSize).labelSmall,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        labelPadding: EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: largeTouchTargets ? 18 : 4,
+        ),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        linearMinHeight: regularProgressHeight,
+        borderRadius: progressRadius,
+      ),
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.circularMd,
+          side: BorderSide(color: colorScheme.outlineVariant),
         ),
         color: colorScheme.surfaceContainerHighest,
         surfaceTintColor: Colors.transparent,
@@ -57,45 +164,63 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           elevation: 0,
-          disabledBackgroundColor: colorScheme.onSurface.withValues(alpha: 0.12),
-          disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
+          disabledBackgroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.12,
+          ),
+          disabledForegroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.38,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          minimumSize: largeTouchTargets ? const Size(_largeTargetMin, _largeTargetMin) : const Size(_defaultTargetMin, _defaultTargetMin),
+          minimumSize: largeTouchTargets
+              ? const Size(_largeTargetMin, _largeTargetMin)
+              : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           elevation: 0,
-          disabledBackgroundColor: colorScheme.onSurface.withValues(alpha: 0.12),
-          disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
+          disabledBackgroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.12,
+          ),
+          disabledForegroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.38,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          minimumSize: largeTouchTargets ? const Size(_largeTargetMin, _largeTargetMin) : const Size(_defaultTargetMin, _defaultTargetMin),
+          minimumSize: largeTouchTargets
+              ? const Size(_largeTargetMin, _largeTargetMin)
+              : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           elevation: 0,
-          disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
+          disabledForegroundColor: colorScheme.onSurface.withValues(
+            alpha: 0.38,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          minimumSize: largeTouchTargets ? const Size(_largeTargetMin, _largeTargetMin) : const Size(_defaultTargetMin, _defaultTargetMin),
+          minimumSize: largeTouchTargets
+              ? const Size(_largeTargetMin, _largeTargetMin)
+              : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
         ),
       ),
-      bottomSheetTheme: BottomSheetThemeData(
-        shape: bottomSheetShape,
-      ),
+      bottomSheetTheme: BottomSheetThemeData(shape: bottomSheetShape),
       navigationBarTheme: NavigationBarThemeData(
+        height: largeTouchTargets ? 88 : null,
         elevation: 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        labelTextStyle: WidgetStatePropertyAll(
+          createTextTheme(fontSize).labelSmall,
+        ),
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: colorScheme.secondaryContainer,
       ),
@@ -109,7 +234,7 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         elevation: 4,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
+          borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
         ),
         backgroundColor: colorScheme.primaryContainer,
         foregroundColor: colorScheme.onPrimaryContainer,
@@ -121,12 +246,12 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
         ),
       ),
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
         ),
       ),
       textSelectionTheme: TextSelectionThemeData(
@@ -136,60 +261,87 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.error),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: colorScheme.onSurface.withValues(alpha: 0.12)),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderSide: BorderSide(
+            color: colorScheme.onSurface.withValues(alpha: 0.12),
+          ),
         ),
         labelStyle: TextStyle(color: colorScheme.onSurface),
         hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
         errorStyle: TextStyle(color: colorScheme.error),
         filled: true,
-        fillColor: colorScheme.surfaceContainerLowest,
+        fillColor: colorScheme.surfaceContainerLow,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
       ),
     );
   }
 
-  static ThemeData lightTheme({double fontSize = 16, bool largeTouchTargets = false}) {
+  static ThemeData lightTheme({
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF673AB7),
       brightness: Brightness.light,
     );
-    return _baseTheme(colorScheme: colorScheme, fontSize: fontSize, largeTouchTargets: largeTouchTargets);
+    return _baseTheme(
+      colorScheme: colorScheme,
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    );
   }
 
-  static ThemeData darkTheme({double fontSize = 16, bool largeTouchTargets = false}) {
+  static ThemeData darkTheme({
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF9575CD),
       brightness: Brightness.dark,
     );
-    return _baseTheme(colorScheme: colorScheme, fontSize: fontSize, largeTouchTargets: largeTouchTargets);
+    return _baseTheme(
+      colorScheme: colorScheme,
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    );
   }
 
-  static ThemeData highContrastLightTheme({double fontSize = 16, bool largeTouchTargets = false}) {
+  static ThemeData highContrastLightTheme({
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF673AB7),
       brightness: Brightness.light,
       contrastLevel: 1.0,
     );
-    final base = _baseTheme(colorScheme: colorScheme, fontSize: fontSize, largeTouchTargets: largeTouchTargets);
+    final base = _baseTheme(
+      colorScheme: colorScheme,
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    );
     final baseInputTheme = base.inputDecorationTheme;
     return base.copyWith(
       dividerTheme: DividerThemeData(
@@ -200,7 +352,7 @@ class AppTheme {
         elevation: 2,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           side: BorderSide(color: colorScheme.outline, width: 1),
         ),
         color: colorScheme.surfaceContainerHighest,
@@ -213,70 +365,68 @@ class AppTheme {
         hintStyle: baseInputTheme.hintStyle,
         errorStyle: baseInputTheme.errorStyle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: colorScheme.onSurface.withValues(alpha: 0.12), width: 2),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderSide: BorderSide(
+            color: colorScheme.onSurface.withValues(alpha: 0.12),
+            width: 2,
+          ),
         ),
       ),
     );
   }
 
   static const bottomSheetShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
   );
 
+  /// Low (<60%), developing (60–79%) and strong (80%+) attainment.
+  /// Urgency and priority run in the opposite direction to attainment.
   static Color progressColor(double value, BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     if (value >= 0.8) return cs.primary;
     if (value >= 0.6) return cs.tertiary;
-    return cs.error;
+    return cs.brightness == Brightness.dark
+        ? const Color(0xFFFFC46B)
+        : const Color(0xFF834600);
   }
 
-  static Color urgencyColor(double value, BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    if (value > 0.7) return cs.error;
-    if (value > 0.4) return cs.tertiary;
-    return cs.primary;
-  }
+  static Color urgencyColor(double value, BuildContext context) =>
+      progressColor(1 - value, context);
 
-  static Color masteryColor(double value, BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    if (value >= 0.8) return cs.primary;
-    if (value >= 0.6) return cs.tertiary;
-    return cs.error;
-  }
+  static Color masteryColor(double value, BuildContext context) =>
+      progressColor(value, context);
 
-  static Color priorityColor(double priority, BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    if (priority > 2.0) return cs.error;
-    if (priority > 1.0) return cs.tertiary;
-    return cs.primary;
-  }
+  static Color priorityColor(double priority, BuildContext context) =>
+      urgencyColor((priority - 1) / 2, context);
 
   static Color badgeColor(BuildContext context) {
     return Theme.of(context).colorScheme.primary;
   }
 
-  static ButtonStyle destructiveButtonStyle(BuildContext context, {bool largeTouchTargets = false}) {
+  static ButtonStyle destructiveButtonStyle(
+    BuildContext context, {
+    bool largeTouchTargets = false,
+  }) {
     final cs = Theme.of(context).colorScheme;
     return FilledButton.styleFrom(
       backgroundColor: cs.error,
@@ -284,9 +434,11 @@ class AppTheme {
       disabledBackgroundColor: cs.onSurface.withValues(alpha: 0.12),
       disabledForegroundColor: cs.onSurface.withValues(alpha: 0.38),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      minimumSize: largeTouchTargets ? const Size(_largeTargetMin, _largeTargetMin) : const Size(_defaultTargetMin, _defaultTargetMin),
+      minimumSize: largeTouchTargets
+          ? const Size(_largeTargetMin, _largeTargetMin)
+          : const Size(_defaultTargetMin, _defaultTargetMin),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
     );
   }
@@ -302,13 +454,20 @@ class AppTheme {
     };
   }
 
-  static ThemeData highContrastDarkTheme({double fontSize = 16, bool largeTouchTargets = false}) {
+  static ThemeData highContrastDarkTheme({
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF9575CD),
       brightness: Brightness.dark,
       contrastLevel: 1.0,
     );
-    final base = _baseTheme(colorScheme: colorScheme, fontSize: fontSize, largeTouchTargets: largeTouchTargets);
+    final base = _baseTheme(
+      colorScheme: colorScheme,
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    );
     final baseInputTheme = base.inputDecorationTheme;
     return base.copyWith(
       dividerTheme: DividerThemeData(
@@ -319,7 +478,7 @@ class AppTheme {
         elevation: 2,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           side: BorderSide(color: colorScheme.outline, width: 1),
         ),
         color: colorScheme.surfaceContainerHighest,
@@ -332,28 +491,31 @@ class AppTheme {
         hintStyle: baseInputTheme.hintStyle,
         errorStyle: baseInputTheme.errorStyle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: colorScheme.onSurface.withValues(alpha: 0.12), width: 2),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderSide: BorderSide(
+            color: colorScheme.onSurface.withValues(alpha: 0.12),
+            width: 2,
+          ),
         ),
       ),
     );

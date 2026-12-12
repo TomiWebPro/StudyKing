@@ -2,18 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/app_constants.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
-import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show settingsProvider;
+import 'package:studyking/core/providers/llm_agent_providers.dart'
+    show llmAgentProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
-import 'package:studyking/features/teaching/providers/teaching_providers.dart' show tutorServiceProvider;
+import 'package:studyking/features/teaching/providers/teaching_providers.dart'
+    show tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../services/conversation_manager.dart';
@@ -62,7 +68,8 @@ class TutorScreen extends ConsumerStatefulWidget {
   ConsumerState<TutorScreen> createState() => _TutorScreenState();
 }
 
-class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAliveClientMixin {
+class _TutorScreenState extends ConsumerState<TutorScreen>
+    with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('TutorScreen');
   // Not `final`: the Retry button re-runs `_initializeTutor()` after a
   // failed init, so the field must be re-assignable (re-read from the
@@ -78,10 +85,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
   bool _initError = false;
   String _initErrorMessage = '';
   String? _retryMessage;
+
   /// Screen-level message list that mirrors the manager history plus a
   /// streaming tutor placeholder, so replies render progressively while the
   /// LLM stream is still open (the manager only persists the assistant
   /// message after the stream ends).
+  String? _initialPrompt;
   List<ConversationMessage> _displayMessages = [];
   Timer? _timer;
   Timer? _closingTimer;
@@ -111,7 +120,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
       _tutorService = ref.read(tutorServiceProvider);
     }
 
-    final studentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+    final studentId =
+        ref.read(studentIdServiceProvider).getStudentId().data ?? '';
     final agent = ref.read(llmAgentProvider(studentId));
     _tutorService.llmAgent = agent;
 
@@ -125,10 +135,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
           !prereqResult.data!.isReady &&
           prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty &&
           mounted) {
-        final shouldContinue = await PrerequisiteCheckService.showPrerequisiteDialog(
-          context,
-          unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
-        );
+        final shouldContinue =
+            await PrerequisiteCheckService.showPrerequisiteDialog(
+              context,
+              unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
+            );
         if (!shouldContinue) {
           if (!mounted) return;
           Navigator.pop(context);
@@ -170,7 +181,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
         setState(() {
           _manager = manager;
           _manager!.enableVoiceOutput = _voiceOutputEnabled;
-          _manager!.reduceMotion = settings.reduceMotion;
+          _manager!.reduceMotion =
+              settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
@@ -200,7 +212,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
     final greeting = widget.scheduledSessionId != null
         ? l10n.scheduledLessonGreeting(widget.topicTitle)
         : l10n.readyToLearnAbout(widget.topicTitle);
-    _beginStreamingExchange(studentContent: greeting);
+    _initialPrompt = greeting;
+    _beginStreamingExchange();
     setState(() {});
     _scrollToBottom();
 
@@ -299,7 +312,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
       String userMessage;
       if (errorStr.contains('timed out')) {
         userMessage = l10n.providerTimedOut(providerName);
-      } else if (errorStr.contains('Connection refused') || errorStr.contains('SocketException')) {
+      } else if (errorStr.contains('Connection refused') ||
+          errorStr.contains('SocketException')) {
         userMessage = l10n.providerConnectionFailed(providerName);
       } else {
         userMessage = l10n.responseInterrupted;
@@ -334,23 +348,23 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
   }
 
   ConversationMessage _studentMessage(String content) => ConversationMessage(
-        id: 'student_${DateTime.now().microsecondsSinceEpoch}',
-        sessionId: _manager!.sessionId,
-        role: MessageRole.student,
-        type: MessageType.text,
-        content: content,
-        timestamp: DateTime.now(),
-      );
+    id: 'student_${DateTime.now().microsecondsSinceEpoch}',
+    sessionId: _manager!.sessionId,
+    role: MessageRole.student,
+    type: MessageType.text,
+    content: content,
+    timestamp: DateTime.now(),
+  );
 
   ConversationMessage _streamingPlaceholder() => ConversationMessage(
-        id: 'tutor_${DateTime.now().microsecondsSinceEpoch}',
-        sessionId: _manager!.sessionId,
-        role: MessageRole.tutor,
-        type: MessageType.text,
-        content: '',
-        timestamp: DateTime.now(),
-        isStreaming: true,
-      );
+    id: 'tutor_${DateTime.now().microsecondsSinceEpoch}',
+    sessionId: _manager!.sessionId,
+    role: MessageRole.tutor,
+    type: MessageType.text,
+    content: '',
+    timestamp: DateTime.now(),
+    isStreaming: true,
+  );
 
   /// Mirrors the manager history and appends a streaming tutor placeholder so
   /// a typing indicator is visible before the first chunk arrives.
@@ -491,7 +505,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
     setState(() => _isSending = true);
 
     final isTextSubmission = result.isText && result.text != null;
-    _beginStreamingExchange(studentContent: isTextSubmission ? result.text : null);
+    _beginStreamingExchange(
+      studentContent: isTextSubmission ? result.text : null,
+    );
     setState(() {});
     _scrollToBottom();
 
@@ -717,8 +733,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
               _buildSummaryStats(ctx),
               const SizedBox(height: 16),
               const Divider(),
-              Text(l10n.practiceAgain,
-                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+              Text(
+                l10n.practiceAgain,
+                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                  fontWeight: AppWeight.emphasis,
+                ),
               ),
               const SizedBox(height: 8),
               SizedBox(
@@ -728,7 +747,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
                     Navigator.of(ctx).pop();
                     _navigateToFocusPractice();
                   },
-                  icon: const Icon(Icons.school, size: 18),
+                  icon: const Icon(Icons.school, size: AppIconSize.inline),
                   label: Text(l10n.practiceTheseTopics),
                 ),
               ),
@@ -740,7 +759,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
                     Navigator.of(ctx).pop();
                     _navigateToLessonBlocksPractice();
                   },
-                  icon: const Icon(Icons.replay, size: 18),
+                  icon: const Icon(Icons.refresh, size: AppIconSize.inline),
                   label: Text(l10n.practiceLessonBlocks),
                 ),
               ),
@@ -779,30 +798,54 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-          Row(
-            children: [
-              _statChip(context, Icons.quiz_outlined, l10n.questionsCountLabel(manager.exerciseCount)),
-              const SizedBox(width: 8),
-              _statChip(context, Icons.check_circle_outline, l10n.correctCount(manager.correctCount), color: Theme.of(context).colorScheme.primary),
-              const SizedBox(width: 8),
-              _statChip(context, Icons.speed, l10n.paceLabel((manager.adaptivePace * 100).round())),
-            ],
-          ),
+        Row(
+          children: [
+            _statChip(
+              context,
+              Icons.quiz_outlined,
+              l10n.questionsCountLabel(manager.exerciseCount),
+            ),
+            const SizedBox(width: 8),
+            _statChip(
+              context,
+              Icons.check_circle,
+              l10n.correctCount(manager.correctCount),
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            const SizedBox(width: 8),
+            _statChip(
+              context,
+              Icons.speed,
+              l10n.paceLabel((manager.adaptivePace * 100).round()),
+            ),
+          ],
+        ),
       ],
     );
   }
 
-  Widget _statChip(BuildContext context, IconData icon, String label, {Color? color}) {
+  Widget _statChip(
+    BuildContext context,
+    IconData icon,
+    String label, {
+    Color? color,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: (color ?? Theme.of(context).colorScheme.primary).withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
+        color: (color ?? Theme.of(context).colorScheme.primary).withValues(
+          alpha: 0.1,
+        ),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: color ?? Theme.of(context).colorScheme.primary),
+          Icon(
+            icon,
+            size: AppIconSize.small,
+            color: color ?? Theme.of(context).colorScheme.primary,
+          ),
           const SizedBox(width: 4),
           Text(
             label,
@@ -818,11 +861,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
-        final reduceMotion = ref.read(settingsProvider).reduceMotion;
+        final reduceMotion =
+            ref.read(settingsProvider).reduceMotion ||
+            MediaQuery.disableAnimationsOf(context);
         if (reduceMotion) {
-          _scrollController.jumpTo(
-            _scrollController.position.maxScrollExtent,
-          );
+          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
         } else {
           _scrollController.animateTo(
             _scrollController.position.maxScrollExtent,
@@ -859,13 +902,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
         _handleBackNavigation();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: ScreenAppBar(
           title: Text(widget.topicTitle),
           actions: [
             if (_isInitialized && _manager != null) ...[
-              if (_tutorService.currentLessonBlocks != null && _tutorService.currentLessonBlocks!.isNotEmpty)
+              if (_tutorService.currentLessonBlocks != null &&
+                  _tutorService.currentLessonBlocks!.isNotEmpty)
                 IconButton(
-                  icon: Icon(_showSlides ? Icons.chat_bubble_outline : Icons.slideshow),
+                  icon: Icon(
+                    _showSlides ? Icons.chat_bubble_outline : Icons.slideshow,
+                  ),
                   tooltip: _showSlides ? l10n.chat : l10n.slides,
                   onPressed: () => setState(() {
                     _showSlides = !_showSlides;
@@ -874,8 +920,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
                 ),
               if (_isInitialized && _manager != null)
                 IconButton(
-                  icon: Icon(_voiceOutputEnabled ? Icons.volume_up : Icons.volume_off),
-                  tooltip: l10n.voiceInput,
+                  icon: Icon(
+                    _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
+                  ),
+                  tooltip: _voiceOutputEnabled
+                      ? l10n.speakerDisable
+                      : l10n.speakerEnable,
                   onPressed: () {
                     setState(() {
                       _voiceOutputEnabled = !_voiceOutputEnabled;
@@ -915,96 +965,129 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
             ],
           ],
         ),
-        body: Column(
-          children: [
-            if (_isInitialized && _manager != null)
-              Column(
-                children: [
-                  LessonProgressBar(
-                    elapsedMinutes: _elapsedMinutes,
-                    plannedDurationMinutes: widget.durationMinutes,
-                    exerciseCount: _manager!.exerciseCount,
-                    correctCount: _manager!.correctCount,
-                    topicTitle: widget.topicTitle,
-                    lessonPlan: _lessonPlan,
-                  ),
-                  _buildPhaseIndicator(),
-                ],
-              ),
-            if (_initError)
-              _buildInitErrorCard(l10n)
-            else
-              Expanded(
-                child: _isInitialized && _manager != null
-                    ? (_showSlides && _tutorService.currentLessonBlocks != null && _tutorService.currentLessonBlocks!.isNotEmpty
-                        ? _buildSlidesView()
-                        : _buildMessageList(l10n, isEnding, ref.watch(settingsProvider).reduceMotion))
-                    : _buildInitLoading(l10n),
-              ),
-            if (isEnding && _isInitialized && _manager != null)
-              _buildTimeEndedBanner(l10n),
-            if (_retryMessage != null)
-              _buildRetryBanner(l10n),
-            if (_throttleWasActive)
-              Semantics(
-                liveRegion: true,
-                label: l10n.pleaseWait,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: ResponsiveUtils.flowMaxWidth,
+            ),
+            child: Column(
+              children: [
+                if (_isInitialized && _manager != null)
+                  Column(
                     children: [
-                      SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.5),
+                      LessonProgressBar(
+                        elapsedMinutes: _elapsedMinutes,
+                        plannedDurationMinutes: widget.durationMinutes,
+                        exerciseCount: _manager!.exerciseCount,
+                        correctCount: _manager!.correctCount,
+                        topicTitle: widget.topicTitle,
+                        showTopic: false,
+                        lessonPlan: _lessonPlan,
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        l10n.pleaseWait,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
+                      _buildPhaseIndicator(),
                     ],
                   ),
-                ),
-              ),
-            if (!_showSlides)
-              ConversationInput(
-                controller: _textController,
-                focusNode: _inputFocusNode,
-                isEnabled: _isInitialized,
-                isLoading: _isSending,
-                hintText: l10n.typeYourMessage,
-                sendTooltip: l10n.send,
-                onSend: _sendMessage,
-                onStop: _isSending ? _stopStreaming : null,
-                leading: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    VoiceBar(
-                      controller: voiceController,
-                      onTranscriptionSubmitted: _onTranscriptionSubmitted,
-                      isEnabled: _isInitialized && !_isSending,
-                      reduceMotion: ref.watch(settingsProvider).reduceMotion,
+                if (_initError)
+                  _buildInitErrorCard(l10n)
+                else
+                  Expanded(
+                    child: _isInitialized && _manager != null
+                        ? (_showSlides &&
+                                  _tutorService.currentLessonBlocks != null &&
+                                  _tutorService.currentLessonBlocks!.isNotEmpty
+                              ? _buildSlidesView()
+                              : _buildMessageList(
+                                  l10n,
+                                  isEnding,
+                                  ref.watch(settingsProvider).reduceMotion ||
+                                      MediaQuery.disableAnimationsOf(context),
+                                ))
+                        : _buildInitLoading(l10n),
+                  ),
+                if (isEnding && _isInitialized && _manager != null)
+                  _buildTimeEndedBanner(l10n),
+                if (_retryMessage != null) _buildRetryBanner(l10n),
+                if (_throttleWasActive)
+                  Semantics(
+                    liveRegion: true,
+                    label: l10n.pleaseWait,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.7),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: LoadingIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            l10n.pleaseWait,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ],
+                      ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.image_outlined),
-                      onPressed: _isInitialized && !_isSending ? _pickImage : null,
-                      tooltip: l10n.captureImage,
+                  ),
+                if (!_showSlides)
+                  ConversationInput(
+                    controller: _textController,
+                    focusNode: _inputFocusNode,
+                    isEnabled: _isInitialized,
+                    isLoading: _isSending,
+                    hintText: ResponsiveUtils.breakpointOf(context).isXs
+                        ? MediaQuery.textScalerOf(context).scale(16) > 20
+                              ? l10n.tutorComposerHintCompact
+                              : l10n.tutorComposerHintShort
+                        : l10n.typeYourMessage,
+                    sendTooltip: l10n.send,
+                    onSend: _sendMessage,
+                    onStop: _isSending ? _stopStreaming : null,
+                    leading: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        VoiceBar(
+                          controller: voiceController,
+                          onTranscriptionSubmitted: _onTranscriptionSubmitted,
+                          isEnabled: _isInitialized && !_isSending,
+                          reduceMotion:
+                              ref.watch(settingsProvider).reduceMotion ||
+                              MediaQuery.disableAnimationsOf(context),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.image_outlined),
+                          onPressed: _isInitialized && !_isSending
+                              ? _pickImage
+                              : null,
+                          tooltip: l10n.captureImage,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.draw_outlined),
+                          onPressed: _isInitialized && !_isSending
+                              ? _openDrawingCanvas
+                              : null,
+                          tooltip: l10n.openDrawingCanvas,
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.draw_outlined),
-                      onPressed: _isInitialized && !_isSending ? _openDrawingCanvas : null,
-                      tooltip: l10n.openDrawingCanvas,
-                    ),
-                  ],
-                ),
-              ),
-          ],
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1086,16 +1169,19 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
       label: phaseLabel,
       header: true,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        padding: EdgeInsets.symmetric(
+          horizontal: ResponsiveUtils.screenPadding(context).horizontal / 2,
+          vertical: 2,
+        ),
         child: Row(
           children: [
-            Icon(icon, size: 14, color: color),
+            Icon(icon, size: AppIconSize.small, color: color),
             const SizedBox(width: 4),
             Text(
               phaseLabel,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: color,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: color),
             ),
           ],
         ),
@@ -1116,7 +1202,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
               children: [
                 Icon(
                   Icons.error_outline,
-                  size: 48,
+                  size: AppIconSize.display,
                   color: Theme.of(context).colorScheme.error,
                 ),
                 const SizedBox(height: 16),
@@ -1132,7 +1218,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
+                      onPressed: () =>
+                          Navigator.pushNamed(context, AppRoutes.apiConfig),
                       icon: const Icon(Icons.settings),
                       label: Text(l10n.goToSettings),
                     ),
@@ -1167,15 +1254,19 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
         color: Theme.of(context).colorScheme.errorContainer,
         child: Row(
           children: [
-            Icon(Icons.access_alarm, size: 18, color: Theme.of(context).colorScheme.error),
+            Icon(
+              Icons.access_alarm,
+              size: AppIconSize.inline,
+              color: Theme.of(context).colorScheme.error,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 l10n.lessonTimeEnded,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onErrorContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  color: Theme.of(context).colorScheme.onErrorContainer,
+                  fontWeight: AppWeight.title,
+                ),
               ),
             ),
           ],
@@ -1192,24 +1283,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
       color: cs.errorContainer,
       child: Row(
         children: [
-          Icon(Icons.error_outline, size: 18, color: cs.error),
+          Icon(Icons.error_outline, size: AppIconSize.inline, color: cs.error),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               l10n.messageFailedRetry,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: cs.onErrorContainer,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
             ),
           ),
           TextButton.icon(
             onPressed: _retryLastMessage,
-            icon: const Icon(Icons.refresh, size: 18),
+            icon: const Icon(Icons.refresh, size: AppIconSize.inline),
             label: Text(l10n.retry),
           ),
           TextButton.icon(
             onPressed: _cancelRetryMessage,
-            icon: const Icon(Icons.close, size: 18),
+            icon: const Icon(Icons.close, size: AppIconSize.inline),
             label: Text(l10n.cancel),
           ),
         ],
@@ -1247,52 +1338,69 @@ class _TutorScreenState extends ConsumerState<TutorScreen> with AutomaticKeepAli
     }
   }
 
-  Widget _buildMessageList(AppLocalizations l10n, bool isEnding, bool reduceMotion) {
-    final messages = _displayMessages;
+  Widget _buildMessageList(
+    AppLocalizations l10n,
+    bool isEnding,
+    bool reduceMotion,
+  ) {
+    final first = _displayMessages.firstOrNull;
+    final messages =
+        first?.role == MessageRole.student && first?.content == _initialPrompt
+        ? _displayMessages.sublist(1)
+        : _displayMessages;
     if (messages.isEmpty) {
-      return Center(
-        child: Text(l10n.startingLesson),
-      );
+      return Center(child: Text(l10n.startingLesson));
     }
 
-    return ListView.builder(
-      controller: _scrollController,
-      padding: ResponsiveUtils.listPadding(context),
-      itemCount: messages.length,
-      itemBuilder: (context, index) {
-        final msg = messages[index];
-        final isTutor = msg.role == MessageRole.tutor;
-        final child = ChatBubble(
-          message: msg,
-          reduceMotion: reduceMotion,
-          onSpeak: isTutor && _voiceOutputEnabled && !msg.isStreaming && msg.content.isNotEmpty
-              ? () => ref.read(voiceServiceProvider).speak(msg.content, localeName: l10n.localeName)
-              : null,
-          onThumbsUp: isTutor && !msg.isStreaming
-              ? () => _submitMessageFeedback(msg, FeedbackSentiment.positive)
-              : null,
-          onThumbsDown: isTutor && !msg.isStreaming
-              ? () => _submitMessageFeedback(msg, FeedbackSentiment.negative)
-              : null,
-        );
-        if (reduceMotion) return child;
-        return TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0.0, end: 1.0),
-          duration: const Duration(milliseconds: 300),
-          builder: (context, value, child) => Opacity(opacity: value, child: child),
-          child: child,
-        );
-      },
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: ListView.builder(
+        controller: _scrollController,
+        shrinkWrap: true,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: messages.length,
+        itemBuilder: (context, index) {
+          final msg = messages[index];
+          final isTutor = msg.role == MessageRole.tutor;
+          final child = ChatBubble(
+            message: msg,
+            showSender: index == 0 || messages[index - 1].role != msg.role,
+            reduceMotion: reduceMotion,
+            onSpeak:
+                isTutor &&
+                    _voiceOutputEnabled &&
+                    !msg.isStreaming &&
+                    msg.content.isNotEmpty
+                ? () => ref
+                      .read(voiceServiceProvider)
+                      .speak(msg.content, localeName: l10n.localeName)
+                : null,
+            onThumbsUp: isTutor && !msg.isStreaming
+                ? () => _submitMessageFeedback(msg, FeedbackSentiment.positive)
+                : null,
+            onThumbsDown: isTutor && !msg.isStreaming
+                ? () => _submitMessageFeedback(msg, FeedbackSentiment.negative)
+                : null,
+          );
+          if (reduceMotion) return child;
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 300),
+            builder: (context, value, child) =>
+                Opacity(opacity: value, child: child),
+            child: child,
+          );
+        },
+      ),
     );
   }
 
-  List<LessonBlock> get _lessonBlocks => _tutorService.currentLessonBlocks ?? [];
+  List<LessonBlock> get _lessonBlocks =>
+      _tutorService.currentLessonBlocks ?? [];
 
   Widget _buildSlidesView() {
     final blocks = _lessonBlocks;
-    return SlidesPresentationWidget(
-      blocks: blocks,
-    );
+    return SlidesPresentationWidget(blocks: blocks);
   }
 }
 
@@ -1301,11 +1409,7 @@ class CanvasSubmitResult {
   final String? text;
   final bool isText;
 
-  const CanvasSubmitResult({
-    this.imageData,
-    this.text,
-    this.isText = false,
-  });
+  const CanvasSubmitResult({this.imageData, this.text, this.isText = false});
 }
 
 class _DrawingCanvasDialog extends StatefulWidget {
@@ -1337,9 +1441,13 @@ class _DrawingCanvasDialogState extends State<_DrawingCanvasDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(widget.l10n.drawingCanvas, style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  widget.l10n.drawingCanvas,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 IconButton(
                   icon: const Icon(Icons.close),
+                  tooltip: MaterialLocalizations.of(context).closeButtonLabel,
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -1352,7 +1460,10 @@ class _DrawingCanvasDialogState extends State<_DrawingCanvasDialog> {
                     Navigator.pop(context, CanvasSubmitResult(imageData: data));
                   },
                   onTextRecognized: (text) {
-                    Navigator.pop(context, CanvasSubmitResult(text: text, isText: true));
+                    Navigator.pop(
+                      context,
+                      CanvasSubmitResult(text: text, isText: true),
+                    );
                   },
                   inputMode: _inputMode,
                   onInputModeChanged: (mode) {

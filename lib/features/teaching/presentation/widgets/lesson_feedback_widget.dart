@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -104,7 +107,7 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
             Text(
               l10n.feedbackSectionTitle,
               style: theme.textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.bold),
+                  ?.copyWith(fontWeight: AppWeight.emphasis),
             ),
             const SizedBox(height: 12),
             Row(
@@ -136,14 +139,15 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
               style: theme.textTheme.labelMedium,
             ),
             const SizedBox(height: 4),
-            Row(
+            Wrap(
               children: List.generate(5, (index) {
                 final starValue = index + 1;
                 return IconButton(
+                  tooltip: l10n.feedbackStars(starValue),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 36,
+                    minWidth: 48,
+                    minHeight: 48,
                   ),
                   icon: Icon(
                     starValue <= _starRating
@@ -184,7 +188,7 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: LoadingIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.send_rounded),
                 label: Text(l10n.feedbackSubmit),
@@ -255,7 +259,7 @@ class _SubmittedView extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            const Icon(Icons.check_circle_outline, color: Colors.green),
+            const Icon(Icons.check_circle, color: Colors.green),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -266,7 +270,7 @@ class _SubmittedView extends StatelessWidget {
             if (reported)
               Chip(
                 label: Text(l10n.feedbackReportedBadge),
-                avatar: const Icon(Icons.flag_outlined, size: 16),
+                avatar: const Icon(Icons.flag_outlined, size: AppIconSize.small),
               ),
           ],
         ),

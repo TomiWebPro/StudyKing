@@ -18,9 +18,11 @@
 // See: AGENTS.md — hand-written fakes, ProviderScope overrides, no Hive I/O.
 
 import 'package:flutter/material.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_to_image/flutter_to_image.dart';
+
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
@@ -68,17 +70,17 @@ import '../../../../helpers/visual_goldens.dart';
 const String _kStudentId = 'test-student-1';
 final DateTime _kFixedDate = DateTime(2025, 1, 1);
 
-final List<Subject> _kSubjects = [
+List<Subject> _subjects(Locale locale) => [
   Subject(
     id: '1',
-    name: 'Mathematics',
+    name: locale.languageCode == 'es' ? 'Matemáticas' : 'Mathematics',
     color: '#4CAF50',
     topicIds: ['topic-algebra', 'topic-geometry'],
     createdAt: _kFixedDate,
   ),
   Subject(
     id: '2',
-    name: 'Physics',
+    name: locale.languageCode == 'es' ? 'Física' : 'Physics',
     color: '#2196F3',
     topicIds: ['topic-physics'],
     createdAt: _kFixedDate,
@@ -244,11 +246,11 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final Map<String, int> _dueCounts;
 
   _FakeSpacedRepetitionService([this._dueCounts = const {}])
-      : super(
-          questionRepo: _FakeQuestionRepository([]),
-          attemptRepo: _FakeAttemptRepository(),
-          srEngine: SpacedRepetitionEngine(),
-        );
+    : super(
+        questionRepo: _FakeQuestionRepository([]),
+        attemptRepo: _FakeAttemptRepository(),
+        srEngine: SpacedRepetitionEngine(),
+      );
 
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
@@ -257,9 +259,9 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 
   @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
-    return Result.success(_kQuestions
-        .where((q) => q.subjectId == subjectId)
-        .toList());
+    return Result.success(
+      _kQuestions.where((q) => q.subjectId == subjectId).toList(),
+    );
   }
 }
 
@@ -272,7 +274,9 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async {
     return Result.success(allMastery);
   }
 
@@ -282,11 +286,15 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     String? subjectId,
   }) async {
     return Result.success(
-      allMastery.where((m) => [
-        MasteryLevel.novice,
-        MasteryLevel.browsing,
-        MasteryLevel.developing,
-      ].contains(m.masteryLevel)).toList(),
+      allMastery
+          .where(
+            (m) => [
+              MasteryLevel.novice,
+              MasteryLevel.browsing,
+              MasteryLevel.developing,
+            ].contains(m.masteryLevel),
+          )
+          .toList(),
     );
   }
 
@@ -303,23 +311,26 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
   final Map<String, dynamic>? overallStats;
 
   _FakeStudyProgressTracker({this.overallStats})
-      : super(
-          attemptRepo: _FakeAttemptRepository(),
-          l10n: lookupAppLocalizations(const Locale('en')),
-        );
+    : super(
+        attemptRepo: _FakeAttemptRepository(),
+        l10n: lookupAppLocalizations(const Locale('en')),
+      );
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
-    return Result.success(overallStats ?? {
-      'totalAttempts': 0,
-      'correctAttempts': 0,
-      'accuracy': 0,
-      'avgTimePerQuestion': 0,
-      'totalStudyTimeHours': '0.0',
-      'weeklyActivity': 0,
-      'dailyActivity': 0,
-      'topicsStudied': 0,
-    });
+    return Result.success(
+      overallStats ??
+          {
+            'totalAttempts': 0,
+            'correctAttempts': 0,
+            'accuracy': 0,
+            'avgTimePerQuestion': 0,
+            'totalStudyTimeHours': '0.0',
+            'weeklyActivity': 0,
+            'dailyActivity': 0,
+            'topicsStudied': 0,
+          },
+    );
   }
 
   @override
@@ -398,9 +409,11 @@ Widget _buildPracticeScreen({
   required ThemeMode theme,
   double textScale = 1.0,
 }) {
-  final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+  final themeData = theme == ThemeMode.dark
+      ? AppTheme.darkTheme()
+      : AppTheme.lightTheme();
   return MaterialApp(
-    debugShowCheckedModeBanner: !exportingScreenshots,
+    debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -408,21 +421,35 @@ Widget _buildPracticeScreen({
     darkTheme: themeData,
     themeMode: theme,
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-      ),
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(textScale)),
       child: child!,
     ),
     // PracticeScreen already contains its own Scaffold.
     home: ProviderScope(
       overrides: [
-        subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository(_kSubjects)),
-        questionRepositoryProvider.overrideWithValue(_FakeQuestionRepository(_kQuestions)),
-        spacedRepetitionServiceProvider.overrideWithValue(_FakeSpacedRepetitionService(_kDueCounts)),
-        attemptRepositoryProvider.overrideWithValue(_FakeAttemptRepository(_kAttempts)),
-        masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService(_kMastery)),
-        sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository(_kSessions)),
-        studyProgressTrackerProvider.overrideWithValue(_FakeStudyProgressTracker(overallStats: _kStats)),
+        subjectRepositoryProvider.overrideWithValue(
+          _FakeSubjectRepository(_subjects(locale)),
+        ),
+        questionRepositoryProvider.overrideWithValue(
+          _FakeQuestionRepository(_kQuestions),
+        ),
+        spacedRepetitionServiceProvider.overrideWithValue(
+          _FakeSpacedRepetitionService(_kDueCounts),
+        ),
+        attemptRepositoryProvider.overrideWithValue(
+          _FakeAttemptRepository(_kAttempts),
+        ),
+        masteryGraphServiceProvider.overrideWithValue(
+          _FakeMasteryGraphService(_kMastery),
+        ),
+        sessionRepositoryProvider.overrideWithValue(
+          _FakeSessionRepository(_kSessions),
+        ),
+        studyProgressTrackerProvider.overrideWithValue(
+          _FakeStudyProgressTracker(overallStats: _kStats),
+        ),
         studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
       ],
       child: const PracticeScreen(),
@@ -434,111 +461,36 @@ Widget _buildPracticeScreen({
 /// Tests
 /// ---------------------------------------------------------------------------
 
-void Function(FlutterErrorDetails)? _originalOnError;
-
-/// Drains all pending exceptions from the test binding.
-///
-/// `renderWidgetToPng` internally calls `binding.pump()`, which triggers
-/// `RenderFlex` overflow (yellow stripes) at narrow phone widths (375 px).
-/// The Flutter test binding captures these via its own `FlutterError.onError`
-/// handler — installed inside `_runTest` *after* `setUp` — and stores them in
-/// `_pendingExceptionDetails`, failing the test at completion.
-///
-/// The `setUp` override above only suppresses *console reporting* via
-/// `dumpErrorToConsole`; it does **not** prevent the binding from recording
-/// the exception. Only `takeException()` clears it.
-///
-/// We drain exceptions after each render so the matrix test can pass while
-/// the overflow pixels remain captured in the golden image itself (enabling
-/// future regression detection when the widget is fixed).
-void _drainPendingExceptions(WidgetTester tester) {
-  while (tester.takeException() != null) {}
-}
-
 void main() {
   setUpAll(loadScreenshotFonts);
-  // Golden tests compare pixels, not layout overflow. If the practice screen
-  // overflows at narrow phone widths, the overflow is visible in the golden
-  // itself. Suppress the framework's error reporting so the test can still
-  // capture pixels for visual inspection.
-  setUp(() {
-    _originalOnError = FlutterError.onError;
-    FlutterError.onError = (FlutterErrorDetails details) {
-      FlutterError.dumpErrorToConsole(details);
-    };
-  });
-
-  tearDown(() {
-    FlutterError.onError = _originalOnError;
-  });
-
-  group('PracticeScreen goldens', () {
-    // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
-    // x light/dark. MaterialApp handles theme + locale, so each cell gets its
-    // own MaterialApp widget tree with the correct locale/theme; the package
-    // only imposes the requested canvas size + pixel ratio.
-    //
-    // Test data (subjects, questions, mastery, sessions, stats) is populated so
-    // every sub-section of PracticeScreen is exercised: summary row, activity
-    // section with mastery chips + recent sessions, practice-mode grid, extra
-    // modes grid, and the subject-card list. All timestamps are fixed (2025-01-01
-    // etc.) so the practice-streak is deterministically 0 and `formatDate` always
-    // uses the full date format — never "Today"/"Yesterday".
-    testWidgets('matches goldens across locale x width x theme', (tester) async {
-      const locales = [Locale('en'), Locale('es')];
-      final sizes = screenshotScreenSizes(const [
-        Size(375, 800),
-        Size(1200, 800),
-      ]);
-      const themes = [ThemeMode.light, ThemeMode.dark];
-
-      for (final locale in locales) {
-        for (final size in sizes) {
-          for (final theme in themes) {
-            final png = await renderWidgetToPng(
-              _buildPracticeScreen(locale: locale, theme: theme),
-              size: size,
-              pixelRatio: 2.0,
-            );
-            expect(png, isNotEmpty);
-            final path = buildGoldenPath('practice_screen', locale, size, theme);
-            await expectVisualGolden(png, path);
-            // Drain overflow exceptions so they don't fail the test at
-            // completion. The overflow pixels remain in the golden PNG.
-            _drainPendingExceptions(tester);
-          }
-        }
-      }
-    });
-
-    // A text-scale sweep guards the accessibility concern from the issue
-    // (overflow at larger font sizes). We use a desktop-width canvas so the
-    // practice screen's Column body has enough horizontal space for text to
-    // flow without excessive wrapping — the goal is to catch *regressions*
-    // in text-scaling behaviour, not phone-width layout overflow (which is a
-    // separate, pre-existing widget concern visible in the width×height matrix).
-    testWidgets('text-scale sweep stays readable at 1.0x/1.5x/2.0x', (tester) async {
-      const textScales = [1.0, 1.5, 2.0];
-      const size = Size(1200, 800);
-
-      for (final textScale in textScales) {
-        final png = await renderWidgetToPng(
-          _buildPracticeScreen(
-            locale: const Locale('en'),
-            theme: ThemeMode.light,
-            textScale: textScale,
-          ),
-          size: size,
-          pixelRatio: 2.0,
-        );
-        expect(png, isNotEmpty);
-        final path = buildGoldenPathWithTextScale(
-          'practice_screen', const Locale('en'), size, textScale, ThemeMode.light,
-        );
-        await expectVisualGolden(png, path);
-        // Drain any overflow exceptions at larger text scales.
-        _drainPendingExceptions(tester);
-      }
-    });
-  });
+  visualMatrix(
+    'practice_modes',
+    (locale, mode, scale) => visualApp(
+      SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: PracticeModeGrid(
+          isLoadingDueCounts: false,
+          dueCounts: _kDueCounts,
+          hasSubjects: true,
+          totalQuestionCount: 20,
+          customQuestionCount: 3,
+          isNewUser: false,
+          onQuickPractice: () {},
+          onSpacedRepetition: () {},
+          onTopicFocus: () {},
+          onWeakAreas: () {},
+          onMyQuestions: () {},
+        ),
+      ),
+      locale,
+      mode,
+      scale,
+    ),
+    sizes: const [phone, desktop],
+  );
+  visualMatrix(
+    'practice_screen',
+    (locale, mode, scale) =>
+        _buildPracticeScreen(locale: locale, theme: mode, textScale: scale),
+  );
 }

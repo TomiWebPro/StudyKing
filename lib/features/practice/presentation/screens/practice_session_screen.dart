@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -1155,8 +1157,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                           children: selectedSourceIds.map((sid) {
                             final name = _sourceName(sid) ?? sid;
                             return Chip(
-                              label: Text(name, style: const TextStyle(fontSize: 12)),
-                              deleteIcon: const Icon(Icons.close, size: 16),
+                              label: Text(name, style: Theme.of(context).textTheme.labelMedium),
+                              deleteIcon: const Icon(Icons.close, size: AppIconSize.small),
                               onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
                               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               visualDensity: VisualDensity.compact,
@@ -1169,7 +1171,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                       selectedType == QuestionType.multiChoice.name) ...[
                     const SizedBox(height: 16),
                     const Divider(),
-                    Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+                    Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
                     const SizedBox(height: 8),
                     if (selectedType == QuestionType.singleChoice.name)
                       RadioGroup<int?>(
@@ -1186,7 +1188,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                   Expanded(child: TextField(controller: controller, decoration: InputDecoration(hintText: '${l10n.addOption} ${i + 1}', border: const OutlineInputBorder(), isDense: true))),
                                   if (optionControllers.length > 2)
                                     IconButton(
-                                      icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: 20),
+                                      icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: AppIconSize.inline),
                                       tooltip: l10n.delete,
                                       onPressed: () {
                                         setInnerState(() {
@@ -1222,7 +1224,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                               Expanded(child: TextField(controller: controller, decoration: InputDecoration(hintText: '${l10n.addOption} ${i + 1}', border: const OutlineInputBorder(), isDense: true))),
                               if (optionControllers.length > 2)
                                 IconButton(
-                                  icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: 20),
+                                  icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: AppIconSize.inline),
                                   tooltip: l10n.delete,
                                   onPressed: () {
                                     setInnerState(() {
@@ -1240,7 +1242,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                           ),
                         );
                       }),
-                    TextButton.icon(onPressed: () => setInnerState(() => optionControllers.add(TextEditingController())), icon: const Icon(Icons.add, size: 18), label: Text(l10n.addOption)),
+                    TextButton.icon(onPressed: () => setInnerState(() => optionControllers.add(TextEditingController())), icon: const Icon(Icons.add, size: AppIconSize.inline), label: Text(l10n.addOption)),
                     const Divider(),
                   ],
                   const SizedBox(height: 12),

@@ -1,4 +1,127 @@
 {
+  "tutorComposerHintCompact": "Chat",
+  "@tutorComposerHintCompact": {
+    "description": "Chat"
+  },
+  "lessonsLoadFailed": "No se pudieron cargar las lecciones.",
+  "@lessonsLoadFailed": {
+    "description": "Could not load lessons."
+  },
+  "roadmapsEmptyHelp": "Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.",
+  "@roadmapsEmptyHelp": {
+    "description": "Create a learning roadmap to organize your goals and track milestones."
+  },
+  "mentorShortHint": "Pregunte",
+  "@mentorShortHint": {
+    "description": "Ask me"
+  },
+  "severalSubjectsPlan": "Varias materias",
+  "@severalSubjectsPlan": {
+    "description": "Several subjects"
+  },
+  "oneSubjectPlan": "Una materia",
+  "@oneSubjectPlan": {
+    "description": "One subject"
+  },
+  "roadmapsTab": "Rutas",
+  "@roadmapsTab": {
+    "description": "Roadmaps"
+  },
+  "focusTab": "Estudio",
+  "@focusTab": {
+    "description": "Focus"
+  },
+  "subjectsTab": "Materias",
+  "@subjectsTab": {
+    "description": "Subjects"
+  },
+  "homeTab": "Inicio",
+  "@homeTab": {
+    "description": "Home"
+  },
+  "topicMasteryCount": "{count, plural, one{1 tema} other{{count} temas}} · {level}",
+  "@topicMasteryCount": {
+    "description": "{count, plural, one{1 topic} other{{count} topics}} · {level}",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      },
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "validHours": "Ingrese de 1 a 24 horas",
+  "@validHours": {
+    "description": "Enter 1 to 24 hours"
+  },
+  "positiveDays": "Ingrese al menos un día",
+  "@positiveDays": {
+    "description": "Enter at least one day"
+  },
+  "hoursHelper": "Horas por día (1–24)",
+  "@hoursHelper": {
+    "description": "Hours each day (1–24)"
+  },
+  "daysHelper": "Número de días de estudio",
+  "@daysHelper": {
+    "description": "Number of study days"
+  },
+  "feedbackStars": "{count} de 5 estrellas",
+  "@feedbackStars": {
+    "description": "{count} out of 5 stars",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "speakerDisable": "Desactivar lectura en voz alta",
+  "@speakerDisable": {
+    "description": "Disable voice output"
+  },
+  "speakerEnable": "Activar lectura en voz alta",
+  "@speakerEnable": {
+    "description": "Enable voice output"
+  },
+  "lessonUnavailable": "Sin contenido aún",
+  "@lessonUnavailable": {
+    "description": "No content yet"
+  },
+  "planTab": "Plan",
+  "@planTab": {
+    "description": "Plan"
+  },
+  "additionalModes": "Más formas de practicar",
+  "@additionalModes": {
+    "description": "More ways to practice"
+  },
+  "heatmapDays": "Actividad en {count, plural, =1{1 día} other{{count} días}}. Ajuste para explorar por día.",
+  "@heatmapDays": {
+    "description": "Activity on {count} days. Adjust to explore by day.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "heatMore": "Más",
+  "@heatMore": {
+    "description": "More"
+  },
+  "heatLess": "Menos",
+  "@heatLess": {
+    "description": "Less"
+  },
+  "senderMentor": "Mentor IA",
+  "@senderMentor": {"description": "Sender label on the AI mentor chat bubble"},
+  "tutorComposerHintShort": "Mensaje",
+  "@tutorComposerHintShort": {"description": "Short tutor input hint on phones"},
+  "mentorCapabilityScheduleShort": "Agendar",
+  "@mentorCapabilityScheduleShort": {"description": "Mentor action to schedule a lesson"},
+  "mentorCapabilityTopicsShort": "Elegir tema",
+  "@mentorCapabilityTopicsShort": {"description": "Mentor action to choose a study topic"},
   "@@locale": "es",
   "appTitle": "StudyKing",
   "@appTitle": {
@@ -16,15 +139,15 @@
   "@settings": {
     "description": "Bottom navigation label for settings"
   },
-  "studyPlanner": "Planificador de Estudio",
+  "studyPlanner": "Planificador de estudio",
   "@studyPlanner": {
     "description": "App bar title for planner screen"
   },
-  "createStudyPlan": "Crear Plan de Estudio",
+  "createStudyPlan": "Crear plan de estudio",
   "@createStudyPlan": {
     "description": "Title for study plan creation section"
   },
-  "courseSubject": "Curso/Materia",
+  "courseSubject": "Curso/materia",
   "@courseSubject": {
     "description": "Label for course/subject text field"
   },
@@ -36,11 +159,11 @@
   "@days": {
     "description": "Label for days input"
   },
-  "hoursPerDay": "Horas/Día",
+  "hoursPerDay": "Horas/día",
   "@hoursPerDay": {
     "description": "Label for hours per day input"
   },
-  "generatePlan": "Generar Plan",
+  "generatePlan": "Generar plan",
   "@generatePlan": {
     "description": "Button label to generate study plan"
   },
@@ -52,7 +175,7 @@
   "@generatingReport": {
     "description": "Loading message while generating progress report"
   },
-  "yourStudySchedule": "Su Horario de Estudio",
+  "yourStudySchedule": "Su horario de estudio",
   "@yourStudySchedule": {
     "description": "Title for the generated study schedule"
   },
@@ -171,19 +294,19 @@
       }
     }
   },
-  "practiceMode": "Modo de Práctica",
+  "practiceMode": "Modo de práctica",
   "@practiceMode": {
     "description": "AppBar title for practice screen"
   },
-  "practiceOptions": "Opciones de Práctica",
+  "practiceOptions": "Opciones de práctica",
   "@practiceOptions": {
     "description": "Tooltip for practice options button"
   },
-  "noSubjects": "Sin Materias",
+  "noSubjects": "Sin materias",
   "@noSubjects": {
     "description": "FAB label when no subjects available"
   },
-  "noPracticeSessionsYet": "Sin Sesiones de Práctica",
+  "noPracticeSessionsYet": "Sin sesiones de práctica",
   "@noPracticeSessionsYet": {
     "description": "Empty state heading for practice screen"
   },
@@ -195,15 +318,15 @@
   "@addSubjectsFromSubjectsTab": {
     "description": "Snackbar message directing to subjects tab"
   },
-  "addSubject": "Agregar Materia",
+  "addSubject": "Agregar materia",
   "@addSubject": {
     "description": "Button label to add a subject"
   },
-  "practiceModes": "Modos de Práctica",
+  "practiceModes": "Modos de práctica",
   "@practiceModes": {
     "description": "Section heading for practice modes"
   },
-  "quickPractice": "Práctica Rápida",
+  "quickPractice": "Práctica rápida",
   "@quickPractice": {
     "description": "Quick practice mode title"
   },
@@ -220,11 +343,11 @@
   "@comingSoon": {
     "description": "Label for unavailable features"
   },
-  "spacedRepetition": "Repetición Espaciada",
+  "spacedRepetition": "Repetición espaciada",
   "@spacedRepetition": {
     "description": "Spaced repetition mode title"
   },
-  "topicFocus": "Enfoque por Tema",
+  "topicFocus": "Enfoque por tema",
   "@topicFocus": {
     "description": "Topic focus mode title"
   },
@@ -240,7 +363,7 @@
   "@focusOnMistakes": {
     "description": "Subtitle for weak areas mode"
   },
-  "yourSubjects": "Sus Materias",
+  "yourSubjects": "Sus materias",
   "@yourSubjects": {
     "description": "Section heading for subjects"
   },
@@ -252,15 +375,15 @@
   "@practiceAvailable": {
     "description": "Label showing practice is available"
   },
-  "selectSubject": "Seleccionar Materia",
+  "selectSubject": "Seleccionar materia",
   "@selectSubject": {
     "description": "Title for subject selector bottom sheet"
   },
-  "practiceModeTitle": "Modo de Práctica",
+  "practiceModeTitle": "Modo de práctica",
   "@practiceModeTitle": {
     "description": "Title for practice mode bottom sheet"
   },
-  "autoSelect": "Selección Automática",
+  "autoSelect": "Selección automática",
   "@autoSelect": {
     "description": "Auto select option title"
   },
@@ -268,7 +391,7 @@
   "@aiPicksOptimalQuestions": {
     "description": "Auto select option subtitle"
   },
-  "chooseSubject": "Elegir Materia",
+  "chooseSubject": "Elegir materia",
   "@chooseSubject": {
     "description": "Title for choose subject section"
   },
@@ -288,7 +411,7 @@
   "@noMasteryDataForSyllabus": {
     "description": "Message shown on the mastery card when the selected syllabus has no recorded mastery"
   },
-  "atRiskQuestions": "Preguntas en Riesgo",
+  "atRiskQuestions": "Preguntas en riesgo",
   "@atRiskQuestions": {
     "description": "Title for at-risk practice mode"
   },
@@ -300,7 +423,7 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
-  "noQuestionsAvailable": "No Hay Preguntas Disponibles",
+  "noQuestionsAvailable": "No hay preguntas disponibles",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
   },
@@ -320,7 +443,7 @@
   "@correct": {
     "description": "Label for correct answers stat"
   },
-  "yourAnswer": "Su Respuesta",
+  "yourAnswer": "Su respuesta",
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
@@ -333,7 +456,7 @@
       }
     }
   },
-  "submitAnswer": "Enviar Respuesta",
+  "submitAnswer": "Enviar respuesta",
   "@submitAnswer": {
     "description": "Button label to submit answer"
   },
@@ -353,7 +476,7 @@
   "@next": {
     "description": "Button label for next question"
   },
-  "sessionResults": "Resultados de la Sesión",
+  "sessionResults": "Resultados de la sesión",
   "@sessionResults": {
     "description": "AppBar title for results screen"
   },
@@ -361,11 +484,11 @@
   "@practiceComplete": {
     "description": "Heading for completed practice session"
   },
-  "totalQuestions": "Total de Preguntas",
+  "totalQuestions": "Total de preguntas",
   "@totalQuestions": {
     "description": "Label for total questions stat"
   },
-  "correctAnswers": "Respuestas Correctas",
+  "correctAnswers": "Respuestas correctas",
   "@correctAnswers": {
     "description": "Label for correct answers stat in results"
   },
@@ -373,19 +496,19 @@
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
-  "examConfiguration": "Configuración del Examen",
+  "examConfiguration": "Configuración del examen",
   "@examConfiguration": {
     "description": "Heading for exam configuration screen"
   },
-  "startExam": "Comenzar Examen",
+  "startExam": "Comenzar examen",
   "@startExam": {
     "description": "Button label to start an exam"
   },
-  "examDuration": "Duración del Examen",
+  "examDuration": "Duración del examen",
   "@examDuration": {
     "description": "Label for exam duration selector"
   },
-  "numberOfQuestions": "Número de Preguntas",
+  "numberOfQuestions": "Número de preguntas",
   "@numberOfQuestions": {
     "description": "Label for number of questions selector"
   },
@@ -401,15 +524,15 @@
   "@examAutoSubmitted": {
     "description": "Message shown when exam is auto-submitted due to time"
   },
-  "topicBreakdown": "Desglose por Tema",
+  "topicBreakdown": "Desglose por tema",
   "@topicBreakdown": {
     "description": "Heading for topic breakdown section in results"
   },
-  "answerSourceBreakdown": "Origen de las Respuestas",
+  "answerSourceBreakdown": "Origen de las respuestas",
   "@answerSourceBreakdown": {
     "description": "Heading for manual vs AI-generated answer source breakdown section"
   },
-  "masteryDelta": "Cambio de Dominio",
+  "masteryDelta": "Cambio de dominio",
   "@masteryDelta": {
     "description": "Heading for mastery change/delta section in session results"
   },
@@ -422,7 +545,7 @@
       }
     }
   },
-  "backToPractice": "Volver a la Práctica",
+  "backToPractice": "Volver a la práctica",
   "@backToPractice": {
     "description": "Button label to navigate back to practice"
   },
@@ -438,7 +561,7 @@
   "@correctExceedsQuestions": {
     "description": "Validation error when correct answers exceed total questions"
   },
-  "practiceAgain": "Practicar de Nuevo",
+  "practiceAgain": "Practicar de nuevo",
   "@practiceAgain": {
     "description": "Button label to restart practice"
   },
@@ -463,7 +586,7 @@
   "@reviewDueQuestions": {
     "description": "Button to start reviewing due questions"
   },
-  "selectTopic": "Seleccionar Tema",
+  "selectTopic": "Seleccionar tema",
   "@selectTopic": {
     "description": "Title for topic selector"
   },
@@ -475,7 +598,7 @@
   "@questionsDueForReview": {
     "description": "Subtitle showing questions due for a subject"
   },
-  "spacedRepetitionMode": "Repetición Espaciada",
+  "spacedRepetitionMode": "Repetición espaciada",
   "@spacedRepetitionMode": {
     "description": "Title for spaced repetition practice session"
   },
@@ -507,11 +630,11 @@
   "@colorAmber": {
     "description": "Color label for amber"
   },
-  "colorDeepOrange": "Naranja Oscuro",
+  "colorDeepOrange": "Naranja oscuro",
   "@colorDeepOrange": {
     "description": "Color label for deep orange"
   },
-  "colorBlueGrey": "Gris Azulado",
+  "colorBlueGrey": "Gris azulado",
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
   },
@@ -536,7 +659,7 @@
       }
     }
   },
-  "chooseAvatar": "Elegir Avatar",
+  "chooseAvatar": "Elegir avatar",
   "@chooseAvatar": {
     "description": "Title for avatar picker bottom sheet"
   },
@@ -557,7 +680,7 @@
       }
     }
   },
-  "fullName": "Nombre Completo",
+  "fullName": "Nombre completo",
   "@fullName": {
     "description": "Label for full name input field"
   },
@@ -565,7 +688,7 @@
   "@enterYourName": {
     "description": "Hint text for name input field"
   },
-  "learningGoal": "Objetivo de Aprendizaje",
+  "learningGoal": "Objetivo de aprendizaje",
   "@learningGoal": {
     "description": "Label for learning goal input field"
   },
@@ -573,7 +696,7 @@
   "@learningGoalHint": {
     "description": "Hint text for learning goal input field"
   },
-  "accountInformation": "Información de la Cuenta",
+  "accountInformation": "Información de la cuenta",
   "@accountInformation": {
     "description": "Section title for account information"
   },
@@ -601,7 +724,7 @@
   "@delete": {
     "description": "Delete button label"
   },
-  "deleteAccount": "Eliminar Cuenta",
+  "deleteAccount": "Eliminar cuenta",
   "@deleteAccount": {
     "description": "Title for delete account confirmation dialog"
   },
@@ -613,11 +736,11 @@
   "@save": {
     "description": "Save button label"
   },
-  "userManagement": "Gestión de Usuarios",
+  "userManagement": "Gestión de usuarios",
   "@userManagement": {
     "description": "Section title for user management in settings"
   },
-  "currentUser": "Usuario Actual",
+  "currentUser": "Usuario actual",
   "@currentUser": {
     "description": "Tile title for current user in settings"
   },
@@ -625,11 +748,11 @@
   "@manageYourProfile": {
     "description": "Subtitle for current user settings tile"
   },
-  "quickAccess": "Acceso Rápido",
+  "quickAccess": "Acceso rápido",
   "@quickAccess": {
     "description": "Section title for quick access in settings"
   },
-  "quickGuide": "Guía Rápida",
+  "quickGuide": "Guía rápida",
   "@quickGuide": {
     "description": "Title for quick guide screen"
   },
@@ -657,7 +780,7 @@
   "@system": {
     "description": "System default theme option"
   },
-  "fontSize": "Tamaño de Fuente",
+  "fontSize": "Tamaño de fuente",
   "@fontSize": {
     "description": "Tile title for font size setting"
   },
@@ -677,7 +800,7 @@
   "@leaveAnyway": {
     "description": "Button label to confirm leaving despite active timer"
   },
-  "extraLarge": "Extra Grande",
+  "extraLarge": "Extra grande",
   "@extraLarge": {
     "description": "Extra large font size label"
   },
@@ -705,7 +828,7 @@
   "@selectModelFromApi": {
     "description": "Default label when no AI model is selected"
   },
-  "requestTimeout": "Tiempo de Espera",
+  "requestTimeout": "Tiempo de espera",
   "@requestTimeout": {
     "description": "Tile title for request timeout setting"
   },
@@ -718,11 +841,11 @@
       }
     }
   },
-  "studyPreferences": "Preferencias de Estudio",
+  "studyPreferences": "Preferencias de estudio",
   "@studyPreferences": {
     "description": "Section title for study preferences"
   },
-  "studyReminders": "Recordatorios de Estudio",
+  "studyReminders": "Recordatorios de estudio",
   "@studyReminders": {
     "description": "Title for study reminders toggle"
   },
@@ -730,7 +853,7 @@
   "@enableNotificationAlerts": {
     "description": "Subtitle for study reminders toggle"
   },
-  "sessionDuration": "Duración de la Sesión",
+  "sessionDuration": "Duración de la sesión",
   "@sessionDuration": {
     "description": "Tile title for session duration setting"
   },
@@ -743,11 +866,11 @@
       }
     }
   },
-  "studyAnalytics": "Analítica de Estudio",
+  "studyAnalytics": "Analítica de estudio",
   "@studyAnalytics": {
     "description": "Section title for study analytics"
   },
-  "totalStudySessions": "Sesiones de Estudio Totales",
+  "totalStudySessions": "Sesiones de estudio totales",
   "@totalStudySessions": {
     "description": "Tile title for total study sessions"
   },
@@ -760,7 +883,7 @@
       }
     }
   },
-  "totalStudyTime": "Tiempo Total de Estudio",
+  "totalStudyTime": "Tiempo total de estudio",
   "@totalStudyTime": {
     "description": "Tile title for total study time"
   },
@@ -776,11 +899,11 @@
   "@versionInfo": {
     "description": "App version info"
   },
-  "signOut": "Cerrar Sesión",
+  "signOut": "Cerrar sesión",
   "@signOut": {
     "description": "Sign out button label"
   },
-  "apiKeyRequired": "Clave API Requerida",
+  "apiKeyRequired": "Clave API requerida",
   "@apiKeyRequired": {
     "description": "Dialog title when API key is missing"
   },
@@ -862,15 +985,15 @@
   "@questionsLabel": {
     "description": "Label for questions count"
   },
-  "mySubjects": "Mis Materias",
+  "mySubjects": "Mis materias",
   "@mySubjects": {
     "description": "Title for subjects list screen"
   },
-  "addNewSubject": "Agregar Nueva Materia",
+  "addNewSubject": "Agregar nueva materia",
   "@addNewSubject": {
     "description": "Title for add new subject screen"
   },
-  "subjectName": "Nombre de la Materia",
+  "subjectName": "Nombre de la materia",
   "@subjectName": {
     "description": "Label for subject name field"
   },
@@ -878,7 +1001,7 @@
   "@subjectNameHint": {
     "description": "Hint text for subject name"
   },
-  "subjectCodeOptional": "Código de Materia (Opcional)",
+  "subjectCodeOptional": "Código de materia (opcional)",
   "@subjectCodeOptional": {
     "description": "Label for subject code field"
   },
@@ -886,19 +1009,19 @@
   "@subjectCodeHint": {
     "description": "Hint text for subject code"
   },
-  "themeColor": "Color del Tema",
+  "themeColor": "Color del tema",
   "@themeColor": {
     "description": "Label for theme color selection"
   },
-  "subjectColor": "Color de la Materia",
+  "subjectColor": "Color de la materia",
   "@subjectColor": {
     "description": "Label for subject color picker"
   },
-  "examDateOptional": "Fecha de Examen (Opcional)",
+  "examDateOptional": "Fecha de examen (opcional)",
   "@examDateOptional": {
     "description": "Label for exam date picker"
   },
-  "backupAndRestore": "Copia de Seguridad",
+  "backupAndRestore": "Copia de seguridad",
   "@backupAndRestore": {
     "description": "Section title for backup & restore in settings"
   },
@@ -906,7 +1029,7 @@
   "@backupAndRestoreTooltip": {
     "description": "Semantic tooltip for backup and restore action"
   },
-  "exportBackup": "Exportar Copia",
+  "exportBackup": "Exportar copia",
   "@exportBackup": {
     "description": "Tile title for exporting backup"
   },
@@ -914,7 +1037,7 @@
   "@exportAllDataDescription": {
     "description": "Tile subtitle for export backup"
   },
-  "importBackup": "Importar Copia",
+  "importBackup": "Importar copia",
   "@importBackup": {
     "description": "Tile title for importing backup"
   },
@@ -930,7 +1053,7 @@
   "@backupExportFailed": {
     "description": "Error message when backup export fails"
   },
-  "importConfirmTitle": "Importar Copia de Seguridad",
+  "importConfirmTitle": "Importar copia de seguridad",
   "@importConfirmTitle": {
     "description": "Title for import confirmation dialog"
   },
@@ -966,7 +1089,7 @@
   "@selectDate": {
     "description": "Hint text for date picker button"
   },
-  "createSubject": "Crear Materia",
+  "createSubject": "Crear materia",
   "@createSubject": {
     "description": "Button label to create a subject"
   },
@@ -1000,7 +1123,7 @@
   "@pleaseEnterSubjectName": {
     "description": "Validation error when subject name is empty"
   },
-  "descriptionOptional": "Descripción (Opcional)",
+  "descriptionOptional": "Descripción (opcional)",
   "@descriptionOptional": {
     "description": "Label for description field"
   },
@@ -1008,7 +1131,7 @@
   "@descriptionHint": {
     "description": "Hint text for description field"
   },
-  "teacherOptional": "Profesor (Opcional)",
+  "teacherOptional": "Profesor (opcional)",
   "@teacherOptional": {
     "description": "Label for teacher name field"
   },
@@ -1016,7 +1139,7 @@
   "@teacherHint": {
     "description": "Hint text for teacher name"
   },
-  "syllabusScopeOptional": "Plan de Estudios/Alcance (Opcional)",
+  "syllabusScopeOptional": "Plan de estudios/alcance (opcional)",
   "@syllabusScopeOptional": {
     "description": "Label for syllabus field"
   },
@@ -1044,7 +1167,7 @@
   "@practiceSessions": {
     "description": "Label for practice sessions in subject card"
   },
-  "startPractice": "Comenzar Práctica",
+  "startPractice": "Comenzar práctica",
   "@startPractice": {
     "description": "Button label to start practice"
   },
@@ -1052,15 +1175,15 @@
   "@noPracticeHistory": {
     "description": "Empty state message for practice history"
   },
-  "viewAllSessions": "Ver Todas las Sesiones",
+  "viewAllSessions": "Ver todas las sesiones",
   "@viewAllSessions": {
     "description": "Button label to view all sessions"
   },
-  "editSubject": "Editar Materia",
+  "editSubject": "Editar materia",
   "@editSubject": {
     "description": "Menu option to edit subject"
   },
-  "deleteSubject": "Eliminar Materia",
+  "deleteSubject": "Eliminar materia",
   "@deleteSubject": {
     "description": "Menu option to delete subject"
   },
@@ -1068,7 +1191,7 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
-  "sessionDetails": "Detalles de la Sesión",
+  "sessionDetails": "Detalles de la sesión",
   "@sessionDetails": {
     "description": "Title for session details dialog"
   },
@@ -1112,7 +1235,7 @@
   "@startLearningByCreatingTopics": {
     "description": "Empty state subtitle for lessons"
   },
-  "addTopic": "Agregar Tema",
+  "addTopic": "Agregar tema",
   "@addTopic": {
     "description": "Button label to add a topic"
   },
@@ -1161,11 +1284,11 @@
       }
     }
   },
-  "practiceProgress": "Progreso de la Práctica",
+  "practiceProgress": "Progreso de la práctica",
   "@practiceProgress": {
     "description": "Section header for practice progress"
   },
-  "overallScore": "Puntuación General",
+  "overallScore": "Puntuación general",
   "@overallScore": {
     "description": "Label for overall score"
   },
@@ -1198,7 +1321,7 @@
   "@end": {
     "description": "End button label"
   },
-  "sessionComplete": "Sesión Completada",
+  "sessionComplete": "Sesión completada",
   "@sessionComplete": {
     "description": "Title for session end dialog"
   },
@@ -1206,7 +1329,7 @@
   "@howManyQuestions": {
     "description": "Prompt for questions answered in session"
   },
-  "questionsAnswered": "Preguntas Respondidas",
+  "questionsAnswered": "Preguntas respondidas",
   "@questionsAnswered": {
     "description": "Label for questions answered field"
   },
@@ -1214,11 +1337,11 @@
   "@skip": {
     "description": "Skip button label"
   },
-  "askTutorHelp": "Pedir Ayuda al Tutor",
+  "askTutorHelp": "Pedir ayuda al tutor",
   "@askTutorHelp": {
     "description": "Button label to request AI tutor help on the current question"
   },
-  "graphRenderer": "Renderizador de Gráficos",
+  "graphRenderer": "Renderizador de gráficos",
   "@graphRenderer": {
     "description": "Title for graph rendering page"
   },
@@ -1230,11 +1353,11 @@
   "@validateGraphType": {
     "description": "Tooltip for validate graph type button"
   },
-  "uploadData": "Subir Datos",
+  "uploadData": "Subir datos",
   "@uploadData": {
     "description": "Section title for data upload"
   },
-  "uploadDataFile": "Subir Archivo de Datos",
+  "uploadDataFile": "Subir archivo de datos",
   "@uploadDataFile": {
     "description": "Button label to upload data file"
   },
@@ -1246,7 +1369,7 @@
   "@pasteDataHint": {
     "description": "Hint text for data input field"
   },
-  "graphTypeDetection": "Detección de Tipo de Gráfico",
+  "graphTypeDetection": "Detección de tipo de gráfico",
   "@graphTypeDetection": {
     "description": "Section title for graph type detection"
   },
@@ -1254,19 +1377,19 @@
   "@autoDetectFromData": {
     "description": "Label for auto-detection option"
   },
-  "lineGraph": "Gráfico de Líneas",
+  "lineGraph": "Gráfico de líneas",
   "@lineGraph": {
     "description": "Line graph type option"
   },
-  "barChart": "Gráfico de Barras",
+  "barChart": "Gráfico de barras",
   "@barChart": {
     "description": "Bar chart type option"
   },
-  "scatterPlot": "Diagrama de Dispersión",
+  "scatterPlot": "Diagrama de dispersión",
   "@scatterPlot": {
     "description": "Scatter plot type option"
   },
-  "pieChart": "Gráfico Circular",
+  "pieChart": "Gráfico circular",
   "@pieChart": {
     "description": "Pie chart type option"
   },
@@ -1333,7 +1456,7 @@
       }
     }
   },
-  "uploadDataFileDialog": "Subir Archivo de Datos",
+  "uploadDataFileDialog": "Subir archivo de datos",
   "@uploadDataFileDialog": {
     "description": "Title for upload file dialog"
   },
@@ -1341,7 +1464,7 @@
   "@fileUploadImplemented": {
     "description": "Content for upload file dialog"
   },
-  "graphValidation": "Validación de Gráfico",
+  "graphValidation": "Validación de gráfico",
   "@graphValidation": {
     "description": "Title for graph validation dialog"
   },
@@ -1404,23 +1527,23 @@
       }
     }
   },
-  "lessonScheduler": "Planificador de Lecciones",
+  "lessonScheduler": "Planificador de lecciones",
   "@lessonScheduler": {
     "description": "Title for lesson scheduling page"
   },
-  "upcomingLessons": "Próximas Lecciones",
+  "upcomingLessons": "Próximas lecciones",
   "@upcomingLessons": {
     "description": "Section title for upcoming lessons"
   },
-  "selectSubjectLabel": "Seleccionar Materia",
+  "selectSubjectLabel": "Seleccionar materia",
   "@selectSubjectLabel": {
     "description": "Label for subject selection"
   },
-  "generateQuestionTypes": "Generar Tipos de Preguntas",
+  "generateQuestionTypes": "Generar tipos de preguntas",
   "@generateQuestionTypes": {
     "description": "Section title for question types"
   },
-  "lessonProgress": "Progreso de la Lección",
+  "lessonProgress": "Progreso de la lección",
   "@lessonProgress": {
     "description": "Section title for lesson progress"
   },
@@ -1439,7 +1562,7 @@
       }
     }
   },
-  "scheduleLesson": "Programar Lección",
+  "scheduleLesson": "Programar lección",
   "@scheduleLesson": {
     "description": "Title for schedule lesson dialog"
   },
@@ -1451,15 +1574,15 @@
   "@done": {
     "description": "Done button label"
   },
-  "createNewLesson": "Crear Nueva Lección",
+  "createNewLesson": "Crear nueva lección",
   "@createNewLesson": {
     "description": "Menu option to create new lesson"
   },
-  "editExistingLesson": "Editar Lección Existente",
+  "editExistingLesson": "Editar lección existente",
   "@editExistingLesson": {
     "description": "Menu option to edit existing lesson"
   },
-  "mcq": "Opción Múltiple",
+  "mcq": "Opción múltiple",
   "@mcq": {
     "description": "Multiple choice question type label"
   },
@@ -1471,7 +1594,7 @@
   "@graphLabel": {
     "description": "Graph question type label"
   },
-  "quickGuideHelp": "Ayuda de Guía Rápida",
+  "quickGuideHelp": "Ayuda de guía rápida",
   "@quickGuideHelp": {
     "description": "Semantic label for help button"
   },
@@ -1499,7 +1622,7 @@
   "@messageInputHint": {
     "description": "Semantic hint for message input"
   },
-  "quickGuideHelpTitle": "Ayuda de Guía Rápida",
+  "quickGuideHelpTitle": "Ayuda de guía rápida",
   "@quickGuideHelpTitle": {
     "description": "Title for help dialog"
   },
@@ -1511,7 +1634,7 @@
   "@addAnswerBeforeSubmitting": {
     "description": "Error message when answer is empty"
   },
-  "nextQuestion": "Siguiente Pregunta",
+  "nextQuestion": "Siguiente pregunta",
   "@nextQuestion": {
     "description": "Button label for next question"
   },
@@ -1571,15 +1694,15 @@
   "@questionTypeNotSupported": {
     "description": "Message for unsupported question types"
   },
-  "multipleChoice": "Opción Múltiple",
+  "multipleChoice": "Opción múltiple",
   "@multipleChoice": {
     "description": "Label for single choice question type"
   },
-  "multipleSelect": "Selección Múltiple",
+  "multipleSelect": "Selección múltiple",
   "@multipleSelect": {
     "description": "Label for multi choice question type"
   },
-  "textAnswer": "Respuesta de Texto",
+  "textAnswer": "Respuesta de texto",
   "@textAnswer": {
     "description": "Label for text answer question type"
   },
@@ -1599,11 +1722,11 @@
   "@graphQuestion": {
     "description": "Label for graph question type"
   },
-  "stepByStep": "Paso a Paso",
+  "stepByStep": "Paso a paso",
   "@stepByStep": {
     "description": "Label for step-by-step question type"
   },
-  "audioRecording": "Grabación de Audio",
+  "audioRecording": "Grabación de audio",
   "@audioRecording": {
     "description": "Label for audio recording question type"
   },
@@ -1611,11 +1734,11 @@
   "@canvas": {
     "description": "Label for canvas/drawing question type"
   },
-  "fileUpload": "Subir Archivo",
+  "fileUpload": "Subir archivo",
   "@fileUpload": {
     "description": "Label for file upload question type"
   },
-  "graphDrawing": "Dibujo de Gráfico",
+  "graphDrawing": "Dibujo de gráfico",
   "@graphDrawing": {
     "description": "Label for graph drawing question type"
   },
@@ -1689,7 +1812,7 @@
       }
     }
   },
-  "saveDrawing": "Guardar Dibujo",
+  "saveDrawing": "Guardar dibujo",
   "@saveDrawing": {
     "description": "Button label to save drawing"
   },
@@ -1717,7 +1840,7 @@
   "@apiConfiguration": {
     "description": "Title for API configuration screen"
   },
-  "configureApiKeys": "Configurar Claves API",
+  "configureApiKeys": "Configurar claves API",
   "@configureApiKeys": {
     "description": "Section title for API key configuration"
   },
@@ -1729,7 +1852,7 @@
   "@openRouterApiKey": {
     "description": "Label for API key field"
   },
-  "apiBaseUrl": "URL Base de la API",
+  "apiBaseUrl": "URL base de la API",
   "@apiBaseUrl": {
     "description": "Label for API base URL field"
   },
@@ -1749,7 +1872,7 @@
   "@apiBaseUrlDescription": {
     "description": "Description text for API base URL"
   },
-  "saveApiKeys": "Guardar Claves API",
+  "saveApiKeys": "Guardar claves API",
   "@saveApiKeys": {
     "description": "Button label to save API keys"
   },
@@ -1765,19 +1888,19 @@
   "@unableToSaveApiConfig": {
     "description": "Error message when API config save fails"
   },
-  "currentSession": "Sesión Actual",
+  "currentSession": "Sesión actual",
   "@currentSession": {
     "description": "Label for active study session"
   },
-  "noActiveSession": "Sin Sesión Activa",
+  "noActiveSession": "Sin sesión activa",
   "@noActiveSession": {
     "description": "Label when no session is active"
   },
-  "tapStartToBegin": "Toque Iniciar para comenzar a rastrear",
+  "tapStartToBegin": "Toque iniciar para comenzar a rastrear",
   "@tapStartToBegin": {
     "description": "Hint text when session is not started"
   },
-  "recentSessions": "Sesiones Recientes",
+  "recentSessions": "Sesiones recientes",
   "@recentSessions": {
     "description": "Section title for recent sessions"
   },
@@ -1793,7 +1916,7 @@
       }
     }
   },
-  "viewAll": "Ver Todo",
+  "viewAll": "Ver todo",
   "@viewAll": {
     "description": "Button label to view all items"
   },
@@ -1805,11 +1928,11 @@
   "@startYourFirstSession": {
     "description": "Empty state subtitle for sessions"
   },
-  "filterByDate": "Filtrar por Fecha",
+  "filterByDate": "Filtrar por fecha",
   "@filterByDate": {
     "description": "Button label for date filter"
   },
-  "filterBySubject": "Filtrar por Materia",
+  "filterBySubject": "Filtrar por materia",
   "@filterBySubject": {
     "description": "Button label for subject filter"
   },
@@ -1821,7 +1944,7 @@
   "@clearFilterLabel": {
     "description": "Clear button label in filter dialog"
   },
-  "totalTime": "Tiempo Total",
+  "totalTime": "Tiempo total",
   "@totalTime": {
     "description": "Label for total time stat"
   },
@@ -1858,7 +1981,7 @@
       }
     }
   },
-  "deleteSession": "Eliminar Sesión",
+  "deleteSession": "Eliminar sesión",
   "@deleteSession": {
     "description": "Title for delete session dialog"
   },
@@ -1895,11 +2018,11 @@
   "@selectDateToFilter": {
     "description": "Help text for date picker in session filter"
   },
-  "filterBySubjectTitle": "Filtrar por Materia",
+  "filterBySubjectTitle": "Filtrar por materia",
   "@filterBySubjectTitle": {
     "description": "Title for subject filter dialog"
   },
-  "sessionHistory": "Historial de Sesiones",
+  "sessionHistory": "Historial de sesiones",
   "@sessionHistory": {
     "description": "Title for session history screen"
   },
@@ -1907,23 +2030,23 @@
   "@dashboard": {
     "description": "Navigation label for dashboard"
   },
-  "studyDashboard": "Panel de Estudio",
+  "studyDashboard": "Panel de estudio",
   "@studyDashboard": {
     "description": "Dashboard screen title"
   },
-  "studyTime": "Tiempo de Estudio",
+  "studyTime": "Tiempo de estudio",
   "@studyTime": {
     "description": "Label for study time metric"
   },
-  "planAdherence": "Cumplimiento del Plan",
+  "planAdherence": "Cumplimiento del plan",
   "@planAdherence": {
     "description": "Section title for plan adherence"
   },
-  "masteryOverview": "Resumen de Dominio",
+  "masteryOverview": "Resumen de dominio",
   "@masteryOverview": {
     "description": "Section title for mastery overview"
   },
-  "topicPerformance": "Rendimiento por Tema",
+  "topicPerformance": "Rendimiento por tema",
   "@topicPerformance": {
     "description": "Section title for topic performance"
   },
@@ -1935,7 +2058,7 @@
   "@exportCsv": {
     "description": "Button label to export CSV"
   },
-  "instrumentation": "Estadísticas de Progreso",
+  "instrumentation": "Estadísticas de progreso",
   "@instrumentation": {
     "description": "Button label to export progress statistics"
   },
@@ -1943,11 +2066,11 @@
   "@overall": {
     "description": "Label for overall stat"
   },
-  "thisWeek": "Esta Semana",
+  "thisWeek": "Esta semana",
   "@thisWeek": {
     "description": "Label for this week stat"
   },
-  "totalTopics": "Temas Totales",
+  "totalTopics": "Temas totales",
   "@totalTopics": {
     "description": "Label for total topics stat"
   },
@@ -1959,7 +2082,7 @@
   "@topics": {
     "description": "Label for topics count"
   },
-  "practiceAllWeakAreas": "Practicar Todas las áreas por mejorar",
+  "practiceAllWeakAreas": "Practicar todas las áreas por mejorar",
   "@practiceAllWeakAreas": {
     "description": "Button to practice all weak areas"
   },
@@ -1979,7 +2102,7 @@
   "@masteryLevelBrowsing": {
     "description": "Browsing mastery level label"
   },
-  "masteryLevelDeveloping": "En Desarrollo",
+  "masteryLevelDeveloping": "En desarrollo",
   "@masteryLevelDeveloping": {
     "description": "Developing mastery level label"
   },
@@ -1991,11 +2114,11 @@
   "@masteryLevelExpert": {
     "description": "Etiqueta de nivel de dominio para experto"
   },
-  "masteryLevel": "Nivel de Dominio",
+  "masteryLevel": "Nivel de dominio",
   "@masteryLevel": {
     "description": "Etiqueta para el encabezado de la sección de nivel de dominio"
   },
-  "bestStreak": "Mejor Racha",
+  "bestStreak": "Mejor racha",
   "@bestStreak": {
     "description": "Etiqueta para la estadística de mejor racha"
   },
@@ -2030,11 +2153,11 @@
       }
     }
   },
-  "weakAreasAccuracy": "Áreas por mejorar (Precisión < 60 %)",
+  "weakAreasAccuracy": "Áreas por mejorar (precisión < 60 %)",
   "@weakAreasAccuracy": {
     "description": "Section title for weak areas with accuracy threshold"
   },
-  "uploadContent": "Subir Contenido",
+  "uploadContent": "Subir contenido",
   "@uploadContent": {
     "description": "Title for upload screen"
   },
@@ -2058,11 +2181,11 @@
   "@none": {
     "description": "Dropdown option for no selection"
   },
-  "pasteText": "Pegar Texto",
+  "pasteText": "Pegar texto",
   "@pasteText": {
     "description": "Chip label for text input mode"
   },
-  "urlLink": "URL / Enlace",
+  "urlLink": "URL / enlace",
   "@urlLink": {
     "description": "Chip label for URL input mode"
   },
@@ -2103,7 +2226,7 @@
       }
     }
   },
-  "planSummary": "Resumen del Plan",
+  "planSummary": "Resumen del plan",
   "@planSummary": {
     "description": "Section title for plan summary"
   },
@@ -2132,7 +2255,7 @@
       }
     }
   },
-  "studyDay": "Día de Estudio",
+  "studyDay": "Día de estudio",
   "@studyDay": {
     "description": "Default label for a study day"
   },
@@ -2172,7 +2295,7 @@
   "@failedToGeneratePlan": {
     "description": "Error message when plan generation fails"
   },
-  "llmTaskManager": "Administrador de Tareas LLM",
+  "llmTaskManager": "Administrador de tareas LLM",
   "@llmTaskManager": {
     "description": "Title for LLM task manager screen"
   },
@@ -2232,7 +2355,7 @@
   "@cancelTask": {
     "description": "Button to cancel a task"
   },
-  "testConnection": "Probar Conexión",
+  "testConnection": "Probar conexión",
   "@testConnection": {
     "description": "Button to test API connection"
   },
@@ -2292,7 +2415,7 @@
       }
     }
   },
-  "adjustPlan": "Ajustar Plan",
+  "adjustPlan": "Ajustar plan",
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
@@ -2300,11 +2423,11 @@
   "@dismiss": {
     "description": "Button to dismiss a nudge"
   },
-  "voiceInput": "Entrada de Voz",
+  "voiceInput": "Entrada de voz",
   "@voiceInput": {
     "description": "Tooltip for voice input button"
   },
-  "captureImage": "Capturar Imagen",
+  "captureImage": "Capturar imagen",
   "@captureImage": {
     "description": "Tooltip for capture image button"
   },
@@ -2334,19 +2457,19 @@
   "@avgSession": {
     "description": "Metric card label for average session time"
   },
-  "totalSessionsLabel": "Sesiones Totales",
+  "totalSessionsLabel": "Sesiones totales",
   "@totalSessionsLabel": {
     "description": "Metric card label for total sessions count"
   },
-  "currentStreakLabel": "Racha Actual",
+  "currentStreakLabel": "Racha actual",
   "@currentStreakLabel": {
     "description": "Metric card label for current streak"
   },
-  "sessionsByDayOfWeek": "Sesiones por Día de la Semana",
+  "sessionsByDayOfWeek": "Sesiones por día de la semana",
   "@sessionsByDayOfWeek": {
     "description": "Section header for day-of-week chart"
   },
-  "performanceMetrics": "Métricas de Rendimiento",
+  "performanceMetrics": "Métricas de rendimiento",
   "@performanceMetrics": {
     "description": "Section header for performance metrics"
   },
@@ -2371,11 +2494,11 @@
   "@mentor": {
     "description": "Bottom navigation label for AI mentor"
   },
-  "startAiTutoring": "Iniciar Tutoría IA",
+  "startAiTutoring": "Iniciar tutoría IA",
   "@startAiTutoring": {
     "description": "Button label to start AI tutoring session"
   },
-  "endLesson": "Finalizar Lección",
+  "endLesson": "Finalizar lección",
   "@endLesson": {
     "description": "Button to end the current lesson"
   },
@@ -2387,7 +2510,7 @@
   "@send": {
     "description": "Send button label"
   },
-  "progressReport": "Informe de Progreso",
+  "progressReport": "Informe de progreso",
   "@progressReport": {
     "description": "Title for progress report dialog"
   },
@@ -2411,7 +2534,7 @@
   "@lessonTimeEnded": {
     "description": "Message shown when lesson time is up"
   },
-  "lessonComplete": "Lección Completada",
+  "lessonComplete": "Lección completada",
   "@lessonComplete": {
     "description": "Title for lesson completion dialog"
   },
@@ -2419,7 +2542,7 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
-  "inProgress": "En Progreso",
+  "inProgress": "En progreso",
   "@inProgress": {
     "description": "Status label for in-progress items"
   },
@@ -2427,7 +2550,7 @@
   "@completed": {
     "description": "Status label for completed items"
   },
-  "notStarted": "No Iniciado",
+  "notStarted": "No iniciado",
   "@notStarted": {
     "description": "Status label for not started items"
   },
@@ -2484,7 +2607,7 @@
       }
     }
   },
-  "examMode": "Modo de Examen",
+  "examMode": "Modo de examen",
   "@examMode": {
     "description": "Exam mode title"
   },
@@ -2492,7 +2615,7 @@
   "@examModeDescription": {
     "description": "Description for exam mode"
   },
-  "sourcePractice": "Práctica por Fuente",
+  "sourcePractice": "Práctica por fuente",
   "@sourcePractice": {
     "description": "Source practice mode title"
   },
@@ -2532,7 +2655,7 @@
   "@veryConfident": {
     "description": "Confidence level 5"
   },
-  "reviewMistakes": "Revisar Errores",
+  "reviewMistakes": "Revisar errores",
   "@reviewMistakes": {
     "description": "Title for mistake review section"
   },
@@ -2549,7 +2672,7 @@
   "@noMistakesToReview": {
     "description": "Message when there are no mistakes to review"
   },
-  "redoIncorrectQuestions": "Rehacer Preguntas Incorrectas",
+  "redoIncorrectQuestions": "Rehacer preguntas incorrectas",
   "@redoIncorrectQuestions": {
     "description": "Button to redo incorrect questions"
   },
@@ -2557,11 +2680,11 @@
   "@noAnswerProvided": {
     "description": "Fallback text when no answer was given"
   },
-  "correctAnswer": "Respuesta Correcta",
+  "correctAnswer": "Respuesta correcta",
   "@correctAnswer": {
     "description": "Label for correct answer"
   },
-  "practiceBySource": "Practicar por Fuente",
+  "practiceBySource": "Practicar por fuente",
   "@practiceBySource": {
     "description": "Title for practice by source sheet"
   },
@@ -2591,7 +2714,7 @@
       }
     }
   },
-  "todaysPlan": "Plan de Hoy",
+  "todaysPlan": "Plan de hoy",
   "@todaysPlan": {
     "description": "Section title for today's study plan"
   },
@@ -2634,7 +2757,7 @@
   "@noAtRiskTopics": {
     "description": "Empty state message when no at-risk topics"
   },
-  "readyToAdvance": "Listo para Avanzar",
+  "readyToAdvance": "Listo para avanzar",
   "@readyToAdvance": {
     "description": "Section title for ready-to-advance topics"
   },
@@ -2642,7 +2765,7 @@
   "@keepPracticingToUnlock": {
     "description": "Empty state message for ready-to-advance section"
   },
-  "totalTopicsLabel": "Total de Temas",
+  "totalTopicsLabel": "Total de temas",
   "@totalTopicsLabel": {
     "description": "Label for total topics count"
   },
@@ -2713,7 +2836,7 @@
       }
     }
   },
-  "semanticsMessageInput": "Campo de mensaje para Guía Rápida",
+  "semanticsMessageInput": "Campo de mensaje para guía rápida",
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
   },
@@ -2769,7 +2892,7 @@
   "@unknownProviderName": {
     "description": "Fallback provider name when unknown"
   },
-  "examDateOptionalLabel": "Fecha de Examen (Opcional):",
+  "examDateOptionalLabel": "Fecha de examen (opcional):",
   "@examDateOptionalLabel": {
     "description": "Label for exam date field with colon included for locale-aware punctuation"
   },
@@ -2811,7 +2934,7 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
-  "highContrastMode": "Modo de Alto Contraste",
+  "highContrastMode": "Modo de alto contraste",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
   },
@@ -2819,7 +2942,7 @@
   "@highContrastDescription": {
     "description": "Subtitle for high contrast toggle"
   },
-  "largeTouchTargets": "Objetivos Táctiles Grandes",
+  "largeTouchTargets": "Objetivos táctiles grandes",
   "@largeTouchTargets": {
     "description": "Title for large touch targets toggle"
   },
@@ -2883,15 +3006,15 @@
   "@errorUnexpected": {
     "description": "Generic unexpected error message"
   },
-  "retryConnection": "Reintentar Conexión",
+  "retryConnection": "Reintentar conexión",
   "@retryConnection": {
     "description": "Button label to retry connection"
   },
-  "retryAfterWait": "Reintentar Después",
+  "retryAfterWait": "Reintentar después",
   "@retryAfterWait": {
     "description": "Button label to retry after rate limit wait"
   },
-  "weeklyActivity": "Actividad Semanal",
+  "weeklyActivity": "Actividad semanal",
   "@weeklyActivity": {
     "description": "Label for weekly activity metric"
   },
@@ -2899,7 +3022,7 @@
   "@dailyActivity": {
     "description": "Label for daily activity metric in summary row"
   },
-  "heatmapTitle": "Actividad Diaria",
+  "heatmapTitle": "Actividad diaria",
   "@heatmapTitle": {
     "description": "Title for the daily activity heatmap card"
   },
@@ -2930,23 +3053,23 @@
   "@confidence": {
     "description": "Label for confidence stat"
   },
-  "forgettingRisk": "Riesgo de Olvido",
+  "forgettingRisk": "Riesgo de olvido",
   "@forgettingRisk": {
     "description": "Label for forgetting risk stat"
   },
-  "reviewUrgency": "Urgencia de Repaso",
+  "reviewUrgency": "Urgencia de repaso",
   "@reviewUrgency": {
     "description": "Label for review urgency stat"
   },
-  "lastAttempted": "Último Intento",
+  "lastAttempted": "Último intento",
   "@lastAttempted": {
     "description": "Label for last attempted date"
   },
-  "lastUpdated": "Última Actualización",
+  "lastUpdated": "Última actualización",
   "@lastUpdated": {
     "description": "Label for last updated date"
   },
-  "accuracyTrend": "Tendencia de Precisión",
+  "accuracyTrend": "Tendencia de precisión",
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
   },
@@ -2962,7 +3085,7 @@
       "total": { "type": "int" }
     }
   },
-  "overallMastery": "Dominio General",
+  "overallMastery": "Dominio general",
   "@overallMastery": {
     "description": "Label for overall mastery progress section"
   },
@@ -2974,7 +3097,7 @@
   "@badges": {
     "description": "Label for badges count"
   },
-  "sessionHistoryExport": "Historial de Sesiones",
+  "sessionHistoryExport": "Historial de sesiones",
   "@sessionHistoryExport": {
     "description": "Button label to export session history"
   },
@@ -3014,7 +3137,7 @@
   "@discard": {
     "description": "Button label to discard unsaved changes"
   },
-  "goToSettings": "Ir a Configuración",
+  "goToSettings": "Ir a configuración",
   "@goToSettings": {
     "description": "Button label to navigate to settings"
   },
@@ -3368,11 +3491,11 @@
   "@roadmaps": {
     "description": "Section title for roadmaps"
   },
-  "createRoadmap": "Crear Roadmap",
+  "createRoadmap": "Crear ruta de aprendizaje",
   "@createRoadmap": {
     "description": "Button to create a new roadmap"
   },
-  "roadmapGoal": "Meta de Aprendizaje",
+  "roadmapGoal": "Meta de aprendizaje",
   "@roadmapGoal": {
     "description": "Label for roadmap goal input"
   },
@@ -3380,11 +3503,11 @@
   "@roadmapGoalHint": {
     "description": "Hint text for roadmap goal"
   },
-  "generateRoadmap": "Generar Roadmap",
+  "generateRoadmap": "Generar ruta de aprendizaje",
   "@generateRoadmap": {
     "description": "Button to generate a roadmap"
   },
-  "myRoadmaps": "Mis Roadmaps",
+  "myRoadmaps": "Mis rutas de aprendizaje",
   "@myRoadmaps": {
     "description": "Title for list of roadmaps"
   },
@@ -3405,11 +3528,11 @@
       }
     }
   },
-  "targetCompletion": "Finalización Prevista",
+  "targetCompletion": "Finalización prevista",
   "@targetCompletion": {
     "description": "Target completion date label"
   },
-  "noRoadmapsYet": "Aún no hay roadmaps",
+  "noRoadmapsYet": "Aún no hay rutas de aprendizaje",
   "@noRoadmapsYet": {
     "description": "Empty state for roadmaps"
   },
@@ -3438,55 +3561,55 @@
       }
     }
   },
-  "enableNotifications": "Habilitar Notificaciones",
+  "enableNotifications": "Habilitar notificaciones",
   "@enableNotifications": {
     "description": "Toggle to enable notifications"
   },
-  "notificationPreferences": "Preferencias de Notificaciones",
+  "notificationPreferences": "Preferencias de notificaciones",
   "@notificationPreferences": {
     "description": "Section title for notification settings"
   },
-  "dailyReminders": "Recordatorios Diarios",
+  "dailyReminders": "Recordatorios diarios",
   "@dailyReminders": {
     "description": "Daily reminder toggle"
   },
-  "revisionReminders": "Recordatorios de Revisión",
+  "revisionReminders": "Recordatorios de revisión",
   "@revisionReminders": {
     "description": "Revision reminder toggle"
   },
-  "overworkAlerts": "Alertas de Sobrecarga",
+  "overworkAlerts": "Alertas de sobrecarga",
   "@overworkAlerts": {
     "description": "Overwork alert toggle"
   },
-  "planAdjustmentNotifications": "Alertas de Ajuste de Plan",
+  "planAdjustmentNotifications": "Alertas de ajuste de plan",
   "@planAdjustmentNotifications": {
     "description": "Plan adjustment notification toggle"
   },
-  "quietHours": "Horas de Silencio",
+  "quietHours": "Horas de silencio",
   "@quietHours": {
     "description": "Quiet hours section label"
   },
-  "quietHoursStart": "Inicio Horas de Silencio",
+  "quietHoursStart": "Inicio horas de silencio",
   "@quietHoursStart": {
     "description": "Start time for quiet hours"
   },
-  "quietHoursEnd": "Fin Horas de Silencio",
+  "quietHoursEnd": "Fin horas de silencio",
   "@quietHoursEnd": {
     "description": "End time for quiet hours"
   },
-  "exportComprehensiveReport": "Exportar Informe Completo",
+  "exportComprehensiveReport": "Exportar informe completo",
   "@exportComprehensiveReport": {
     "description": "Button to export comprehensive report"
   },
-  "comprehensiveCsv": "CSV Completo",
+  "comprehensiveCsv": "CSV completo",
   "@comprehensiveCsv": {
     "description": "Export full progress as CSV"
   },
-  "comprehensivePdf": "PDF Completo",
+  "comprehensivePdf": "PDF completo",
   "@comprehensivePdf": {
     "description": "Export full progress as PDF"
   },
-  "comprehensiveJson": "JSON Completo",
+  "comprehensiveJson": "JSON completo",
   "@comprehensiveJson": {
     "description": "Export full progress as JSON"
   },
@@ -3518,15 +3641,15 @@
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
   },
-  "activeRoadmaps": "Roadmaps Activos",
+  "activeRoadmaps": "Rutas de aprendizaje activas",
   "@activeRoadmaps": {
     "description": "Label for active roadmaps count"
   },
-  "completedRoadmaps": "Roadmaps Completados",
+  "completedRoadmaps": "Rutas de aprendizaje completadas",
   "@completedRoadmaps": {
     "description": "Label for completed roadmaps"
   },
-  "progressBySubject": "Progreso por Materia",
+  "progressBySubject": "Progreso por materia",
   "@progressBySubject": {
     "description": "Section title for per-subject progress"
   },
@@ -3634,7 +3757,7 @@
   "@breakTime": {
     "description": "Title shown during break after a focus session"
   },
-  "dailyLimitReached": "Límite Diario Alcanzado",
+  "dailyLimitReached": "Límite diario alcanzado",
   "@dailyLimitReached": {
     "description": "Dialog title when daily study limit is reached"
   },
@@ -3668,15 +3791,15 @@
   "@focusMode": {
     "description": "AppBar title for study hub screen (formerly Focus Mode)"
   },
-  "focusTime": "Tiempo de Enfoque",
+  "focusTime": "Tiempo de enfoque",
   "@focusTime": {
     "description": "Section title for focus time statistics"
   },
-  "markComplete": "Marcar como Completado",
+  "markComplete": "Marcar como completado",
   "@markComplete": {
     "description": "Button label to mark a session as complete"
   },
-  "newFocusSession": "Nueva Sesión de Enfoque",
+  "newFocusSession": "Nueva sesión de enfoque",
   "@newFocusSession": {
     "description": "Title for creating a new focus session"
   },
@@ -3737,7 +3860,7 @@
   "@csvBadges": {
     "description": "CSV section header for badges"
   },
-  "csvColTotalAttempts": "Intentos Totales",
+  "csvColTotalAttempts": "Intentos totales",
   "@csvColTotalAttempts": {
     "description": "CSV column name for total attempts"
   },
@@ -3753,43 +3876,43 @@
   "@csvColAvgTime": {
     "description": "CSV column name for average time"
   },
-  "csvColTotalHours": "Horas Totales",
+  "csvColTotalHours": "Horas totales",
   "@csvColTotalHours": {
     "description": "CSV column name for total hours"
   },
-  "csvColWeeklyActivity": "Actividad Semanal",
+  "csvColWeeklyActivity": "Actividad semanal",
   "@csvColWeeklyActivity": {
     "description": "CSV column name for weekly activity"
   },
-  "csvColDailyActivity": "Actividad Diaria",
+  "csvColDailyActivity": "Actividad diaria",
   "@csvColDailyActivity": {
     "description": "CSV column name for daily activity"
   },
-  "csvColTopicsStudied": "Temas Estudiados",
+  "csvColTopicsStudied": "Temas estudiados",
   "@csvColTopicsStudied": {
     "description": "CSV column name for topics studied"
   },
-  "csvColTopicId": "ID del Tema",
+  "csvColTopicId": "ID del tema",
   "@csvColTopicId": {
     "description": "CSV column name for topic ID"
   },
-  "csvColMasteryLevel": "Nivel de Dominio",
+  "csvColMasteryLevel": "Nivel de dominio",
   "@csvColMasteryLevel": {
     "description": "CSV column name for mastery level"
   },
-  "csvColLastPracticed": "Última Práctica",
+  "csvColLastPracticed": "Última práctica",
   "@csvColLastPracticed": {
     "description": "CSV column name for last practiced"
   },
-  "csvColReviewUrgency": "Urgencia de Revisión",
+  "csvColReviewUrgency": "Urgencia de revisión",
   "@csvColReviewUrgency": {
     "description": "CSV column name for review urgency"
   },
-  "csvColQuestionId": "ID de Pregunta",
+  "csvColQuestionId": "ID de pregunta",
   "@csvColQuestionId": {
     "description": "CSV column name for question ID"
   },
-  "csvColSubjectId": "ID de Materia",
+  "csvColSubjectId": "ID de materia",
   "@csvColSubjectId": {
     "description": "CSV column name for subject ID"
   },
@@ -3797,7 +3920,7 @@
   "@csvColTime": {
     "description": "CSV column name for time"
   },
-  "csvColTimestamp": "Marca de Tiempo",
+  "csvColTimestamp": "Marca de tiempo",
   "@csvColTimestamp": {
     "description": "CSV column name for timestamp"
   },
@@ -3813,7 +3936,7 @@
   "@csvColImprovement": {
     "description": "CSV column name for improvement"
   },
-  "csvColBadgeName": "Nombre de Insignia",
+  "csvColBadgeName": "Nombre de insignia",
   "@csvColBadgeName": {
     "description": "CSV column name for badge name"
   },
@@ -3821,11 +3944,11 @@
   "@csvColBadgeDescription": {
     "description": "CSV column name for description"
   },
-  "csvColDateUnlocked": "Fecha de Desbloqueo",
+  "csvColDateUnlocked": "Fecha de desbloqueo",
   "@csvColDateUnlocked": {
     "description": "CSV column name for date unlocked"
   },
-  "pdfProgressReport": "Informe de Progreso StudyKing",
+  "pdfProgressReport": "Informe de progreso StudyKing",
   "@pdfProgressReport": {
     "description": "Title for the PDF progress report"
   },
@@ -3847,7 +3970,7 @@
       }
     }
   },
-  "pdfOverallStatistics": "Estadísticas Generales",
+  "pdfOverallStatistics": "Estadísticas generales",
   "@pdfOverallStatistics": {
     "description": "PDF section header for overall statistics"
   },
@@ -3859,7 +3982,7 @@
   "@pdfValue": {
     "description": "PDF table column header for value"
   },
-  "pdfTopicMasteryBreakdown": "Desglose de Dominio de Temas",
+  "pdfTopicMasteryBreakdown": "Desglose de dominio de temas",
   "@pdfTopicMasteryBreakdown": {
     "description": "PDF section header for topic mastery breakdown"
   },
@@ -3875,11 +3998,11 @@
   "@pdfTableTopic": {
     "description": "PDF table column header for topic"
   },
-  "pdfBadgesEarned": "Insignias Obtenidas",
+  "pdfBadgesEarned": "Insignias obtenidas",
   "@pdfBadgesEarned": {
     "description": "PDF section header for badges earned"
   },
-  "pdfRecentActivitySummary": "Resumen de Actividad Reciente",
+  "pdfRecentActivitySummary": "Resumen de actividad reciente",
   "@pdfRecentActivitySummary": {
     "description": "PDF section header for recent activity summary"
   },
@@ -3924,7 +4047,7 @@
       }
     }
   },
-  "gettingStarted": "Primeros Pasos",
+  "gettingStarted": "Primeros pasos",
   "@gettingStarted": {
     "description": "Heading for empty dashboard getting started checklist"
   },
@@ -3936,11 +4059,11 @@
   "@addSubjectDesc": {
     "description": "Description for add subject checklist item"
   },
-  "uploadMaterial": "Subir Material de Estudio",
+  "uploadMaterial": "Subir material de estudio",
   "@uploadMaterial": {
     "description": "Label for uploading study materials"
   },
-  "uploadAndAnalyze": "Subir y Analizar",
+  "uploadAndAnalyze": "Subir y analizar",
   "@uploadAndAnalyze": {
     "description": "Button label to upload and auto-generate questions"
   },
@@ -3948,7 +4071,7 @@
   "@uploadMaterialDesc": {
     "description": "Description for upload material checklist item"
   },
-  "takePracticeQuiz": "Realice su Primer Cuestionario de Práctica",
+  "takePracticeQuiz": "Realice su primer cuestionario de práctica",
   "@takePracticeQuiz": {
     "description": "Checklist item for taking first practice quiz"
   },
@@ -3956,7 +4079,7 @@
   "@takePracticeQuizDesc": {
     "description": "Description for practice quiz checklist item"
   },
-  "scheduleAiTutor": "Programe una Sesión con el Tutor de IA",
+  "scheduleAiTutor": "Programar una sesión con el tutor de IA",
   "@scheduleAiTutor": {
     "description": "Checklist item for scheduling AI tutor"
   },
@@ -3964,7 +4087,7 @@
   "@scheduleAiTutorDesc": {
     "description": "Description for AI tutor checklist item"
   },
-  "nextStep": "Siguiente Paso",
+  "nextStep": "Siguiente paso",
   "@nextStep": {
     "description": "Badge label for the next incomplete step in the getting started checklist"
   },
@@ -3991,23 +4114,23 @@
   "@noOptionsAvailable": {
     "description": "Message when a multiple choice question has no options"
   },
-  "subjectProgress": "Progreso de la Materia",
+  "subjectProgress": "Progreso de la materia",
   "@subjectProgress": {
     "description": "Section title for subject progress in planner"
   },
-  "pendingActions": "Acciones Pendientes",
+  "pendingActions": "Acciones pendientes",
   "@pendingActions": {
     "description": "Section title for pending actions in planner"
   },
-  "scheduledLessons": "Lecciones Programadas",
+  "scheduledLessons": "Lecciones programadas",
   "@scheduledLessons": {
     "description": "Section title for scheduled lessons in planner"
   },
-  "regeneratePlan": "Regenerar Plan",
+  "regeneratePlan": "Regenerar plan",
   "@regeneratePlan": {
     "description": "Button label to regenerate study plan"
   },
-  "viewAllLessons": "Ver Todas las Lecciones",
+  "viewAllLessons": "Ver todas las lecciones",
   "@viewAllLessons": {
     "description": "Button to view all scheduled lessons"
   },
@@ -4043,11 +4166,11 @@
   "@somethingWentWrong": {
     "description": "Error message when something goes wrong"
   },
-  "openPlanner": "Abrir Planificador",
+  "openPlanner": "Abrir planificador",
   "@openPlanner": {
     "description": "Button to open the study planner"
   },
-  "studyPlanOverview": "Resumen del Plan de Estudio",
+  "studyPlanOverview": "Resumen del plan de estudio",
   "@studyPlanOverview": {
     "description": "Section title for study plan overview in dashboard"
   },
@@ -4060,7 +4183,7 @@
       }
     }
   },
-  "badgeFirstStepName": "Primer Paso",
+  "badgeFirstStepName": "Primer paso",
   "@badgeFirstStepName": {
     "description": "Name of the badge earned for answering the first question"
   },
@@ -4068,7 +4191,7 @@
   "@badgeFirstStepDesc": {
     "description": "Description for the 'first attempt' badge"
   },
-  "badgeAccuracyGoldName": "Precisión de Oro",
+  "badgeAccuracyGoldName": "Precisión de oro",
   "@badgeAccuracyGoldName": {
     "description": "Name for the 'accuracy gold' badge"
   },
@@ -4076,7 +4199,7 @@
   "@badgeAccuracyGoldDesc": {
     "description": "Description for the 'accuracy gold' badge"
   },
-  "badgeDailyScholarName": "Estudioso Diario",
+  "badgeDailyScholarName": "Estudioso diario",
   "@badgeDailyScholarName": {
     "description": "Name for the 'daily streak' badge"
   },
@@ -4084,7 +4207,7 @@
   "@badgeDailyScholarDesc": {
     "description": "Description for the 'daily streak' badge"
   },
-  "badgeDedicatedLearnerName": "Aprendiz Dedicado",
+  "badgeDedicatedLearnerName": "Aprendiz dedicado",
   "@badgeDedicatedLearnerName": {
     "description": "Name for the 'ten hours' badge"
   },
@@ -4092,7 +4215,7 @@
   "@badgeDedicatedLearnerDesc": {
     "description": "Description for the 'ten hours' badge"
   },
-  "badgeWeeklyWarriorName": "Guerrero Semanal",
+  "badgeWeeklyWarriorName": "Guerrero semanal",
   "@badgeWeeklyWarriorName": {
     "description": "Name for the 'week streak' badge"
   },
@@ -4108,31 +4231,31 @@
   "@notifChannelGeneralDesc": {
     "description": "General notification channel description"
   },
-  "notifChannelRevision": "Recordatorios de Revisión",
+  "notifChannelRevision": "Recordatorios de revisión",
   "@notifChannelRevision": {
     "description": "Revision reminder notification channel name"
   },
-  "notifChannelWellbeing": "Alertas de Bienestar",
+  "notifChannelWellbeing": "Alertas de bienestar",
   "@notifChannelWellbeing": {
     "description": "Wellbeing notification channel name"
   },
-  "notifChannelPlanning": "Sugerencias de Planificación",
+  "notifChannelPlanning": "Sugerencias de planificación",
   "@notifChannelPlanning": {
     "description": "Planning suggestion notification channel name"
   },
-  "notifChannelLessons": "Notificaciones de Lecciones",
+  "notifChannelLessons": "Notificaciones de lecciones",
   "@notifChannelLessons": {
     "description": "Lesson notification channel name"
   },
-  "notifChannelMastery": "Alertas de Dominio",
+  "notifChannelMastery": "Alertas de dominio",
   "@notifChannelMastery": {
     "description": "Mastery alert notification channel name"
   },
-  "notifChannelBadges": "Notificaciones de Insignias",
+  "notifChannelBadges": "Notificaciones de insignias",
   "@notifChannelBadges": {
     "description": "Badge notification channel name"
   },
-  "notifChannelDailyReminder": "Recordatorios de Estudio Diarios",
+  "notifChannelDailyReminder": "Recordatorios de estudio diarios",
   "@notifChannelDailyReminder": {
     "description": "Daily study reminder channel name"
   },
@@ -4145,7 +4268,7 @@
     "description": "Title for revision reminder notification"
   },
 
-  "notifTitleTakeBreak": "Tome un Descanso",
+  "notifTitleTakeBreak": "Tome un descanso",
   "@notifTitleTakeBreak": {
     "description": "Title for overwork warning notification"
   },
@@ -4158,7 +4281,7 @@
       }
     }
   },
-  "notifTitlePlanAdjustment": "Ajuste de Plan",
+  "notifTitlePlanAdjustment": "Ajuste de plan",
   "@notifTitlePlanAdjustment": {
     "description": "Title for plan adjustment notification"
   },
@@ -4171,12 +4294,12 @@
       }
     }
   },
-  "notifTitleUpcomingLesson": "Próxima Lección",
+  "notifTitleUpcomingLesson": "Próxima lección",
   "@notifTitleUpcomingLesson": {
     "description": "Title for upcoming lesson notification"
   },
 
-  "notifTitleTopicsNeedAttention": "Temas que Requieren Atención",
+  "notifTitleTopicsNeedAttention": "Temas que requieren atención",
   "@notifTitleTopicsNeedAttention": {
     "description": "Title for low mastery warning notification"
   },
@@ -4317,7 +4440,7 @@
   "@adapSuggestionAdvancedTopics": {
     "description": "Suggestion for advanced topics"
   },
-  "badgeCenturyClubName": "Club del Centenario",
+  "badgeCenturyClubName": "Club del centenario",
   "@badgeCenturyClubName": {
     "description": "Name of the badge earned for answering 100 questions"
   },
@@ -4418,7 +4541,7 @@
   "@notifChannelBadgesDesc": {
     "description": "Description of the badge notifications channel"
   },
-  "notifChannelMentor": "Mensajes del Mentor",
+  "notifChannelMentor": "Mensajes del mentor",
   "@notifChannelMentor": {
     "description": "Notification channel name for mentor messages"
   },
@@ -4530,7 +4653,7 @@
       }
     }
   },
-  "shareSessionsText": "Sesiones de Estudio",
+  "shareSessionsText": "Sesiones de estudio",
   "@shareSessionsText": {
     "description": "Text when sharing study session files"
   },
@@ -4546,19 +4669,19 @@
   "@focusTimerDescription": {
     "description": "Subtitle for focus timer settings tile"
   },
-  "dailyStudyCap": "Límite Diario de Estudio",
+  "dailyStudyCap": "Límite diario de estudio",
   "@dailyStudyCap": {
     "description": "Tile title for daily study cap setting"
   },
-  "tokenUsageSummary": "Resumen de Uso de Tokens",
+  "tokenUsageSummary": "Resumen de uso de tokens",
   "@tokenUsageSummary": {
     "description": "Section title for token usage summary"
   },
-  "totalTokens": "Tokens Totales",
+  "totalTokens": "Tokens totales",
   "@totalTokens": {
     "description": "Label for total tokens stat"
   },
-  "totalCost": "Costo Total",
+  "totalCost": "Costo total",
   "@totalCost": {
     "description": "Label for total cost stat"
   },
@@ -4651,7 +4774,7 @@
   "@failedToGenerateSyllabusPlan": {
     "description": "Error message when syllabus plan generation fails"
   },
-  "failedToCreateRoadmap": "Error al crear la hoja de ruta",
+  "failedToCreateRoadmap": "Error al crear la ruta de aprendizaje",
   "@failedToCreateRoadmap": {
     "description": "Error message when roadmap creation fails"
   },
@@ -4659,7 +4782,7 @@
   "@failedToUpdateMilestone": {
     "description": "Error message when milestone update fails"
   },
-  "roadmapCreated": "¡Hoja de ruta \"{goal}\" creada!",
+  "roadmapCreated": "¡Ruta de aprendizaje \"{goal}\" creada!",
   "@roadmapCreated": {
     "description": "Success message when roadmap is created",
     "placeholders": {
@@ -4668,15 +4791,15 @@
       }
     }
   },
-  "roadmapDeleted": "Hoja de ruta eliminada",
+  "roadmapDeleted": "Ruta de aprendizaje eliminada",
   "@roadmapDeleted": {
     "description": "Snackbar when roadmap is deleted"
   },
-  "roadmapDeleteConfirm": "¿Eliminar esta hoja de ruta?",
+  "roadmapDeleteConfirm": "¿Eliminar esta ruta de aprendizaje?",
   "@roadmapDeleteConfirm": {
     "description": "Confirmation dialog for roadmap deletion"
   },
-  "roadmapUpdated": "Hoja de ruta actualizada",
+  "roadmapUpdated": "Ruta de aprendizaje actualizada",
   "@roadmapUpdated": {
     "description": "Success message when roadmap is updated"
   },
@@ -4740,11 +4863,11 @@
   "@failedToAddSubjectToPlan": {
     "description": "Error message when adding a subject to the plan fails"
   },
-  "progressOverview": "Resumen de Progreso",
+  "progressOverview": "Resumen de progreso",
   "@progressOverview": {
     "description": "Title for the progress overview section"
   },
-  "todaysProgress": "Progreso de Hoy",
+  "todaysProgress": "Progreso de hoy",
   "@todaysProgress": {
     "description": "Title for today's progress section"
   },
@@ -4917,19 +5040,19 @@
       }
     }
   },
-  "sendHint": "Presiona Enter para enviar, Ctrl+Enter para nueva línea",
+  "sendHint": "Presione Enter para enviar, Ctrl+Enter para nueva línea",
   "@sendHint": {
     "description": "Hint text below chat input field"
   },
-  "shareProgressReport": "Informe de Progreso de StudyKing",
+  "shareProgressReport": "Informe de progreso de StudyKing",
   "@shareProgressReport": {
     "description": "Share text for progress report CSV"
   },
-  "shareSessionHistory": "Historial de Sesiones de StudyKing",
+  "shareSessionHistory": "Historial de sesiones de StudyKing",
   "@shareSessionHistory": {
     "description": "Share text for session history CSV"
   },
-  "shareInstrumentationData": "Datos de Instrumentación de StudyKing",
+  "shareInstrumentationData": "Datos de instrumentación de StudyKing",
   "@shareInstrumentationData": {
     "description": "Share text for instrumentation data export"
   },
@@ -4974,7 +5097,7 @@
   "@onboardingDescription": {
     "description": "Onboarding description"
   },
-  "onboardingSubjectsDesc": "Añade y organiza tus materias y temas",
+  "onboardingSubjectsDesc": "Agregue y organice sus materias y temas",
   "@onboardingSubjectsDesc": {
     "description": "Subjects tab description in onboarding"
   },
@@ -5010,12 +5133,12 @@
   "@apiKeyNeeded": {
     "description": "API key banner message"
   },
-  "configureNow": "Configurar Ahora",
+  "configureNow": "Configurar ahora",
   "@configureNow": {
     "description": "Button to configure API key"
   },
 
-  "dataStorageNotice": "Almacenamiento Local de Datos",
+  "dataStorageNotice": "Almacenamiento local de datos",
   "@dataStorageNotice": {
     "description": "Data storage notice title"
   },
@@ -5039,7 +5162,7 @@
   "@tutorNeedsSubject": {
     "description": "Message when AI Tutor is accessed without a subject context"
   },
-  "aiTaskMonitor": "Monitor de Tareas de IA",
+  "aiTaskMonitor": "Monitor de tareas de IA",
   "@aiTaskMonitor": {
     "description": "Title for AI task monitor / token usage screen"
   },
@@ -5051,7 +5174,7 @@
   "@noActiveAiTasks": {
     "description": "Subtítulo para el mosaico de tareas de IA cuando no hay tareas activas"
   },
-  "addSubjectFirst": "Añade una materia primero para empezar a practicar",
+  "addSubjectFirst": "Agregue una materia primero para empezar a practicar",
   "@addSubjectFirst": {
     "description": "Mensaje emergente cuando el usuario intenta practicar sin materias"
   },
@@ -5071,7 +5194,7 @@
   "@endLessonConfirmation": {
     "description": "Confirmation dialog text when ending a lesson"
   },
-  "continueLesson": "Continuar Lección",
+  "continueLesson": "Continuar lección",
   "@continueLesson": {
     "description": "Button to dismiss end lesson dialog and continue the lesson"
   },
@@ -5079,11 +5202,11 @@
   "@backNavigationConfirm": {
     "description": "Confirmation text when user presses back during a lesson"
   },
-  "discardAndExit": "Descartar y Salir",
+  "discardAndExit": "Descartar y salir",
   "@discardAndExit": {
     "description": "Button to discard lesson progress and exit"
   },
-  "saveAndExit": "Guardar y Salir",
+  "saveAndExit": "Guardar y salir",
   "@saveAndExit": {
     "description": "Button to save lesson progress and exit"
   },
@@ -5095,7 +5218,7 @@
   "@cancelLessonConfirmation": {
     "description": "Confirmation dialog when cancelling a lesson"
   },
-  "orphanedSessionFound": "Lección Incompleta Encontrada",
+  "orphanedSessionFound": "Lección incompleta encontrada",
   "@orphanedSessionFound": {
     "description": "Dialog title when an incomplete tutor lesson is found on startup"
   },
@@ -5192,7 +5315,7 @@
       "days": { "type": "int" }
     }
   },
-  "absenceDetectedTitle": "Ausencia Detectada",
+  "absenceDetectedTitle": "Ausencia detectada",
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
   },
@@ -5439,7 +5562,7 @@
       "time": { "type": "String" }
     }
   },
-  "mentorPlanDaysPrompt": "Puedo ayudar a crear un plan de estudio. ¿Le gustaría que configure una hoja de ruta de {days} días? Por favor, confirme y proporcione la materia o el objetivo en el que le gustaría enfocarse.",
+  "mentorPlanDaysPrompt": "Puedo ayudar a crear un plan de estudio. ¿Le gustaría que configure una ruta de aprendizaje de {days} días? Por favor, confirme y proporcione la materia o el objetivo en el que le gustaría enfocarse.",
   "@mentorPlanDaysPrompt": {
     "description": "Prompt asking user to confirm study plan creation",
     "placeholders": {
@@ -5641,19 +5764,19 @@
   "@noQuestionsPracticeHint": {
     "description": "Hint shown on practice tab when there are no questions"
   },
-  "uploadMaterials": "Subir Materiales",
+  "uploadMaterials": "Subir materiales",
   "@uploadMaterials": {
     "description": "Button label to navigate to upload screen"
   },
-  "questionsToday": "Preguntas Hoy",
+  "questionsToday": "Preguntas hoy",
   "@questionsToday": {
     "description": "Label for questions answered today count"
   },
-  "currentStreak": "Racha Actual",
+  "currentStreak": "Racha actual",
   "@currentStreak": {
     "description": "Label for current correct answer streak"
   },
-  "dueForReview": "Pendientes de Repaso",
+  "dueForReview": "Pendientes de repaso",
   "@dueForReview": {
     "description": "Label for spaced repetition due count"
   },
@@ -5693,7 +5816,7 @@
   "@confirmExitFocusBody": {
     "description": "Body for focus session exit confirmation dialog"
   },
-  "endSession": "Finalizar Sesión",
+  "endSession": "Finalizar sesión",
   "@endSession": {
     "description": "Button to end the current session"
   },
@@ -5725,7 +5848,7 @@
   "@sectionIntroduction": {
     "description": "Default section title for introduction"
   },
-  "sectionMainContent": "Contenido Principal",
+  "sectionMainContent": "Contenido principal",
   "@sectionMainContent": {
     "description": "Default section title for main content"
   },
@@ -5765,7 +5888,7 @@
   "@sessionTypeManual": {
     "description": "Label for manual session type"
   },
-  "addCourseSubject": "Agregar Curso/Materia",
+  "addCourseSubject": "Agregar curso/materia",
   "@addCourseSubject": {
     "description": "Button label to add a course or subject"
   },
@@ -5868,7 +5991,7 @@
   "@backupBoxLessons": {
     "description": "Backup box display name for lessons"
   },
-  "backupBoxLessonBlocks": "Bloques de Lecciones",
+  "backupBoxLessonBlocks": "Bloques de lecciones",
   "@backupBoxLessonBlocks": {
     "description": "Backup box display name for lesson blocks"
   },
@@ -5880,31 +6003,31 @@
   "@backupBoxSessions": {
     "description": "Backup box display name for old sessions"
   },
-  "backupBoxMasteryStates": "Estados de Dominio",
+  "backupBoxMasteryStates": "Estados de dominio",
   "@backupBoxMasteryStates": {
     "description": "Backup box display name for mastery states"
   },
-  "backupBoxQuestionMasteryStates": "Dominio de Preguntas",
+  "backupBoxQuestionMasteryStates": "Dominio de preguntas",
   "@backupBoxQuestionMasteryStates": {
     "description": "Backup box display name for question mastery"
   },
-  "backupBoxQuestionEvaluations": "Evaluaciones de Preguntas",
+  "backupBoxQuestionEvaluations": "Evaluaciones de preguntas",
   "@backupBoxQuestionEvaluations": {
     "description": "Backup box display name for question evaluations"
   },
-  "backupBoxLearningPlans": "Planes de Estudio",
+  "backupBoxLearningPlans": "Planes de estudio",
   "@backupBoxLearningPlans": {
     "description": "Backup box display name for learning plans"
   },
-  "backupBoxPlanAdherence": "Adhesión al Plan",
+  "backupBoxPlanAdherence": "Adhesión al plan",
   "@backupBoxPlanAdherence": {
     "description": "Backup box display name for plan adherence"
   },
-  "backupBoxPlanAdherenceMetrics": "Métricas del Plan",
+  "backupBoxPlanAdherenceMetrics": "Métricas del plan",
   "@backupBoxPlanAdherenceMetrics": {
     "description": "Backup box display name for plan metrics"
   },
-  "backupBoxMasteryImprovementMetrics": "Métricas de Dominio",
+  "backupBoxMasteryImprovementMetrics": "Métricas de dominio",
   "@backupBoxMasteryImprovementMetrics": {
     "description": "Backup box display name for mastery metrics"
   },
@@ -5912,11 +6035,11 @@
   "@backupBoxConversations": {
     "description": "Backup box display name for conversations"
   },
-  "backupBoxTutorSessions": "Sesiones de Tutoría",
+  "backupBoxTutorSessions": "Sesiones de tutoría",
   "@backupBoxTutorSessions": {
     "description": "Backup box display name for tutor sessions"
   },
-  "backupBoxTopicDependencies": "Dependencias de Temas",
+  "backupBoxTopicDependencies": "Dependencias de temas",
   "@backupBoxTopicDependencies": {
     "description": "Backup box display name for topic dependencies"
   },
@@ -5940,15 +6063,15 @@
   "@backupBoxBadges": {
     "description": "Backup box display name for badges"
   },
-  "backupBoxEngagementNudges": "Notificaciones de Compromiso",
+  "backupBoxEngagementNudges": "Notificaciones de compromiso",
   "@backupBoxEngagementNudges": {
     "description": "Backup box display name for engagement nudges"
   },
-  "backupBoxFocusSessions": "Sesiones de Enfoque",
+  "backupBoxFocusSessions": "Sesiones de enfoque",
   "@backupBoxFocusSessions": {
     "description": "Backup box display name for focus sessions"
   },
-  "backupBoxPendingActions": "Acciones Pendientes",
+  "backupBoxPendingActions": "Acciones pendientes",
   "@backupBoxPendingActions": {
     "description": "Backup box display name for pending actions"
   },
@@ -5960,11 +6083,11 @@
   "@backupBoxTasks": {
     "description": "Backup box display name for tasks"
   },
-  "backupBoxStudentAvailability": "Disponibilidad del Estudiante",
+  "backupBoxStudentAvailability": "Disponibilidad del estudiante",
   "@backupBoxStudentAvailability": {
     "description": "Backup box display name for student availability"
   },
-  "backupBoxRoadmaps": "Hoja de Ruta",
+  "backupBoxRoadmaps": "Ruta de aprendizaje",
   "@backupBoxRoadmaps": {
     "description": "Backup box display name for roadmaps"
   },
@@ -5972,7 +6095,7 @@
   "@backupBoxLlmTasks": {
     "description": "Backup box display name for LLM tasks"
   },
-  "backupBoxLlmUsageRecords": "Registros de Uso del LLM",
+  "backupBoxLlmUsageRecords": "Registros de uso del LLM",
   "@backupBoxLlmUsageRecords": {
     "description": "Backup box display name for LLM usage records"
   },
@@ -6095,15 +6218,15 @@
   "@pageNotFoundDescription": {
     "description": "Description shown on the not-found page"
   },
-  "goToDashboard": "Ir al Panel",
+  "goToDashboard": "Ir al panel",
   "@goToDashboard": {
     "description": "Button label to navigate to the dashboard"
   },
-  "tapToCollapse": "Toca para colapsar",
+  "tapToCollapse": "Toque para colapsar",
   "@tapToCollapse": {
     "description": "Semantic hint for collapsing a card section"
   },
-  "tapToExpand": "Toca para expandir",
+  "tapToExpand": "Toque para expandir",
   "@tapToExpand": {
     "description": "Semantic hint for expanding a card section"
   },
@@ -6119,15 +6242,15 @@
   "@dailyReminderDescription": {
     "description": "Subtitle for daily reminder toggle"
   },
-  "reminderTime": "Hora del Recordatorio",
+  "reminderTime": "Hora del recordatorio",
   "@reminderTime": {
     "description": "Tile title for daily reminder time setting"
   },
-  "dailyReminderTimeHelp": "Hora del Recordatorio Diario",
+  "dailyReminderTimeHelp": "Hora del recordatorio diario",
   "@dailyReminderTimeHelp": {
     "description": "Help text for the daily reminder time picker"
   },
-  "checkNudgesNow": "Revisar Avisos Ahora",
+  "checkNudgesNow": "Revisar avisos ahora",
   "@checkNudgesNow": {
     "description": "Button title to run nudge checks immediately"
   },
@@ -6143,7 +6266,7 @@
   "@nudgeCheckFailed": {
     "description": "Snackbar message after failed nudge check"
   },
-  "dailyCapWarningTitle": "Advertencia de Límite Diario",
+  "dailyCapWarningTitle": "Advertencia de límite diario",
   "@dailyCapWarningTitle": {
     "description": "Title for daily cap warning dialog"
   },
@@ -6155,7 +6278,7 @@
       "remaining": { "type": "int" }
     }
   },
-  "continueAnyway": "Continuar de Todas Formas",
+  "continueAnyway": "Continuar de todas formas",
   "@continueAnyway": {
     "description": "Button to proceed despite warning"
   },
@@ -6163,11 +6286,11 @@
   "@focusFirstVisitHelp": {
     "description": "Help text shown on first visit to focus mode explaining the dual-mode design"
   },
-  "contentManagement": "Gestión de Contenido",
+  "contentManagement": "Gestión de contenido",
   "@contentManagement": {
     "description": "Section title for content management settings"
   },
-  "myUploads": "Mis Cargas",
+  "myUploads": "Mis cargas",
   "@myUploads": {
     "description": "Tile title for uploaded materials"
   },
@@ -6175,7 +6298,7 @@
   "@viewMyUploads": {
     "description": "Subtitle for uploads tile"
   },
-  "questionBank": "Banco de Preguntas",
+  "questionBank": "Banco de preguntas",
   "@questionBank": {
     "description": "Tile title for question bank"
   },
@@ -6183,7 +6306,7 @@
   "@browseAndManageQuestions": {
     "description": "Subtitle for question bank tile"
   },
-  "failedUploads": "Cargas Fallidas",
+  "failedUploads": "Cargas fallidas",
   "@failedUploads": {
     "description": "Tile title for failed uploads"
   },
@@ -6198,7 +6321,7 @@
   "@noFailedUploads": {
     "description": "Message when no failed uploads exist"
   },
-  "breakDuration": "Duración del Descanso",
+  "breakDuration": "Duración del descanso",
   "@breakDuration": {
     "description": "Tile title for break duration setting"
   },
@@ -6440,15 +6563,15 @@
   "@summarizing": {
     "description": "Status label for generating summary"
   },
-  "generatingQuestions": "Generando Preguntas",
+  "generatingQuestions": "Generando preguntas",
   "@generatingQuestions": {
     "description": "Status label for generating questions"
   },
-  "generatingFlashcards": "Generando Tarjetas",
+  "generatingFlashcards": "Generando tarjetas",
   "@generatingFlashcards": {
     "description": "Status label for generating flashcards"
   },
-  "contentLibrary": "Biblioteca de Contenido",
+  "contentLibrary": "Biblioteca de contenido",
   "@contentLibrary": {
     "description": "App bar title for content library screen"
   },
@@ -6500,7 +6623,7 @@
       }
     }
   },
-  "reprocessSource": "Reprocesar Fuente",
+  "reprocessSource": "Reprocesar fuente",
   "@reprocessSource": {
     "description": "Dialog title for source reprocessing"
   },
@@ -6512,7 +6635,7 @@
   "@reprocessing": {
     "description": "Status label during reprocessing"
   },
-  "sourceDetail": "Detalle de Fuente",
+  "sourceDetail": "Detalle de fuente",
   "@sourceDetail": {
     "description": "App bar title for source detail screen"
   },
@@ -6536,7 +6659,7 @@
   "@processingFailed": {
     "description": "Error banner text when processing fails"
   },
-  "topicClassification": "Clasificación de Tema",
+  "topicClassification": "Clasificación de tema",
   "@topicClassification": {
     "description": "Section header for topic classification"
   },
@@ -6544,7 +6667,7 @@
   "@notYetClassified": {
     "description": "Label when source has no topic classification"
   },
-  "classifyNow": "Clasificar Ahora",
+  "classifyNow": "Clasificar ahora",
   "@classifyNow": {
     "description": "Button to classify source topic"
   },
@@ -6588,7 +6711,7 @@
   "@studyGuideNoContent": {
     "description": "Guard message when a source has no text to build a study guide from"
   },
-  "extractedText": "Texto Extraído",
+  "extractedText": "Texto extraído",
   "@extractedText": {
     "description": "Section header for extracted text"
   },
@@ -6609,7 +6732,7 @@
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
   },
-  "sourceContentSection": "Contenido de la Fuente",
+  "sourceContentSection": "Contenido de la fuente",
   "@sourceContentSection": {
     "description": "Section header for structured source chunks/pages"
   },
@@ -6687,7 +6810,7 @@
   "@figureImageUnavailable": {
     "description": "Fallback text when figure image bytes cannot be rendered"
   },
-  "generatedQuestions": "Preguntas Generadas",
+  "generatedQuestions": "Preguntas generadas",
   "@generatedQuestions": {
     "description": "Section header for generated questions"
   },
@@ -6744,7 +6867,7 @@
   "@sources": {
     "description": "Tab label for sources"
   },
-  "viewSources": "Ver Fuentes",
+  "viewSources": "Ver fuentes",
   "@viewSources": {
     "description": "Semantic label for view sources action"
   },
@@ -6752,7 +6875,7 @@
   "@noSourcesForSubject": {
     "description": "Empty state for subject sources tab"
   },
-  "remainingWorkload": "Carga de Trabajo Restante",
+  "remainingWorkload": "Carga de trabajo restante",
   "@remainingWorkload": {
     "description": "Card title for remaining workload section"
   },
@@ -6767,7 +6890,7 @@
       "count": { "type": "int" }
     }
   },
-  "difficultyDistribution": "Distribución de Dificultad",
+  "difficultyDistribution": "Distribución de dificultad",
   "@difficultyDistribution": {
     "description": "Title for difficulty tier selection in exam config"
   },
@@ -6787,7 +6910,7 @@
   "@hardQuestions": {
     "description": "Label for hard difficulty questions count"
   },
-  "totalSelected": "Total Seleccionado",
+  "totalSelected": "Total seleccionado",
   "@totalSelected": {
     "description": "Label showing total selected question count"
   },
@@ -6795,7 +6918,7 @@
   "@practiceAction": {
     "description": "Popup menu action to practice from a source"
   },
-  "viewDetailsAction": "Ver Detalles",
+  "viewDetailsAction": "Ver detalles",
   "@viewDetailsAction": {
     "description": "Popup menu action to view source details"
   },
@@ -6827,7 +6950,7 @@
   "@noExamHistory": {
     "description": "Message shown when no exam history exists"
   },
-  "examHistory": "Historial de Exámenes",
+  "examHistory": "Historial de exámenes",
   "@examHistory": {
     "description": "Title for exam history dialog"
   },
@@ -6925,7 +7048,7 @@
       "count": { "type": "int" }
     }
   },
-  "mentorContextActiveRoadmaps": "Roadmaps activos: {count}",
+  "mentorContextActiveRoadmaps": "Rutas de aprendizaje activas: {count}",
   "@mentorContextActiveRoadmaps": {
     "description": "Label for active roadmaps count in mentor context",
     "placeholders": {
@@ -7057,7 +7180,7 @@
       "count": { "type": "int" }
     }
   },
-  "manualSessionTracker": "Rastreador de Sesiones Manual",
+  "manualSessionTracker": "Rastreador de sesiones manual",
   "@manualSessionTracker": {
     "description": "Title for manual session tracker"
   },
@@ -7069,15 +7192,15 @@
   "@sessionHistoryDescription": {
     "description": "Description for session history"
   },
-  "sessionTracking": "Seguimiento de Sesiones",
+  "sessionTracking": "Seguimiento de sesiones",
   "@sessionTracking": {
     "description": "Title for session tracking section"
   },
-  "exportProgressCsv": "Exportar Progreso CSV",
+  "exportProgressCsv": "Exportar progreso CSV",
   "@exportProgressCsv": {
     "description": "Export progress as CSV"
   },
-  "createQuestion": "Crear Pregunta",
+  "createQuestion": "Crear pregunta",
   "@createQuestion": {
     "description": "Button to create a new question"
   },
@@ -7085,15 +7208,15 @@
   "@questionTextHint": {
     "description": "Hint text for question text field"
   },
-  "answerOptions": "Opciones de Respuesta",
+  "answerOptions": "Opciones de respuesta",
   "@answerOptions": {
     "description": "Label for answer options section"
   },
-  "addOption": "Agregar Opción",
+  "addOption": "Agregar opción",
   "@addOption": {
     "description": "Button to add an option"
   },
-  "correctAnswerLabel": "Respuesta Correcta",
+  "correctAnswerLabel": "Respuesta correcta",
   "@correctAnswerLabel": {
     "description": "Label for correct answer field"
   },
@@ -7105,7 +7228,7 @@
   "@questionCreated": {
     "description": "Message shown when question is created"
   },
-  "manageQuestions": "Gestionar Preguntas",
+  "manageQuestions": "Gestionar preguntas",
   "@manageQuestions": {
     "description": "Title for question management section"
   },
@@ -7125,11 +7248,11 @@
   "@selectBoxesToRestore": {
     "description": "Prompt to select restore sections"
   },
-  "selectAll": "Seleccionar Todo",
+  "selectAll": "Seleccionar todo",
   "@selectAll": {
     "description": "Button to select all items"
   },
-  "deselectAll": "Deseleccionar Todo",
+  "deselectAll": "Deseleccionar todo",
   "@deselectAll": {
     "description": "Button to deselect all items"
   },
@@ -7137,7 +7260,7 @@
   "@selectedBoxesWillBeOverwritten": {
     "description": "Warning about selected sections being overwritten"
   },
-  "autoBackup": "Copia de Seguridad Automática",
+  "autoBackup": "Copia de seguridad automática",
   "@autoBackup": {
     "description": "Title for automatic backup settings"
   },
@@ -7182,7 +7305,7 @@
       }
     }
   },
-  "questionBankLink": "Banco de Preguntas",
+  "questionBankLink": "Banco de preguntas",
   "@questionBankLink": {
     "description": "Link label for question bank"
   },
@@ -7198,7 +7321,7 @@
   "@backupCompleted": {
     "description": "Message shown when automatic backup completes"
   },
-  "viewInSettings": "Abrir Configuración",
+  "viewInSettings": "Abrir configuración",
   "@viewInSettings": {
     "description": "Button to navigate to settings"
   },
@@ -7218,7 +7341,7 @@
   "@phaseFeedback": {
     "description": "Label for the feedback phase in tutor screen"
   },
-  "phaseAdaptiveReview": "Revisión Adaptativa",
+  "phaseAdaptiveReview": "Revisión adaptativa",
   "@phaseAdaptiveReview": {
     "description": "Label for the adaptive review phase in tutor screen"
   },
@@ -7234,7 +7357,7 @@
       "subject": { "type": "String" }
     }
   },
-  "signOutComplete": "Cerrar sesión – Hecho",
+  "signOutComplete": "Cerrar sesión – hecho",
   "@signOutComplete": {
     "description": "Message shown after sign out is complete"
   },
@@ -7318,7 +7441,7 @@
       "percent": { "type": "String" }
     }
   },
-  "requiredTopic": "Tema Requerido",
+  "requiredTopic": "Tema requerido",
   "@requiredTopic": {
     "description": "Label for required topic toggle"
   },
@@ -7337,11 +7460,11 @@
       "weight": { "type": "String" }
     }
   },
-  "parentTopic": "Tema Padre",
+  "parentTopic": "Tema padre",
   "@parentTopic": {
     "description": "Label for parent topic dropdown"
   },
-  "rootTopic": "Ninguno (Tema Raíz)",
+  "rootTopic": "Ninguno (tema raíz)",
   "@rootTopic": {
     "description": "Dropdown option for root topic"
   },
@@ -7366,7 +7489,7 @@
       "error": { "type": "String" }
     }
   },
-  "editTopicTitle": "Editar Tema",
+  "editTopicTitle": "Editar tema",
   "@editTopicTitle": {
     "description": "Popup menu title for edit topic"
   },
@@ -7395,7 +7518,7 @@
       "error": { "type": "String" }
     }
   },
-  "deleteTopicTitle": "Eliminar Tema",
+  "deleteTopicTitle": "Eliminar tema",
   "@deleteTopicTitle": {
     "description": "Dialog title for topic deletion"
   },
@@ -7417,7 +7540,7 @@
       "error": { "type": "String" }
     }
   },
-  "topicTitleLabel": "Título del Tema",
+  "topicTitleLabel": "Título del tema",
   "@topicTitleLabel": {
     "description": "Label for topic title input field"
   },
@@ -7425,7 +7548,7 @@
   "@topicTitleHint": {
     "description": "Hint text for topic title"
   },
-  "topicDescriptionLabel": "Descripción del Tema",
+  "topicDescriptionLabel": "Descripción del tema",
   "@topicDescriptionLabel": {
     "description": "Label for topic description input field"
   },
@@ -7433,7 +7556,7 @@
   "@topicDescriptionHint": {
     "description": "Hint text for topic description"
   },
-  "syllabusTextLabel": "Texto del Plan de Estudios",
+  "syllabusTextLabel": "Texto del plan de estudios",
   "@syllabusTextLabel": {
     "description": "Label for syllabus text input field"
   },
@@ -7441,7 +7564,7 @@
   "@syllabusTextHint": {
     "description": "Hint text for syllabus text"
   },
-  "addTopicTitle": "Agregar Tema",
+  "addTopicTitle": "Agregar tema",
   "@addTopicTitle": {
     "description": "Dialog title for adding a topic"
   },
@@ -7474,7 +7597,7 @@
   "@hasParent": {
     "description": "Label indicating a topic has a parent"
   },
-  "addTopicTooltip": "Agregar Tema",
+  "addTopicTooltip": "Agregar tema",
   "@addTopicTooltip": {
     "description": "Tooltip for add topic button"
   },
@@ -7489,7 +7612,7 @@
    "@prerequisitesNotMet": {
      "description": "Dialog title when prerequisites are not met"
    },
-   "practicePrerequisites": "Practicar Prerrequisitos",
+   "practicePrerequisites": "Practicar prerrequisitos",
    "@practicePrerequisites": {
      "description": "Button to practice prerequisite topics"
    },
@@ -7550,7 +7673,7 @@
     "@slides": {
       "description": "Tooltip label for slides view in tutor screen"
     },
-    "connectionHealth": "Estado de la Conexión",
+    "connectionHealth": "Estado de la conexión",
     "@connectionHealth": {
       "description": "Tile title for API connection health indicator in settings"
     },
@@ -7558,7 +7681,7 @@
     "@notTested": {
       "description": "Label when connection has not been tested yet"
     },
-    "messageFailedRetry": "Mensaje fallido. Toca para reintentar.",
+    "messageFailedRetry": "Mensaje fallido. Toque para reintentar.",
     "@messageFailedRetry": {
       "description": "Label on retry banner for failed chat messages"
     },
@@ -7637,7 +7760,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "mentorCheckIn": "Control del Mentor",
+    "mentorCheckIn": "Control del mentor",
     "@mentorCheckIn": {
       "description": "Title for mentor check-in notification"
     },
@@ -7712,11 +7835,11 @@
     "@endOfPendingMessages": {
       "description": "Section footer for end of pending mentor messages"
     },
-    "lessonPractice": "Práctica de Lección",
+    "lessonPractice": "Práctica de lección",
     "@lessonPractice": {
       "description": "Label shown during focus mode indicating lesson practice"
     },
-    "lessonPracticeWithTopic": "Práctica de Lección: {topic}",
+    "lessonPracticeWithTopic": "Práctica de lección: {topic}",
     "@lessonPracticeWithTopic": {
       "description": "Label shown during focus mode with topic name",
       "placeholders": {
@@ -7725,7 +7848,7 @@
         }
       }
     },
-    "mentorMessages": "Mensajes del Mentor",
+    "mentorMessages": "Mensajes del mentor",
     "@mentorMessages": {
       "description": "Notification channel name for mentor messages"
     },
@@ -7793,7 +7916,7 @@
     "@voiceListeningHint": {
       "description": "Semantics label for voice bar when actively listening"
     },
-    "boldText": "Texto en Negrita",
+    "boldText": "Texto en negrita",
     "@boldText": {
       "description": "Accessibility setting: bold font weight toggle label"
     },
@@ -7805,7 +7928,7 @@
     "@voiceInputNotAvailable": {
       "description": "Tooltip for voice input button when speech recognition is unavailable"
     },
-    "microphonePermissionRequired": "Permiso de Micrófono Requerido",
+    "microphonePermissionRequired": "Permiso de micrófono requerido",
     "@microphonePermissionRequired": {
       "description": "Dialog title when microphone permission is needed"
     },
@@ -7825,15 +7948,15 @@
     "@showOnboardingTour": {
       "description": "Opción de configuración para volver a mostrar el tour de introducción"
     },
-    "saveOnly": "Solo Guardar",
+    "saveOnly": "Solo guardar",
     "@saveOnly": {
       "description": "Button label to save content without AI processing"
     },
-    "proceedAnyway": "Continuar de Todos Modos",
+    "proceedAnyway": "Continuar de todos modos",
     "@proceedAnyway": {
       "description": "Button label to proceed despite a warning"
     },
-    "modelCapabilityWarningTitle": "Aviso de Capacidad del Modelo",
+    "modelCapabilityWarningTitle": "Aviso de capacidad del modelo",
     "@modelCapabilityWarningTitle": {
       "description": "Dialog title when model may not support image/audio content"
     },
@@ -7841,7 +7964,7 @@
     "@modelCapabilityWarningBody": {
       "description": "Dialog body warning about model capability for image/audio"
     },
-    "ocrEngineMode": "Modo del Motor OCR",
+    "ocrEngineMode": "Modo del motor OCR",
     "@ocrEngineMode": {
       "description": "Settings title for choosing the OCR engine strategy"
     },
@@ -7882,7 +8005,7 @@
         }
       }
     },
-    "practiceAllQuestions": "Practicar Todas las Preguntas",
+    "practiceAllQuestions": "Practicar todas las preguntas",
     "@practiceAllQuestions": {
       "description": "Button label to practice all questions from a source"
     },
@@ -7906,7 +8029,7 @@
     "@postUploadGuidance": {
       "description": "Guidance message shown after successful upload"
     },
-    "uploadInProgressTitle": "Subida en Progreso",
+    "uploadInProgressTitle": "Subida en progreso",
     "@uploadInProgressTitle": {
       "description": "Dialog title when user tries to navigate away during upload"
     },
@@ -7926,7 +8049,7 @@
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
-    "backupProvider": "Proveedor de Respaldo",
+    "backupProvider": "Proveedor de respaldo",
     "@backupProvider": {
       "description": "Section title for backup AI provider configuration"
     },
@@ -7934,7 +8057,7 @@
     "@backupProviderDescription": {
       "description": "Description text for backup provider"
     },
-    "backupApiKey": "Clave API de Respaldo",
+    "backupApiKey": "Clave API de respaldo",
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
@@ -7942,11 +8065,11 @@
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"
     },
-    "backupBaseUrl": "URL Base de Respaldo",
+    "backupBaseUrl": "URL base de respaldo",
     "@backupBaseUrl": {
       "description": "Label for backup API base URL field"
     },
-    "backupModel": "Modelo de Respaldo",
+    "backupModel": "Modelo de respaldo",
     "@backupModel": {
       "description": "Label for backup AI model field"
     },
@@ -7992,7 +8115,7 @@
     "@statsAppearAfterLearning": {
       "description": "Placeholder shown in empty dashboard cards for first-time users"
     },
-    "topicsCreatedTitle": "Temas Creados",
+    "topicsCreatedTitle": "Temas creados",
     "@topicsCreatedTitle": {
       "description": "Dialog title showing auto-created topics"
     },
@@ -8000,7 +8123,7 @@
     "@topicsCreatedDescription": {
       "description": "Dialog description for auto-created topics"
     },
-    "reviewAndEdit": "Revisar y Editar",
+    "reviewAndEdit": "Revisar y editar",
     "@reviewAndEdit": {
       "description": "Button label to review and edit auto-created topics"
     },
@@ -8013,7 +8136,7 @@
         }
       }
     },
-    "apiKeyRequiredForUploadTitle": "Clave API Requerida",
+    "apiKeyRequiredForUploadTitle": "Clave API requerida",
     "@apiKeyRequiredForUploadTitle": {
       "description": "Dialog title when API key is needed for upload"
     },
@@ -8021,11 +8144,11 @@
     "@apiKeyRequiredForUpload": {
       "description": "Dialog message when user tries to upload without API key"
     },
-    "configureApiKey": "Configurar Clave API",
+    "configureApiKey": "Configurar clave API",
     "@configureApiKey": {
       "description": "Button label to go to API configuration"
     },
-    "maybeLater": "Quizás Después",
+    "maybeLater": "Quizás después",
     "@maybeLater": {
       "description": "Button label to postpone an action"
     },
@@ -8061,11 +8184,11 @@
     "@letsCreatePlanDesc": {
       "description": "Welcome card description on planner"
     },
-    "quickPlan": "Plan Rápido",
+    "quickPlan": "Plan rápido",
     "@quickPlan": {
       "description": "Button to auto-generate a study plan with defaults"
     },
-    "startPracticing": "Comenzar a Practicar",
+    "startPracticing": "Comenzar a practicar",
     "@startPracticing": {
       "description": "Checklist item label for taking a practice quiz"
     },
@@ -8124,11 +8247,11 @@
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
     },
-    "practiceTheseTopics": "Practicar Estos Temas",
+    "practiceTheseTopics": "Practicar estos temas",
     "@practiceTheseTopics": {
       "description": "Button label in lesson summary to practice lesson topics in study hub"
     },
-    "practiceLessonBlocks": "Repasar Bloques de Lección",
+    "practiceLessonBlocks": "Repasar bloques de lección",
     "@practiceLessonBlocks": {
       "description": "Button label in lesson summary to replay lesson blocks as quiz questions"
     },
@@ -8140,7 +8263,7 @@
     "@mentorInitFailedGeneric": {
       "description": "Generic error message when mentor initialization fails (no error details exposed to user)"
     },
-    "tagline": "Compañero de Aprendizaje con IA",
+    "tagline": "Compañero de aprendizaje con IA",
     "@tagline": {
       "description": "Tagline shown on splash screen"
     },
@@ -8161,7 +8284,7 @@
     "@mentorNoPracticeDataShort": {
       "description": "Short label for accuracy section when user has no practice data"
     },
-    "mentorHelpTitle": "Lo Que Puedo Hacer",
+    "mentorHelpTitle": "Lo que puedo hacer",
     "@mentorHelpTitle": {
       "description": "Title for the mentor capabilities help dialog"
     },
@@ -8169,7 +8292,7 @@
     "@mentorCapabilitiesIntro": {
       "description": "Intro text for the mentor help capabilities dialog"
     },
-    "mentorCapabilityProgress": "Revisar tu progreso de estudio y precisión",
+    "mentorCapabilityProgress": "Revisar su progreso de estudio y precisión",
     "@mentorCapabilityProgress": {
       "description": "Mentor capability: progress review"
     },
@@ -8185,7 +8308,7 @@
     "@mentorCapabilityMotivate": {
       "description": "Mentor capability: motivation"
     },
-    "mentorCapabilityTopics": "Ayudarte a decidir qué estudiar a continuación",
+    "mentorCapabilityTopics": "Ayudarle a decidir qué estudiar a continuación",
     "@mentorCapabilityTopics": {
       "description": "Mentor capability: topic decisions"
     },
@@ -8193,7 +8316,7 @@
     "@mentorCapabilityNudge": {
       "description": "Mentor capability: reminders and nudges"
     },
-    "mentorCapabilityProgressShort": "Ver Progreso",
+    "mentorCapabilityProgressShort": "Ver progreso",
     "@mentorCapabilityProgressShort": {
       "description": "Short label for progress chip in mentor empty state"
     },
@@ -8205,7 +8328,7 @@
     "@mentorHelpTopicsHint": {
       "description": "Pre-filled text shown when user taps Topics chip in mentor empty state"
     },
-  "srSectionTitle": "Repetición Espaciada",
+  "srSectionTitle": "Repetición espaciada",
   "@srSectionTitle": {
     "description": "Section title for Spaced Repetition settings"
   },
@@ -8225,7 +8348,7 @@
   "@selectModelWarning": {
     "description": "SnackBar error when saving API config without selecting a model"
   },
-  "providerChangedTitle": "Proveedor Cambiado",
+  "providerChangedTitle": "Proveedor cambiado",
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
@@ -8233,11 +8356,11 @@
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
-  "practiceQuestions": "Preguntas de Práctica",
+  "practiceQuestions": "Preguntas de práctica",
   "@practiceQuestions": {
     "description": "ActionChip label for practice questions"
   },
-  "startLesson": "Comenzar Lección",
+  "startLesson": "Comenzar lección",
   "@startLesson": {
     "description": "ActionChip label to start a lesson"
   },
@@ -8257,7 +8380,7 @@
   "@feedbackStarRatingLabel": {
     "description": "Label for the star rating row"
   },
-  "feedbackCommentHint": "Añade un comentario (opcional)",
+  "feedbackCommentHint": "Agregue un comentario (opcional)",
   "@feedbackCommentHint": {
     "description": "Hint text for the optional feedback comment field"
   },
@@ -8431,19 +8554,19 @@
   "@tutorSyllabusSwitchedAll": {
     "description": "Tutor acknowledgement when the student clears the active syllabus filter"
   },
-  "learningStyleInsightsTitle": "Información del Estilo de Aprendizaje",
+  "learningStyleInsightsTitle": "Información del estilo de aprendizaje",
   "@learningStyleInsightsTitle": {
     "description": "Title of the learning style insights card on the dashboard"
   },
-  "preferredContentLabel": "Contenido Preferido",
+  "preferredContentLabel": "Contenido preferido",
   "@preferredContentLabel": {
     "description": "Label for the preferred content type row in the learning insights card"
   },
-  "optimalSessionLabel": "Sesión Óptima",
+  "optimalSessionLabel": "Sesión óptima",
   "@optimalSessionLabel": {
     "description": "Label for the optimal session length row in the learning insights card"
   },
-  "visualLearnerLabel": "Aprendiz Visual",
+  "visualLearnerLabel": "Aprendiz visual",
   "@visualLearnerLabel": {
     "description": "Label for the visual learner preference row in the learning insights card"
   },
@@ -8623,7 +8746,7 @@
   "@prepareWhileAwayDesc": {
     "description": "Subtitle for the prepare-while-away master toggle"
   },
-  "prepCategoryPdfIngestion": "PDF → Base de conocimiento",
+  "prepCategoryPdfIngestion": "PDF → base de conocimiento",
   "@prepCategoryPdfIngestion": {
     "description": "Label for the PDF ingestion preparation budget category"
   },
@@ -8752,11 +8875,11 @@
       }
     }
   },
-  "viewQueue": "Ver Cola",
+  "viewQueue": "Ver cola",
   "@viewQueue": {
     "description": "Action label to navigate to the background upload queue view"
   },
-  "backgroundQueue": "Cola de Segundo Plano",
+  "backgroundQueue": "Cola de segundo plano",
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },

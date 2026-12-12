@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -24,7 +27,7 @@ class PracticeFeedbackWidget extends StatelessWidget {
           color: isCorrect
               ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1)
               : Theme.of(context).colorScheme.error.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -35,13 +38,13 @@ class PracticeFeedbackWidget extends StatelessWidget {
                   Icon(
                     isCorrect ? Icons.check_circle : Icons.error_outline,
                     color: isCorrect ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.error,
-                    size: 28,
+                    size: AppIconSize.large,
                   ),
                   const SizedBox(width: 12),
                   Text(
                     isCorrect ? l10n.correctFeedback : l10n.incorrectFeedback,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: AppWeight.emphasis,
                       color: isCorrect ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.error,
                     ),
                   ),

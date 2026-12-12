@@ -393,7 +393,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(FloatingActionButton), findsOneWidget);
-      expect(find.text(_kPractice), findsOneWidget);
+      expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
     });
 
     testWidgets('FAB shows no subjects when empty', (tester) async {
@@ -460,7 +460,7 @@ void main() {
       expect(find.textContaining('Weak Areas'), findsOneWidget);
     });
 
-    testWidgets('disabled mode-card tap does nothing', (tester) async {
+    testWidgets('disabled mode card explains how to unlock practice', (tester) async {
       final box = _FakeSubjectBox();
       box.addSubject(_subject(id: '1', name: 'Physics'));
       final repo = _FakeSubjectRepository(box);
@@ -469,11 +469,13 @@ void main() {
       await tester.pumpAndSettle();
 
       final srCard = find.textContaining('Spaced Repetition');
+      await tester.ensureVisible(srCard);
+      await tester.pumpAndSettle();
       await tester.tap(srCard);
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.textContaining('Spaced Repetition'), findsWidgets);
-      expect(find.byType(BottomSheet), findsWidgets);
+      expect(find.byType(AlertDialog), findsOneWidget);
     });
 
     group('spaced repetition subject selector', () {
@@ -630,7 +632,7 @@ void main() {
 
         final fab = tester.widget<FloatingActionButton>(find.byType(FloatingActionButton));
         expect(fab.onPressed, isNotNull);
-        expect(find.text(_kPractice), findsOneWidget);
+        expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
       });
 
       testWidgets('FAB is disabled and shows no subjects when empty', (tester) async {
@@ -659,7 +661,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Practice'));
+        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 600));
 
@@ -792,7 +794,7 @@ void main() {
         await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text(_kPractice));
+        await tester.tap(find.widgetWithText(FloatingActionButton, _kPractice));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
@@ -1042,7 +1044,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byType(FloatingActionButton), findsOneWidget);
-          expect(find.text(_kPractice), findsOneWidget);
+          expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
         });
 
         testWidgets('FAB tap shows subject selector with multiple subjects', (tester) async {
@@ -1054,7 +1056,7 @@ void main() {
           await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
           await tester.pumpAndSettle();
 
-          await tester.tap(find.text(_kPractice));
+          await tester.tap(find.widgetWithText(FloatingActionButton, _kPractice));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
 
@@ -1107,7 +1109,7 @@ void main() {
           ));
           await tester.pumpAndSettle();
 
-          await tester.tap(find.text(_kPractice));
+          await tester.tap(find.widgetWithText(FloatingActionButton, _kPractice));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
 
@@ -1253,7 +1255,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byType(FloatingActionButton), findsOneWidget);
-          expect(find.text(_kPractice), findsOneWidget);
+          expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
         });
       });
 

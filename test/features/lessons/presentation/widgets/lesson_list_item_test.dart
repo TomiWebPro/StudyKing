@@ -54,12 +54,12 @@ void main() {
       expect(find.text('5 blocks'), findsOneWidget);
     });
 
-    testWidgets('shows play arrow icon', (tester) async {
+    testWidgets('shows a navigation chevron', (tester) async {
       await tester.pumpWidget(buildApp(
         LessonListItem(lesson: createLesson(), topicTitle: 'Topic 1'),
       ));
 
-      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
     });
 
     testWidgets('calls onTap when tapped', (tester) async {

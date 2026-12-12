@@ -98,6 +98,174 @@ abstract class AppLocalizations {
     Locale('es'),
   ];
 
+  /// Chat
+  ///
+  /// In en, this message translates to:
+  /// **'Chat'**
+  String get tutorComposerHintCompact;
+
+  /// Could not load lessons.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load lessons.'**
+  String get lessonsLoadFailed;
+
+  /// Create a learning roadmap to organize your goals and track milestones.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a learning roadmap to organize your goals and track milestones.'**
+  String get roadmapsEmptyHelp;
+
+  /// Ask me
+  ///
+  /// In en, this message translates to:
+  /// **'Ask me'**
+  String get mentorShortHint;
+
+  /// Several subjects
+  ///
+  /// In en, this message translates to:
+  /// **'Several subjects'**
+  String get severalSubjectsPlan;
+
+  /// One subject
+  ///
+  /// In en, this message translates to:
+  /// **'One subject'**
+  String get oneSubjectPlan;
+
+  /// Roadmaps
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmaps'**
+  String get roadmapsTab;
+
+  /// Focus
+  ///
+  /// In en, this message translates to:
+  /// **'Focus'**
+  String get focusTab;
+
+  /// Subjects
+  ///
+  /// In en, this message translates to:
+  /// **'Subjects'**
+  String get subjectsTab;
+
+  /// Home
+  ///
+  /// In en, this message translates to:
+  /// **'Home'**
+  String get homeTab;
+
+  /// {count, plural, one{1 topic} other{{count} topics}} · {level}
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 topic} other{{count} topics}} · {level}'**
+  String topicMasteryCount(int count, String level);
+
+  /// Enter 1 to 24 hours
+  ///
+  /// In en, this message translates to:
+  /// **'Enter 1 to 24 hours'**
+  String get validHours;
+
+  /// Enter at least one day
+  ///
+  /// In en, this message translates to:
+  /// **'Enter at least one day'**
+  String get positiveDays;
+
+  /// Hours each day (1–24)
+  ///
+  /// In en, this message translates to:
+  /// **'Hours each day (1–24)'**
+  String get hoursHelper;
+
+  /// Number of study days
+  ///
+  /// In en, this message translates to:
+  /// **'Number of study days'**
+  String get daysHelper;
+
+  /// {count} out of 5 stars
+  ///
+  /// In en, this message translates to:
+  /// **'{count} out of 5 stars'**
+  String feedbackStars(int count);
+
+  /// Disable voice output
+  ///
+  /// In en, this message translates to:
+  /// **'Disable voice output'**
+  String get speakerDisable;
+
+  /// Enable voice output
+  ///
+  /// In en, this message translates to:
+  /// **'Enable voice output'**
+  String get speakerEnable;
+
+  /// No content yet
+  ///
+  /// In en, this message translates to:
+  /// **'No content yet'**
+  String get lessonUnavailable;
+
+  /// Plan
+  ///
+  /// In en, this message translates to:
+  /// **'Plan'**
+  String get planTab;
+
+  /// More ways to practice
+  ///
+  /// In en, this message translates to:
+  /// **'More ways to practice'**
+  String get additionalModes;
+
+  /// Activity on {count} days. Adjust to explore by day.
+  ///
+  /// In en, this message translates to:
+  /// **'Activity on {count, plural, =1{1 day} other{{count} days}}. Adjust to explore by day.'**
+  String heatmapDays(int count);
+
+  /// More
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get heatMore;
+
+  /// Less
+  ///
+  /// In en, this message translates to:
+  /// **'Less'**
+  String get heatLess;
+
+  /// Sender label on the AI mentor chat bubble
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor'**
+  String get senderMentor;
+
+  /// Short tutor input hint on phones
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get tutorComposerHintShort;
+
+  /// Mentor action to schedule a lesson
+  ///
+  /// In en, this message translates to:
+  /// **'Schedule'**
+  String get mentorCapabilityScheduleShort;
+
+  /// Mentor action to choose a study topic
+  ///
+  /// In en, this message translates to:
+  /// **'Study topics'**
+  String get mentorCapabilityTopicsShort;
+
   /// The application title
   ///
   /// In en, this message translates to:

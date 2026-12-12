@@ -703,6 +703,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       await tester.enterText(find.byType(TextField), 'Hello tutor');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
@@ -733,6 +734,7 @@ void main() {
       );
 
       await tester.enterText(find.byType(TextField), 'Hello tutor');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -774,6 +776,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -999,6 +1002,7 @@ void main() {
 
       // Send a message; the reply streams one chunk, then pauses 2s mid-stream.
       await tester.enterText(find.byType(TextField), 'Hello tutor');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1057,6 +1061,7 @@ void main() {
         // Send a message; the reply streams one chunk, then the
         // provider stream fails (connection refused).
         await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
@@ -1103,6 +1108,7 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
 
         await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
@@ -21,7 +22,7 @@ class SubjectListScreen extends ConsumerWidget {
     final subjectsAsync = ref.watch(subjectsRepositoryProvider);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: ScreenAppBar(
         title: Text(l10n.mySubjects),
         actions: [
           Semantics(
@@ -186,7 +187,7 @@ class SubjectListScreen extends ConsumerWidget {
                     ],
                   ),
                 ),
-                Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right, size: 16),
+                Icon(Icons.chevron_right, size: 16),
               ],
             ),
           ),

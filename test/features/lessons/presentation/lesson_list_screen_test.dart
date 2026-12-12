@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -13,18 +15,21 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/lessons/presentation/lesson_list_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import '../../../helpers/navigator_observer_helper.dart';
 
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
   bool shouldThrow = false;
+  bool failLoad = false;
 
   _FakeLessonRepository({List<Lesson>? lessons}) : _lessons = lessons ?? [];
 
   @override
   Future<Result<List<Lesson>>> getAll() async {
     if (shouldThrow) throw Exception('Simulated DB error');
+    if (failLoad) return Result.failure('Unavailable');
     return Result.success(_lessons);
   }
 
@@ -44,7 +49,8 @@ class _FakeLessonRepository extends LessonRepository {
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
 
-  _FakeSessionRepository({List<Session>? sessions}) : _sessions = sessions ?? [];
+  _FakeSessionRepository({List<Session>? sessions})
+    : _sessions = sessions ?? [];
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
@@ -59,7 +65,10 @@ class _FakeSessionRepository extends SessionRepository {
 }
 
 Widget _buildTestApp({
-  LessonListArgs args = const LessonListArgs(topicId: 't1', topicTitle: 'Algebra'),
+  LessonListArgs args = const LessonListArgs(
+    topicId: 't1',
+    topicTitle: 'Algebra',
+  ),
   List<Lesson>? lessons,
   List<Session>? sessions,
   bool shouldThrow = false,
@@ -81,9 +90,7 @@ Widget _buildTestApp({
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: Builder(
-        builder: (context) => Scaffold(
-          body: LessonListScreen(args: args),
-        ),
+        builder: (context) => Scaffold(body: LessonListScreen(args: args)),
       ),
       onGenerateRoute: (settings) {
         if (settings.name == AppRoutes.lessonDetail) {
@@ -104,56 +111,92 @@ Widget _buildTestApp({
   );
 }
 
+final _introBlock = LessonBlock(
+  id: 'intro',
+  subjectId: 's1',
+  lessonId: 'l1',
+  type: LessonBlockType.text,
+  content: 'Intro',
+  order: 0,
+);
+
 void main() {
   group('LessonListScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       await tester.pumpWidget(_buildTestApp());
 
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(CardListSkeleton), findsOneWidget);
     });
 
     testWidgets('displays lessons when loaded', (tester) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Intro to Algebra',
-          topicId: 't1', blocks: [
-            LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1',
-                type: LessonBlockType.text, content: 'Content', order: 0),
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Intro to Algebra',
+              topicId: 't1',
+              blocks: [
+                LessonBlock(
+                  id: 'b1',
+                  subjectId: 's1',
+                  lessonId: 'l1',
+                  type: LessonBlockType.text,
+                  content: 'Content',
+                  order: 0,
+                ),
+              ],
+              createdAt: now,
+            ),
+            Lesson(
+              id: 'l2',
+              subjectId: 's1',
+              title: 'Equations',
+              topicId: 't1',
+              blocks: [],
+              createdAt: now,
+            ),
           ],
-          createdAt: now,
         ),
-        Lesson(
-          id: 'l2', subjectId: 's1', title: 'Equations',
-          topicId: 't1', blocks: [],
-          createdAt: now,
-        ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Algebra'), findsOneWidget);
       expect(find.text('Intro to Algebra'), findsOneWidget);
       expect(find.text('Equations'), findsOneWidget);
       expect(find.text('1 block').first, findsOneWidget);
-      expect(find.text('0 blocks').first, findsOneWidget);
-    });
-
-    testWidgets('shows empty state with Start AI Tutoring button when no lessons', (tester) async {
-      await tester.pumpWidget(_buildTestApp(lessons: []));
+      expect(find.text('0 blocks'), findsOneWidget);
+      expect(find.text('No content yet'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      await tester.tap(find.text('Equations'));
       await tester.pumpAndSettle();
-
-      expect(find.text('No lessons - use Planner to generate!'), findsOneWidget);
-      expect(find.text('Start AI Tutoring'), findsOneWidget);
-      expect(find.byIcon(Icons.smart_toy), findsOneWidget);
-      expect(find.byIcon(Icons.school_outlined), findsOneWidget);
+      expect(find.text('Intro to Algebra'), findsOneWidget);
     });
 
-    testWidgets('empty state Start AI Tutoring navigates to tutor', (tester) async {
+    testWidgets(
+      'shows empty state with Start AI Tutoring button when no lessons',
+      (tester) async {
+        await tester.pumpWidget(_buildTestApp(lessons: []));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('No lessons - use Planner to generate!'),
+          findsOneWidget,
+        );
+        expect(find.text('Start AI Tutoring'), findsOneWidget);
+        expect(find.byIcon(Icons.school_outlined), findsOneWidget);
+      },
+    );
+
+    testWidgets('empty state Start AI Tutoring navigates to tutor', (
+      tester,
+    ) async {
       final observer = TestNavigatorObserver();
-      await tester.pumpWidget(_buildTestApp(
-        lessons: [],
-        navigatorObserver: observer,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(lessons: [], navigatorObserver: observer),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Start AI Tutoring'));
@@ -167,42 +210,61 @@ void main() {
       );
     });
 
-    testWidgets('displays book and play_arrow icons for lessons', (tester) async {
+    testWidgets('displays book and chevron_right icons for lessons', (
+      tester,
+    ) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
         ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.play_arrow), findsAtLeastNWidgets(1));
+      expect(find.byIcon(Icons.chevron_right), findsAtLeastNWidgets(1));
     });
 
-    testWidgets('shows completed status icon and chip for completed lessons', (tester) async {
+    testWidgets('shows completed status icon and chip for completed lessons', (
+      tester,
+    ) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: now.add(const Duration(minutes: 30)),
+              completed: true,
+              status: SessionStatus.completed,
+            ),
+          ],
         ),
-      ], sessions: [
-        Session(
-          id: 's1',
-          studentId: 'test-student',
-          subjectId: 's1',
-          topicId: 't1',
-          lessonIds: ['l1'],
-          type: SessionType.tutoring,
-          startTime: now,
-          endTime: now.add(const Duration(minutes: 30)),
-          completed: true,
-          status: SessionStatus.completed,
-        ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
@@ -211,115 +273,157 @@ void main() {
 
     testWidgets('shows inProgress status icon and chip', (tester) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: null,
+              completed: false,
+              status: SessionStatus.inProgress,
+            ),
+          ],
         ),
-      ], sessions: [
-        Session(
-          id: 's1',
-          studentId: 'test-student',
-          subjectId: 's1',
-          topicId: 't1',
-          lessonIds: ['l1'],
-          type: SessionType.tutoring,
-          startTime: now,
-          endTime: null,
-          completed: false,
-          status: SessionStatus.inProgress,
-        ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.play_circle_filled), findsOneWidget);
       expect(find.text('In Progress'), findsOneWidget);
     });
 
-    testWidgets('keys status cache by session.lessonIds even when topicId matches no lesson id', (tester) async {
-      final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
-        ),
-      ], sessions: [
-        Session(
-          id: 's1',
-          studentId: 'test-student',
-          subjectId: 's1',
-          topicId: 't1',
-          lessonIds: ['l1'],
-          type: SessionType.tutoring,
-          startTime: now,
-          endTime: now.add(const Duration(minutes: 30)),
-          completed: true,
-          status: SessionStatus.completed,
-        ),
-      ]));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'keys status cache by session.lessonIds even when topicId matches no lesson id',
+      (tester) async {
+        final now = DateTime.now();
+        await tester.pumpWidget(
+          _buildTestApp(
+            lessons: [
+              Lesson(
+                id: 'l1',
+                subjectId: 's1',
+                title: 'Lesson 1',
+                topicId: 't1',
+                blocks: [_introBlock],
+                createdAt: now,
+              ),
+            ],
+            sessions: [
+              Session(
+                id: 's1',
+                studentId: 'test-student',
+                subjectId: 's1',
+                topicId: 't1',
+                lessonIds: ['l1'],
+                type: SessionType.tutoring,
+                startTime: now,
+                endTime: now.add(const Duration(minutes: 30)),
+                completed: true,
+                status: SessionStatus.completed,
+              ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.text('Completed'), findsOneWidget);
-    });
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
+        expect(find.text('Completed'), findsOneWidget);
+      },
+    );
 
-    testWidgets('marks every lesson listed in session.lessonIds', (tester) async {
+    testWidgets('marks every lesson listed in session.lessonIds', (
+      tester,
+    ) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+            Lesson(
+              id: 'l2',
+              subjectId: 's1',
+              title: 'Lesson 2',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1', 'l2'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: now.add(const Duration(minutes: 30)),
+              completed: true,
+              status: SessionStatus.completed,
+            ),
+          ],
         ),
-        Lesson(
-          id: 'l2', subjectId: 's1', title: 'Lesson 2',
-          topicId: 't1', blocks: [],
-          createdAt: now,
-        ),
-      ], sessions: [
-        Session(
-          id: 's1',
-          studentId: 'test-student',
-          subjectId: 's1',
-          topicId: 't1',
-          lessonIds: ['l1', 'l2'],
-          type: SessionType.tutoring,
-          startTime: now,
-          endTime: now.add(const Duration(minutes: 30)),
-          completed: true,
-          status: SessionStatus.completed,
-        ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsAtLeastNWidgets(2));
       expect(find.text('Completed'), findsAtLeastNWidgets(2));
     });
 
-    testWidgets('does not mark lessons absent from session.lessonIds', (tester) async {
+    testWidgets('does not mark lessons absent from session.lessonIds', (
+      tester,
+    ) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['other-lesson'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: now.add(const Duration(minutes: 30)),
+              completed: true,
+              status: SessionStatus.completed,
+            ),
+          ],
         ),
-      ], sessions: [
-        Session(
-          id: 's1',
-          studentId: 'test-student',
-          subjectId: 's1',
-          topicId: 't1',
-          lessonIds: ['other-lesson'],
-          type: SessionType.tutoring,
-          startTime: now,
-          endTime: now.add(const Duration(minutes: 30)),
-          completed: true,
-          status: SessionStatus.completed,
-        ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsNothing);
@@ -327,15 +431,24 @@ void main() {
       expect(find.byIcon(Icons.book), findsOneWidget);
     });
 
-    testWidgets('shows AI Tutoring icon button in app bar when lessons exist', (tester) async {
+    testWidgets('shows AI Tutoring icon button in app bar when lessons exist', (
+      tester,
+    ) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [],
-          createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
         ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);
@@ -344,16 +457,21 @@ void main() {
     testWidgets('AI Tutoring app bar icon navigates to tutor', (tester) async {
       final observer = TestNavigatorObserver();
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(
-        lessons: [
-          Lesson(
-            id: 'l1', subjectId: 's1', title: 'Lesson 1',
-            topicId: 't1', blocks: [],
-            createdAt: now,
-          ),
-        ],
-        navigatorObserver: observer,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          navigatorObserver: observer,
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.byIcon(Icons.smart_toy_outlined));
@@ -367,38 +485,53 @@ void main() {
       );
     });
 
-    testWidgets('shows error snackbar with retry when load fails', (tester) async {
+    testWidgets('shows an inline error with retry when load fails', (
+      tester,
+    ) async {
       await tester.pumpWidget(_buildTestApp(shouldThrow: true));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Start AI Tutoring'), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
     });
 
-    testWidgets('retry callback shows snackbar and retries load', (tester) async {
+    testWidgets('retry recovers after a repository failure', (tester) async {
       final now = DateTime.now();
-      final repo = _FakeLessonRepository(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [], createdAt: now,
-        ),
-      ]);
-      repo.shouldThrow = true;
+      final repo = _FakeLessonRepository(
+        lessons: [
+          Lesson(
+            id: 'l1',
+            subjectId: 's1',
+            title: 'Lesson 1',
+            topicId: 't1',
+            blocks: [_introBlock],
+            createdAt: now,
+          ),
+        ],
+      );
+      repo.failLoad = true;
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             lessonRepositoryProvider.overrideWithValue(repo),
             sessionRepositoryProvider.overrideWithValue(
-              _FakeSessionRepository(sessions: [
-                Session(
-                  id: 's1', studentId: 'test-student', subjectId: 's1',
-                  topicId: 'l1', type: SessionType.tutoring,
-                  startTime: now, completed: true,
-                  status: SessionStatus.completed,
-                ),
-              ]),
+              _FakeSessionRepository(
+                sessions: [
+                  Session(
+                    id: 's1',
+                    studentId: 'test-student',
+                    subjectId: 's1',
+                    topicId: 'l1',
+                    type: SessionType.tutoring,
+                    startTime: now,
+                    completed: true,
+                    status: SessionStatus.completed,
+                  ),
+                ],
+              ),
             ),
             studentIdValueProvider.overrideWith((ref) => 'test-student'),
           ],
@@ -435,12 +568,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Start AI Tutoring'), findsNothing);
       await tester.pump(const Duration(milliseconds: 500));
       await tester.ensureVisible(find.text('Retry'));
       await tester.pump(const Duration(milliseconds: 200));
 
-      repo.shouldThrow = false;
+      repo.failLoad = false;
       await tester.tap(find.text('Retry'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -452,15 +586,20 @@ void main() {
     testWidgets('navigates to lesson detail on lesson tap', (tester) async {
       final now = DateTime.now();
 
-      await tester.pumpWidget(_buildTestApp(
-        lessons: [
-          Lesson(
-            id: 'l1', subjectId: 's1', title: 'Lesson 1',
-            topicId: 't1', blocks: [],
-            createdAt: now,
-          ),
-        ],
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Lesson 1'));
@@ -474,16 +613,21 @@ void main() {
       final observer = TestNavigatorObserver();
       final now = DateTime.now();
 
-      await tester.pumpWidget(_buildTestApp(
-        lessons: [
-          Lesson(
-            id: 'l1', subjectId: 's1', title: 'Lesson 1',
-            topicId: 't1', blocks: [],
-            createdAt: now,
-          ),
-        ],
-        navigatorObserver: observer,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          navigatorObserver: observer,
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Lesson 1'));
@@ -499,16 +643,21 @@ void main() {
       final observer = TestNavigatorObserver();
       final now = DateTime.now();
 
-      await tester.pumpWidget(_buildTestApp(
-        lessons: [
-          Lesson(
-            id: 'l1', subjectId: 's1', title: 'Lesson 1',
-            topicId: 't1', blocks: [],
-            createdAt: now,
-          ),
-        ],
-        navigatorObserver: observer,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          navigatorObserver: observer,
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Lesson 1'));
@@ -522,7 +671,9 @@ void main() {
   });
 
   group('Keyboard accessibility', () {
-    testWidgets('renders FocusTraversalGroup for keyboard navigation', (tester) async {
+    testWidgets('renders FocusTraversalGroup for keyboard navigation', (
+      tester,
+    ) async {
       await tester.pumpWidget(_buildTestApp(lessons: []));
       await tester.pumpAndSettle();
 
@@ -531,12 +682,20 @@ void main() {
 
     testWidgets('focus traversal order exists on key elements', (tester) async {
       final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(lessons: [
-        Lesson(
-          id: 'l1', subjectId: 's1', title: 'Lesson 1',
-          topicId: 't1', blocks: [], createdAt: now,
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
         ),
-      ]));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);

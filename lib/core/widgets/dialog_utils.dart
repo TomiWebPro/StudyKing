@@ -12,6 +12,9 @@ Future<bool> showConfirmationDialog(
   final result = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      constraints: MediaQuery.sizeOf(ctx).width >= 640
+          ? const BoxConstraints.tightFor(width: 560)
+          : null,
       title: Text(title),
       content: Text(message),
       actions: [

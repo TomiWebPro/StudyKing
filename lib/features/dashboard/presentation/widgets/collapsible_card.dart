@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -31,11 +33,11 @@ class DashboardCard extends StatelessWidget {
       content = asyncValue!.when(
         loading: () => loadingSkeleton ?? const SizedBox(
           height: 100,
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          child: Center(child: LoadingIndicator(strokeWidth: 2)),
         ),
         error: (e, _) => errorWidget ?? Center(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: ResponsiveUtils.cardPadding(context),
             child: Column(
               children: [
                 Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
@@ -50,7 +52,7 @@ class DashboardCard extends StatelessWidget {
                 if (onRetry != null)
                   TextButton.icon(
                     onPressed: onRetry,
-                    icon: const Icon(Icons.refresh, size: 16),
+                    icon: const Icon(Icons.refresh, size: AppIconSize.small),
                     label: Text(AppLocalizations.of(context)!.retry),
                   ),
               ],

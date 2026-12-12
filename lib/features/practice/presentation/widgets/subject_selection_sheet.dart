@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -6,6 +7,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
 
 class SubjectSelectionSheet extends StatelessWidget {
+  final String? title;
   final List<Subject> subjects;
   final void Function(Subject) onSubjectSelected;
   final String? Function(Subject)? subtitleBuilder;
@@ -13,6 +15,7 @@ class SubjectSelectionSheet extends StatelessWidget {
 
   const SubjectSelectionSheet({
     super.key,
+    this.title,
     required this.subjects,
     required this.onSubjectSelected,
     this.subtitleBuilder,
@@ -23,26 +26,37 @@ class SubjectSelectionSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return SafeArea(
-      child: Container(
-        padding: ResponsiveUtils.screenPadding(context),
+      child: SingleChildScrollView(
+        padding: ResponsiveUtils.sheetPadding(context, vertical: 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              l10n.selectSubject,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+              title ?? l10n.selectSubject,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+            const SizedBox(height: 16),
             ...subjects.map((subject) {
               final subtitle = subtitleBuilder?.call(subject) ?? subject.code;
+              void select() {
+                Navigator.pop(context);
+                onSubjectSelected(subject);
+              }
+
               return Semantics(
-                label: '${l10n.selectSubject} ${subject.name}',
+                button: true,
+                excludeSemantics: true,
+                onTap: select,
+                label: title == null
+                    ? '${l10n.selectSubject} ${subject.name}'
+                    : [subject.name, ?subtitle].join(', '),
                 child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: ColorUtils.getSubjectColor(context, subject.name).withValues(alpha: 0.1),
+                  leading: RowLeading.avatar(
+                    backgroundColor: ColorUtils.getSubjectColor(
+                      context,
+                      subject.name,
+                    ).withValues(alpha: 0.1),
                     child: Icon(
                       Icons.school,
                       color: ColorUtils.getSubjectColor(context, subject.name),
@@ -51,21 +65,19 @@ class SubjectSelectionSheet extends StatelessWidget {
                   title: Text(subject.name),
                   subtitle: subtitle != null ? Text(subtitle) : null,
                   trailing: trailingBuilder?.call(subject),
-                  onTap: () {
-                    Navigator.pop(context);
-                    onSubjectSelected(subject);
-                  },
+                  onTap: select,
                 ),
               );
             }),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+            const SizedBox(height: 12),
           ],
         ),
       ),
     );
   }
 
-  static Future<void> show(BuildContext context, {
+  static Future<void> show(
+    BuildContext context, {
     required List<Subject> subjects,
     required void Function(Subject) onSubjectSelected,
     String? Function(Subject)? subtitleBuilder,

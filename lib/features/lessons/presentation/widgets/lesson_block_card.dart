@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import '../../../../core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -78,13 +81,13 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                 ),
                 child: Column(
                   children: [
-                    Icon(slideIcon, size: 48, color: cs.onPrimaryContainer),
+                    Icon(slideIcon, size: AppIconSize.display, color: cs.onPrimaryContainer),
                     const SizedBox(height: 16),
                     RichContentRenderer(
                       content: widget.block.content,
                       textStyle: theme.textTheme.titleLarge?.copyWith(
                         color: cs.onPrimaryContainer,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: AppWeight.emphasis,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -96,7 +99,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(slideIcon, size: 16, color: cs.primary),
+                    Icon(slideIcon, size: AppIconSize.small, color: cs.primary),
                     const SizedBox(width: 4),
                     Text(
                       slideLabel,
@@ -104,7 +107,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                     ),
                     if (chapterLabel != null) ...[
                       const SizedBox(width: 12),
-                      Icon(Icons.bookmark, size: 12, color: cs.onSurfaceVariant),
+                      Icon(Icons.bookmark, size: AppIconSize.badge, color: cs.onSurfaceVariant),
                       const SizedBox(width: 2),
                       Text(
                         chapterLabel,
@@ -129,7 +132,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
       SlideType.formula => Icons.functions,
       SlideType.example => Icons.calculate,
       SlideType.summary => Icons.checklist,
-      SlideType.quiz => Icons.quiz,
+      SlideType.quiz => Icons.quiz_outlined,
       SlideType.reference => Icons.library_books,
       SlideType.tableOfContents => Icons.list,
       null => Icons.slideshow,
@@ -182,11 +185,11 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           children: [
             Row(
               children: [
-                Icon(Icons.quiz, color: cs.tertiary),
+                Icon(Icons.quiz_outlined, color: cs.tertiary),
                 const SizedBox(width: 8),
                 Text(
                   l10n.blockTypeQuiz,
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title),
                 ),
               ],
             ),
@@ -217,7 +220,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
               Icon(
                 _quizCorrect ? Icons.check_circle : Icons.cancel,
                 color: _quizCorrect ? cs.primary : cs.error,
-                size: 32,
+                size: AppIconSize.large,
               ),
               const SizedBox(height: 8),
               Text(
@@ -230,7 +233,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
               if (widget.onStartTutor != null)
                 OutlinedButton.icon(
                   onPressed: widget.onStartTutor,
-                  icon: const Icon(Icons.smart_toy, size: 16),
+                  icon: const Icon(Icons.smart_toy, size: AppIconSize.small),
                   label: Text(l10n.aiTutor),
                 ),
             ],
@@ -301,7 +304,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                 const SizedBox(width: 8),
                 Text(
                   l10n.blockTypeExercise,
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title),
                 ),
               ],
             ),
@@ -332,7 +335,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                   if (widget.onStartTutor != null)
                     OutlinedButton.icon(
                       onPressed: widget.onStartTutor,
-                      icon: const Icon(Icons.smart_toy, size: 16),
+                      icon: const Icon(Icons.smart_toy, size: AppIconSize.small),
                       label: Text(l10n.aiTutor),
                     ),
                 ],
@@ -342,7 +345,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: cs.secondaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,12 +379,12 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           children: [
             Row(
               children: [
-                Icon(Icons.lightbulb, color: cs.tertiary, size: 20),
+                Icon(Icons.lightbulb, color: cs.tertiary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
                 Text(
                   AppLocalizations.of(context)!.blockTypeExample,
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                     color: cs.onTertiaryContainer,
                   ),
                 ),
@@ -412,12 +415,12 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           children: [
             Row(
               children: [
-                Icon(Icons.checklist, color: cs.primary, size: 20),
+                Icon(Icons.checklist, color: cs.primary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
                 Text(
                   AppLocalizations.of(context)!.blockTypeSummary,
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                     color: cs.onPrimaryContainer,
                   ),
                 ),
@@ -446,11 +449,11 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           children: [
             Row(
               children: [
-                Icon(Icons.description, color: theme.colorScheme.primary, size: 20),
+                Icon(Icons.description, color: theme.colorScheme.primary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
                 Text(
                   AppLocalizations.of(context)!.blockTypeExplanation,
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title),
                 ),
               ],
             ),
@@ -480,12 +483,12 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           children: [
             Row(
               children: [
-                Icon(icon, color: cs.tertiary, size: 20),
+                Icon(icon, color: cs.tertiary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
                 Text(
                   label,
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                     color: cs.onSurfaceVariant,
                   ),
                 ),
@@ -571,7 +574,7 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
                         RichContentRenderer(
                           content: block.content,
                           textStyle: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+                            fontWeight: AppWeight.emphasis,
                           ),
                           textAlign: TextAlign.center,
                         ),
@@ -590,7 +593,8 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      icon: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_right : Icons.chevron_left),
+                      icon: const Icon(Icons.chevron_left),
+                      tooltip: AppLocalizations.of(context)!.previous,
                       onPressed: () {
                         final current = _pageController.page?.round() ?? 0;
                         if (current > 0) {
@@ -614,7 +618,8 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
                     ),
                     const SizedBox(width: 16),
                     IconButton(
-                      icon: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right),
+                      icon: const Icon(Icons.chevron_right),
+                      tooltip: AppLocalizations.of(context)!.next,
                       onPressed: () {
                         final current = _pageController.page?.round() ?? 0;
                         if (current < blocks.length - 1) {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -228,7 +229,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               Text(
                 l10n.tokenUsageSummary,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
+                  fontWeight: AppWeight.title,
                 ),
               ),
             ],
@@ -317,7 +318,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     final prepDominant = prepTokens >= liveTokens;
     final cs = Theme.of(context).colorScheme;
     final allocStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.bold,
+          fontWeight: AppWeight.emphasis,
         );
 
     return Column(
@@ -330,7 +331,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             Text(
               l10n.tokenAllocation,
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: AppWeight.title,
                   ),
             ),
             const Spacer(),
@@ -345,7 +346,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 prepDominant ? l10n.prepDominant : l10n.liveDominant,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: prepDominant ? cs.primary : cs.error,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
               ),
             ),
@@ -418,7 +419,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
         Text(
           value,
           style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.bold,
+            fontWeight: AppWeight.emphasis,
           ),
         ),
         Text(
@@ -457,7 +458,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               Text(
                 l10n.prepQueuedSectionTitle,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
               ),
               const Spacer(),
@@ -502,7 +503,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                         ),
                   ),
                 ),
@@ -517,7 +518,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                     l10n.llmStatusQueued,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: cs.tertiary,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: AppWeight.medium,
                         ),
                   ),
                 ),
@@ -597,7 +598,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               Text(
                 l10n.preparationBudget,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: AppWeight.title,
                     ),
               ),
               const Spacer(),
@@ -724,7 +725,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       Text(
                         task.feature,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                          fontWeight: AppWeight.title,
                         ),
                       ),
                       // Vision Next-Term §0/§4.2: surface the human-readable
@@ -770,7 +771,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                   child: Text(
                     _llmTaskStatusLabel(task.status, l10n),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: FontWeight.w500),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                   ),
                 ),
               ],

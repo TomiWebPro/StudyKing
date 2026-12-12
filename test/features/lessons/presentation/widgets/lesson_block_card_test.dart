@@ -72,7 +72,7 @@ void main() {
         LessonBlockCard(block: block(type: LessonBlockType.quiz)),
       ));
 
-      expect(find.byIcon(Icons.quiz), findsOneWidget);
+      expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
       expect(find.text('Quiz'), findsOneWidget);
     });
 

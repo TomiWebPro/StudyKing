@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -28,7 +29,7 @@ class SuggestedPromptsWidget extends StatelessWidget {
             child: Text(
               l10n.suggestedPrompts,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontWeight: FontWeight.w500,
+                fontWeight: AppWeight.medium,
                 color: colorScheme.onSurfaceVariant,
               ),
             ),

@@ -10,13 +10,15 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_to_image/flutter_to_image.dart';
+
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -54,7 +56,8 @@ class _FakeLessonRepository extends LessonRepository {
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
 
-  _FakeSessionRepository({List<Session>? sessions}) : _sessions = sessions ?? [];
+  _FakeSessionRepository({List<Session>? sessions})
+    : _sessions = sessions ?? [];
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
@@ -98,7 +101,8 @@ final _lessons = [
   ),
 ];
 
-final _sessions = <Session>[]; // No sessions → no status chips in ListTile subtitles
+final _sessions =
+    <Session>[]; // No sessions → no status chips in ListTile subtitles
 
 /// Builds `LessonListScreen` wrapped in `MaterialApp` + `ProviderScope` with
 /// fakes, so the widget can read its Riverpod dependencies without Hive I/O.
@@ -117,9 +121,11 @@ final _sessions = <Session>[]; // No sessions → no status chips in ListTile su
 ///
 /// fixedStudentId per AGENTS.md — avoids StudentIdService singleton / Hive I/O.
 Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
-  final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+  final themeData = theme == ThemeMode.dark
+      ? AppTheme.darkTheme()
+      : AppTheme.lightTheme();
   return MaterialApp(
-    debugShowCheckedModeBanner: !exportingScreenshots,
+    debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -127,17 +133,21 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
     darkTheme: themeData,
     themeMode: theme,
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-      ),
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(textScale)),
       child: child!,
     ),
     // LessonListScreen already contains its own Scaffold, so no extra Scaffold
     // is needed here — nested scaffds would constrain the body.
     home: ProviderScope(
       overrides: [
-        lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository(lessons: _lessons)),
-        sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository(sessions: _sessions)),
+        lessonRepositoryProvider.overrideWithValue(
+          _FakeLessonRepository(lessons: _lessons),
+        ),
+        sessionRepositoryProvider.overrideWithValue(
+          _FakeSessionRepository(sessions: _sessions),
+        ),
         studentIdValueProvider.overrideWith((ref) => 'test-student'),
       ],
       child: LessonListScreen(
@@ -151,76 +161,7 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
   );
 }
 
-void Function(FlutterErrorDetails)? _originalOnError;
-
 void main() {
   setUpAll(loadScreenshotFonts);
-  // Golden tests compare pixels, not layout overflow. The LessonListScreen's
-  // ListTile subtitle Row may overflow at narrow phone widths — this is a
-  // pre-existing widget concern visible in the golden itself. Suppress the
-  // framework's error reporting so the test can still capture pixels.
-  setUp(() {
-    _originalOnError = FlutterError.onError;
-    FlutterError.onError = (FlutterErrorDetails details) {
-      FlutterError.dumpErrorToConsole(details);
-    };
-  });
-
-  tearDown(() {
-    FlutterError.onError = _originalOnError;
-  });
-
-  group('LessonListScreen goldens', () {
-    // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
-    // x light/dark. We loop manually because MaterialApp provides its own
-    // Theme/MediaQuery/Locale, which take precedence over the package's
-    // wrappers — so each matrix cell needs its own MaterialApp with the
-    // correct theme and locale.
-    testWidgets('matches goldens across locale x width x theme', (tester) async {
-      const locales = [Locale('en'), Locale('es')];
-      // Phone height ~ 15% of 375 width; desktop tall enough for the list.
-      final sizes = screenshotScreenSizes(const [
-        Size(375, 667),
-        Size(1200, 800),
-      ]);
-      const themes = [ThemeMode.light, ThemeMode.dark];
-
-      for (final locale in locales) {
-        for (final size in sizes) {
-          for (final theme in themes) {
-            final png = await renderWidgetToPng(
-              _buildScreen(locale, theme, 1.0),
-              size: size,
-              pixelRatio: 2.0,
-            );
-            expect(png, isNotEmpty);
-            final path = buildGoldenPath('lesson_list', locale, size, theme);
-            await expectVisualGolden(png, path);
-          }
-        }
-      }
-    });
-
-    // A text-scale sweep guards the accessibility concern from the issue
-    // (overflow at larger font sizes). Each scale gets its own MaterialApp
-    // (with textScaler applied via MediaQuery) because MaterialApp creates
-    // its own MediaQuery that overrides the package's.
-    testWidgets('text-scale sweep stays readable at 1.0x/1.5x/2.0x', (tester) async {
-      const textScales = [1.0, 1.5, 2.0];
-      const size = Size(375, 800);
-
-      for (final textScale in textScales) {
-        final png = await renderWidgetToPng(
-          _buildScreen(const Locale('en'), ThemeMode.light, textScale),
-          size: size,
-          pixelRatio: 2.0,
-        );
-        expect(png, isNotEmpty);
-        final path = buildGoldenPathWithTextScale(
-          'lesson_list', const Locale('en'), size, textScale, ThemeMode.light,
-        );
-        await expectVisualGolden(png, path);
-      }
-    });
-  });
+  visualMatrix('lesson_list', _buildScreen);
 }

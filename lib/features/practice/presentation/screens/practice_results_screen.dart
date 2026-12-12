@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -62,7 +64,7 @@ class PracticeResultsScreen extends StatelessWidget {
             children: [
               Text(
                 l10n.practiceComplete,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
               ),
               SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
               MergeSemantics(
@@ -80,7 +82,7 @@ class PracticeResultsScreen extends StatelessWidget {
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                 Text(
                   l10n.topicBreakdown,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
                 ),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                 ...topicBreakdown.entries.map((e) => _buildStatRow(
@@ -155,14 +157,14 @@ class PracticeResultsScreen extends StatelessWidget {
                             color: item.isCorrect
                                 ? Theme.of(ctx).colorScheme.primary
                                 : Theme.of(ctx).colorScheme.error,
-                            size: 20,
+                            size: AppIconSize.inline,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               '${l10n.correctAnswers} ${i + 1}',
                               style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
+                                fontWeight: AppWeight.title,
                               ),
                             ),
                           ),
@@ -190,7 +192,7 @@ class PracticeResultsScreen extends StatelessWidget {
                             '${l10n.correctAnswer}: ${item.correctAnswer}',
                             style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                               color: Theme.of(ctx).colorScheme.primary,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: AppWeight.title,
                             ),
                           ),
                         ),
@@ -222,7 +224,7 @@ class PracticeResultsScreen extends StatelessWidget {
       children: [
         Text(
           l10n.answerSourceBreakdown,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         if (manualQs.isNotEmpty) ...[
@@ -264,7 +266,7 @@ class PracticeResultsScreen extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(label, style: Theme.of(context).textTheme.bodyLarge),
-        Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.bold)),
+        Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
       ],
     );
   }
