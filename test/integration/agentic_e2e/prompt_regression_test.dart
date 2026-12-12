@@ -34,6 +34,9 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../helpers/hive_init_helper.dart';
 import 'fakes.dart';
+import 'scenario_validation_test.dart' show buildMentorContextWithProviderConfig;
+import '../../features/mentor/services/mentor_service_test.dart'
+    show createMentorService, FakeProgressTracker;
 
 /// Directory where golden transcript files are stored.
 final Directory goldensDir =
@@ -174,19 +177,19 @@ void main() {
 
   group('Prompt regression harness', () {
     group('teaching system prompt (tutorMessage)', () {
-      test('matches golden transcript v1', () async {
+      // Reviewer note for v2: the tutor now receives the supported math,
+      // chart and table syntax. The lesson plan template stays at v1.
+      test('matches golden transcript v2', () async {
         final rendered = renderTeachingTutorPrompt();
         await assertMatchesGolden(
           rendered,
-          '${goldensDir.path}/teaching_tutor_prompt_v1.txt',
+          '${goldensDir.path}/teaching_tutor_prompt_v2.txt',
         );
       });
 
       test('version is tracked on ConversationPromptSet', () {
         const set = ConversationPromptSet(localeName: 'en');
-        // version defaults to 1 — changing this default requires
-        // creating a _v2 golden file.
-        expect(set.version, 1);
+        expect(set.version, 2);
       });
 
       test('rendering is deterministic across calls', () {
@@ -207,7 +210,7 @@ void main() {
 
       test('version is tracked on ConversationPromptSet', () {
         const set = ConversationPromptSet(localeName: 'en');
-        expect(set.version, 1);
+        expect(set.version, 2);
       });
     });
 
@@ -324,16 +327,11 @@ void main() {
       // No crash — the loop is constructible without a configured provider.
     });
 
-    test('Step 3: provider config NOT in mentor context prompt — gap trace',
-        () {
-      // The mentor context prompt (mentor_context_builder.dart) does NOT
-      // query LlmConfiguration / provider settings. So the LLM cannot
-      // advise on provider status.
-      const mentorPrompt = 'You are a helpful academic mentor.';
-      expect(mentorPrompt.contains('OpenRouter'), isFalse);
-      expect(mentorPrompt.contains('backup'), isFalse);
-      expect(mentorPrompt.contains('Ollama'), isFalse);
-      expect(mentorPrompt.contains('provider'), isFalse);
+    test('the mentor context includes primary and backup providers', () async {
+      final prompt = await buildMentorContextWithProviderConfig();
+      expect(prompt, contains('OpenRouter'));
+      expect(prompt, contains('Ollama'));
+      expect(prompt, contains('Backup'));
     });
 
     test('Step 3: tool/context audit for provider switch scenario', () {
@@ -357,57 +355,21 @@ void main() {
       expect(audit, contains('all needed tools available'));
     });
 
-    test('Verdict trace: provider-config scenario produces FAIL trace', () {
-      final trace = <String>[];
-      var allPass = true;
-
-      // Step 1: no crash without API key — PASS
-      trace.add('Step 1: PASS — app does not crash without API key '
-          '(AgentLoop constructible with empty config)');
-
-      // Step 2: settings screen exists — PASS (verified in scenario file)
-      trace.add('Step 2: PASS — Settings → AI Provider screen exists '
-          '(verified in dry-run-test/scenario_api_key_missing.md)');
-
-      // Step 3: provider switch via agent tool — PASS (SwitchProviderTool now registered)
-      trace.add('Step 3: PASS — switch_provider agent tool is registered '
-          'in llmAgentToolsProvider (lib/core/providers/llm_agent_providers.dart)');
-
-      // Step 4: B4 failover handles network errors — PASS
-      trace.add('Step 4: PASS — B4 failover + timeouts handle network issues '
-          '(llm_chat_service.dart _streamWithFallback)');
-
-      // Step 5: low-end device heavy prep deferral — PASS
-      // SystemMonitorService is implemented at
-      // lib/core/services/system_monitor_service.dart:20 and wired into the
-      // provider tree at lib/core/providers/llm_providers.dart:28.
-      // The IdleExecutor consults canRunHeavyPrepNow() before running heavy
-      // tasks; the overworked-student scenario audit (scenario_validation_test.dart)
-      // confirms schedule_rest_day is FOUND.
-      trace.add('Step 5: PASS — SystemMonitorService exists; heavy prep '
-          'defers under CPU/battery pressure '
-          '(system_monitor_service.dart canRunHeavyPrepNow)');
-      allPass = false;
-
-      // Step 6: no subjects → mentor guides to create plan — PARTIAL
-      trace.add('Step 6: PARTIAL — hasMeaningfulData() yields generic '
-          'message, not a syllabus-guided prompt');
-
-      // ignore: avoid_print
-      print('=== Provider-config scenario trace ===');
-      for (final line in trace) {
-        // ignore: avoid_print
-        print(line);
+    // Exercise the real keyless path instead of printing a fixed scenario
+    // verdict that could never change after onboarding was implemented.
+    test('a new student gets localized next steps without an API key', () async {
+      for (final language in ['en', 'es']) {
+        final tracker = FakeProgressTracker()..setStats({'totalAttempts': 0});
+        final mentor = createMentorService(
+          progressTracker: tracker,
+          localeName: language,
+        );
+        final reply = await mentor.chat('Hello').join();
+        final l10n = lookupAppLocalizations(Locale(language));
+        expect(reply, contains(l10n.mentorNoSubjects));
+        expect(reply, contains(l10n.mentorFirstSteps));
+        expect(reply, contains(language == 'es' ? 'temario' : 'syllabus'));
       }
-      // ignore: avoid_print
-      print('Verdict: FAILURES DETECTED');
-      // ignore: avoid_print
-      print('=== End trace ===');
-
-      // At least one FAIL step exists — the gap is real.
-      expect(allPass, isFalse,
-          reason: 'Provider-config scenario has FAIL/PARTIAL steps — '
-              'see dry-run-test/scenario_api_key_missing.md');
     });
   });
 }

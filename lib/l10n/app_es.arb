@@ -355,6 +355,16 @@
   "@practiceSpecificTopics": {
     "description": "Subtitle for topic focus mode"
   },
+  "dashboardLoadFailed": "No se pudo cargar el panel.",
+  "plannerLoadFailed": "No se pudo cargar el planificador.",
+  "practiceLoadFailed": "No se pudo cargar la práctica.",
+  "tutorLoadFailed": "No se pudo iniciar el tutor.",
+  "mentorLoadFailed": "No se pudo iniciar el mentor.",
+  "checkApiSettingsHint": "Revisa la configuración de la API en Ajustes e inténtalo de nuevo.",
+  "weakAreasLoadFailed": "No se pudieron cargar las áreas débiles.",
+  "@weakAreasLoadFailed": {"description": "Failure to retrieve weak topics"},
+  "chartData": "Ver datos",
+  "@chartData": {"description": "Toggle the data table below a graph"},
   "weakAreas": "Áreas por mejorar",
   "@weakAreas": {
     "description": "Weak areas mode title"
@@ -3479,6 +3489,7 @@
   "@mentorApiKeyMissing": {
     "description": "Message when API key is missing for mentor chat"
   },
+  "mentorFirstSteps": "• Crear un plan de estudio. Prueba con «Organiza mis estudios para 30 días».\n• Empezar con un programa estándar. Prueba con «Sugiere un programa».\n• Subir el temario o tus apuntes.\n\n¿Qué opción prefieres?",
   "mentorNoSubjects": "Aún no ha añadido ninguna materia. ¿Le gustaría ayuda para configurar su primera materia?",
   "@mentorNoSubjects": {
     "description": "Mentor message when no subjects exist"
@@ -4992,7 +5003,12 @@
   "@fetchAndScrape": {
     "description": "Button label to fetch and scrape URL content"
   },
-  "hoursAbbreviation": "{hours}h",
+  "minutesShort": "{minutes} min",
+  "@minutesShort": {
+    "description": "Short focus duration in the activity calendar",
+    "placeholders": { "minutes": { "type": "int" } }
+  },
+  "hoursAbbreviation": "{hours}\u00a0h",
   "@hoursAbbreviation": {
     "description": "Hours abbreviation with formatted number",
     "placeholders": {

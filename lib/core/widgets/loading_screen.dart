@@ -10,7 +10,7 @@ class LoadingScreen extends StatelessWidget {
 
   const LoadingScreen({
     super.key,
-    this.strokeWidth = 3,
+    this.strokeWidth = 4,
     this.color,
     this.message,
     this.semanticsLabel,
@@ -19,7 +19,8 @@ class LoadingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final effectiveLabel = semanticsLabel ?? message ?? l10n?.loading ?? 'Loading';
+    final effectiveLabel =
+        semanticsLabel ?? message ?? l10n?.loading ?? 'Loading';
 
     return LoadingIndicator(
       message: message,

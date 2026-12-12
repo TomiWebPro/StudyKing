@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,8 +54,11 @@ class AdherenceBanner extends ConsumerWidget {
                     children: [
                       if (isAbsence) ...[
                         TextButton.icon(
-                          onPressed: () => _showCatchUpSheet(context, ref, l10n, state),
-                          icon: const Icon(Icons.play_arrow, size: AppIconSize.small),
+                          onPressed: () => showCatchUpSheet(context, ref),
+                          icon: const Icon(
+                            Icons.play_arrow,
+                            size: AppIconSize.small,
+                          ),
                           label: Text(l10n.catchUp),
                         ),
                       ] else ...[
@@ -62,7 +66,10 @@ class AdherenceBanner extends ConsumerWidget {
                           onPressed: () => ref
                               .read(plannerProvider.notifier)
                               .redistributeWorkload(missedMinutes, l10n),
-                          icon: const Icon(Icons.refresh, size: AppIconSize.small),
+                          icon: const Icon(
+                            Icons.refresh,
+                            size: AppIconSize.small,
+                          ),
                           label: Text(l10n.redistribute),
                         ),
                         const SizedBox(width: 8),
@@ -71,7 +78,10 @@ class AdherenceBanner extends ConsumerWidget {
                             onPressed: () => ref
                                 .read(plannerProvider.notifier)
                                 .regenerateFromAdherence(l10n),
-                            icon: const Icon(Icons.refresh, size: AppIconSize.small),
+                            icon: const Icon(
+                              Icons.refresh,
+                              size: AppIconSize.small,
+                            ),
                             label: Text(l10n.regeneratePlan),
                           ),
                       ],
@@ -80,68 +90,6 @@ class AdherenceBanner extends ConsumerWidget {
                 ],
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showCatchUpSheet(BuildContext context, WidgetRef ref, AppLocalizations l10n, PlannerState state) {
-    final daysAway = state.adherenceDeviation is AbsenceDeviation
-        ? (state.adherenceDeviation as AbsenceDeviation).daysSinceLastActivity
-        : 3;
-    final notifier = ref.read(plannerProvider.notifier);
-
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.catchUpTitle,
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(l10n.catchUpDescription(daysAway),
-                style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy('redistribute:all', daysAway, l10n);
-                },
-                icon: const Icon(Icons.refresh),
-                label: Text(l10n.catchUpRedistribute),
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy('extend', daysAway, l10n);
-                },
-                icon: const Icon(Icons.date_range),
-                label: Text(l10n.catchUpExtend(daysAway)),
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy('regenerate', daysAway, l10n);
-                },
-                icon: const Icon(Icons.refresh),
-                label: Text(l10n.regeneratePlan),
-              ),
-            ),
-            const SizedBox(height: 8),
           ],
         ),
       ),

@@ -518,6 +518,54 @@ abstract class AppLocalizations {
   /// **'Practice specific topics'**
   String get practiceSpecificTopics;
 
+  /// Localized load error for dashboardLoadFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the dashboard.'**
+  String get dashboardLoadFailed;
+
+  /// Localized load error for plannerLoadFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the planner.'**
+  String get plannerLoadFailed;
+
+  /// Localized load error for practiceLoadFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load practice.'**
+  String get practiceLoadFailed;
+
+  /// Localized load error for tutorLoadFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start the tutor.'**
+  String get tutorLoadFailed;
+
+  /// Localized load error for mentorLoadFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start the mentor.'**
+  String get mentorLoadFailed;
+
+  /// Localized load error for checkApiSettingsHint
+  ///
+  /// In en, this message translates to:
+  /// **'Check your API configuration in Settings and try again.'**
+  String get checkApiSettingsHint;
+
+  /// Failure to retrieve weak topics
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load weak areas.'**
+  String get weakAreasLoadFailed;
+
+  /// Toggle the data table below a graph
+  ///
+  /// In en, this message translates to:
+  /// **'View data'**
+  String get chartData;
+
   /// Weak areas mode title
   ///
   /// In en, this message translates to:
@@ -4484,6 +4532,12 @@ abstract class AppLocalizations {
   /// **'AI service not configured.'**
   String get mentorApiKeyMissing;
 
+  /// Actions offered to new students when the mentor is offline
+  ///
+  /// In en, this message translates to:
+  /// **'• Create a study plan. Try “Plan my studies for 30 days.”\n• Start with a standard curriculum. Try “Suggest a curriculum.”\n• Upload a syllabus or your notes.\n\nWhich would you like to try?'**
+  String get mentorFirstSteps;
+
   /// Mentor message when no subjects exist
   ///
   /// In en, this message translates to:
@@ -6325,6 +6379,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Fetch & Scrape'**
   String get fetchAndScrape;
+
+  /// Short focus duration in the activity calendar
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes}m'**
+  String minutesShort(int minutes);
 
   /// Hours abbreviation with formatted number
   ///

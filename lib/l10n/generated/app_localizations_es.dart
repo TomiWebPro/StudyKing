@@ -310,6 +310,31 @@ class AppLocalizationsEs extends AppLocalizations {
   String get practiceSpecificTopics => 'Practique temas específicos';
 
   @override
+  String get dashboardLoadFailed => 'No se pudo cargar el panel.';
+
+  @override
+  String get plannerLoadFailed => 'No se pudo cargar el planificador.';
+
+  @override
+  String get practiceLoadFailed => 'No se pudo cargar la práctica.';
+
+  @override
+  String get tutorLoadFailed => 'No se pudo iniciar el tutor.';
+
+  @override
+  String get mentorLoadFailed => 'No se pudo iniciar el mentor.';
+
+  @override
+  String get checkApiSettingsHint =>
+      'Revisa la configuración de la API en Ajustes e inténtalo de nuevo.';
+
+  @override
+  String get weakAreasLoadFailed => 'No se pudieron cargar las áreas débiles.';
+
+  @override
+  String get chartData => 'Ver datos';
+
+  @override
   String get weakAreas => 'Áreas por mejorar';
 
   @override
@@ -2679,6 +2704,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mentorApiKeyMissing => 'Servicio de IA no configurado.';
 
   @override
+  String get mentorFirstSteps =>
+      '• Crear un plan de estudio. Prueba con «Organiza mis estudios para 30 días».\n• Empezar con un programa estándar. Prueba con «Sugiere un programa».\n• Subir el temario o tus apuntes.\n\n¿Qué opción prefieres?';
+
+  @override
   String get mentorNoSubjects =>
       'Aún no ha añadido ninguna materia. ¿Le gustaría ayuda para configurar su primera materia?';
 
@@ -3785,8 +3814,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get fetchAndScrape => 'Obtener y extraer';
 
   @override
+  String minutesShort(int minutes) {
+    return '$minutes min';
+  }
+
+  @override
   String hoursAbbreviation(String hours) {
-    return '${hours}h';
+    return '$hours h';
   }
 
   @override

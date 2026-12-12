@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/study_chart.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -159,7 +161,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         return;
       }
 
-      final effectiveSystem = widget.systemPrompt ?? l10n.quickGuideSystemPrompt;
+      final effectiveSystem = widget.systemPrompt ?? '${l10n.quickGuideSystemPrompt}\n$studyVisualGuide';
       final savedModel = ref.read(selectedModelProvider);
       final provider = ref.read(llmProviderProvider);
       final effectiveModelId = savedModel.isNotEmpty
@@ -346,7 +348,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         ],
       ),
       body: SafeArea(
-        child: Column(
+        child: Center(child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
+          child: Column(
           children: [
             if (_getLlmService().config.apiKey.isEmpty)
               _buildApiKeyBanner(l10n, theme),
@@ -383,7 +387,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
               semanticsHint: l10n.messageInputHint,
             ),
           ],
-        ),
+        ))),
       ),
     );
   }

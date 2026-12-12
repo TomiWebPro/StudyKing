@@ -42,7 +42,7 @@ class PracticeSessionStatsBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final scoreValue = currentIndex > 0 ? formatPercent(correctAnswers / (currentIndex + 1) * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0) : formatPercent(0, l10n.localeName, minFractionDigits: 0);
+    final scoreValue = currentIndex > 0 ? formatPercentWhole(correctAnswers / (currentIndex + 1) * 100, l10n.localeName) : formatPercentWhole(0, l10n.localeName);
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       color: Theme.of(context).colorScheme.surfaceContainerHighest,

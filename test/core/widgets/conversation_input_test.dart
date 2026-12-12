@@ -12,6 +12,32 @@ Widget wrapApp(Widget child) {
 }
 
 void main() {
+  testWidgets('phone input retains the whole line above attachment tools', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      wrapApp(
+        ConversationInput(
+          controller: controller,
+          hintText: 'Ask',
+          sendTooltip: 'Send',
+          onSend: () {},
+          leading: const SizedBox(width: 144, height: 48),
+        ),
+      ),
+    );
+    final field = tester.getRect(find.byType(TextField));
+    expect(field.width, greaterThan(290));
+    expect(
+      field.bottom,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(IconButton)).dy),
+    );
+  });
   group('ConversationInput', () {
     testWidgets('renders text field with controller and hint', (tester) async {
       final controller = TextEditingController();

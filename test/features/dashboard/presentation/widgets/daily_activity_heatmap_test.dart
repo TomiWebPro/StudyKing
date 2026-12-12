@@ -87,16 +87,27 @@ void main() {
           await tester.pumpAndSettle();
           final strip = tester.getRect(find.byType(SingleChildScrollView));
           final cell = tester.getSize(find.byKey(ValueKey(anchor)));
+          expect(cell.width, greaterThanOrEqualTo(24));
           expect(strip.width % cell.width, closeTo(0, .01));
           expect(
             tester.getRect(find.text('More')).right,
             closeTo(strip.right, 1),
           );
           expect(find.text('Oct 2026'), findsOneWidget);
+          expect(find.text('Oct 2025'), findsNothing);
           expect(
-            find.text('Oct 2025'),
-            width == 375 ? findsNothing : findsOneWidget,
+            tester
+                .widgetList<Scrollbar>(find.byType(Scrollbar))
+                .any((bar) => bar.thumbVisibility == true),
+            isTrue,
           );
+          final scroll = tester
+              .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+              .controller!;
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expect(find.text('Oct 2025'), findsOneWidget);
+          expect(find.text('Nov'), findsOneWidget);
           for (final label
               in find
                   .textContaining(RegExp(r'^[A-Z][a-z]{2}( \d{4})?$'))
@@ -105,6 +116,8 @@ void main() {
             expect(rect.left, greaterThanOrEqualTo(strip.left));
             expect(rect.right, lessThanOrEqualTo(strip.right));
           }
+          scroll.jumpTo(0);
+          await tester.pumpAndSettle();
         }
       },
     );
@@ -135,7 +148,7 @@ void main() {
         double? previous;
         for (var level = 0; level < 5; level++) {
           final day = find.byKey(ValueKey(DateTime(2026, 10, 19 + level)));
-          expect(tester.getSize(day).height, greaterThanOrEqualTo(16));
+          expect(tester.getSize(day).height, greaterThanOrEqualTo(24));
           final box = tester.widget<Container>(
             find.descendant(of: day, matching: find.byType(Container)).first,
           );

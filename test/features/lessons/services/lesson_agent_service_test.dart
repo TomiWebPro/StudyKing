@@ -177,6 +177,21 @@ void main() {
         expect(lesson.blocks[1].order, 1);
       });
 
+      test('a JSON wrapper preserves the chart fence inside a slide', () async {
+        const chart = '```line Distance\nt | d\n0 | 0\n1 | 2\n```';
+        final json = jsonEncode([
+          {'type': 'slide', 'content': chart, 'order': 0},
+        ]);
+        fakeLlm.setResult(Result.success('```json\n$json\n```'));
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Distance',
+          localeName: 'en',
+        );
+        expect(lesson!.blocks.single.content, chart);
+      });
+
       test('persists lesson in repository', () async {
         await service.generateLesson(
           subjectId: 'sub-1',

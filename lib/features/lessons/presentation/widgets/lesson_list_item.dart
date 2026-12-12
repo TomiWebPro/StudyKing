@@ -29,7 +29,10 @@ class LessonListItem extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final unavailable = lesson.blocks.isEmpty;
-    final textStyle = unavailable ? TextStyle(color: muted) : null;
+    final textStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
+      color: unavailable ? muted : Theme.of(context).colorScheme.onSurface,
+      fontWeight: FontWeight.w600,
+    );
     return Card(
       margin: EdgeInsets.only(bottom: ResponsiveUtils.verticalSpacing(context)),
       child: ListTile(
@@ -38,7 +41,14 @@ class LessonListItem extends StatelessWidget {
         leading: unavailable
             ? RowLeading.icon(Icons.book, color: muted)
             : _statusIcon(context),
-        title: Text(lesson.title, style: textStyle),
+        title: Text(
+          lesson.title,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: unavailable
+                ? muted
+                : Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
         subtitle: Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -59,10 +69,9 @@ class LessonListItem extends StatelessWidget {
               _statusChip(context, status!, l10n),
           ],
         ),
-        trailing: Icon(
-          unavailable ? Icons.hourglass_empty : Icons.chevron_right,
-          color: unavailable ? muted : null,
-        ),
+        trailing: unavailable
+            ? Icon(Icons.hourglass_empty, color: muted)
+            : const DirectionalChevron(),
         onTap: lesson.blocks.isEmpty ? null : onTap,
       ),
     );

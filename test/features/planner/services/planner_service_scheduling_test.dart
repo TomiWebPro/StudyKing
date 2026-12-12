@@ -620,6 +620,32 @@ void main() {
       expect(saved.lessonReady, isFalse);
     });
 
+    test('cancelled bookings do not consume prep tokens or get relinked', () async {
+      var called = false;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
+          called = true;
+          return buildLesson();
+        }),
+        idleExecutor: executor,
+      );
+      await svc.scheduleLesson(
+        topicId: 'topic-1', topicTitle: 'Kinematics', subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      await svc.cancelLesson((await repo.getAll()).data!.single.id);
+      expect((await executor.prepTasks.single.run())['success'], isFalse);
+      expect(called, isFalse);
+      expect((await repo.getAll()).data!.single.lessonIds, isEmpty);
+    });
+
     test('does not enqueue prep when topicId is empty', () async {
       final svc = createPlannerService(
         repository: masteryRepo,

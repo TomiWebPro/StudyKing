@@ -308,6 +308,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get practiceSpecificTopics => 'Practice specific topics';
 
   @override
+  String get dashboardLoadFailed => 'Could not load the dashboard.';
+
+  @override
+  String get plannerLoadFailed => 'Could not load the planner.';
+
+  @override
+  String get practiceLoadFailed => 'Could not load practice.';
+
+  @override
+  String get tutorLoadFailed => 'Could not start the tutor.';
+
+  @override
+  String get mentorLoadFailed => 'Could not start the mentor.';
+
+  @override
+  String get checkApiSettingsHint =>
+      'Check your API configuration in Settings and try again.';
+
+  @override
+  String get weakAreasLoadFailed => 'Could not load weak areas.';
+
+  @override
+  String get chartData => 'View data';
+
+  @override
   String get weakAreas => 'Weak Areas';
 
   @override
@@ -2650,6 +2675,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mentorApiKeyMissing => 'AI service not configured.';
 
   @override
+  String get mentorFirstSteps =>
+      '• Create a study plan. Try “Plan my studies for 30 days.”\n• Start with a standard curriculum. Try “Suggest a curriculum.”\n• Upload a syllabus or your notes.\n\nWhich would you like to try?';
+
+  @override
   String get mentorNoSubjects =>
       'You haven\'t added any subjects yet. Would you like help setting up your first subject?';
 
@@ -3743,6 +3772,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get fetchAndScrape => 'Fetch & Scrape';
+
+  @override
+  String minutesShort(int minutes) {
+    return '${minutes}m';
+  }
 
   @override
   String hoursAbbreviation(String hours) {

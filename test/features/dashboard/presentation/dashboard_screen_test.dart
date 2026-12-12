@@ -547,7 +547,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('80.0%'), findsOneWidget);
+        expect(find.text('80%'), findsOneWidget);
         expect(find.text('12.5h'), findsOneWidget);
         expect(find.text('15'), findsOneWidget);
         expect(find.text('8'), findsOneWidget);
@@ -568,7 +568,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('0.0%'), findsAtLeast(1));
+        expect(find.text('0%'), findsAtLeast(1));
         expect(find.text('0.0h'), findsOneWidget);
       });
 
@@ -605,7 +605,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('100.0%'), findsOneWidget);
+        expect(find.text('100%'), findsOneWidget);
         expect(find.text('999.9h'), findsOneWidget);
         expect(find.text(formatCompactNumber(9999, 'en')), findsOneWidget);
         expect(find.text('500'), findsOneWidget);

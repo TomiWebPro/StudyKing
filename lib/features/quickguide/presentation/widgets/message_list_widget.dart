@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
-import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 
 class MessageListWidget extends StatelessWidget {
@@ -19,14 +18,11 @@ class MessageListWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView.builder(
       controller: scrollController,
-      padding: ResponsiveUtils.listPadding(context),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: messages.length,
       itemBuilder: (context, index) {
         final message = messages[index];
-        return ChatBubble(
-          message: message,
-          reduceMotion: reduceMotion,
-        );
+        return ChatBubble(message: message, reduceMotion: reduceMotion);
       },
     );
   }

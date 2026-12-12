@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
@@ -83,7 +85,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _showSlides = false;
   bool _isSending = false;
   bool _initError = false;
-  String _initErrorMessage = '';
   String? _retryMessage;
 
   /// Screen-level message list that mirrors the manager history plus a
@@ -148,7 +149,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
-    _startLesson();
+    if (mounted) await _startLesson();
   }
 
   Future<void> _startLesson() async {
@@ -165,7 +166,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         localeName: l10n.localeName,
       );
 
+      if (!mounted) return;
       _lessonPlan = manager.lessonPlan;
+      _timer?.cancel();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
@@ -193,10 +196,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     } catch (e) {
       _logger.w('Failed to initialize tutor conversation', e);
       if (mounted) {
-        final l10n = AppLocalizations.of(context)!;
         setState(() {
           _initError = true;
-          _initErrorMessage = l10n.tutorInitFailedGeneric;
         });
       }
     }
@@ -212,10 +213,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     final greeting = widget.scheduledSessionId != null
         ? l10n.scheduledLessonGreeting(widget.topicTitle)
         : l10n.readyToLearnAbout(widget.topicTitle);
+    // Keep the first explanation at its beginning, even if it streams
+    // enough content to fill several screens.
     _initialPrompt = greeting;
     _beginStreamingExchange();
     setState(() {});
-    _scrollToBottom();
 
     try {
       await for (final chunk in _manager!.sendMessage(greeting)) {
@@ -223,17 +225,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         buffer.write(chunk);
         _updateStreamingMessage(buffer);
         setState(() {});
-        _scrollToBottom();
       }
       _finishStreamingExchange();
     } catch (e) {
       _logger.w('Initial greeting failed: $e');
+      _timer?.cancel();
       _finalizeStreamingMessage();
       if (mounted) {
-        final l10n = AppLocalizations.of(context)!;
         setState(() {
           _initError = true;
-          _initErrorMessage = l10n.tutorInitFailedGeneric;
         });
       }
     }
@@ -249,7 +249,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
     }
-    _scrollToBottom();
 
     // If this session was launched with a pre-roll context prompt (e.g. from
     // the practice screen "Ask Tutor" button), deliver it as the first user
@@ -337,6 +336,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
     }
+    if (!mounted) return;
     _scrollToBottom();
     _inputFocusNode.requestFocus();
   }
@@ -416,19 +416,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, ImageSource.camera),
-            child: ListTile(
-              leading: const Icon(Icons.camera_alt),
-              title: Text(l10n.camera),
-              contentPadding: EdgeInsets.zero,
-            ),
+            child: MenuActionLabel(Icons.camera_alt, l10n.camera),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, ImageSource.gallery),
-            child: ListTile(
-              leading: const Icon(Icons.photo_library),
-              title: Text(l10n.gallery),
-              contentPadding: EdgeInsets.zero,
-            ),
+            child: MenuActionLabel(Icons.photo_library, l10n.gallery),
           ),
         ],
       ),
@@ -830,37 +822,18 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     String label, {
     Color? color,
   }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: (color ?? Theme.of(context).colorScheme.primary).withValues(
-          alpha: 0.1,
-        ),
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: AppIconSize.small,
-            color: color ?? Theme.of(context).colorScheme.primary,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: color ?? Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        ],
-      ),
+    final cs = Theme.of(context).colorScheme;
+    return StatusBadge(
+      icon: icon,
+      label: label,
+      foreground: cs.onSurface,
+      background: (color ?? cs.primary).withValues(alpha: 0.12),
     );
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (mounted && _scrollController.hasClients) {
         final reduceMotion =
             ref.read(settingsProvider).reduceMotion ||
             MediaQuery.disableAnimationsOf(context);
@@ -903,72 +876,49 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       },
       child: Scaffold(
         appBar: ScreenAppBar(
+          toolbarHeight: ScreenAppBar.heightFor(context),
+          maxWidth: ResponsiveUtils.formMaxWidth,
           title: Text(widget.topicTitle),
-          actions: [
+          commands: [
             if (_isInitialized && _manager != null) ...[
-              if (_tutorService.currentLessonBlocks != null &&
-                  _tutorService.currentLessonBlocks!.isNotEmpty)
-                IconButton(
-                  icon: Icon(
-                    _showSlides ? Icons.chat_bubble_outline : Icons.slideshow,
-                  ),
-                  tooltip: _showSlides ? l10n.chat : l10n.slides,
-                  onPressed: () => setState(() {
+              if (_lessonBlocks.isNotEmpty)
+                AppBarAction(
+                  _showSlides ? Icons.chat_bubble_outline : Icons.slideshow,
+                  _showSlides ? l10n.chat : l10n.slides,
+                  () => setState(() {
                     _showSlides = !_showSlides;
                     if (_showSlides) _manager?.markSlidesUsed();
                   }),
+                  primary: true,
                 ),
-              if (_isInitialized && _manager != null)
-                IconButton(
-                  icon: Icon(
-                    _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
-                  ),
-                  tooltip: _voiceOutputEnabled
-                      ? l10n.speakerDisable
-                      : l10n.speakerEnable,
-                  onPressed: () {
-                    setState(() {
-                      _voiceOutputEnabled = !_voiceOutputEnabled;
-                      _manager!.enableVoiceOutput = _voiceOutputEnabled;
-                    });
-                  },
-                ),
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert),
-                tooltip: l10n.moreOptions,
-                onSelected: (value) {
-                  if (value == 'clear') {
-                    _clearConversation();
-                  } else if (value == 'end') {
-                    _showEndLessonConfirmation();
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: 'end',
-                    child: ListTile(
-                      leading: const Icon(Icons.stop_circle_outlined),
-                      title: Text(l10n.endLesson),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'clear',
-                    child: ListTile(
-                      leading: const Icon(Icons.refresh),
-                      title: Text(l10n.clearConversation),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                ],
+              AppBarAction(
+                _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
+                _voiceOutputEnabled ? l10n.speakerDisable : l10n.speakerEnable,
+                () => setState(() {
+                  _voiceOutputEnabled = !_voiceOutputEnabled;
+                  _manager!.enableVoiceOutput = _voiceOutputEnabled;
+                }),
+                primary: true,
+              ),
+              AppBarAction(
+                Icons.stop_circle_outlined,
+                l10n.endLesson,
+                _showEndLessonConfirmation,
+              ),
+              AppBarAction(
+                Icons.refresh,
+                l10n.clearConversation,
+                _clearConversation,
               ),
             ],
           ],
         ),
         body: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: ResponsiveUtils.flowMaxWidth,
+            constraints: BoxConstraints(
+              maxWidth:
+                  ResponsiveUtils.formMaxWidth +
+                  ResponsiveUtils.screenPadding(context).horizontal,
             ),
             child: Column(
               children: [
@@ -988,7 +938,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                     ],
                   ),
                 if (_initError)
-                  _buildInitErrorCard(l10n)
+                  Expanded(child: _buildInitErrorCard(l10n))
                 else
                   Expanded(
                     child: _isInitialized && _manager != null
@@ -1060,13 +1010,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                     leading: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        VoiceBar(
-                          controller: voiceController,
-                          onTranscriptionSubmitted: _onTranscriptionSubmitted,
-                          isEnabled: _isInitialized && !_isSending,
-                          reduceMotion:
-                              ref.watch(settingsProvider).reduceMotion ||
-                              MediaQuery.disableAnimationsOf(context),
+                        Flexible(
+                          child: VoiceBar(
+                            controller: voiceController,
+                            onTranscriptionSubmitted: _onTranscriptionSubmitted,
+                            isEnabled: _isInitialized && !_isSending,
+                            reduceMotion:
+                                ref.watch(settingsProvider).reduceMotion ||
+                                MediaQuery.disableAnimationsOf(context),
+                          ),
                         ),
                         IconButton(
                           icon: const Icon(Icons.image_outlined),
@@ -1098,21 +1050,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const LoadingIndicator(),
-          const SizedBox(height: 24),
-          Text(
-            l10n.startingLesson,
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${l10n.loading}...',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
+          LoadingIndicator(message: l10n.startingLesson),
           const SizedBox(height: 32),
           OutlinedButton.icon(
             onPressed: () => Navigator.of(context).pop(),
@@ -1190,58 +1128,18 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Widget _buildInitErrorCard(AppLocalizations l10n) {
-    return Center(
-      child: Padding(
-        padding: ResponsiveUtils.screenPadding(context),
-        child: Card(
-          color: Theme.of(context).colorScheme.errorContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.error_outline,
-                  size: AppIconSize.display,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _initErrorMessage,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: Theme.of(context).colorScheme.onErrorContainer,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          Navigator.pushNamed(context, AppRoutes.apiConfig),
-                      icon: const Icon(Icons.settings),
-                      label: Text(l10n.goToSettings),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _initError = false;
-                          _initErrorMessage = '';
-                        });
-                        _initializeTutor();
-                      },
-                      icon: const Icon(Icons.refresh),
-                      label: Text(l10n.retry),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
+    return ErrorRetryWidget(
+      title: l10n.tutorLoadFailed,
+      message: l10n.checkApiSettingsHint,
+      secondaryAction: OutlinedButton.icon(
+        onPressed: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
+        icon: const Icon(Icons.settings),
+        label: Text(l10n.goToSettings),
       ),
+      onRetry: () {
+        setState(() => _initError = false);
+        _initializeTutor();
+      },
     );
   }
 
@@ -1353,7 +1251,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
 
     return Align(
-      alignment: Alignment.bottomCenter,
+      alignment: Alignment.topCenter,
       child: ListView.builder(
         controller: _scrollController,
         shrinkWrap: true,
@@ -1400,7 +1298,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Widget _buildSlidesView() {
     final blocks = _lessonBlocks;
-    return SlidesPresentationWidget(blocks: blocks);
+    return SlidesPresentationWidget(
+      blocks: blocks,
+      onClose: () => setState(() => _showSlides = false),
+    );
   }
 }
 

@@ -60,15 +60,21 @@ class EmptyStateWidget extends StatelessWidget {
               ],
               if (actionLabel != null && onAction != null) ...[
                 const SizedBox(height: 24),
-                FilledButton.icon(
-                  onPressed: onAction,
-                  icon: actionIcon == null ? null : Icon(actionIcon),
-                  label: Text(actionLabel!),
+                SizedBox(
+                  width: footer == null ? null : 320,
+                  child: FilledButton.icon(
+                    onPressed: onAction,
+                    icon: actionIcon == null ? null : Icon(actionIcon),
+                    label: Text(actionLabel!, textAlign: TextAlign.center),
+                  ),
                 ),
               ],
               if (footer != null) ...[
                 SizedBox(height: actionLabel == null ? 24 : 8),
-                footer!,
+                SizedBox(
+                  width: actionLabel == null ? null : 320,
+                  child: footer!,
+                ),
               ],
             ],
           ),

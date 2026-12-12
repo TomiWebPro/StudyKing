@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../conversation_phase.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -31,7 +32,7 @@ class ConversationPromptSet {
   final int version;
   final String localeName;
 
-  const ConversationPromptSet({this.version = 1, required this.localeName});
+  const ConversationPromptSet({this.version = 2, required this.localeName});
 
   static const ConversationPromptSet defaultTemplates = ConversationPromptSet(localeName: 'en');
 
@@ -99,7 +100,7 @@ class ConversationPromptSet {
       ConversationPhase.adaptiveReview => l10n.adaptiveReviewContext,
       ConversationPhase.closing => l10n.closingContext,
     };
-    var systemPrompt = '${l10n.tutorSystemPrompt(subjectId, topicTitle)}${_languageInstruction(l10n)}';
+    var systemPrompt = '${l10n.tutorSystemPrompt(subjectId, topicTitle)}\n$studyVisualGuide${_languageInstruction(l10n)}';
     if (scheduledSessionId != null) {
       systemPrompt = '$systemPrompt\n\n${l10n.scheduledLessonSystemContext}';
     }

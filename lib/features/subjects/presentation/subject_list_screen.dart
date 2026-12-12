@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -23,6 +24,7 @@ class SubjectListScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: ScreenAppBar(
+        toolbarHeight: ScreenAppBar.heightFor(context),
         title: Text(l10n.mySubjects),
         actions: [
           Semantics(
@@ -63,7 +65,10 @@ class SubjectListScreen extends ConsumerWidget {
   }
 
   Widget _buildSubjectList(
-      BuildContext context, WidgetRef ref, SubjectRepository repository) {
+    BuildContext context,
+    WidgetRef ref,
+    SubjectRepository repository,
+  ) {
     final l10n = AppLocalizations.of(context)!;
     return FutureBuilder<List<Subject>>(
       future: repository.getAll().then((r) => r.data ?? []),
@@ -89,7 +94,8 @@ class SubjectListScreen extends ConsumerWidget {
             title: l10n.noSubjectsYet,
             subtitle: l10n.addFirstSubject,
             actionLabel: l10n.addSubject,
-            onAction: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+            onAction: () =>
+                Navigator.pushNamed(context, AppRoutes.subjectSelection),
           );
         }
 
@@ -125,9 +131,7 @@ class SubjectListScreen extends ConsumerWidget {
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Colors.transparent,
-              ),
+              border: Border.all(color: Colors.transparent),
             ),
             child: Row(
               children: [
@@ -140,7 +144,9 @@ class SubjectListScreen extends ConsumerWidget {
                   ),
                   child: Icon(
                     subject.icon,
-                    color: ColorUtils.contrastingTextColor(ColorUtils.stringToColor(subject.color)),
+                    color: ColorUtils.contrastingTextColor(
+                      ColorUtils.stringToColor(subject.color),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -157,7 +163,9 @@ class SubjectListScreen extends ConsumerWidget {
                           subject.code!,
                           style: TextStyle(
                             fontSize: 12,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
                           ),
                         ),
                       const SizedBox(height: 4),
@@ -166,9 +174,10 @@ class SubjectListScreen extends ConsumerWidget {
                           const Icon(Icons.timer, size: 14),
                           const SizedBox(width: 4),
                           FutureBuilder<int>(
-                            future: SessionRepository().getBySubject(subject.id).then(
-                              (r) => (r.data ?? []).length,
-                            ).catchError((_) => 0),
+                            future: SessionRepository()
+                                .getBySubject(subject.id)
+                                .then((r) => (r.data ?? []).length)
+                                .catchError((_) => 0),
                             builder: (context, snapshot) {
                               final count = snapshot.data ?? 0;
                               return Text(
@@ -177,7 +186,9 @@ class SubjectListScreen extends ConsumerWidget {
                                     : l10n.practiceSessions,
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
                                 ),
                               );
                             },
@@ -187,7 +198,7 @@ class SubjectListScreen extends ConsumerWidget {
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right, size: 16),
+                DirectionalChevron(size: 16),
               ],
             ),
           ),

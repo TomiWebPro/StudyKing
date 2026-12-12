@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/study_chart.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -134,7 +135,14 @@ class LessonAgentService {
 
   List<LessonBlock> _parseBlocks(String llmResponse, String subjectId) {
     try {
-      final data = jsonDecode(llmResponse);
+      // Unwrap only an outer JSON fence. Slide content can contain its own
+      // Markdown fences for plots, diagrams and formulas.
+      final fenced = RegExp(
+        r'^```(?:json)?\s*\n(.*)\n\s*```$',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(llmResponse.trim());
+      final data = jsonDecode(fenced?[1] ?? llmResponse);
       if (data is List) {
         return data.map((item) => _parseBlock(item, subjectId)).whereType<LessonBlock>().toList();
       }
@@ -325,7 +333,7 @@ class LessonAgentService {
   }
 
   String _lessonSystemPrompt(String localeName) {
-    return lookupAppLocalizations(Locale(localeName)).lessonSystemPrompt(localeName);
+    return '${lookupAppLocalizations(Locale(localeName)).lessonSystemPrompt(localeName)}\n$studyVisualGuide';
   }
 
   Future<Lesson?> generateLessonFromSource({

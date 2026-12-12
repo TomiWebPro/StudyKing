@@ -9,6 +9,7 @@ import 'package:studyking/features/teaching/providers/lesson_feedback_providers.
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeRepo extends LessonFeedbackRepository {
+  bool failNext = false;
   final List<LessonFeedbackModel> _store = [];
 
   @override
@@ -18,6 +19,10 @@ class _FakeRepo extends LessonFeedbackRepository {
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getAll() async {
+    if (failNext) {
+      failNext = false;
+      return Result.failure('database unavailable');
+    }
     return Result.success(List.from(_store));
   }
 
@@ -57,6 +62,19 @@ LessonFeedbackModel fb({
 
 void main() {
   group('LessonsNeedingReviewCard', () {
+    testWidgets('a failed fetch offers a retry before showing an empty list', (tester) async {
+      final repo = _FakeRepo()..failNext = true;
+      await tester.pumpWidget(wrap(const LessonsNeedingReviewCard(studentId: 's1'), repo));
+      await tester.pumpAndSettle();
+      expect(find.text('Lessons needing review'), findsOneWidget);
+      expect(find.text('Could not load lessons.'), findsOneWidget);
+      expect(find.text('No lessons flagged for review'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('No lessons flagged for review'), findsOneWidget);
+    });
+
     testWidgets('shows empty state when no feedback needs review', (tester) async {
       final repo = _FakeRepo();
       await tester.pumpWidget(wrap(const LessonsNeedingReviewCard(studentId: 's1'), repo));

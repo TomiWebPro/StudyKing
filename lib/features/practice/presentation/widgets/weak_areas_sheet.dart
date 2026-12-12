@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,17 +13,18 @@ import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/presentation/widgets/subject_selection_sheet.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-/// Loads the weak topics for the given student from [MasteryGraphService].
-///
-/// Returns an empty list when the underlying call fails so the sheet can fall
-/// back to its empty state instead of crashing.
-final _weakTopicsProvider = FutureProvider.autoDispose
-    .family<List<MasteryState>, String>((ref, studentId) async {
+final _weakTopicsProvider =
+    FutureProvider.autoDispose<Result<List<MasteryState>>>((ref) async {
+      final id = ref.watch(studentIdServiceProvider).getStudentId();
+      if (id.isFailure || (id.data ?? '').isEmpty) {
+        return Result.failure('Missing student id');
+      }
       final service = ref.watch(masteryGraphServiceProvider);
-      await service.init();
-      final result = await service.getWeakTopics(studentId);
-      if (result.isFailure) return <MasteryState>[];
-      return result.data ?? <MasteryState>[];
+      final ready = await service.init();
+      if (ready.isFailure) {
+        return Result.failure(ready.error ?? 'Initialization failed');
+      }
+      return service.getWeakTopics(id.data!);
     });
 
 /// Presents only the subjects that actually contain weak topics, each annotated
@@ -40,16 +44,27 @@ class WeakAreasSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final studentId =
-        ref.read(studentIdServiceProvider).getStudentId().data ?? '';
-    final weakTopicsAsync = ref.watch(_weakTopicsProvider(studentId));
+    Widget failure(Object? error) {
+      _logger.w('Could not load weak topics', error);
+      return ErrorRetryWidget(
+        message: l10n.weakAreasLoadFailed,
+        onRetry: () => ref.invalidate(_weakTopicsProvider),
+      );
+    }
 
-    return weakTopicsAsync.when(
-      loading: () => const Center(child: LoadingIndicator()),
-      error: (_, __) => _buildEmptyState(context, l10n),
-      data: (weakTopics) => _buildContent(context, l10n, weakTopics),
-    );
+    return ref
+        .watch(_weakTopicsProvider)
+        .when(
+          skipLoadingOnRefresh: false,
+          loading: () => const LoadingIndicator(),
+          error: (error, _) => failure(error),
+          data: (result) => result.isFailure
+              ? failure(result.error)
+              : _buildContent(context, l10n, result.data ?? const []),
+        );
   }
+
+  static final Logger _logger = const Logger('WeakAreasSheet');
 
   Widget _buildContent(
     BuildContext context,

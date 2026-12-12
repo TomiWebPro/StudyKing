@@ -2,7 +2,7 @@
 
 ## Theme System
 
-StudyKing uses **Material Design 3** with full support for light and dark themes. The theme is defined in `lib/core/theme/app_theme.dart`.
+StudyKing uses Material 3 components with a custom palette in `lib/core/theme/app_theme.dart`. Teal marks primary actions, with blue and terracotta for secondary emphasis and chart series. Light mode uses warm off-white surfaces and dark mode uses ink tones. Use the paired foreground and background colors in `Theme.of(context).colorScheme` so controls, text and diagrams follow the selected contrast mode.
 
 ### Theme Modes
 

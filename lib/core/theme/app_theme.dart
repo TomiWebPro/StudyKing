@@ -102,6 +102,7 @@ class AppTheme {
 
   static ThemeData _baseTheme({
     required ColorScheme colorScheme,
+    bool highContrast = false,
     required double fontSize,
     bool largeTouchTargets = false,
   }) {
@@ -118,7 +119,7 @@ class AppTheme {
         centerTitle: false,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 3,
+        scrolledUnderElevation: 0,
       ),
       textTheme: createTextTheme(fontSize).copyWith(
         bodySmall: createTextTheme(
@@ -137,6 +138,79 @@ class AppTheme {
           ),
           visualDensity: VisualDensity.standard,
         ),
+      ),
+      tabBarTheme: TabBarThemeData(
+        indicator: BoxDecoration(
+          color: colorScheme.secondaryContainer,
+          borderRadius: AppRadius.circularSm,
+        ),
+        indicatorSize: TabBarIndicatorSize.tab,
+        dividerColor: Colors.transparent,
+        labelColor: colorScheme.onSecondaryContainer,
+        unselectedLabelColor: colorScheme.onSurfaceVariant,
+        labelStyle: createTextTheme(fontSize).labelLarge,
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: WidgetStatePropertyAll(AppRadius.roundedSm),
+          textStyle: WidgetStatePropertyAll(
+            createTextTheme(fontSize).labelLarge,
+          ),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: colorScheme.outlineVariant),
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? null
+                : states.contains(WidgetState.selected)
+                ? colorScheme.onSecondaryContainer
+                : colorScheme.onSurfaceVariant,
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? colorScheme.secondaryContainer
+                : null,
+          ),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? null
+              : states.contains(WidgetState.selected)
+              ? colorScheme.primary
+              : colorScheme.outlineVariant,
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? null
+              : states.contains(WidgetState.selected)
+              ? colorScheme.onPrimary
+              : colorScheme.onSurfaceVariant,
+        ),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.xs),
+        ),
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) &&
+                  !states.contains(WidgetState.disabled)
+              ? colorScheme.primary
+              : null,
+        ),
+        checkColor: WidgetStatePropertyAll(colorScheme.onPrimary),
+        side: BorderSide(color: colorScheme.outline, width: 2),
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 4,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+        activeTrackColor: colorScheme.primary,
+        inactiveTrackColor: colorScheme.outlineVariant,
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
@@ -158,12 +232,16 @@ class AppTheme {
           borderRadius: AppRadius.circularMd,
           side: BorderSide(color: colorScheme.outlineVariant),
         ),
-        color: colorScheme.surfaceContainerHighest,
+        color: colorScheme.brightness == Brightness.light
+            ? colorScheme.surfaceContainerLowest
+            : colorScheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           elevation: 0,
+          backgroundColor: colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
           disabledBackgroundColor: colorScheme.onSurface.withValues(
             alpha: 0.12,
           ),
@@ -212,7 +290,10 @@ class AppTheme {
           ),
         ),
       ),
-      bottomSheetTheme: BottomSheetThemeData(shape: bottomSheetShape),
+      bottomSheetTheme: BottomSheetThemeData(
+        shape: bottomSheetShape,
+        backgroundColor: colorScheme.surfaceContainerLow,
+      ),
       navigationBarTheme: NavigationBarThemeData(
         height: largeTouchTargets ? 88 : null,
         elevation: 2,
@@ -222,11 +303,27 @@ class AppTheme {
           createTextTheme(fontSize).labelSmall,
         ),
         backgroundColor: colorScheme.surfaceContainerHigh,
-        indicatorColor: colorScheme.secondaryContainer,
+        indicatorColor: highContrast
+            ? colorScheme.secondaryContainer
+            : colorScheme.primary,
+        iconTheme: highContrast
+            ? null
+            : WidgetStateProperty.resolveWith(
+                (states) => IconThemeData(
+                  color: states.contains(WidgetState.selected)
+                      ? colorScheme.onPrimary
+                      : colorScheme.onSurfaceVariant,
+                ),
+              ),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: colorScheme.surfaceContainerHigh,
-        indicatorColor: colorScheme.secondaryContainer,
+        indicatorColor: highContrast
+            ? colorScheme.secondaryContainer
+            : colorScheme.primary,
+        selectedIconTheme: highContrast
+            ? null
+            : IconThemeData(color: colorScheme.onPrimary),
         labelType: NavigationRailLabelType.all,
         groupAlignment: -0.8,
         minWidth: 80,
@@ -303,8 +400,32 @@ class AppTheme {
     bool largeTouchTargets = false,
   }) {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF673AB7),
+      seedColor: const Color(0xFF00665D),
       brightness: Brightness.light,
+      primary: const Color(0xFF00665D),
+      onPrimary: const Color(0xFFFFFFFF),
+      primaryContainer: const Color(0xFFC2F2E6),
+      onPrimaryContainer: const Color(0xFF003D37),
+      secondary: const Color(0xFF28567F),
+      onSecondary: const Color(0xFFFFFFFF),
+      secondaryContainer: const Color(0xFFD6EAFB),
+      onSecondaryContainer: const Color(0xFF133F62),
+      tertiary: const Color(0xFF89412C),
+      onTertiary: const Color(0xFFFFFFFF),
+      tertiaryContainer: const Color(0xFFFFE2D5),
+      onTertiaryContainer: const Color(0xFF5D2818),
+      surface: const Color(0xFFF7F9F6),
+      onSurface: const Color(0xFF192D2C),
+      onSurfaceVariant: const Color(0xFF425654),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFEEF4F0),
+      surfaceContainer: const Color(0xFFE9F1EC),
+      surfaceContainerHigh: const Color(0xFFE3EDE8),
+      surfaceContainerHighest: const Color(0xFFDBE7E1),
+      outline: const Color(0xFF647B76),
+      outlineVariant: const Color(0xFFC6D7D1),
+      error: const Color(0xFFB02337),
+      onError: const Color(0xFFFFFFFF),
     );
     return _baseTheme(
       colorScheme: colorScheme,
@@ -318,8 +439,32 @@ class AppTheme {
     bool largeTouchTargets = false,
   }) {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF9575CD),
+      seedColor: const Color(0xFF70DACA),
       brightness: Brightness.dark,
+      primary: const Color(0xFF79DFCB),
+      onPrimary: const Color(0xFF003A34),
+      primaryContainer: const Color(0xFF0F5049),
+      onPrimaryContainer: const Color(0xFFB6F9EA),
+      secondary: const Color(0xFF9DCCF3),
+      onSecondary: const Color(0xFF07334D),
+      secondaryContainer: const Color(0xFF214762),
+      onSecondaryContainer: const Color(0xFFD2EAFF),
+      tertiary: const Color(0xFFFBB597),
+      onTertiary: const Color(0xFF552613),
+      tertiaryContainer: const Color(0xFF723920),
+      onTertiaryContainer: const Color(0xFFFFDFD1),
+      surface: const Color(0xFF101C1E),
+      onSurface: const Color(0xFFEDF6F2),
+      onSurfaceVariant: const Color(0xFFB7CAC5),
+      surfaceContainerLowest: const Color(0xFF0B1618),
+      surfaceContainerLow: const Color(0xFF172628),
+      surfaceContainer: const Color(0xFF1C2D30),
+      surfaceContainerHigh: const Color(0xFF213336),
+      surfaceContainerHighest: const Color(0xFF2B4041),
+      outline: const Color(0xFF8BA59F),
+      outlineVariant: const Color(0xFF405858),
+      error: const Color(0xFFFFABB4),
+      onError: const Color(0xFF62001F),
     );
     return _baseTheme(
       colorScheme: colorScheme,
@@ -333,11 +478,12 @@ class AppTheme {
     bool largeTouchTargets = false,
   }) {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF673AB7),
+      seedColor: const Color(0xFF00665D),
       brightness: Brightness.light,
       contrastLevel: 1.0,
     );
     final base = _baseTheme(
+      highContrast: true,
       colorScheme: colorScheme,
       fontSize: fontSize,
       largeTouchTargets: largeTouchTargets,
@@ -459,11 +605,12 @@ class AppTheme {
     bool largeTouchTargets = false,
   }) {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF9575CD),
+      seedColor: const Color(0xFF70DACA),
       brightness: Brightness.dark,
       contrastLevel: 1.0,
     );
     final base = _baseTheme(
+      highContrast: true,
       colorScheme: colorScheme,
       fontSize: fontSize,
       largeTouchTargets: largeTouchTargets,

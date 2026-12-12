@@ -26,7 +26,8 @@ void main() {
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(find.text('Go to Settings'), findsOneWidget);
-      expect(find.textContaining('Mentor initialization failed'), findsOneWidget);
+      expect(find.text('Could not start the mentor.'), findsOneWidget);
+      expect(find.textContaining('Init simulation failure'), findsNothing);
     });
 
     testWidgets('init error changes input hint text', (tester) async {

@@ -368,21 +368,18 @@ class DestinationData {
   });
 }
 
-List<DestinationData> _buildDestinations(
-  AppLocalizations l10n, {
-  bool isWideScreen = false,
-}) {
+List<DestinationData> _buildDestinations(AppLocalizations l10n) {
   final all = [
     DestinationData(
       icon: Icons.dashboard_outlined,
       selectedIcon: Icons.dashboard,
-      label: isWideScreen ? l10n.dashboard : l10n.homeTab,
+      label: l10n.homeTab,
       tooltip: l10n.dashboard,
     ),
     DestinationData(
       icon: Icons.school_outlined,
       selectedIcon: Icons.school,
-      label: isWideScreen ? l10n.subjects : l10n.subjectsTab,
+      label: l10n.subjectsTab,
       tooltip: l10n.subjects,
     ),
     DestinationData(
@@ -400,7 +397,7 @@ List<DestinationData> _buildDestinations(
     DestinationData(
       icon: Icons.menu_book_outlined,
       selectedIcon: Icons.menu_book,
-      label: isWideScreen ? l10n.focusMode : l10n.focusTab,
+      label: l10n.focusTab,
       tooltip: l10n.focusMode,
     ),
   ];
@@ -900,16 +897,24 @@ class StudyKingShell extends StatelessWidget {
                               MediaQuery.textScalerOf(context).scale(14) > 21
                               ? NavigationRailLabelType.selected
                               : NavigationRailLabelType.all,
-                          destinations:
-                              _buildDestinations(l10n, isWideScreen: true).map((
-                                d,
-                              ) {
-                                return NavigationRailDestination(
-                                  icon: Icon(d.icon),
-                                  selectedIcon: Icon(d.selectedIcon),
-                                  label: Text(d.label, maxLines: 1),
-                                );
-                              }).toList(),
+                          destinations: _buildDestinations(l10n).map((d) {
+                            return NavigationRailDestination(
+                              icon: Icon(d.icon),
+                              selectedIcon: Icon(d.selectedIcon),
+                              label: Tooltip(
+                                message: d.tooltip,
+                                child: SizedBox(
+                                  width: 96,
+                                  child: Text(
+                                    d.label,
+                                    maxLines: 2,
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
                         ),
                         const VerticalDivider(width: 1, thickness: 1),
                         Expanded(child: bodyContent),
@@ -922,11 +927,13 @@ class StudyKingShell extends StatelessWidget {
         bottomNavigationBar: isWideScreen
             ? null
             : MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.05,
+                maxScaleFactor: 1.35,
                 child: NavigationBar(
                   selectedIndex: selectedIndex,
                   onDestinationSelected: onSelected,
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  labelBehavior: MediaQuery.textScalerOf(context).scale(14) > 18
+                      ? NavigationDestinationLabelBehavior.onlyShowSelected
+                      : NavigationDestinationLabelBehavior.alwaysShow,
                   destinations: _buildDestinations(l10n).map((d) {
                     return NavigationDestination(
                       icon: Icon(d.icon),

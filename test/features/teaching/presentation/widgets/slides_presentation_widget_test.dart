@@ -28,6 +28,18 @@ LessonBlock slideBlock({String content = 'Slide content', SlideType? slideType})
 
 void main() {
   group('SlidesPresentationWidget', () {
+    testWidgets('renders a plot inside a slide and closes back to chat', (tester) async {
+      var closed = false;
+      await tester.pumpWidget(buildApp(SlidesPresentationWidget(
+        blocks: [slideBlock(content: '```area Growth\nx | y\n1 | 2\n2 | 4\n```')],
+        onClose: () => closed = true,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.text('Growth'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      expect(closed,isTrue);
+    });
+
     testWidgets('renders slide content', (tester) async {
       await tester.pumpWidget(buildApp(
         SlidesPresentationWidget(
@@ -251,7 +263,7 @@ void main() {
       expect(find.byIcon(Icons.close), findsOneWidget);
     });
 
-    testWidgets('slide dots indicator shows correct count', (tester) async {
+    testWidgets('slide progress shows current share of the deck', (tester) async {
       await tester.pumpWidget(buildApp(
         SlidesPresentationWidget(
           blocks: [
@@ -263,7 +275,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AnimatedContainer), findsWidgets);
+      expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value,closeTo(1 / 3,.001));
     });
 
     testWidgets('previous button is disabled on first slide', (tester) async {

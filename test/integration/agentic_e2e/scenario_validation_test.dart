@@ -912,13 +912,11 @@ void main() {
           '(system_monitor_service.dart:20), heavy prep defers under load');
     });
 
-    test('Step 6: no subjects → mentor guides to create plan — PARTIAL', () {
-      // mentor_service.dart:163-171 — hasMeaningfulData() returns false
-      // when no subjects, yields l10n.mentorNoSubjects.
-      // Not a syllabus-guided prompt, just a generic message.
+    test('Step 6: new students can choose a plan or upload a syllabus', () {
       expect(registeredToolNames, contains('create_plan'));
-      // mentorNoSubjects is generic, not syllabus-guided
-      // → PARTIAL (guidance exists but is not syllabus-specific)
+      final guide = lookupAppLocalizations(const Locale('en')).mentorFirstSteps;
+      expect(guide, contains('study plan'));
+      expect(guide, contains('syllabus'));
     });
 
     test('Tool/context audit: provider config IS injected into mentor context', () async {

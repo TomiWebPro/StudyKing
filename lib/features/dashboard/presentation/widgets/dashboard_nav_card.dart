@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -25,8 +26,8 @@ class DashboardNavCard extends StatelessWidget {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       heightFactor: 1,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
+      child: SizedBox(
+        width: double.infinity,
         child: Card(
           child: Semantics(
             button: true,
@@ -61,8 +62,7 @@ class DashboardNavCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                      Icon(
-                        Icons.chevron_right,
+                      DirectionalChevron(
                         size: ResponsiveUtils.iconSize(
                           context,
                           AppIconSize.action,

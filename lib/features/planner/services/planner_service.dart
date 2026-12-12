@@ -726,6 +726,10 @@ class PlannerService {
     String topicTitle,
   ) async {
     try {
+      final booked = (await sessionRepo.get(session.id)).data;
+      if (booked == null || booked.completed || booked.lessonReady == true) {
+        return {'success': false, 'error': 'Session no longer needs preparation'};
+      }
       final lesson = await lessonAgentService!.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
@@ -742,7 +746,10 @@ class PlannerService {
       }
 
       final currentResult = await sessionRepo.get(session.id);
-      final current = currentResult.data ?? session;
+      final current = currentResult.data;
+      if (current == null || current.completed || current.lessonReady == true) {
+        return {'success': false, 'error': 'Session changed during preparation'};
+      }
       final lessonIds = [...current.lessonIds];
       if (!lessonIds.contains(lesson.id)) lessonIds.add(lesson.id);
       final linked = current.copyWith(

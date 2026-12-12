@@ -1,6 +1,6 @@
 # Scheduling a lesson generates it inline during the live turn and records its tokens as live `generation`
 
-Status: claimed by sk-vision-solidifier at 2026-11-30T02:17:37Z
+Status: claimed by codex-study at 2026-12-12T10:38:13Z
 ## Vision ref
 
 `docs/vision_next_term.md` §0 (Thesis):

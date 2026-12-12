@@ -355,6 +355,22 @@
   "@practiceSpecificTopics": {
     "description": "Subtitle for topic focus mode"
   },
+  "dashboardLoadFailed": "Could not load the dashboard.",
+  "@dashboardLoadFailed": {"description": "Localized load error for dashboardLoadFailed"},
+  "plannerLoadFailed": "Could not load the planner.",
+  "@plannerLoadFailed": {"description": "Localized load error for plannerLoadFailed"},
+  "practiceLoadFailed": "Could not load practice.",
+  "@practiceLoadFailed": {"description": "Localized load error for practiceLoadFailed"},
+  "tutorLoadFailed": "Could not start the tutor.",
+  "@tutorLoadFailed": {"description": "Localized load error for tutorLoadFailed"},
+  "mentorLoadFailed": "Could not start the mentor.",
+  "@mentorLoadFailed": {"description": "Localized load error for mentorLoadFailed"},
+  "checkApiSettingsHint": "Check your API configuration in Settings and try again.",
+  "@checkApiSettingsHint": {"description": "Localized load error for checkApiSettingsHint"},
+  "weakAreasLoadFailed": "Could not load weak areas.",
+  "@weakAreasLoadFailed": {"description": "Failure to retrieve weak topics"},
+  "chartData": "View data",
+  "@chartData": {"description": "Toggle the data table below a graph"},
   "weakAreas": "Weak Areas",
   "@weakAreas": {
     "description": "Weak areas mode title"
@@ -3479,6 +3495,8 @@
   "@mentorApiKeyMissing": {
     "description": "Message when API key is missing for mentor chat"
   },
+  "mentorFirstSteps": "• Create a study plan. Try “Plan my studies for 30 days.”\n• Start with a standard curriculum. Try “Suggest a curriculum.”\n• Upload a syllabus or your notes.\n\nWhich would you like to try?",
+  "@mentorFirstSteps": {"description": "Actions offered to new students when the mentor is offline"},
   "mentorNoSubjects": "You haven't added any subjects yet. Would you like help setting up your first subject?",
   "@mentorNoSubjects": {
     "description": "Mentor message when no subjects exist"
@@ -4991,6 +5009,11 @@
   "fetchAndScrape": "Fetch & Scrape",
   "@fetchAndScrape": {
     "description": "Button label to fetch and scrape URL content"
+  },
+  "minutesShort": "{minutes}m",
+  "@minutesShort": {
+    "description": "Short focus duration in the activity calendar",
+    "placeholders": { "minutes": { "type": "int" } }
   },
   "hoursAbbreviation": "{hours}h",
   "@hoursAbbreviation": {

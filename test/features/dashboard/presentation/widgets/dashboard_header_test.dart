@@ -44,10 +44,13 @@ void main() {
       expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
     });
 
-    testWidgets('renders help icon button', (tester) async {
+    testWidgets('help is reachable from the compact overflow menu', (tester) async {
       await tester.pumpWidget(_buildTestApp(DashboardHeader(onExportTap: _noop)));
       await tester.pumpAndSettle();
 
+      expect(find.byIcon(Icons.help_outline), findsNothing);
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
     });
 
@@ -62,7 +65,10 @@ void main() {
       expect(tapped, isTrue);
     });
 
-    testWidgets('renders all icon buttons as tappable', (tester) async {
+    testWidgets('desktop exposes all actions without a menu', (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(_buildTestApp(DashboardHeader(onExportTap: _noop)));
       await tester.pumpAndSettle();
 

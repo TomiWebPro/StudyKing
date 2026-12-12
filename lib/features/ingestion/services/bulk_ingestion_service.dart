@@ -349,13 +349,7 @@ class BulkIngestionService extends ChangeNotifier {
       // Only reattach a closure for jobs that are still awaiting execution.
       if (!job.isPending) return null;
       final jobToProcess = job;
-      return () async {
-        final result = await _processJob(jobToProcess);
-        final success = result['success'] as bool? ?? false;
-        if (!success) {
-          throw Exception(result['error'] ?? 'Bulk ingestion returned failure');
-        }
-      };
+      return () => IdleTask.runPrep(() => _processJob(jobToProcess));
     });
   }
 

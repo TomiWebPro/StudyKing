@@ -173,8 +173,10 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
         .toList();
     labelPainter.dispose();
     final cellSize = math.max(14.0, lineHeight);
-    final rowPitch = cellSize + _cellGap;
-    final monthHeight = lineHeight + 4;
+    final rowPitch = math.max(24.0, cellSize + _cellGap);
+    // Put endpoints on a separate baseline. A partial month may share
+    // its only week with the first day of the next month.
+    final monthHeight = lineHeight * 2 + 4;
     final gridWidth = columns.length * rowPitch;
 
     void select(DailyTrendEntry entry) {
@@ -220,26 +222,27 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
           final start = gridWidth - stripWidth - offset;
           final end = gridWidth - offset;
           final labels = <Widget>[];
-          var right = end;
-          // Place the newest visible label first. Never
-          // draw part of a word at a viewport boundary.
-          for (var i = monthLabels.length - 1; i >= 0; i--) {
+          var left = start;
+          var yearLeft = start;
+          for (var i = 0; i < monthLabels.length; i++) {
+            final anchor = monthLabels[i].offset * rowPitch;
+            if (anchor >= end) break;
+            if (i + 1 < monthLabels.length &&
+                monthLabels[i + 1].offset * rowPitch <= start &&
+                !(i == 0 && start <= 0)) {
+              continue;
+            }
             final width = monthWidths[i];
-            final x = math.min(
-              monthLabels[i].offset * rowPitch,
-              gridWidth - width,
+            final endpoint = i == 0 || i == monthLabels.length - 1;
+            final x = math.max(
+              endpoint ? yearLeft : left,
+              math.min(anchor, end - width),
             );
-            if (x < start || x + width > right) {
-              continue;
-            }
-            // Preserve the opening year even when the
-            // following month starts just one week in.
-            if (i > 0 && start <= 0 && x < monthWidths.first + 2) {
-              continue;
-            }
+            if (x + width > end) continue;
             labels.add(
               PositionedDirectional(
                 start: x,
+                top: endpoint ? 0 : lineHeight,
                 child: Text(
                   monthLabels[i].text,
                   textScaler: axisScaler,
@@ -247,7 +250,11 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
                 ),
               ),
             );
-            right = x - 2;
+            if (endpoint) {
+              yearLeft = x + width + 4;
+            } else {
+              left = x + width + 4;
+            }
           }
           return Stack(children: labels);
         },
@@ -360,14 +367,21 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
                       Expanded(
                         child: Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
+                          child: Scrollbar(
                             controller: _scroll,
-                            reverse: true,
-                            child: SizedBox(
-                              width: gridWidth,
-                              child: Column(
-                                children: [monthBand(stripWidth), weeks()],
+                            thumbVisibility: stripWidth < gridWidth,
+                            child: SingleChildScrollView(
+                              padding: EdgeInsets.only(
+                                bottom: stripWidth < gridWidth ? 12 : 0,
+                              ),
+                              scrollDirection: Axis.horizontal,
+                              controller: _scroll,
+                              reverse: true,
+                              child: SizedBox(
+                                width: gridWidth,
+                                child: Column(
+                                  children: [monthBand(stripWidth), weeks()],
+                                ),
                               ),
                             ),
                           ),
@@ -458,7 +472,7 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
   String _tooltipText(DailyTrendEntry entry, AppLocalizations l10n) {
     final dateStr = DateFormat.yMMMd(l10n.localeName).format(entry.date);
     final focusMinutes = entry.focusSeconds ~/ 60;
-    final focusStr = focusMinutes > 0 ? '${focusMinutes}m' : '0m';
+    final focusStr = l10n.minutesShort(focusMinutes);
     return l10n.heatmapTooltip(
       dateStr,
       entry.attempts,
@@ -483,21 +497,19 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
   ) {
     final labels = <_MonthLabel>[];
     final monthFormat = DateFormat.MMM(l10n.localeName);
-    DateTime? lastMonth;
-
-    for (var i = 0; i < columns.length; i++) {
-      final firstDayOfWeek = DateTime(
-        startDate.year,
-        startDate.month,
-        startDate.day + i * 7,
+    final lastDay = columns.last.whereType<DailyTrendEntry>().last.date;
+    labels.add(_MonthLabel(text: monthFormat.format(startDate), offset: 0));
+    for (
+      var month = DateTime(startDate.year, startDate.month + 1);
+      !month.isAfter(lastDay);
+      month = DateTime(month.year, month.month + 1)
+    ) {
+      labels.add(
+        _MonthLabel(
+          text: monthFormat.format(month),
+          offset: _calendarDaysBetween(startDate, month) ~/ 7,
+        ),
       );
-      final month = DateTime(firstDayOfWeek.year, firstDayOfWeek.month);
-      if (lastMonth == null || month != lastMonth) {
-        labels.add(
-          _MonthLabel(text: monthFormat.format(firstDayOfWeek), offset: i),
-        );
-        lastMonth = month;
-      }
     }
     final withYear = DateFormat.yMMM(l10n.localeName);
     // Name both endpoints, including years where the first and last

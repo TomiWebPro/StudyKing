@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -1008,7 +1009,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   ),
                   const SizedBox(width: 4),
                 ],
-                Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+                DirectionalChevron(color: cs.onSurfaceVariant),
               ],
             ),
           ),

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
-import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:intl/intl.dart';
@@ -78,24 +78,14 @@ class ProgressOverlayWidget extends StatelessWidget {
                 ],
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: progressColor.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(AppRadius.lg),
+            StatusBadge(
+              label: formatPercentWhole(
+                data.todayProgress * 100,
+                l10n.localeName,
               ),
-              child: Text(
-                formatPercent(
-                  data.todayProgress * 100,
-                  l10n.localeName,
-                  minFractionDigits: 0,
-                  maxFractionDigits: 0,
-                ),
-                style: TextStyle(
-                  color: progressColor,
-                  fontWeight: AppWeight.emphasis,
-                ),
-              ),
+              emphasis: true,
+              background: progressColor.withValues(alpha: 0.15),
+              foreground: progressColor,
             ),
           ],
         ),
@@ -223,7 +213,11 @@ class ProgressOverlayWidget extends StatelessWidget {
   Widget _buildCumulativeProgress(ThemeData theme, AppLocalizations l10n) {
     return Row(
       children: [
-        Icon(Icons.trending_up, size: AppIconSize.inline, color: theme.colorScheme.primary),
+        Icon(
+          Icons.trending_up,
+          size: AppIconSize.inline,
+          color: theme.colorScheme.primary,
+        ),
         const SizedBox(width: 8),
         Expanded(
           child: Text(

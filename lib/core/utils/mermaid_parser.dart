@@ -4,14 +4,16 @@
 /// The parser is intentionally partial: it recognises the diagram families the
 /// LLM actually emits when reconstructing charts (`reconstruct_chart` tool) or
 /// when a tutor embeds a code block inline — **flowcharts/graphs, pie charts,
-/// value-series bar charts, and markdown tables**. Anything it cannot classify
+/// line, area, step, scatter and bar charts, and markdown tables**. Anything it cannot classify
 /// is returned as an `unsupported` spec so the renderer can show a graceful
 /// fallback card instead of dumping raw Mermaid source on the student.
 ///
 /// The parser never throws: a malformed spec degrades to an unsupported spec
 /// and the error is logged via a warning (expected error path, per AGENTS.md).
 library;
+
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_chart.dart';
 
 /// Diagram families StudyKing can render from a Mermaid spec.
 enum MermaidDiagramFamily { flowchart, pie, bar, table, unsupported }
@@ -153,12 +155,12 @@ class MermaidParser {
   static final _directiveFlowchart =
       RegExp(r'^(flowchart|graph)(\s+[a-z]{2})?$');
   static final _directiveBar = RegExp(
-      r'^(barChart|columnChart|lineChart|hBarChart|scatter)\b',
+      r'^(barChart|columnChart|lineChart|areaChart|stepChart|hBarChart|scatter)\b',
       caseSensitive: false);
   static final _pieTitle =
       RegExp(r'^pie\s+(?:title|showdata|donut)\s+(.+)$', caseSensitive: false);
   static final _barTitle = RegExp(
-      r'^(?:barChart|columnChart|lineChart|hBarChart|scatter)\s+(?:title\s+)?(.+)$',
+      r'^(?:barChart|columnChart|lineChart|areaChart|stepChart|hBarChart|scatter)\s+(?:title\s+)?(.+)$',
       caseSensitive: false);
 
   MermaidSpec _parse(String raw) {
@@ -365,8 +367,7 @@ class MermaidParser {
     for (var i = 1; i < lines.length; i++) {
       final row = _parseTableRow(lines[i]);
       // Skip markdown separator rows (e.g. "|---|---|").
-      if (row.isNotEmpty &&
-          row.every((c) => c.isNotEmpty && c.replaceAll('-', '').isEmpty)) {
+      if (tableDivider(row)) {
         continue;
       }
       if (row.isNotEmpty) rows.add(row);
@@ -374,11 +375,7 @@ class MermaidParser {
     return MermaidSpec.table(raw: raw, headers: headers, rows: rows);
   }
 
-  List<String> _parseTableRow(String line) => line
-      .split('|')
-      .map((c) => c.trim())
-      .where((c) => c.isNotEmpty)
-      .toList();
+  List<String> _parseTableRow(String line) => tableCells(line);
 
   MermaidDatum? _parseDatum(String line) {
     final t = line.trim();
@@ -387,7 +384,7 @@ class MermaidParser {
     final last = tokens.last;
     final stripped = last.replaceAll('%', '');
     final val = double.tryParse(stripped);
-    if (val == null) return null;
+    if (val == null || !val.isFinite) return null;
     return MermaidDatum(tokens.sublist(0, tokens.length - 1).join(' '), val);
   }
 
@@ -395,7 +392,9 @@ class MermaidParser {
   MermaidDatum? _parseQuotedSlice(String line) {
     final m = RegExp(r'^"([^"]*)"\s*:\s*([\d.]+)\s*%?$').firstMatch(line.trim());
     if (m == null) return null;
-    return MermaidDatum(m.group(1)!, double.parse(m.group(2)!));
+    final value = double.tryParse(m.group(2)!);
+    if (value == null || !value.isFinite) return null;
+    return MermaidDatum(m.group(1)!, value);
   }
 
   String? _firstMeaningfulLine(String raw) {

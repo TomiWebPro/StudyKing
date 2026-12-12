@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -625,7 +626,7 @@ class _SourceListTile extends StatelessWidget {
                     },
                   ),
                 const SizedBox(width: 4),
-                Icon(Icons.chevron_right),
+                DirectionalChevron(),
               ],
             ),
             onTap: onTap,

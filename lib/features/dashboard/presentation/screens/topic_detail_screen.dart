@@ -126,7 +126,7 @@ class _TopicDetailBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildStatCard(context, l10n.accuracy,
-              formatPercent(state.accuracy * 100, l10n.localeName, minFractionDigits: 0),
+              formatPercentWhole(state.accuracy * 100, l10n.localeName),
               _accuracyColor(state.accuracy, context)),
           const SizedBox(height: 12),
           Row(
@@ -152,7 +152,7 @@ class _TopicDetailBody extends StatelessWidget {
                   cs.primary)),
               const SizedBox(width: 8),
               Expanded(child: _buildStatBox(context, l10n.readiness,
-                  formatPercent((state.readinessScore * 100).roundToDouble(), l10n.localeName, minFractionDigits: 0),
+                  formatPercentWhole((state.readinessScore * 100).roundToDouble(), l10n.localeName),
                   cs.tertiary)),
             ],
           ),
@@ -160,15 +160,15 @@ class _TopicDetailBody extends StatelessWidget {
           Row(
             children: [
               Expanded(child: _buildStatBox(context, l10n.confidence,
-                  formatPercent((state.confidenceTrend * 100).roundToDouble(), l10n.localeName, minFractionDigits: 0),
+                  formatPercentWhole((state.confidenceTrend * 100).roundToDouble(), l10n.localeName),
                   cs.primary)),
               const SizedBox(width: 8),
               Expanded(child: _buildStatBox(context, l10n.forgettingRisk,
-                  formatPercent((state.forgettingRisk * 100).roundToDouble(), l10n.localeName, minFractionDigits: 0),
+                  formatPercentWhole((state.forgettingRisk * 100).roundToDouble(), l10n.localeName),
                   cs.error)),
               const SizedBox(width: 8),
               Expanded(child: _buildStatBox(context, l10n.reviewUrgency,
-                  formatPercent((state.reviewUrgency * 100).roundToDouble(), l10n.localeName, minFractionDigits: 0),
+                  formatPercentWhole((state.reviewUrgency * 100).roundToDouble(), l10n.localeName),
                   state.reviewUrgency > 0.7 ? cs.error : cs.tertiary)),
             ],
           ),

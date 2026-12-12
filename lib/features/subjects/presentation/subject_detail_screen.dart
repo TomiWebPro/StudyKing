@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -603,7 +604,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                     ],
                   ],
                 ),
-                trailing: Icon(Icons.chevron_right),
+                trailing: DirectionalChevron(),
                 onTap: () => Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: item.id),
               );
             },

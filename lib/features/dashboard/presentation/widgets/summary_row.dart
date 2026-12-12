@@ -43,34 +43,44 @@ class SummaryRow extends StatelessWidget {
               textScaler: MediaQuery.textScalerOf(context),
               locale: Localizations.localeOf(context),
             );
-            var labelHeight = 0.0;
-            for (final label in [
+            final labels = [
               l10n.accuracy,
               l10n.studyTime,
               l10n.dailyActivity,
               l10n.topics,
               l10n.totalQuestions,
-            ]) {
+            ];
+            final heights = <double>[];
+            for (final (index, label) in labels.indexed) {
+              final row = index ~/ columns;
+              if (row == heights.length) heights.add(0);
+              final span = index == labels.length - 1 && index % columns == 0;
+              final space = span
+                  ? available + constraints.maxWidth - width
+                  : available;
               painter.text = TextSpan(
                 text: label,
                 style: Theme.of(context).textTheme.bodySmall,
               );
-              painter.layout(maxWidth: available.clamp(1.0, double.infinity));
-              if (painter.height > labelHeight) labelHeight = painter.height;
+              painter.layout(maxWidth: space.clamp(1.0, double.infinity));
+              if (painter.height > heights[row]) heights[row] = painter.height;
             }
             painter.dispose();
             return ResponsiveUtils.cardRows(
               [
                 MetricCard(
-                  minLabelHeight: labelHeight,
+                  minLabelHeight: heights[0 ~/ columns],
                   icon: Icons.check_circle,
-                  value: formatPercent(accuracy.toDouble(), l10n.localeName),
+                  value: formatPercentWhole(
+                    accuracy.toDouble(),
+                    l10n.localeName,
+                  ),
                   label: l10n.accuracy,
                   accent: AppTheme.progressColor(accuracy / 100.0, context),
                   valueColor: AppTheme.progressColor(accuracy / 100.0, context),
                 ),
                 MetricCard(
-                  minLabelHeight: labelHeight,
+                  minLabelHeight: heights[1 ~/ columns],
                   icon: Icons.timer,
                   value: l10n.hoursAbbreviation(
                     formatDecimal(
@@ -84,21 +94,21 @@ class SummaryRow extends StatelessWidget {
                   accent: Theme.of(context).colorScheme.primary,
                 ),
                 MetricCard(
-                  minLabelHeight: labelHeight,
+                  minLabelHeight: heights[2 ~/ columns],
                   icon: Icons.trending_up,
                   value: formatCompactNumber(dailyActivity, l10n.localeName),
                   label: l10n.dailyActivity,
                   accent: Theme.of(context).colorScheme.tertiary,
                 ),
                 MetricCard(
-                  minLabelHeight: labelHeight,
+                  minLabelHeight: heights[3 ~/ columns],
                   icon: Icons.book,
                   value: formatCompactNumber(topicsStudied, l10n.localeName),
                   label: l10n.topics,
                   accent: Theme.of(context).colorScheme.secondary,
                 ),
                 MetricCard(
-                  minLabelHeight: labelHeight,
+                  minLabelHeight: heights[4 ~/ columns],
                   icon: Icons.quiz_outlined,
                   value: formatCompactNumber(
                     stats.totalAttempts,

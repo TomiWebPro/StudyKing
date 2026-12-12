@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -65,7 +66,8 @@ class _TopicListScreenState extends ConsumerState<TopicListScreen> {
         icon: Icons.folder_off,
         title: l10n.noTopicsYetAddSome,
         actionLabel: l10n.addTopic,
-        onAction: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+        onAction: () =>
+            Navigator.pushNamed(context, AppRoutes.subjectSelection),
       );
     }
     return ListView.builder(
@@ -74,22 +76,29 @@ class _TopicListScreenState extends ConsumerState<TopicListScreen> {
       itemBuilder: (context, index) {
         final t = _topics[index];
         return Semantics(
-          label: '${l10n.topicTitleLabel}: ${t.title}, ${l10n.topicDescriptionLabel}: ${t.description}',
+          label:
+              '${l10n.topicTitleLabel}: ${t.title}, ${l10n.topicDescriptionLabel}: ${t.description}',
           button: true,
           child: Card(
             margin: EdgeInsets.only(
               bottom: ResponsiveUtils.verticalSpacing(context) * 0.75,
             ),
             child: ListTile(
-              leading: Icon(Icons.folder, color: Theme.of(context).colorScheme.primary),
+              leading: Icon(
+                Icons.folder,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               title: Text(t.title),
               subtitle: Text(t.description),
-              trailing: Icon(Icons.chevron_right),
+              trailing: DirectionalChevron(),
               onTap: () => Navigator.pushNamed(
                 context,
                 AppRoutes.lessonList,
-              arguments: LessonListArgs(
-                  topicId: t.id, topicTitle: t.title, subjectId: t.subjectId),
+                arguments: LessonListArgs(
+                  topicId: t.id,
+                  topicTitle: t.title,
+                  subjectId: t.subjectId,
+                ),
               ),
             ),
           ),

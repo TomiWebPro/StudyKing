@@ -305,6 +305,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
@@ -327,6 +328,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -353,6 +355,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Tell me something');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -378,6 +381,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Chunks');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -424,6 +428,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Test message');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
 
@@ -449,6 +454,7 @@ void main() {
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'Teach me something');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
 
@@ -477,6 +483,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain gravity');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -498,6 +505,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain photosynthesis');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -518,6 +526,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain quantum physics');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -537,6 +546,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Quiz me on history');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -558,6 +568,7 @@ void main() {
 
       await tester.enterText(
           find.byType(TextField), 'I have a question about biology');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -577,6 +588,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Help with math problem');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -597,6 +609,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Calculate 2+2');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -616,6 +629,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello there');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -646,6 +660,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -671,6 +686,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -694,6 +710,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -716,6 +733,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello from provider');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -741,6 +759,7 @@ void main() {
       expect(find.byIcon(Icons.refresh), findsNothing);
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -761,6 +780,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -786,6 +806,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -821,6 +842,7 @@ void main() {
       expect(find.text('Choose a study mode'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'First message');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -854,6 +876,7 @@ void main() {
       expect(find.byType(ActionChip), findsAtLeastNWidgets(1));
 
       await tester.enterText(find.byType(TextField), 'Test message');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -875,6 +898,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Say something');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -906,6 +930,7 @@ void main() {
       expect(find.text('Choose a study mode'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'What is AI?');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -929,6 +954,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'User question');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -950,6 +976,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Message one');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -961,6 +988,7 @@ void main() {
       llm.chunks.add('Second response');
 
       await tester.enterText(find.byType(TextField), 'Message two');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1041,6 +1069,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1062,6 +1091,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1104,6 +1134,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1154,6 +1185,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
 
@@ -1179,6 +1211,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain stars');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1252,6 +1285,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1274,6 +1308,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1298,6 +1333,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1330,6 +1366,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1382,6 +1419,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Stream test');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1418,6 +1456,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1452,6 +1491,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1538,6 +1578,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Remember this');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1559,6 +1600,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1582,6 +1624,7 @@ void main() {
 
       await tester.enterText(
           find.byType(TextField), 'Message after clear');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1607,6 +1650,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Test');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1630,6 +1674,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Scroll test');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1653,6 +1698,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Test');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1677,6 +1723,7 @@ void main() {
       expect(find.text('Choose a study mode'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'Message');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1699,6 +1746,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Stream test');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1721,6 +1769,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'EXPLAIN everything');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1743,6 +1792,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'MATH problem');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1764,6 +1814,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'CALCULATE 5+3');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1785,6 +1836,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'QUIZ me');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1824,6 +1876,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
 
@@ -1859,6 +1912,7 @@ void main() {
       // summarizer — a real event-loop gap, not a microtask.
       for (var i = 0; i < 16; i++) {
         await tester.enterText(find.byType(TextField), 'Message $i');
+        await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pump(const Duration(milliseconds: 100));
       }
@@ -1867,6 +1921,7 @@ void main() {
       // threshold, so its memory write awaits the delayed chat call.
       final chatCallsBefore = llm.chatCalls;
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       expect(llm.chatCalls, chatCallsBefore + 1);
 
@@ -1965,6 +2020,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

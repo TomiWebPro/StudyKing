@@ -56,6 +56,15 @@ PrepDeferralReason? _parseDeferralReason(Object? name) {
 }
 
 class IdleTask {
+  /// Adapt both fresh and restored jobs to the queue's `Future<void>` contract.
+  /// A failed tool result must reach the executor's retry/error handling.
+  static Future<void> runPrep(Future<Map<String, dynamic>> Function() task) async {
+    final result = await task();
+    if (result['success'] != true) {
+      throw Exception(result['error'] ?? result['message'] ?? 'Prep tool returned failure');
+    }
+  }
+
   final String id;
   final String description;
   final DateTime createdAt;
@@ -469,13 +478,7 @@ class IdleExecutor {
       id: id,
       description: description,
       createdAt: DateTime.now(),
-      taskFn: () async {
-        final result = await task();
-        final success = result['success'] as bool? ?? false;
-        if (!success) {
-          throw Exception(result['error'] ?? 'Prep tool returned failure');
-        }
-      },
+      taskFn: () => IdleTask.runPrep(task),
       requiresHeavy: requiresHeavy,
       feature: feature,
       taskType: taskType,

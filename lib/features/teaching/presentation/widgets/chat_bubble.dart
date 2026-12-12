@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
-import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -45,71 +44,61 @@ class ChatBubble extends StatelessWidget {
       _ => l10n.senderSystem,
     };
 
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final accent = isStudent
+        ? colors.onSurfaceVariant
+        : isMentor
+        ? colors.secondary
+        : colors.primary;
     return Padding(
-      padding: EdgeInsetsDirectional.only(
-        start: ResponsiveUtils.screenPadding(context).horizontal / 2,
-        end: ResponsiveUtils.screenPadding(context).horizontal / 2,
-        bottom: 8,
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
       ),
-      child: Row(
-        mainAxisAlignment: isStudent
-            ? MainAxisAlignment.end
-            : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!isStudent) _buildAvatar(context, isTutor, isMentor: isMentor),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 640),
-              padding: ResponsiveUtils.cardPadding(context),
-              decoration: BoxDecoration(
-                color: isStudent
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadiusDirectional.only(
-                  topStart: const Radius.circular(AppRadius.lg),
-                  topEnd: const Radius.circular(AppRadius.lg),
-                  bottomStart: Radius.circular(
-                    isStudent ? AppRadius.lg : AppRadius.xs,
-                  ),
-                  bottomEnd: Radius.circular(
-                    isStudent ? AppRadius.xs : AppRadius.lg,
-                  ),
+          if (showSender) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Icon(
+                  isStudent
+                      ? Icons.person
+                      : isTutor
+                      ? Icons.smart_toy
+                      : isMentor
+                      ? Icons.auto_awesome
+                      : Icons.info_outline,
+                  color: accent,
+                  size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (showSender)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        sender,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: isStudent
-                              ? Theme.of(context).colorScheme.onPrimaryContainer
-                              : Theme.of(context).colorScheme.onSurfaceVariant,
-                          fontWeight: AppWeight.title,
-                        ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Semantics(
+                    headingLevel: 3,
+                    child: Text(
+                      sender,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: accent,
+                        fontWeight: AppWeight.title,
                       ),
                     ),
-                  _buildContent(context),
-                  if (!isStudent &&
-                      !message.isStreaming &&
-                      (onSpeak != null ||
-                          onThumbsUp != null ||
-                          onThumbsDown != null))
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: _buildMessageFeedback(context),
-                    ),
-                ],
-              ),
+                  ),
+                ),
+              ],
             ),
-          ),
-          if (isStudent) const SizedBox(width: 8),
-          if (isStudent) _buildAvatar(context, false),
+            const SizedBox(height: 8),
+          ],
+          _buildContent(context),
+          if (!isStudent &&
+              !message.isStreaming &&
+              (onSpeak != null || onThumbsUp != null || onThumbsDown != null))
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _buildMessageFeedback(context),
+            ),
+          const SizedBox(height: 12),
         ],
       ),
     );
@@ -162,49 +151,6 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildAvatar(
-    BuildContext context,
-    bool isTutor, {
-    bool isMentor = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    if (message.role == MessageRole.student) {
-      return RowLeading.avatar(
-        compact: MediaQuery.textScalerOf(context).scale(16) < 20,
-        backgroundColor: colors.primary,
-        child: Icon(
-          Icons.person,
-          size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
-          color: colors.onPrimary,
-        ),
-      );
-    }
-    if (isMentor) {
-      return RowLeading.avatar(
-        compact: MediaQuery.textScalerOf(context).scale(16) < 20,
-        backgroundColor: colors.tertiaryContainer,
-        child: Icon(
-          Icons.auto_awesome,
-          size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
-          color: colors.onTertiaryContainer,
-        ),
-      );
-    }
-    return RowLeading.avatar(
-      compact: MediaQuery.textScalerOf(context).scale(16) < 20,
-      backgroundColor: isTutor
-          ? Theme.of(context).colorScheme.secondaryContainer
-          : Theme.of(context).colorScheme.primaryContainer,
-      child: Icon(
-        isTutor ? Icons.smart_toy : Icons.person,
-        size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
-        color: isTutor
-            ? Theme.of(context).colorScheme.onSecondaryContainer
-            : Theme.of(context).colorScheme.onPrimaryContainer,
-      ),
-    );
-  }
-
   Widget _buildContent(BuildContext context) {
     final content = message.content;
     if (message.role == MessageRole.mentor && message.id == 'welcome') {
@@ -244,10 +190,9 @@ class ChatBubble extends StatelessWidget {
 
     final textWidget = RichContentRenderer(
       content: content,
-      textStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: message.role == MessageRole.student
-            ? Theme.of(context).colorScheme.onPrimaryContainer
-            : Theme.of(context).colorScheme.onSurface,
+      textStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
+        height: 1.55,
+        color: Theme.of(context).colorScheme.onSurface,
       ),
     );
 
@@ -258,7 +203,7 @@ class ChatBubble extends StatelessWidget {
       );
     }
 
-    return Semantics(label: message.content, child: textWidget);
+    return textWidget;
   }
 
   String _evaluationSemanticLabel(BuildContext context, double score) {
@@ -326,9 +271,9 @@ class ChatBubble extends StatelessWidget {
           ),
           if (explanation.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              explanation,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            RichContentRenderer(
+              content: explanation,
+              textStyle: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),

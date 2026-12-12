@@ -32,6 +32,10 @@ class ResponsiveUtils {
     return ScreenBreakpoint.lg;
   }
 
+  /// Full-region loading indicator. Inline progress stays small.
+  static double loadingSize(BuildContext context) =>
+      breakpointOf(context).isTablet ? 48 : 36;
+
   static const double formMaxWidth = 840;
   static const double flowMaxWidth = 1024;
   static const double dashboardMaxWidth = 1120;

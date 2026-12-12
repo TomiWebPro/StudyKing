@@ -229,15 +229,7 @@ class TutorService {
             topicTitle: '',
             startTime: _clock.now(),
           );
-          return () async {
-            final result = await self.generateNextTopicLesson(session);
-            final success = result['success'] as bool? ?? false;
-            if (!success) {
-              throw Exception(
-                result['error'] ?? result['message'] ?? 'Lesson prep returned failure',
-              );
-            }
-          };
+          return () => IdleTask.runPrep(() => self.generateNextTopicLesson(session));
         default:
           return null;
       }

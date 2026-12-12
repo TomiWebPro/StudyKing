@@ -44,7 +44,7 @@ class RoadmapsTab extends ConsumerWidget {
             padding: padding,
             child: SizedBox(
               width: double.infinity,
-              child: ElevatedButton.icon(
+              child: FilledButton.icon(
                 onPressed: () => onCreateRoadmap(),
                 icon: const Icon(Icons.add_road),
                 label: Text(l10n.createRoadmap),

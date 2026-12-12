@@ -48,24 +48,26 @@ void main() {
       sizes: const [Size(375, 120), Size(1200, 120)],
       sweep: const [Size(375, 120)],
     );
-    testWidgets('RTL navigation card', (tester) async {
-      final png = await renderWidgetToPng(
-        visualApp(
-          Directionality(
-            textDirection: TextDirection.rtl,
-            child: buildCard(const Locale('en')),
+    for (final width in [375, 1200]) {
+      testWidgets('RTL navigation card $width', (tester) async {
+        final png = await renderWidgetToPng(
+          visualApp(
+            Directionality(
+              textDirection: TextDirection.rtl,
+              child: buildCard(const Locale('en')),
+            ),
+            const Locale('en'),
+            ThemeMode.light,
+            1,
           ),
-          const Locale('en'),
-          ThemeMode.light,
-          1,
-        ),
-        size: const Size(375, 120),
-        pixelRatio: 2,
-      );
-      await expectVisualGolden(
-        png,
-        'test/goldens/dashboard_nav_card_en_375_light_rtl.png',
-      );
-    });
+          size: Size(width.toDouble(), 120),
+          pixelRatio: 2,
+        );
+        await expectVisualGolden(
+          png,
+          'test/goldens/dashboard_nav_card_en_${width}_light_rtl.png',
+        );
+      });
+    }
   });
 }

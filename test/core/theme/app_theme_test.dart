@@ -3,6 +3,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 
 void main() {
+  test('navigation indicators and elevated actions contrast with their surfaces', () {
+    for (final (theme, minimum) in [
+      (AppTheme.lightTheme(), 3),
+      (AppTheme.darkTheme(), 3),
+      (AppTheme.highContrastLightTheme(), 6),
+      (AppTheme.highContrastDarkTheme(), 6),
+    ]) {
+      final button = theme.elevatedButtonTheme.style!.backgroundColor!.resolve({})!;
+      final sheet = theme.bottomSheetTheme.backgroundColor!;
+      final foreground = button.computeLuminance() + 0.05;
+      final background = sheet.computeLuminance() + 0.05;
+      expect(foreground > background ? foreground / background : background / foreground,
+          greaterThanOrEqualTo(3));
+      final bar = theme.navigationBarTheme;
+      final rail = theme.navigationRailTheme;
+      for (final (pill, surface) in [
+        (bar.indicatorColor!, bar.backgroundColor!),
+        (rail.indicatorColor!, rail.backgroundColor!),
+      ]) {
+        final a = pill.computeLuminance() + 0.05;
+        final b = surface.computeLuminance() + 0.05;
+        expect(a > b ? a / b : b / a, greaterThanOrEqualTo(minimum));
+      }
+    }
+  });
+
   group('AppTheme.createTextTheme', () {
     test('returns TextTheme with correct default font sizes', () {
       const fontSize = 16.0;
@@ -86,12 +112,12 @@ void main() {
       expect(theme.appBarTheme.centerTitle, isFalse);
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.appBarTheme.surfaceTintColor, Colors.transparent);
-      expect(theme.appBarTheme.scrolledUnderElevation, 3);
+      expect(theme.appBarTheme.scrolledUnderElevation, 0);
       expect(theme.cardTheme.elevation, 0);
       expect(theme.cardTheme.margin, EdgeInsets.zero);
       final cardShape = theme.cardTheme.shape as RoundedRectangleBorder;
       expect(cardShape.borderRadius, BorderRadius.circular(12));
-      expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerHighest);
+      expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerLowest);
       expect(theme.floatingActionButtonTheme.elevation, 4);
       expect(theme.floatingActionButtonTheme.backgroundColor, theme.colorScheme.primaryContainer);
       expect(theme.floatingActionButtonTheme.foregroundColor, theme.colorScheme.onPrimaryContainer);
@@ -161,14 +187,14 @@ void main() {
       );
       expect(
         theme.navigationBarTheme.indicatorColor,
-        theme.colorScheme.secondaryContainer,
+        theme.colorScheme.primary,
       );
     });
 
     test('navigationRail theme contains configured values', () {
       final theme = AppTheme.lightTheme();
       expect(theme.navigationRailTheme.backgroundColor, theme.colorScheme.surfaceContainerHigh);
-      expect(theme.navigationRailTheme.indicatorColor, theme.colorScheme.secondaryContainer);
+      expect(theme.navigationRailTheme.indicatorColor, theme.colorScheme.primary);
       expect(theme.navigationRailTheme.labelType, NavigationRailLabelType.all);
       expect(theme.navigationRailTheme.groupAlignment, -0.8);
       expect(theme.navigationRailTheme.minWidth, 80);
@@ -271,12 +297,12 @@ void main() {
       expect(theme.appBarTheme.centerTitle, isFalse);
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.appBarTheme.surfaceTintColor, Colors.transparent);
-      expect(theme.appBarTheme.scrolledUnderElevation, 3);
+      expect(theme.appBarTheme.scrolledUnderElevation, 0);
       expect(theme.cardTheme.elevation, 0);
       expect(theme.cardTheme.margin, EdgeInsets.zero);
       final cardShape = theme.cardTheme.shape as RoundedRectangleBorder;
       expect(cardShape.borderRadius, BorderRadius.circular(12));
-      expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerHighest);
+      expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerLow);
       expect(theme.floatingActionButtonTheme.elevation, 4);
       expect(theme.floatingActionButtonTheme.backgroundColor, theme.colorScheme.primaryContainer);
       expect(theme.floatingActionButtonTheme.foregroundColor, theme.colorScheme.onPrimaryContainer);
@@ -331,14 +357,14 @@ void main() {
       );
       expect(
         theme.navigationBarTheme.indicatorColor,
-        theme.colorScheme.secondaryContainer,
+        theme.colorScheme.primary,
       );
     });
 
     test('navigationRail theme contains configured values', () {
       final theme = AppTheme.darkTheme();
       expect(theme.navigationRailTheme.backgroundColor, theme.colorScheme.surfaceContainerHigh);
-      expect(theme.navigationRailTheme.indicatorColor, theme.colorScheme.secondaryContainer);
+      expect(theme.navigationRailTheme.indicatorColor, theme.colorScheme.primary);
       expect(theme.navigationRailTheme.labelType, NavigationRailLabelType.all);
       expect(theme.navigationRailTheme.groupAlignment, -0.8);
       expect(theme.navigationRailTheme.minWidth, 80);

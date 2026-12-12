@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/study_chart.dart';
+import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/mermaid_parser.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -38,6 +40,21 @@ class MermaidDiagram extends StatelessWidget {
       case MermaidDiagramFamily.pie:
         return _PieRenderer(parsed, textStyle, locale);
       case MermaidDiagramFamily.bar:
+        final directive = spec.trimLeft().split(RegExp(r'\s+')).first.toLowerCase();
+        final kind = switch(directive) {
+          'linechart' => PlotKind.line,
+          'areachart' => PlotKind.area,
+          'stepchart' => PlotKind.step,
+          'scatter' => PlotKind.scatter,
+          _ => PlotKind.bar,
+        };
+        if(kind != PlotKind.bar || parsed.barData.any((d)=>d.value<0)) {
+          final data = StudyChartData.parse(kind,parsed.title ?? '',[
+            ['x','y'],
+            for(final d in parsed.barData) [d.label,d.value.toString()],
+          ]);
+          if(data != null) return StudyChart(data:data);
+        }
         return _BarRenderer(parsed, textStyle, locale);
       case MermaidDiagramFamily.table:
         return _TableRenderer(parsed, textStyle);
@@ -420,38 +437,10 @@ class _TableRenderer extends StatelessWidget {
       );
     }
 
-    final defaultCell = theme.textTheme.bodySmall ?? const TextStyle();
-    TableCell buildCell(String text, bool header) => TableCell(
-          verticalAlignment: TableCellVerticalAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Text(
-              text,
-              style: header
-                  ? defaultCell.copyWith(fontWeight: FontWeight.w600)
-                  : defaultCell,
-            ),
-          ),
-        );
-
-    final tableRows = <TableRow>[
-      if (headers.isNotEmpty)
-        TableRow(children: [for (final h in headers) buildCell(h, true)]),
-      for (final r in rows)
-        TableRow(children: [for (final c in r) buildCell(c, false)]),
-    ];
-
     return _DiagramCard(
       icon: Icons.table_chart,
-      title: 'Table',
-      body: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Table(
-          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-          border: TableBorder.all(color: theme.colorScheme.outlineVariant),
-          children: tableRows,
-        ),
-      ),
+      title: AppLocalizations.of(context)?.chartData ?? 'Table',
+      body: StudyTable(rows: [if(headers.isNotEmpty) headers,...rows]),
     );
   }
 }

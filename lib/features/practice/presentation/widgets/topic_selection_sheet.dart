@@ -18,31 +18,35 @@ class TopicSelectionSheet extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return PracticeSheetTemplate(
       title: l10n.selectTopic,
-      children: topics.entries.map((entry) => Semantics(
-        label: '${l10n.selectTopic} ${entry.value}',
-        child: ListTile(
-          leading: const Icon(Icons.topic),
-          title: Text(entry.value),
-          onTap: () {
-            Navigator.pop(context);
-            onTopicSelected(entry.key);
-          },
-        ),
-      )).toList(),
+      children: topics.entries
+          .map(
+            (entry) => Semantics(
+              label: '${l10n.selectTopic} ${entry.value}',
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.topic),
+                title: Text(entry.value),
+                onTap: () {
+                  Navigator.pop(context);
+                  onTopicSelected(entry.key);
+                },
+              ),
+            ),
+          )
+          .toList(),
     );
   }
 
-  static Future<void> show(BuildContext context, {
+  static Future<void> show(
+    BuildContext context, {
     required Map<String, String> topics,
     required void Function(String topicId) onTopicSelected,
   }) {
     return showModalBottomSheet(
       context: context,
       shape: AppTheme.bottomSheetShape,
-      builder: (_) => TopicSelectionSheet(
-        topics: topics,
-        onTopicSelected: onTopicSelected,
-      ),
+      builder: (_) =>
+          TopicSelectionSheet(topics: topics, onTopicSelected: onTopicSelected),
     );
   }
 }

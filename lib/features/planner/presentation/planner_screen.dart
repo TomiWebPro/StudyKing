@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
-import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -286,85 +286,53 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
 
     return Scaffold(
       appBar: ScreenAppBar(
+        toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(l10n.studyPlanner),
-        actions: [
-          _PlanSwitcher(),
-          if (state.plan != null)
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert),
-              tooltip: l10n.moreOptions,
-              onSelected: (value) async {
-                switch (value) {
-                  case 'redistribute':
-                    final missedMinutes = state.plan!.targetMinutesPerDay
-                        .toInt();
-                    await ref
-                        .read(plannerProvider.notifier)
-                        .redistributeWorkload(missedMinutes, l10n);
-                    break;
-                  case 'extend':
-                    _showCatchUpForMenu(l10n, state);
-                    break;
-                  case 'regenerate':
-                    await ref
-                        .read(plannerProvider.notifier)
-                        .regenerateFromAdherence(l10n);
-                    break;
-                }
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'extend',
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.date_range,
-                      size: AppIconSize.inline,
-                    ),
-                    title: Text(l10n.catchUp),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'redistribute',
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.refresh,
-                      size: AppIconSize.inline,
-                    ),
-                    title: Text(l10n.redistribute),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'regenerate',
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.refresh,
-                      size: AppIconSize.inline,
-                    ),
-                    title: Text(l10n.regeneratePlan),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ],
+        actions: [_PlanSwitcher()],
+        commands: [
+          if (state.plan != null) ...[
+            AppBarAction(
+              Icons.date_range,
+              l10n.catchUp,
+              () => showCatchUpSheet(context, ref),
             ),
+            AppBarAction(
+              Icons.refresh,
+              l10n.redistribute,
+              () => ref
+                  .read(plannerProvider.notifier)
+                  .redistributeWorkload(
+                    state.plan!.targetMinutesPerDay.toInt(),
+                    l10n,
+                  ),
+            ),
+            AppBarAction(
+              Icons.refresh,
+              l10n.regeneratePlan,
+              () => ref
+                  .read(plannerProvider.notifier)
+                  .regenerateFromAdherence(l10n),
+            ),
+          ],
         ],
         bottom: TabBar(
-          padding: EdgeInsets.symmetric(
-            horizontal: ResponsiveUtils.columnInset(
-              context,
-              ResponsiveUtils.formMaxWidth,
-            ),
-          ),
+          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
+          labelStyle: Theme.of(context).textTheme.labelLarge,
+          padding: ResponsiveUtils.centeredPadding(
+            context,
+            ResponsiveUtils.screenPadding(context),
+            ResponsiveUtils.formMaxWidth,
+          ).copyWith(top: 0, bottom: 0),
           isScrollable: MediaQuery.textScalerOf(context).scale(16) > 18,
           tabAlignment: MediaQuery.textScalerOf(context).scale(16) > 18
               ? TabAlignment.start
               : TabAlignment.fill,
-          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+          labelPadding: EdgeInsets.symmetric(
+            horizontal: MediaQuery.textScalerOf(context).scale(16) > 18
+                ? 12
+                : 4,
+          ),
           controller: _tabController,
           tabs: [
             Tab(text: l10n.planTab),
@@ -412,73 +380,6 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             onDelete: (roadmap) => _confirmDeleteRoadmap(roadmap, l10n),
           ),
         ],
-      ),
-    );
-  }
-
-  void _showCatchUpForMenu(AppLocalizations l10n, PlannerState state) {
-    final notifier = ref.read(plannerProvider.notifier);
-    final daysAway = 3;
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.catchUpTitle,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              l10n.catchUpDescription(daysAway),
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy(
-                    'redistribute:all',
-                    daysAway,
-                    l10n,
-                  );
-                },
-                icon: const Icon(Icons.refresh),
-                label: Text(l10n.catchUpRedistribute),
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy('extend', daysAway, l10n);
-                },
-                icon: const Icon(Icons.date_range),
-                label: Text(l10n.catchUpExtend(daysAway)),
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  notifier.catchUpWithStrategy('regenerate', daysAway, l10n);
-                },
-                icon: const Icon(Icons.refresh),
-                label: Text(l10n.regeneratePlan),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -29,7 +30,9 @@ class LoadingIndicator extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: SizedBox.square(
-                dimension: strokeWidth <= 2 ? 12 : 36,
+                dimension: strokeWidth <= 2
+                    ? 12
+                    : ResponsiveUtils.loadingSize(context),
                 child: CircularProgressIndicator(
                   strokeWidth: strokeWidth,
                   color: color,
@@ -49,7 +52,11 @@ class LoadingIndicator extends StatelessWidget {
 
 /// A list placeholder for screens that load a sequence of cards.
 class CardListSkeleton extends StatelessWidget {
-  const CardListSkeleton({super.key});
+  const CardListSkeleton({
+    super.key,
+    this.heights = const [88, 88, 88, 88, 88, 88],
+  });
+  final List<double> heights;
 
   @override
   Widget build(BuildContext context) {
@@ -61,11 +68,11 @@ class CardListSkeleton extends StatelessWidget {
       child: Column(
         spacing: 12,
         children: [
-          for (var i = 0; i < 6; i++)
+          for (final height in heights)
             ShimmerWidget(
               width: double.infinity,
-              height: 88,
-              color: colors.surfaceContainerHighest,
+              height: height,
+              color: colors.outlineVariant,
             ),
         ],
       ),

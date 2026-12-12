@@ -175,6 +175,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Explain integration testing');
+      await tester.pump(); // Rebuild the send action after editing.
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pumpAndSettle();
@@ -222,6 +223,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump(); // Rebuild the send action after editing.
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pumpAndSettle();

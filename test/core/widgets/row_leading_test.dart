@@ -3,6 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 
 void main() {
+  testWidgets('the drill-in arrow points outward in both directions', (
+    tester,
+  ) async {
+    for (final dir in TextDirection.values) {
+      await tester.pumpWidget(
+        Directionality(textDirection: dir, child: const DirectionalChevron()),
+      );
+      final icon = tester.widget<Icon>(find.byType(Icon));
+      expect(
+        icon.icon,
+        dir == TextDirection.ltr ? Icons.chevron_right : Icons.chevron_left,
+      );
+      expect(icon.textDirection, TextDirection.ltr);
+    }
+  });
   testWidgets('only the tile grows on wide screens', (tester) async {
     for (final width in [375.0, 1200.0]) {
       await tester.pumpWidget(

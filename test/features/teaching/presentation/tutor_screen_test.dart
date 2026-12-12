@@ -311,12 +311,14 @@ class _FakeVoiceService extends VoiceService {
 
 class _FakeTutorService extends TutorService {
   final bool shouldFail;
+  final Duration? startDelay;
   final LlmService llm;
   final List<LessonBlock>? lessonBlocks;
   ConversationManager? lastManager;
 
   _FakeTutorService({
     this.shouldFail = false,
+    this.startDelay,
     LlmService? llmService,
     this.lessonBlocks,
   })  : llm = llmService ?? _FakeLlmService(),
@@ -343,6 +345,7 @@ class _FakeTutorService extends TutorService {
     String? scheduledSessionId,
     String localeName = 'en',
   }) async {
+    if (startDelay != null) await Future<void>.delayed(startDelay!);
     if (shouldFail) throw Exception('LLM connection failed');
     final manager = ConversationManager(
       llmService: llm,
@@ -927,7 +930,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
-      expect(find.text('Failed to initialize tutor. Please check your API configuration in Settings and try again.'), findsOneWidget);
+      expect(find.text('Could not start the tutor.'), findsOneWidget);
     });
 
     testWidgets('shows retry and settings buttons in error state', (tester) async {
@@ -981,6 +984,23 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('leaving during startup does not start a lesson timer', (tester) async {
+      final service = _FakeTutorService(startDelay: const Duration(seconds: 1));
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: service,
+        ),
+      ));
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 2));
+      expect(service.lastManager, isNotNull);
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('streaming loops stop consuming after the route is popped mid-stream', (tester) async {
       final tutorService = _FakeTutorService(llmService: _SlowStreamLlmService());

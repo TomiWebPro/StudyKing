@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -175,7 +177,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final vs = ResponsiveUtils.verticalSpacing(context);
 
     return Scaffold(
-      appBar: DashboardHeader(onExportTap: _scrollToExport),
+      appBar: DashboardHeader(
+        toolbarHeight: ScreenAppBar.heightFor(context),
+        onExportTap: _scrollToExport,
+      ),
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(dashboardInitProvider);
@@ -235,7 +240,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: overallStatsAsync,
                     onRetry: _onRetry(dashboardOverallStatsProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(
                         dashboardOverallStatsProvider(studentId),
                       ),
@@ -256,7 +261,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: focusStatsAsync,
                     onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -290,8 +295,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 lastPracticeSession: lastFocusSession,
                               ),
                             ),
-                            Icon(
-                              Icons.chevron_right,
+                            DirectionalChevron(
                               color: Theme.of(
                                 context,
                               ).colorScheme.onSurfaceVariant,
@@ -306,7 +310,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: dailyTrendAsync,
                     onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -319,7 +323,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       dashboardAdherenceDataProvider(studentId),
                     ),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(
                         dashboardAdherenceDataProvider(studentId),
                       ),
@@ -338,7 +342,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       dashboardMasterySnapshotProvider(studentId),
                     ),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(
                         dashboardMasterySnapshotProvider(studentId),
                       ),
@@ -402,7 +406,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: workloadAsync,
                     onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -432,7 +436,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: dueReviewsAsync,
                     onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -458,7 +462,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: allMasteryAsync,
                     onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -497,7 +501,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: allMasteryAsync,
                     onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -520,7 +524,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     asyncValue: badgesAsync,
                     onRetry: _onRetry(dashboardBadgesProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
-                      message: l10n.somethingWentWrong,
+                      title: l10n.dashboardLoadFailed,
                       onRetry: _onRetry(dashboardBadgesProvider(studentId)),
                     ),
                     loadingSkeleton: _cardSkeleton(context),
@@ -534,7 +538,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                         dashboardLearningInsightsProvider(studentId),
                       ),
                       errorWidget: ErrorRetryWidget(
-                        message: l10n.somethingWentWrong,
+                        title: l10n.dashboardLoadFailed,
                         onRetry: _onRetry(
                           dashboardLearningInsightsProvider(studentId),
                         ),
@@ -706,7 +710,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
   }
 
-  Widget _buildSkeletonLoading(BuildContext context) => const CardListSkeleton();
+  Widget _buildSkeletonLoading(BuildContext context) =>
+      const CardListSkeleton(heights: [150, 260, 88, 88]);
 
   Widget _buildPlannerCard(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -728,7 +733,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       asyncValue: estimateAsync,
       onRetry: _onRetry(dashboardMasteryRemainingLessonsProvider(studentId)),
       errorWidget: ErrorRetryWidget(
-        message: l10n.somethingWentWrong,
+        title: l10n.dashboardLoadFailed,
         onRetry: _onRetry(dashboardMasteryRemainingLessonsProvider(studentId)),
       ),
       loadingSkeleton: _cardSkeleton(context),

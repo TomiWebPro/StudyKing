@@ -55,10 +55,12 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget) {
+Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
   return ProviderScope(
     overrides: [
       plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      if (subjects != null)
+        subjectRepositoryProvider.overrideWithValue(subjects),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -67,6 +69,18 @@ Widget buildApp(Widget widget) {
       home: Scaffold(body: widget),
     ),
   );
+}
+
+class _RecoveringSubjectRepository extends SubjectRepository {
+  int calls = 0;
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    if (++calls == 1) return Result.failure('connection interrupted');
+    return Result.success([]);
+  }
 }
 
 class _ThrowingSubjectRepository extends SubjectRepository {
@@ -101,33 +115,46 @@ void main() {
   });
 
   group('StudyPlanTab - locale switch', () {
-    testWidgets('subjects error banner follows locale switch',
-        (tester) async {
+    testWidgets('a failed subject lookup can be retried', (tester) async {
+      final subjects = _RecoveringSubjectRepository();
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: subjects),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Failed to load subjects'), findsOneWidget);
+      expect(find.textContaining('connection interrupted'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(subjects.calls, 2);
+      expect(find.text('Failed to load subjects'), findsNothing);
+    });
+
+    testWidgets('subjects error banner follows locale switch', (tester) async {
       final harnessKey = GlobalKey<LocaleSwitchHarnessState>();
-      await tester.pumpWidget(LocaleSwitchHarness(
-        key: harnessKey,
-        child: ProviderScope(
-          overrides: [
-            plannerServiceProvider.overrideWithValue(_FakePlannerService()),
-            subjectRepositoryProvider.overrideWithValue(
-              _ThrowingSubjectRepository(),
-            ),
-          ],
-          child: Scaffold(
-            body: const StudyPlanTab(),
+      await tester.pumpWidget(
+        LocaleSwitchHarness(
+          key: harnessKey,
+          child: ProviderScope(
+            overrides: [
+              plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+              subjectRepositoryProvider.overrideWithValue(
+                _ThrowingSubjectRepository(),
+              ),
+            ],
+            child: Scaffold(body: const StudyPlanTab()),
           ),
         ),
-      ));
+      );
       await tester.pump();
       await tester.pumpAndSettle();
 
-      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Failed to load subjects'), findsOneWidget);
 
       harnessKey.currentState!.switchLocale(const Locale('es'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Algo salió mal'), findsOneWidget);
-      expect(find.text('Something went wrong'), findsNothing);
+      expect(find.text('Error al cargar las materias'), findsOneWidget);
+      expect(find.text('Failed to load subjects'), findsNothing);
     });
   });
 }

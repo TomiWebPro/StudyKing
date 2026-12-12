@@ -5,7 +5,6 @@ import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
-import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -748,7 +747,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 return ListTile(
                   dense: true,
                   title: Text(
-                    '${formatPercent(accuracy * 100, l10n.localeName, minFractionDigits: 0)} — $totalQuestions ${l10n.questionsLabel}',
+                    '${formatPercentWhole(accuracy * 100, l10n.localeName)} — $totalQuestions ${l10n.questionsLabel}',
                   ),
                   subtitle: Text(date),
                 );
@@ -1040,7 +1039,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: ScreenAppBar(title: Text(l10n.practice), actions: const []),
+      appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),
       // Large text makes the extended action wide enough to cover
       // session names. Reserve its space outside the scrolling viewport.
       body: _useLargePhoneLayout && _subjects.isNotEmpty
@@ -1115,33 +1114,36 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildSummaryRow() {
     final l10n = AppLocalizations.of(context)!;
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
-    return Card(
-      child: Padding(
-        padding: ResponsiveUtils.cardPadding(context),
-        child: StatTile.group([
-          StatTile(
+    return _metrics([
+          MetricCard(accent: Theme.of(context).colorScheme.primary,
             icon: Icons.today,
             label: l10n.questionsToday,
             value: formatCompactNumber(_questionsToday, l10n.localeName),
           ),
-          StatTile(
+          MetricCard(accent: Theme.of(context).colorScheme.tertiary,
             icon: Icons.schedule,
             label: l10n.dueForReview,
             value: formatCompactNumber(totalDue, l10n.localeName),
           ),
-          StatTile(
+          MetricCard(accent: Theme.of(context).colorScheme.secondary,
             icon: Icons.book,
             label: l10n.subjects,
             value: formatCompactNumber(_subjects.length, l10n.localeName),
           ),
-        ]),
-      ),
-    );
+    ]);
   }
+
+  Widget _metrics(List<MetricCard> tiles) => ResponsiveUtils.cardRows(
+    tiles,
+    columns: ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2,
+    gap: ResponsiveUtils.verticalSpacing(context),
+  );
 
   Widget _buildActivitySection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final detail = theme.textTheme.labelLarge?.copyWith(
+        color: theme.colorScheme.onSurface,fontWeight: FontWeight.w600);
     if (_isLoadingActivity) {
       return Card(
         child: Padding(
@@ -1153,29 +1155,24 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         ),
       );
     }
-    return Card(
-      child: Padding(
-        padding: ResponsiveUtils.cardPadding(context),
-        child: Column(
+    return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            StatTile.group([
-              StatTile(
+            _metrics([
+              MetricCard(accent: Theme.of(context).colorScheme.primary,
                 icon: Icons.trending_up,
                 label: l10n.accuracy,
-                value: formatPercent(
+                value: formatPercentWhole(
                   _weeklyAccuracy.toDouble(),
                   l10n.localeName,
-                  minFractionDigits: 0,
-                  maxFractionDigits: 0,
                 ),
               ),
-              StatTile(
+              MetricCard(accent: Theme.of(context).colorScheme.tertiary,
                 icon: Icons.local_fire_department,
                 label: l10n.thisWeek,
                 value: formatCompactNumber(_weeklyActivity, l10n.localeName),
               ),
-              StatTile(
+              MetricCard(accent: Theme.of(context).colorScheme.secondary,
                 icon: Icons.star,
                 label: l10n.currentStreak,
                 value: l10n.daysCount(_practiceStreak),
@@ -1230,20 +1227,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      l10n.recentSessions,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                    SectionHeader(icon: Icons.history, title: l10n.recentSessions),
                     const SizedBox(height: 4),
                     ...(_recentSessions.take(3).map((s) {
                       final score = s.questionsAnswered > 0
-                          ? formatPercent(
+                          ? formatPercentWhole(
                               s.correctAnswers / s.questionsAnswered * 100,
                               l10n.localeName,
-                              minFractionDigits: 0,
-                              maxFractionDigits: 0,
                             )
                           : '-';
                       final date = formatDate(s.startTime, l10n: l10n);
@@ -1263,8 +1253,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                               Wrap(
                                 spacing: 12,
                                 children: [
-                                  Text(date, style: theme.textTheme.bodySmall),
-                                  Text(score, style: theme.textTheme.bodySmall),
+                                  Text(date, style: detail),
+                                  Text(score, style: detail),
                                 ],
                               ),
                             ],
@@ -1287,12 +1277,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                                   subject.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall,
+                                  style: detail,
                                 ),
                               ),
-                            Text(date, style: theme.textTheme.bodySmall),
+                            Text(date, style: detail),
                             const SizedBox(width: 8),
-                            Text(score, style: theme.textTheme.bodySmall),
+                            Text(score, style: detail),
                           ],
                         ),
                       );
@@ -1301,16 +1291,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 ),
               ),
           ],
-        ),
-      ),
     );
   }
 
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
     return StatusBadge(
       label: label,
-      foreground: color,
-      background: color.withValues(alpha: 0.15),
+      emphasis: true,
+      foreground: Theme.of(context).colorScheme.onSurface,
+      background: color.withValues(alpha: 0.09),
     );
   }
 
@@ -1355,7 +1344,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         child: Padding(
           padding: ResponsiveUtils.screenPadding(context),
           child: ErrorRetryWidget(
-            message: l10n.somethingWentWrong,
+            title: l10n.practiceLoadFailed,
             retryLabel: l10n.retry,
             onRetry: _retryLoadSubjects,
           ),
@@ -1381,7 +1370,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ErrorRetryWidget(
-                  message: l10n.somethingWentWrong,
+                  title: l10n.practiceLoadFailed,
                   retryLabel: l10n.retry,
                   onRetry: () {
                     setState(() {

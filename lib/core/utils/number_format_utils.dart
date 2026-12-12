@@ -27,6 +27,14 @@ String formatPercent(
   return fmt.format(value / 100);
 }
 
+/// Use whole percentages for headline metrics across study surfaces.
+String formatPercentWhole(double value, String localeName) => formatPercent(
+  value,
+  localeName,
+  minFractionDigits: 0,
+  maxFractionDigits: 0,
+);
+
 String formatCompactNumber(int value, String localeName) {
   if (value >= 1000000) {
     final fmt = NumberFormat.compact(locale: localeName);
@@ -42,7 +50,12 @@ String formatCompactNumber(int value, String localeName) {
 
 String formatHours(double totalSeconds, String localeName) {
   final hours = totalSeconds / 3600;
-  return formatDecimal(hours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
+  return formatDecimal(
+    hours,
+    localeName,
+    minFractionDigits: 1,
+    maxFractionDigits: 1,
+  );
 }
 
 String formatCurrency(
@@ -62,9 +75,9 @@ String formatCurrency(
   }
   final result = fmt.format(value);
   if (minFractionDigits < maxFractionDigits) {
-    final separator = NumberFormat.decimalPattern(localeName)
-        .format(0.1)
-        .substring(1, 2);
+    final separator = NumberFormat.decimalPattern(
+      localeName,
+    ).format(0.1).substring(1, 2);
     final separatorIndex = result.indexOf(separator);
     if (separatorIndex >= 0) {
       // Strip trailing zeros only from the digit run immediately after the
@@ -77,7 +90,10 @@ String formatCurrency(
           result[fractionEnd].compareTo('9') <= 0) {
         fractionEnd++;
       }
-      var fraction = result.substring(separatorIndex + separator.length, fractionEnd);
+      var fraction = result.substring(
+        separatorIndex + separator.length,
+        fractionEnd,
+      );
       while (fraction.length > minFractionDigits && fraction.endsWith('0')) {
         fraction = fraction.substring(0, fraction.length - 1);
       }

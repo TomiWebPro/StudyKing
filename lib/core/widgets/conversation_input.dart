@@ -146,28 +146,25 @@ class _ConversationInputState extends State<ConversationInput> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: EdgeInsetsDirectional.only(
-                start: ResponsiveUtils.screenPadding(context).left,
-                end: ResponsiveUtils.screenPadding(context).right,
-                top: 8,
+              margin: EdgeInsets.symmetric(
+                horizontal: ResponsiveUtils.screenPadding(context).left,
+                vertical: 6,
               ),
+              padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
-                color: colorScheme.surface,
-                border: Border(
-                  top: BorderSide(
-                    color: colorScheme.outlineVariant,
-                    width: Theme.of(context).dividerTheme.thickness ?? 1,
-                  ),
-                ),
+                color: colorScheme.brightness == Brightness.light
+                    ? colorScheme.surfaceContainerLowest
+                    : colorScheme.surfaceContainerLow,
+                borderRadius: AppRadius.circularLg,
+                border: Border.all(color: colorScheme.outline),
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (widget.leading != null) ...[
-                    widget.leading!,
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final stack =
+                      constraints.maxWidth < 480 && widget.leading != null;
+                  final field = Semantics(
+                    label: widget.semanticsLabel,
+                    hint: widget.semanticsHint,
                     child: TextField(
                       controller: widget.controller,
                       focusNode: widget.focusNode,
@@ -179,16 +176,16 @@ class _ConversationInputState extends State<ConversationInput> {
                         hintText: widget.hintText,
                         hintMaxLines: 1,
                         constraints: const BoxConstraints(minHeight: 48),
-                        hintStyle: TextStyle(
-                          color: colorScheme.onSurfaceVariant,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
                         ),
-                        // Chat retains its pill silhouette with the standard field colors.
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: AppRadius.circularXl,
-                          borderSide: BorderSide(color: colorScheme.outline),
-                        ),
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: AppRadius.circularXl,
+                          borderRadius: AppRadius.circularSm,
                           borderSide: BorderSide(
                             color: colorScheme.primary,
                             width: 2,
@@ -197,17 +194,38 @@ class _ConversationInputState extends State<ConversationInput> {
                       ),
                       onSubmitted: (_) => _debouncedSend(),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (widget.trailing != null)
-                    ...widget.trailing!
-                  else
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: widget.controller,
-                      builder: (context, value, child) =>
-                          _buildActionButton(context, colorScheme),
-                    ),
-                ],
+                  );
+                  final actions = Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (widget.leading != null)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth:
+                                (constraints.maxWidth - (stack ? 60 : 248))
+                                    .clamp(0, double.infinity),
+                          ),
+                          child: widget.leading!,
+                        ),
+                      if (stack) const Spacer() else Expanded(child: field),
+                      const SizedBox(width: 4),
+                      if (widget.trailing != null)
+                        ...widget.trailing!
+                      else
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: widget.controller,
+                          builder: (context, value, child) =>
+                              _buildActionButton(context, colorScheme),
+                        ),
+                    ],
+                  );
+                  return stack
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [field, actions],
+                        )
+                      : actions;
+                },
               ),
             ),
             if (ResponsiveUtils.breakpointOf(context).isXs)

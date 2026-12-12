@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -170,7 +171,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settings)),
       body: ListView(
-          padding: ResponsiveUtils.listPadding(context),
+          padding: ResponsiveUtils.centeredPadding(context, ResponsiveUtils.listPadding(context), ResponsiveUtils.formMaxWidth),
           children: [
             _section(l10n.userManagement, [
               _tile(l10n.currentUser, l10n.manageYourProfile, Icons.account_circle,
@@ -247,6 +248,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: SegmentedButton<OcrMode>(
+                  showSelectedIcon: false,
                   selected: {ref.watch(ocrModeProvider)},
                   onSelectionChanged: (selected) {
                     if (selected.isNotEmpty) {
@@ -341,7 +343,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: Icon(Icons.chevron_right),
+                trailing: DirectionalChevron(),
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
                   try {
@@ -511,7 +513,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: Icon(Icons.chevron_right),
+      trailing: DirectionalChevron(),
       onTap: onTap,
     );
   }
@@ -554,7 +556,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(healthIcon, color: healthColor),
       title: Text(l10n.connectionHealth),
       subtitle: Text(healthLabel),
-      trailing: Icon(Icons.chevron_right),
+      trailing: DirectionalChevron(),
       onTap: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
     );
   }
@@ -2132,7 +2134,7 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
       subtitle: Text(_failedCount > 0
           ? l10n.sourceCountFailed(_failedCount)
           : l10n.noFailedUploads),
-      trailing: Icon(Icons.chevron_right),
+      trailing: DirectionalChevron(),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
   }
@@ -2175,7 +2177,7 @@ class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
       subtitle: Text(_activeCount > 0 || _failedCount > 0
           ? l10n.viewActiveAiTasks
           : l10n.noActiveAiTasks),
-      trailing: Icon(Icons.chevron_right),
+      trailing: DirectionalChevron(),
       onTap: () => Navigator.pushNamed(context, AppRoutes.llmTasks),
     );
   }

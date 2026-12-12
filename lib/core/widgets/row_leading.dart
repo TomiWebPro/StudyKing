@@ -34,3 +34,20 @@ abstract final class RowLeading {
     );
   }
 }
+
+/// Resolve the glyph once. Material chevrons can also mirror themselves,
+/// so paint the chosen direction in LTR to avoid a second flip.
+class DirectionalChevron extends StatelessWidget {
+  const DirectionalChevron({super.key, this.color, this.size});
+  final Color? color;
+  final double? size;
+  @override
+  Widget build(BuildContext context) => Icon(
+    Directionality.of(context) == TextDirection.rtl
+        ? Icons.chevron_left
+        : Icons.chevron_right,
+    textDirection: TextDirection.ltr,
+    size: size,
+    color: color,
+  );
+}

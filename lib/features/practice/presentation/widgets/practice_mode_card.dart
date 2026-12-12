@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -65,9 +66,7 @@ class PracticeModeCard extends StatelessWidget {
                       title,
                       style: TextStyle(
                         fontWeight: AppWeight.title,
-                        color: isAvailable
-                            ? color
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -75,9 +74,7 @@ class PracticeModeCard extends StatelessWidget {
                     Text(
                       subtitle,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: isAvailable
-                            ? color
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -89,25 +86,11 @@ class PracticeModeCard extends StatelessWidget {
                   textDirection: Directionality.of(context),
                   top: 8,
                   end: 8,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.error,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                    ),
-                    child: Text(
-                      badge.toString(),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onError,
-                        fontSize: Theme.of(
-                          context,
-                        ).textTheme.labelMedium?.fontSize,
-                        fontWeight: AppWeight.emphasis,
-                      ),
-                    ),
+                  child: StatusBadge(
+                    label: badge.toString(),
+                    emphasis: true,
+                    background: Theme.of(context).colorScheme.error,
+                    foreground: Theme.of(context).colorScheme.onError,
                   ),
                 ),
             ],

@@ -57,7 +57,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _initError = false;
   bool _isRetrying = false;
   bool _throttleWasActive = false;
-  String _initErrorMessage = '';
   String? _pendingRetryText;
   MentorAction? _suggestedAction;
   bool _suggestedActionError = false;
@@ -151,12 +150,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
       final initResult = await _mentorService.initialize();
       if (initResult.isFailure) {
+        _logger.w('Mentor initialization failed', initResult.error);
         if (mounted) {
-          final l10n = AppLocalizations.of(context)!;
           setState(() {
             _initError = true;
             _isRetrying = false;
-            _initErrorMessage = l10n.mentorInitFailed(initResult.error ?? '');
           });
         }
         return;
@@ -195,11 +193,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Mentor initialization failed', e);
       if (mounted) {
-        final l10n = AppLocalizations.of(context)!;
         setState(() {
           _initError = true;
           _isRetrying = false;
-          _initErrorMessage = l10n.mentorInitFailedGeneric;
         });
       }
     }
@@ -755,27 +751,21 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     return Scaffold(
       appBar: ScreenAppBar(
+        toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(l10n.mentorGreeting),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.analytics_outlined),
-            tooltip: l10n.progressReport,
-            onPressed: _showProgressReport,
-          ),
-          IconButton(
-            icon: const Icon(Icons.help_outline),
-            tooltip: l10n.mentorHelpTitle,
-            onPressed: () => _showMentorHelpDialog(context),
+        commands: [
+          AppBarAction(
+            Icons.analytics_outlined,
+            l10n.progressReport,
+            _showProgressReport,
+            primary: true,
           ),
           if (_isInitialized)
-            IconButton(
-              icon: Icon(
-                _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
-              ),
-              tooltip: l10n.readAloud,
-              isSelected: _voiceOutputEnabled,
-              onPressed: () {
+            AppBarAction(
+              _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
+              l10n.readAloud,
+              () {
                 setState(() {
                   _voiceOutputEnabled = !_voiceOutputEnabled;
                   if (!_voiceOutputEnabled) {
@@ -783,33 +773,27 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   }
                 });
               },
+              primary: true,
+              selected: _voiceOutputEnabled,
             ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            tooltip: l10n.moreOptions,
-            onSelected: (value) {
-              if (value == 'clear') {
-                _clearConversation();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'clear',
-                enabled: _isInitialized && !_isSending,
-                child: ListTile(
-                  leading: const Icon(Icons.refresh),
-                  title: Text(l10n.clearConversation),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ],
+          AppBarAction(
+            Icons.help_outline,
+            l10n.mentorHelpTitle,
+            () => _showMentorHelpDialog(context),
+          ),
+          AppBarAction(
+            Icons.refresh,
+            l10n.clearConversation,
+            _isInitialized && !_isSending ? _clearConversation : null,
           ),
         ],
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: ResponsiveUtils.formMaxWidth,
+          constraints: BoxConstraints(
+            maxWidth:
+                ResponsiveUtils.formMaxWidth +
+                ResponsiveUtils.screenPadding(context).horizontal,
           ),
           child: Column(
             children: [
@@ -901,7 +885,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Widget _buildInitErrorCard(AppLocalizations l10n) {
     return ErrorRetryWidget(
-      message: _initErrorMessage,
+      title: l10n.mentorLoadFailed,
+      message: l10n.checkApiSettingsHint,
       retryLabel: _isRetrying ? l10n.retrying : l10n.retry,
       retrying: _isRetrying,
       onRetry: () {
@@ -1064,6 +1049,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(
                 Icons.lightbulb_outline,
@@ -1291,7 +1277,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     final l10n = AppLocalizations.of(context)!;
     final errorText = l10n.errorWithResponse;
     return Align(
-      alignment: Alignment.bottomCenter,
+      alignment: Alignment.topCenter,
       child: ListView.builder(
         controller: _scrollController,
         reverse: true,

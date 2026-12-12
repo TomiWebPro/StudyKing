@@ -17,45 +17,48 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('SummaryRow', () {
-    testWidgets('Spanish summary cards share a height at every scale', (
-      tester,
-    ) async {
-      for (final scale in [1.0, 1.5, 2.0]) {
-        await tester.pumpWidget(
-          MaterialApp(
-            locale: const Locale('es'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: MediaQuery(
-                  data: MediaQueryData(
-                    size: const Size(375, 800),
-                    textScaler: TextScaler.linear(scale),
+    testWidgets(
+      'Spanish summary cards share heights within each row at every scale',
+      (tester) async {
+        for (final scale in [1.0, 1.5, 2.0]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('es'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: MediaQuery(
+                    data: MediaQueryData(
+                      size: const Size(375, 800),
+                      textScaler: TextScaler.linear(scale),
+                    ),
+                    child: const SizedBox(width: 375, child: SummaryRow()),
                   ),
-                  child: const SizedBox(width: 375, child: SummaryRow()),
                 ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final cards = find.byType(MetricCard);
-        expect(cards, findsNWidgets(5));
-        final heights = [
-          for (var index = 0; index < 5; index++)
-            tester.getSize(cards.at(index)).height,
-        ];
-        expect(heights, everyElement(heights.first));
-        expect(tester.getSize(cards.last).width, 375);
-      }
-    });
+          );
+          await tester.pumpAndSettle();
+          final cards = find.byType(MetricCard);
+          expect(cards, findsNWidgets(5));
+          final heights = [
+            for (var index = 0; index < 5; index++)
+              tester.getSize(cards.at(index)).height,
+          ];
+          expect(heights[0], heights[1]);
+          expect(heights[2], heights[3]);
+          expect(heights.last, lessThanOrEqualTo(heights[0]));
+          expect(tester.getSize(cards.last).width, 375);
+        }
+      },
+    );
 
     testWidgets('renders with null stats gracefully', (tester) async {
       await tester.pumpWidget(_buildTestApp(const SummaryRow()));
       await tester.pumpAndSettle();
 
-      expect(find.text('0.0%'), findsOneWidget);
+      expect(find.text('0%'), findsOneWidget);
       expect(find.text('0.0h'), findsOneWidget);
       expect(find.text('0'), findsAtLeast(1));
     });
@@ -66,7 +69,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('0.0%'), findsOneWidget);
+      expect(find.text('0%'), findsOneWidget);
     });
 
     testWidgets('displays accuracy percentage', (tester) async {
@@ -75,7 +78,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('85.0%'), findsOneWidget);
+      expect(find.text('85%'), findsOneWidget);
     });
 
     testWidgets('displays study time hours', (tester) async {

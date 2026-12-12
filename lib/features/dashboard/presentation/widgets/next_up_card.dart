@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -72,19 +73,7 @@ class NextUpCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Semantics(
-              headingLevel: 3,
-              child: Row(
-                children: [
-                  Icon(Icons.trending_up, color: cs.primary, size: AppIconSize.inline),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.nextUp,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
-                  ),
-                ],
-              ),
-            ),
+            SectionHeader(icon: Icons.trending_up,title: l10n.nextUp),
             const SizedBox(height: 12),
             if (upcomingLessons.isNotEmpty)
               _buildActionTile(
@@ -140,7 +129,7 @@ class NextUpCard extends ConsumerWidget {
       leading: RowLeading.icon(icon, color: iconColor),
       title: Text(title, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.medium)),
       subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
-      trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      trailing: DirectionalChevron(color: Theme.of(context).colorScheme.onSurfaceVariant),
       onTap: onTap,
     );
   }

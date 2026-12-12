@@ -70,6 +70,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       final repo = ref.read(subjectRepositoryProvider);
       await repo.init();
       final result = await repo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects', result.error);
+        if (mounted) setState(() => _subjectsLoadFailed = true);
+        return;
+      }
       if (mounted) {
         setState(() {
           _allSubjects = result.data ?? [];
@@ -254,7 +259,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       ResponsiveUtils.screenPadding(context),
       ResponsiveUtils.formMaxWidth,
     );
-    if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isMobile) {
+    if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
       return Center(
         child: SingleChildScrollView(
           padding: padding,
@@ -322,48 +327,54 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
         if (_subjectsLoadFailed)
-          Container(
-            width: double.infinity,
-            padding: ResponsiveUtils.cardPadding(context),
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-            ),
-            child: Text(
-              l10n.somethingWentWrong,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
+          ErrorRetryWidget(
+            title: l10n.failedToLoadSubjects,
+            onRetry: _loadSubjects,
           ),
         Text(
           l10n.createStudyPlan,
           style: Theme.of(context).textTheme.titleLarge,
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-        SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<bool>(
-            segments: [
-              ButtonSegment(
-                value: false,
-                label: Text(l10n.oneSubjectPlan, textAlign: TextAlign.center),
-              ),
-              ButtonSegment(
-                value: true,
-                label: Text(
-                  l10n.severalSubjectsPlan,
-                  textAlign: TextAlign.center,
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: SizedBox(
+            width: 420,
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              style: ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(
+                  Size(
+                    0,
+                    MediaQuery.textScalerOf(context).scale(30).clamp(48, 96),
+                  ),
+                ),
+                padding: const WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                 ),
               ),
-            ],
-            direction:
-                MediaQuery.textScalerOf(context).scale(14) > 20 &&
-                    ResponsiveUtils.breakpointOf(context).isXs
-                ? Axis.vertical
-                : Axis.horizontal,
-            selected: {_useMultiSyllabus},
-            onSelectionChanged: (selection) =>
-                setState(() => _useMultiSyllabus = selection.single),
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  label: Text(l10n.oneSubjectPlan, textAlign: TextAlign.center),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text(
+                    l10n.severalSubjectsPlan,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+              direction:
+                  MediaQuery.textScalerOf(context).scale(14) * 28 >
+                      MediaQuery.sizeOf(context).width
+                  ? Axis.vertical
+                  : Axis.horizontal,
+              selected: {_useMultiSyllabus},
+              onSelectionChanged: (selection) =>
+                  setState(() => _useMultiSyllabus = selection.single),
+            ),
           ),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
@@ -534,10 +545,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               color: Theme.of(context).colorScheme.errorContainer,
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
-            child: Text(
-              state.error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
+            child: Text(switch (state.error) {
+              'failedToLoadPlan' ||
+              'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
+              _ => state.error!,
+            }, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
         if (state.plan != null) ...[
@@ -649,7 +661,7 @@ class _PlanProgressSection extends ConsumerWidget {
       error: (err, _) => Padding(
         padding: ResponsiveUtils.cardPadding(context),
         child: ErrorRetryWidget(
-          message: l10n.somethingWentWrong,
+          title: l10n.plannerLoadFailed,
           onRetry: () => ref.invalidate(planProgressProvider),
         ),
       ),

@@ -23,7 +23,7 @@ class PracticeEmptyState extends StatelessWidget {
       footer: OutlinedButton.icon(
         onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
         icon: const Icon(Icons.upload),
-        label: Text(l10n.uploadMaterial),
+        label: Text(l10n.uploadMaterial, textAlign: TextAlign.center),
       ),
     );
   }

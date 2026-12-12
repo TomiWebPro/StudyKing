@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -71,7 +72,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+                padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [cs.primaryContainer, cs.secondaryContainer],
@@ -96,8 +97,9 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
               ),
               Padding(
                 padding: const EdgeInsets.all(12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.center,
                   children: [
                     Icon(slideIcon, size: AppIconSize.small, color: cs.primary),
                     const SizedBox(width: 4),
@@ -618,7 +620,7 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
                     ),
                     const SizedBox(width: 16),
                     IconButton(
-                      icon: const Icon(Icons.chevron_right),
+                      icon: const DirectionalChevron(),
                       tooltip: AppLocalizations.of(context)!.next,
                       onPressed: () {
                         final current = _pageController.page?.round() ?? 0;

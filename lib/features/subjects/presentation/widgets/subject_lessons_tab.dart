@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -103,7 +104,7 @@ class SubjectLessonsTab extends ConsumerWidget {
                   l10n.blocksCount(lesson.blocks.length),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                trailing: Icon(Icons.chevron_right),
+                trailing: DirectionalChevron(),
                 onTap: () => Navigator.pushNamed(
                   context,
                   AppRoutes.lessonDetail,

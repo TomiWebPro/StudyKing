@@ -9,7 +9,10 @@
 //
 // See: docs/development/visual-testing.md
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,7 +91,29 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    yield 'Mock tutor response for: $message';
+    yield localeName == 'es'
+        ? r'''## Funciones lineales
+La pendiente de $y=2x+1$ es **2**. Por cada unidad que aumenta $x$, el valor de $y$ aumenta dos unidades.
+```line Dos pendientes
+| x | A | B |
+|---|---|---|
+| 0 | 1 | 1 |
+| 1 | 3 | 2 |
+| 2 | 5 | 3 |
+| 3 | 7 | 4 |
+```
+¿Cuál de las dos rectas representa la ecuación?'''
+        : r'''## Linear functions
+The slope of $y=2x+1$ is **2**. Every time $x$ increases by one, $y$ increases by two.
+```line Comparing slopes
+| x | A | B |
+|---|---|---|
+| 0 | 1 | 1 |
+| 1 | 3 | 2 |
+| 2 | 5 | 3 |
+| 3 | 7 | 4 |
+```
+Which line represents the equation?''';
   }
 }
 
@@ -340,6 +365,20 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
 }
 
 void main() {
-  setUpAll(loadScreenshotFonts);
+  setUpAll(() async {
+    await loadScreenshotFonts();
+    // Widget tests disable asset fonts. Load the same math glyphs as the app.
+    final manifest =
+        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+    for (final family in manifest.cast<Map<String, dynamic>>()) {
+      final name = family['family'] as String;
+      if (!name.startsWith('packages/flutter_math_fork/')) continue;
+      final loader = FontLoader(name);
+      for (final font in family['fonts'] as List) {
+        loader.addFont(rootBundle.load(font['asset'] as String));
+      }
+      await loader.load();
+    }
+  });
   visualMatrix('tutor_screen', _buildScreen);
 }

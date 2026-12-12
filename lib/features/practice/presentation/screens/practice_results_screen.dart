@@ -76,7 +76,7 @@ class PracticeResultsScreen extends StatelessWidget {
               ),
               SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
               MergeSemantics(
-                child: _buildStatRow(context, l10n.accuracy, formatPercent(accuracy, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),
+                child: _buildStatRow(context, l10n.accuracy, formatPercentWhole(accuracy, l10n.localeName)),
               ),
               if (topicBreakdown.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
@@ -88,7 +88,7 @@ class PracticeResultsScreen extends StatelessWidget {
                 ...topicBreakdown.entries.map((e) => _buildStatRow(
                   context,
                   e.key,
-                  formatPercent(e.value * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  formatPercentWhole(e.value * 100, l10n.localeName),
                 )),
               ],
               if (reviewQuestions != null && reviewQuestions!.isNotEmpty) ...[
@@ -228,11 +228,11 @@ class PracticeResultsScreen extends StatelessWidget {
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         if (manualQs.isNotEmpty) ...[
-          _buildStatRow(context, l10n.manual, '${manualQs.where((r) => r.isCorrect).length}/${manualQs.length} (${formatPercent(manualQs.where((r) => r.isCorrect).length / manualQs.length * 100, l10n.localeName, minFractionDigits: 0)})'),
+          _buildStatRow(context, l10n.manual, '${manualQs.where((r) => r.isCorrect).length}/${manualQs.length} (${formatPercentWhole(manualQs.where((r) => r.isCorrect).length / manualQs.length * 100, l10n.localeName)})'),
         ],
         if (aiQs.isNotEmpty) ...[
           SizedBox(height: 4),
-          _buildStatRow(context, l10n.aiGenerated, '${aiQs.where((r) => r.isCorrect).length}/${aiQs.length} (${formatPercent(aiQs.where((r) => r.isCorrect).length / aiQs.length * 100, l10n.localeName, minFractionDigits: 0)})'),
+          _buildStatRow(context, l10n.aiGenerated, '${aiQs.where((r) => r.isCorrect).length}/${aiQs.length} (${formatPercentWhole(aiQs.where((r) => r.isCorrect).length / aiQs.length * 100, l10n.localeName)})'),
         ],
       ],
     );
@@ -245,7 +245,7 @@ class PracticeResultsScreen extends StatelessWidget {
     buffer.writeln(l10n.sessionResults);
     buffer.writeln('${l10n.totalQuestions}: $totalQuestions');
     buffer.writeln('${l10n.correctAnswers}: ${l10n.correctOf(correctAnswers, totalQuestions)}');
-    buffer.writeln('${l10n.accuracy}: ${formatPercent(accuracy, l10n.localeName, minFractionDigits: 0)}');
+    buffer.writeln('${l10n.accuracy}: ${formatPercentWhole(accuracy, l10n.localeName)}');
     if (reviewQuestions != null && reviewQuestions!.isNotEmpty) {
       final manualQs = reviewQuestions!.where((r) => r.isManual).toList();
       final aiQs = reviewQuestions!.where((r) => !r.isManual).toList();

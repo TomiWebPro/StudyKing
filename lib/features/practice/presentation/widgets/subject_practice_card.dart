@@ -85,8 +85,7 @@ class SubjectPracticeCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Icon(
-                  Icons.chevron_right,
+                DirectionalChevron(
                   color: Theme.of(context).colorScheme.primary,
                   size: AppIconSize.action,
                 ),

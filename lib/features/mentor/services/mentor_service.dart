@@ -371,13 +371,7 @@ class MentorService {
   /// call that could dead-end (Vision §2.1 + agent_must_read.md §2.1).
   String _buildEmptyStartGuidedMessage() {
     final l10n = lookupAppLocalizations(Locale(_localeName));
-    final noSubjects = l10n.mentorNoSubjects;
-    return '$noSubjects\n\n'
-        'Here are your options:\n'
-        '• Create a study plan — say "plan my studies for 30 days"\n'
-        '• Seed a standard curriculum — say "suggest a curriculum"\n'
-        '• Upload materials — share a syllabus or notes and I will set it up\n\n'
-        'Which would you like to start with?';
+    return '${l10n.mentorNoSubjects}\n\n${l10n.mentorFirstSteps}';
   }
 
   Future<String> _buildLongTermMemoryContext() async {

@@ -10,12 +10,14 @@ class StatusBadge extends StatelessWidget {
     this.foreground,
     this.background,
     this.outlined = false,
+    this.emphasis = false,
   });
 
   final String label;
   final IconData? icon;
   final Color? foreground;
   final Color? background;
+  final bool emphasis;
   final bool outlined;
 
   @override
@@ -38,7 +40,14 @@ class StatusBadge extends StatelessWidget {
             Flexible(
               child: Text(
                 label,
-                style: theme.textTheme.labelSmall?.copyWith(color: color),
+                style:
+                    (emphasis
+                            ? theme.textTheme.labelMedium
+                            : theme.textTheme.labelSmall)
+                        ?.copyWith(
+                          color: color,
+                          fontWeight: emphasis ? FontWeight.w700 : null,
+                        ),
               ),
             ),
           ],

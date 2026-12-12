@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
+import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -10,10 +13,14 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class EmptyDashboardChecklist extends StatefulWidget {
   final ChecklistProgress progress;
 
-  const EmptyDashboardChecklist({super.key, this.progress = const ChecklistProgress()});
+  const EmptyDashboardChecklist({
+    super.key,
+    this.progress = const ChecklistProgress(),
+  });
 
   @override
-  State<EmptyDashboardChecklist> createState() => _EmptyDashboardChecklistState();
+  State<EmptyDashboardChecklist> createState() =>
+      _EmptyDashboardChecklistState();
 }
 
 class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
@@ -46,7 +53,11 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
           padding: ResponsiveUtils.cardPadding(context),
           child: Column(
             children: [
-              Icon(Icons.celebration, size: ResponsiveUtils.emptyStateIconSize(context), color: theme.colorScheme.onSurfaceVariant),
+              Icon(
+                Icons.celebration,
+                size: ResponsiveUtils.emptyStateIconSize(context),
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               const SizedBox(height: 16),
               Text(
                 l10n.setupCompleteTitle,
@@ -70,9 +81,17 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                 ),
               ),
               const SizedBox(height: 12),
-              _buildSuggestionChip(context, Icons.quiz_outlined, l10n.suggestedPrompts),
+              _buildSuggestionChip(
+                context,
+                Icons.quiz_outlined,
+                l10n.suggestedPrompts,
+              ),
               const SizedBox(height: 8),
-              _buildSuggestionChip(context, Icons.smart_toy, l10n.scheduleAiTutorDesc),
+              _buildSuggestionChip(
+                context,
+                Icons.smart_toy,
+                l10n.scheduleAiTutorDesc,
+              ),
               const SizedBox(height: 8),
               _buildSuggestionChip(context, Icons.auto_awesome, l10n.mentor),
               const SizedBox(height: 24),
@@ -132,32 +151,17 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(Icons.rocket_launch, color: theme.colorScheme.primary, size: AppIconSize.inline),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    l10n.gettingStarted,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                ),
-                if (!widget.progress.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
+            SectionHeader(
+              icon: Icons.rocket_launch,
+              title: l10n.gettingStarted,
+              trailing: widget.progress.isEmpty
+                  ? null
+                  : StatusBadge(
+                      label:
+                          '${widget.progress.completedCount} / ${widget.progress.totalCount}',
+                      background: theme.colorScheme.primaryContainer,
+                      foreground: theme.colorScheme.onPrimaryContainer,
                     ),
-                    child: Text(
-                      '${widget.progress.completedCount} / ${widget.progress.totalCount}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: AppWeight.emphasis,
-                        color: theme.colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                  ),
-              ],
             ),
             const SizedBox(height: 8),
             Text(
@@ -167,16 +171,16 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
               ),
             ),
             const SizedBox(height: 24),
-            ...items.asMap().entries.map((entry) {
-              final i = entry.key;
-              final item = entry.value;
-              final isFirstIncomplete = i == firstIncompleteIndex;
-              final showStepNumber = item.completed;
-              final showHint = !item.completed && item.hint != null && isFirstIncomplete;
+            ResponsiveUtils.cardRows(
+              items.asMap().entries.map((entry) {
+                final i = entry.key;
+                final item = entry.value;
+                final isFirstIncomplete = i == firstIncompleteIndex;
+                final showStepNumber = item.completed;
+                final showHint =
+                    !item.completed && item.hint != null && isFirstIncomplete;
 
-              return Padding(
-                padding: EdgeInsets.only(bottom: i < items.length - 1 ? 16 : 0),
-                child: Semantics(
+                return Semantics(
                   button: true,
                   child: InkWell(
                     onTap: item.completed ? null : item.onTap,
@@ -188,9 +192,13 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                         decoration: isFirstIncomplete
                             ? BoxDecoration(
                                 border: Border.all(
-                                  color: theme.colorScheme.primary.withValues(alpha: 0.4),
+                                  color: theme.colorScheme.primary.withValues(
+                                    alpha: 0.4,
+                                  ),
                                 ),
-                                borderRadius: BorderRadius.circular(AppRadius.md),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
+                                ),
                               )
                             : null,
                         padding: EdgeInsets.all(isFirstIncomplete ? 3 : 4),
@@ -203,17 +211,21 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                                 color: item.completed
                                     ? theme.colorScheme.primaryContainer
                                     : isFirstIncomplete
-                                        ? theme.colorScheme.primary.withValues(alpha: 0.15)
-                                        : theme.colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(AppRadius.md),
+                                    ? theme.colorScheme.primary.withValues(
+                                        alpha: 0.15,
+                                      )
+                                    : theme.colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
+                                ),
                               ),
                               child: Icon(
                                 item.completed ? Icons.check_circle : item.icon,
                                 color: item.completed
                                     ? theme.colorScheme.primary
                                     : isFirstIncomplete
-                                        ? theme.colorScheme.primary
-                                        : theme.colorScheme.onSurfaceVariant,
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
                             const SizedBox(width: 16),
@@ -225,67 +237,102 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                                     children: [
                                       if (showStepNumber)
                                         Padding(
-                                          padding: const EdgeInsetsDirectional.only(end: 6),
+                                          padding:
+                                              const EdgeInsetsDirectional.only(
+                                                end: 6,
+                                              ),
                                           child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
                                             decoration: BoxDecoration(
-                                              color: theme.colorScheme.surfaceContainerHighest,
-                                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                                              color: theme
+                                                  .colorScheme
+                                                  .surfaceContainerHighest,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppRadius.sm,
+                                                  ),
                                             ),
                                             child: Text(
                                               '${item.stepNumber}',
-                                              style: theme.textTheme.labelSmall?.copyWith(
-                                                color: theme.colorScheme.onSurfaceVariant,
-                                                fontWeight: AppWeight.title,
-                                              ),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color: theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                    fontWeight: AppWeight.title,
+                                                  ),
                                             ),
                                           ),
                                         ),
                                       Flexible(
                                         child: Text(
                                           item.title,
-                                          style: theme.textTheme.titleSmall?.copyWith(
-                                            fontWeight: AppWeight.title,
-                                            decoration: item.completed ? TextDecoration.lineThrough : null,
-                                          ),
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                                fontWeight: AppWeight.title,
+                                                decoration: item.completed
+                                                    ? TextDecoration.lineThrough
+                                                    : null,
+                                              ),
                                         ),
                                       ),
                                     ],
                                   ),
                                   const SizedBox(height: 2),
                                   Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       if (isFirstIncomplete)
                                         Padding(
-                                          padding: const EdgeInsetsDirectional.only(end: 6),
+                                          padding:
+                                              const EdgeInsetsDirectional.only(
+                                                end: 6,
+                                              ),
                                           child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
                                             decoration: BoxDecoration(
                                               color: theme.colorScheme.primary,
-                                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppRadius.sm,
+                                                  ),
                                             ),
                                             child: Text(
                                               l10n.nextStep,
-                                              style: theme.textTheme.labelSmall?.copyWith(
-                                                color: theme.colorScheme.onPrimary,
-                                                fontWeight: AppWeight.emphasis,
-
-                                              ),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color: theme
+                                                        .colorScheme
+                                                        .onPrimary,
+                                                    fontWeight:
+                                                        AppWeight.emphasis,
+                                                  ),
                                             ),
                                           ),
                                         ),
                                       Padding(
                                         padding: EdgeInsets.zero,
                                         child: Text(
-                                          item.completed ? l10n.completed : item.subtitle,
-                                          style: theme.textTheme.bodySmall?.copyWith(
-                                            color: item.completed
-                                                ? theme.colorScheme.primary
-                                                : isFirstIncomplete
+                                          item.completed
+                                              ? l10n.completed
+                                              : item.subtitle,
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: item.completed
                                                     ? theme.colorScheme.primary
-                                                    : theme.colorScheme.onSurfaceVariant,
-                                          ),
+                                                    : isFirstIncomplete
+                                                    ? theme.colorScheme.primary
+                                                    : theme
+                                                          .colorScheme
+                                                          .onSurfaceVariant,
+                                              ),
                                         ),
                                       ),
                                     ],
@@ -295,15 +342,24 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                                       padding: const EdgeInsets.only(top: 4),
                                       child: Row(
                                         children: [
-                                          Icon(Icons.info_outline, size: AppIconSize.badge, color: theme.colorScheme.onSurfaceVariant),
+                                          Icon(
+                                            Icons.info_outline,
+                                            size: AppIconSize.badge,
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
                                           const SizedBox(width: 4),
                                           Flexible(
                                             child: Text(
                                               item.hint!,
-                                              style: theme.textTheme.labelSmall?.copyWith(
-                                                color: theme.colorScheme.onSurfaceVariant,
-                                                fontStyle: FontStyle.italic,
-                                              ),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color: theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                    fontStyle: FontStyle.italic,
+                                                  ),
                                             ),
                                           ),
                                         ],
@@ -313,8 +369,7 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                               ),
                             ),
                             if (!item.completed)
-                              Icon(
-                                Icons.chevron_right,
+                              DirectionalChevron(
                                 color: isFirstIncomplete
                                     ? theme.colorScheme.primary
                                     : theme.colorScheme.onSurfaceVariant,
@@ -324,16 +379,22 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                       ),
                     ),
                   ),
-                ),
-              );
-            }),
+                );
+              }).toList(),
+              columns: ResponsiveUtils.breakpointOf(context).isLg ? 2 : 1,
+              gap: 16,
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildSuggestionChip(BuildContext context, IconData icon, String label) {
+  Widget _buildSuggestionChip(
+    BuildContext context,
+    IconData icon,
+    String label,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -343,13 +404,14 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
       ),
       child: Row(
         children: [
-          Icon(icon, size: AppIconSize.inline, color: Theme.of(context).colorScheme.primary),
+          Icon(
+            icon,
+            size: AppIconSize.inline,
+            color: Theme.of(context).colorScheme.primary,
+          ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
+            child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
           ),
         ],
       ),

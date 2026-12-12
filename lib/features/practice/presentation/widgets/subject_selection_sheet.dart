@@ -52,6 +52,7 @@ class SubjectSelectionSheet extends StatelessWidget {
                     ? '${l10n.selectSubject} ${subject.name}'
                     : [subject.name, ?subtitle].join(', '),
                 child: ListTile(
+                  contentPadding: EdgeInsets.zero,
                   leading: RowLeading.avatar(
                     backgroundColor: ColorUtils.getSubjectColor(
                       context,

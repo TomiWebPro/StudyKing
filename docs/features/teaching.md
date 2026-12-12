@@ -73,7 +73,7 @@ Evaluates student answers to exercises during lessons using LLM-based evaluation
 
 ## User Interface
 
-- **Chat-based interface** with AI tutor (similar to messaging apps)
+- **Continuous reading column** with speaker labels, inline visuals and feedback controls. A long opening lesson stays at its first line as it streams.
 - **Lesson progress bar** showing time remaining and content coverage
 - **Phase indicator** showing current conversation phase (greeting, teaching, exercise, feedback, adaptiveReview, closing)
 - **Voice input** support for natural spoken interaction
@@ -84,6 +84,26 @@ Evaluates student answers to exercises during lessons using LLM-based evaluation
 - **Voice output** toggle for AI tutor spoken responses
 - **End-of-lesson summary** dialog with stats and follow-up practice options
 - **Retry banner** for failed messages with reconnection support
+
+### Writing a visual lesson
+
+The tutor, Quick Guide and lesson slides share `RichContentRenderer`. Use `$x$` or `\(x\)` for inline math and `$$...$$`, `\[...\]` or a fenced `math` block for display equations. Markdown tables accept math in cells. Use `\|` for a literal pipe. Mermaid blocks support diagrams such as flowcharts and pie charts.
+
+To compare several series, put a pipe table inside a `line`, `step`, `area`, `scatter` or `bar` fence. This example compares two constant speeds.
+
+````markdown
+```line Distance over time
+| Time (s) | Alex (m) | Sam (m) |
+| --- | --- | --- |
+| 0 | 0 | 0 |
+| 1 | 2 | 1 |
+| 3 | 6 | 3 |
+```
+````
+
+Use one horizontal axis and one to four numeric series, with up to 500 observations. Numeric horizontal values retain their relative spacing except in grouped bar charts. Connected plots follow row order. Use decimal points in the source data. The graph and its expandable data table use the reader's locale. Missing values or inconsistent row lengths fall back to a table or source text.
+
+When generating lesson JSON, keep the entire block inside the `content` string. Escape newlines and backslashes as JSON requires. The shared prompt in `lib/core/utils/study_chart.dart` gives the model the same syntax.
 
 ## Session Lifecycle
 

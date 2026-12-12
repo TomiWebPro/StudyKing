@@ -125,7 +125,10 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) {
       return Scaffold(
-        appBar: ScreenAppBar(title: Text(widget.args.topicTitle)),
+        appBar: ScreenAppBar(
+          toolbarHeight: ScreenAppBar.heightFor(context),
+          title: Text(widget.args.topicTitle),
+        ),
         body: SingleChildScrollView(
           padding: ResponsiveUtils.centeredPadding(
             context,
@@ -138,19 +141,25 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
     }
     if (_loadFailed) {
       return Scaffold(
-        appBar: ScreenAppBar(title: Text(widget.args.topicTitle)),
+        appBar: ScreenAppBar(
+          toolbarHeight: ScreenAppBar.heightFor(context),
+          title: Text(widget.args.topicTitle),
+        ),
         body: ErrorRetryWidget(
-          message: l10n.lessonsLoadFailed,
+          title: l10n.lessonsLoadFailed,
           onRetry: _loadLessons,
         ),
       );
     }
     if (_lessons.isEmpty) {
       return Scaffold(
-        appBar: ScreenAppBar(title: Text(widget.args.topicTitle)),
+        appBar: ScreenAppBar(
+          toolbarHeight: ScreenAppBar.heightFor(context),
+          title: Text(widget.args.topicTitle),
+        ),
         body: EmptyStateWidget(
           icon: Icons.school_outlined,
-          title: l10n.noLessonsUsePlanner,
+          title: l10n.noLessonsYet,
           actionLabel: l10n.startAiTutoring,
           onAction: _openTutorMode,
         ),
@@ -158,16 +167,14 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
     }
     return Scaffold(
       appBar: ScreenAppBar(
+        toolbarHeight: ScreenAppBar.heightFor(context),
         title: Text(widget.args.topicTitle),
-        actions: [
-          Semantics(
-            button: true,
-            label: l10n.startAiTutoring,
-            child: IconButton(
-              icon: const Icon(Icons.smart_toy_outlined),
-              tooltip: l10n.startAiTutoring,
-              onPressed: _openTutorMode,
-            ),
+        commands: [
+          AppBarAction(
+            Icons.smart_toy_outlined,
+            l10n.startAiTutoring,
+            _openTutorMode,
+            primary: true,
           ),
         ],
       ),

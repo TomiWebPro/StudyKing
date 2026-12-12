@@ -9,6 +9,9 @@
 //
 // See: docs/development/visual-testing.md
 
+import 'package:flutter/material.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -37,7 +40,16 @@ void main() {
   visualMatrix(
     'summary_row',
     (locale, mode, scale) => visualApp(
-      const SummaryRow(overallStats: testStats),
+      Builder(
+        builder: (context) => SingleChildScrollView(
+          padding: ResponsiveUtils.centeredPadding(
+            context,
+            ResponsiveUtils.screenPadding(context),
+            ResponsiveUtils.dashboardMaxWidth,
+          ),
+          child: const DashboardCard(body: SummaryRow(overallStats: testStats)),
+        ),
+      ),
       locale,
       mode,
       scale,

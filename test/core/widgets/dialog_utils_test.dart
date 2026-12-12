@@ -3,6 +3,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 
 void main() {
+  testWidgets('long confirmations scroll with a visible destructive action', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Builder(
+      builder: (context) => TextButton(
+        child: const Text('Open'),
+        onPressed: () => showConfirmationDialog(context,title: 'Delete?',message: 'Content ' * 500,destructive: true),
+      ),
+    )));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AlertDialog>(find.byType(AlertDialog)).scrollable,isTrue);
+    expect(find.widgetWithText(FilledButton,'Delete').hitTestable(),findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
   group('showConfirmationDialog', () {
     testWidgets('renders title and message', (tester) async {
       await tester.pumpWidget(MaterialApp(

@@ -232,7 +232,8 @@ void main() {
 
       expect(sourceRepo.sources['src1']!.generatedStudyGuideId, saved.id);
       expect(find.text('Study guide ready'), findsOneWidget);
-      expect(find.text('# Key Concepts\n- Mitosis\n- Meiosis'), findsOneWidget);
+      expect(find.text('Key Concepts'), findsOneWidget);
+      expect(find.text('- Mitosis\n- Meiosis'), findsOneWidget);
     });
 
     testWidgets('guards generation when the source has no extracted text',

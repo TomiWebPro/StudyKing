@@ -14,6 +14,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class FakeMasteryGraphService extends MasteryGraphService {
   static final Logger _logger = const Logger('FakeMasteryGraphService');
+  bool fail = false;
   final List<MasteryState> weakTopics;
 
   FakeMasteryGraphService({this.weakTopics = const []});
@@ -27,6 +28,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String? subjectId,
   }) async {
     _logger.w('FakeMasteryGraphService.getWeakTopics called for $studentId');
+    if (fail) return Result.failure('offline');
     return Result.success(weakTopics);
   }
 }
@@ -62,6 +64,25 @@ MasteryState _weakTopic(String topicId) => MasteryState(
 
 void main() {
   group('WeakAreasSheet', () {
+    testWidgets('a failed query offers retry before showing success', (
+      tester,
+    ) async {
+      final service = FakeMasteryGraphService()..fail = true;
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(subjects: const [], onSubjectSelected: (_) {}),
+          service,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_circle), findsNothing);
+      expect(find.text('Could not load weak areas.'), findsOneWidget);
+      service.fail = false;
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
     testWidgets('shows only subjects with weak topics and a count', (
       tester,
     ) async {

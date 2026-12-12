@@ -11,15 +11,18 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class SlidesPresentationWidget extends StatefulWidget {
   final List<LessonBlock> blocks;
   final int initialIndex;
+  final VoidCallback? onClose;
 
   const SlidesPresentationWidget({
     super.key,
     required this.blocks,
     this.initialIndex = 0,
+    this.onClose,
   });
 
   @override
-  State<SlidesPresentationWidget> createState() => _SlidesPresentationWidgetState();
+  State<SlidesPresentationWidget> createState() =>
+      _SlidesPresentationWidgetState();
 }
 
 class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
@@ -32,8 +35,10 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex;
-    _pageController = PageController(initialPage: widget.initialIndex);
+    _currentIndex = widget.blocks.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, widget.blocks.length - 1);
+    _pageController = PageController(initialPage: _currentIndex);
   }
 
   @override
@@ -41,6 +46,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
     _pageController.dispose();
     if (_isFullScreen) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations([]);
     }
     super.dispose();
   }
@@ -109,6 +115,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
+    if (widget.blocks.isEmpty) return Center(child: Text(l10n.noLessonsYet));
     if (_showThumbnailGrid) {
       return _buildThumbnailGrid(l10n);
     }
@@ -119,158 +126,95 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   Widget _buildPresentationView(AppLocalizations l10n) {
     return GestureDetector(
       onTap: _toggleControls,
-      child: Stack(
-        children: [
-          PageView.builder(
-            controller: _pageController,
-            onPageChanged: (index) => setState(() => _currentIndex = index),
-            itemCount: widget.blocks.length,
-            itemBuilder: (context, index) {
-              return InteractiveViewer(
-                minScale: 1.0,
-                maxScale: 4.0,
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.all(_isFullScreen ? 48 : 16),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  child: LessonBlockCard(
-                    block: widget.blocks[index],
-                    allBlocks: widget.blocks,
-                    blockIndex: index,
+      child: SafeArea(
+        child: Column(
+          children: [
+            if (_showControls) _buildTopBar(l10n),
+            Expanded(
+              child: PageView.builder(
+                controller: _pageController,
+                onPageChanged: (index) => setState(() => _currentIndex = index),
+                itemCount: widget.blocks.length,
+                itemBuilder: (context, index) => InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 4,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: LessonBlockCard(
+                      block: widget.blocks[index],
+                      allBlocks: widget.blocks,
+                      blockIndex: index,
+                    ),
                   ),
                 ),
-              );
-            },
-          ),
-          if (_showControls)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: _buildTopBar(l10n),
+              ),
             ),
-          if (_showControls)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: _buildBottomBar(l10n),
-            ),
-        ],
+            if (_showControls) _buildBottomBar(l10n),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildTopBar(AppLocalizations l10n) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.black.withValues(alpha: 0.6),
-            Colors.transparent,
-          ],
+    return Row(
+      children: [
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: l10n.close,
+          onPressed: widget.onClose ?? () => Navigator.of(context).maybePop(),
         ),
-      ),
-      padding: const EdgeInsets.only(top: 40, left: 8, right: 8),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.close, color: Colors.white),
-            tooltip: l10n.close,
-            onPressed: () => Navigator.of(context).pop(),
+        Expanded(
+          child: Text(
+            l10n.pageIndicator(_currentIndex + 1, widget.blocks.length),
+            style: Theme.of(context).textTheme.labelLarge,
+            textAlign: TextAlign.center,
           ),
-          Expanded(
-            child: Text(
-              l10n.pageIndicator(_currentIndex + 1, widget.blocks.length),
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                color: Colors.white,
-                fontWeight: AppWeight.title,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-          IconButton(
-            icon: Icon(
-              _isFullScreen ? Icons.fullscreen_exit : Icons.fullscreen,
-              color: Colors.white,
-            ),
-            tooltip: _isFullScreen ? l10n.exitFullScreenTooltip : l10n.fullScreenTooltip,
-            onPressed: _toggleFullScreen,
-          ),
-          IconButton(
-            icon: const Icon(Icons.grid_view, color: Colors.white),
-            tooltip: l10n.slideGridTooltip,
-            onPressed: _toggleThumbnailGrid,
-          ),
-        ],
-      ),
+        ),
+        IconButton(
+          icon: Icon(_isFullScreen ? Icons.fullscreen_exit : Icons.fullscreen),
+          tooltip: _isFullScreen
+              ? l10n.exitFullScreenTooltip
+              : l10n.fullScreenTooltip,
+          onPressed: _toggleFullScreen,
+        ),
+        IconButton(
+          icon: const Icon(Icons.grid_view),
+          tooltip: l10n.slideGridTooltip,
+          onPressed: _toggleThumbnailGrid,
+        ),
+      ],
     );
   }
 
   Widget _buildBottomBar(AppLocalizations l10n) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.bottomCenter,
-          end: Alignment.topCenter,
-          colors: [
-            Colors.black.withValues(alpha: 0.6),
-            Colors.transparent,
-          ],
-        ),
-      ),
-      padding: const EdgeInsets.only(bottom: 32, left: 16, right: 16, top: 16),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          IconButton(
-            icon: Icon(
-              Icons.chevron_left,
-              color: Colors.white,
-            ),
-            tooltip: l10n.previous,
-            onPressed: _currentIndex > 0 ? _goToPreviousSlide : null,
-          ),
-          const SizedBox(width: 16),
-          _buildSlideProgress(),
-          const SizedBox(width: 16),
-          IconButton(
-            icon: Icon(
-              Icons.chevron_right,
-              color: Colors.white,
-            ),
-            tooltip: l10n.next,
-            onPressed: _currentIndex < widget.blocks.length - 1
-                ? _goToNextSlide
-                : null,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSlideProgress() {
+    final cs = Theme.of(context).colorScheme;
     return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: List.generate(
-        widget.blocks.length,
-        (index) => GestureDetector(
-          onTap: () => _navigateToSlide(index),
+      children: [
+        IconButton(
+          icon: const Icon(Icons.chevron_left),
+          tooltip: l10n.previous,
+          onPressed: _currentIndex > 0 ? _goToPreviousSlide : null,
+        ),
+        Expanded(
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            width: _currentIndex == index ? 24 : 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: _currentIndex == index
-                  ? Colors.white
-                  : Colors.white.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(AppRadius.xs),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: LinearProgressIndicator(
+              value: (_currentIndex + 1) / widget.blocks.length,
+              color: cs.primary,
+              backgroundColor: cs.outlineVariant,
             ),
           ),
         ),
-      ),
+        IconButton(
+          icon: const Icon(Icons.chevron_right),
+          tooltip: l10n.next,
+          onPressed: _currentIndex < widget.blocks.length - 1
+              ? _goToNextSlide
+              : null,
+        ),
+      ],
     );
   }
 
@@ -356,10 +300,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     Text(
                       block.content,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onPrimaryContainer,
-                          ),
+                        color: Theme.of(context).colorScheme.onPrimaryContainer,
+                      ),
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
@@ -381,12 +323,13 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
               child: Text(
                 '${index + 1}',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: isSelected
-                          ? Theme.of(context).colorScheme.onPrimaryContainer
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontWeight:
-                          isSelected ? AppWeight.emphasis : AppWeight.regular,
-                    ),
+                  color: isSelected
+                      ? Theme.of(context).colorScheme.onPrimaryContainer
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontWeight: isSelected
+                      ? AppWeight.emphasis
+                      : AppWeight.regular,
+                ),
                 textAlign: TextAlign.center,
               ),
             ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -62,22 +63,11 @@ class RoadmapCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                  ),
-                  child: Text(
-                    statusLabel,
-                    style: TextStyle(
-                      fontSize: Theme.of(context).textTheme.labelMedium?.fontSize,
-                      color: statusColor,
-                      fontWeight: AppWeight.medium,
-                    ),
+                Flexible(
+                  child: StatusBadge(
+                    label: statusLabel,
+                    foreground: theme.colorScheme.onSurface,
+                    background: statusColor.withValues(alpha: 0.15),
                   ),
                 ),
                 const SizedBox(width: 8),

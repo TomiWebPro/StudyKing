@@ -25,7 +25,7 @@ import 'package:studyking/features/questions/providers/question_providers.dart' 
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
 
@@ -172,20 +172,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   Future<void> _deleteQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.deleteQuestion),
-        content: Text(l10n.deleteQuestionConfirm),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: AppTheme.destructiveButtonStyle(ctx),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmationDialog(context,
+      title: l10n.deleteQuestion,
+      message: l10n.deleteQuestionConfirm,
+      destructive: true, confirmLabel: l10n.delete,
     );
     if (confirmed != true || !mounted) return;
 
@@ -277,20 +267,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   Future<void> _deleteSelected() async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.deleteQuestions),
-        content: Text(l10n.deleteQuestionsConfirm(_selectedIds.length)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: AppTheme.destructiveButtonStyle(ctx),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmationDialog(context,
+      title: l10n.deleteQuestions,
+      message: l10n.deleteQuestionsConfirm(_selectedIds.length),
+      destructive: true, confirmLabel: l10n.delete,
     );
     if (confirmed != true || !mounted) return;
 

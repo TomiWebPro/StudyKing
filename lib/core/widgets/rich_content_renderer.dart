@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 
 import '../utils/logger.dart';
+import '../utils/study_chart.dart';
 import 'mermaid_diagram.dart';
+import 'study_chart.dart';
 
 class RichContentRenderer extends StatelessWidget {
   static final Logger _logger = const Logger('RichContentRenderer');
@@ -25,50 +27,220 @@ class RichContentRenderer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final segments = _parseContent(content);
-    if (segments.length == 1 && segments.first is _TextSegment) {
-      return Text(
-        (segments.first as _TextSegment).text,
-        style: textStyle ?? DefaultTextStyle.of(context).style,
-        textAlign: textAlign,
-      );
+    final theme = Theme.of(context);
+    final style = textStyle ?? DefaultTextStyle.of(context).style;
+    final blocks = <Widget>[];
+    final prose = <String>[];
+    void flush() {
+      if (prose.isEmpty) return;
+      final text = prose.join('\n').replaceAll(RegExp(r'^\n+|\n+$'), '');
+      prose.clear();
+      if (text.isEmpty) return;
+      var start = 0;
+      for (final match in _display.allMatches(text)) {
+        final before = text.substring(start, match.start).trimRight();
+        if (before.isNotEmpty) blocks.add(_inline(context, before, style));
+        final latex = match[1] ?? match[2]!;
+        blocks.add(_formula(context, latex, true, style));
+        start = match.end;
+      }
+      final rest = text.substring(start).replaceFirst(RegExp(r'^\n+'), '');
+      if (rest.isNotEmpty) blocks.add(_inline(context, rest, style));
     }
 
-    return Wrap(
-      alignment: _wrapAlignment(textAlign),
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: segments.map((segment) {
-        if (segment is _MathSegment) {
-          return _buildMathWidget(context, segment);
+    final lines = content.split('\n');
+    for (var i = 0; i < lines.length;) {
+      final line = lines[i];
+      final fence = _fence.firstMatch(line.trim());
+      if (fence != null) {
+        flush();
+        final start = i++;
+        while (i < lines.length && lines[i].trim() != '```') {
+          i++;
         }
-        if (segment is _DiagramSegment) {
-          return _buildDiagramWidget(context, segment);
+        final raw = lines.sublist(start + 1, i).join('\n');
+        if (i == lines.length) {
+          // Streaming replies can end in the middle of a row or expression.
+          blocks.add(Text(lines.sublist(start).join('\n'), style: style));
+          break;
         }
-        final textSegment = segment as _TextSegment;
-        return Text(
-          textSegment.text,
-          style: textStyle ?? DefaultTextStyle.of(context).style,
-          textAlign: textAlign,
+        i++;
+        final language = fence[1]!.toLowerCase();
+        final title = fence[2]?.trim() ?? '';
+        final kind = PlotKind.values.asNameMap()[language];
+        if (language == 'mermaid') {
+          blocks.add(MermaidDiagram(spec: raw, textStyle: textStyle));
+        } else if (language == 'math' ||
+            language == 'latex' ||
+            language == 'tex') {
+          blocks.add(_formula(context, raw, true, style));
+        } else if (kind != null || language == 'table') {
+          final rows = raw
+              .split('\n')
+              .where((s) => s.trim().isNotEmpty)
+              .map(tableCells)
+              .where((cells) => !tableDivider(cells))
+              .toList();
+          final chart = kind == null
+              ? null
+              : StudyChartData.parse(kind, title, rows);
+          if (chart != null) {
+            blocks.add(StudyChart(data: chart));
+          } else if (rows.isNotEmpty &&
+              rows.length <= 501 &&
+              rows.every((r) => r.length <= 20)) {
+            if (title.isNotEmpty) {
+              blocks.add(Text(title, style: theme.textTheme.titleSmall));
+            }
+            blocks.add(_table(context, rows));
+          } else {
+            blocks.add(Text(raw, style: style));
+          }
+        } else {
+          blocks.add(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Text(raw, style: style.copyWith(fontFamily: 'monospace')),
+            ),
+          );
+        }
+        continue;
+      }
+      if (line.contains('|') &&
+          i + 1 < lines.length &&
+          tableDivider(tableCells(lines[i + 1]))) {
+        flush();
+        final start = i;
+        final rows = [tableCells(line)];
+        i += 2;
+        while (i < lines.length && lines[i].contains('|')) {
+          rows.add(tableCells(lines[i++]));
+        }
+        blocks.add(
+          rows.length <= 501 && rows.every((r) => r.length <= 20)
+              ? _table(context, rows)
+              : Text(lines.sublist(start, i).join('\n'), style: style),
         );
-      }).toList(),
+        continue;
+      }
+      final heading = _heading.firstMatch(line);
+      if (heading != null) {
+        flush();
+        blocks.add(
+          Semantics(
+            header: true,
+            child: _inline(context, heading[1]!, theme.textTheme.titleMedium!),
+          ),
+        );
+      } else {
+        prose.add(line);
+      }
+      i++;
+    }
+    flush();
+    if (blocks.isEmpty) {
+      return Text(content, style: style, textAlign: textAlign);
+    }
+    if (blocks.length == 1) return blocks.single;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: blocks,
     );
   }
 
-  Widget _buildDiagramWidget(BuildContext context, _DiagramSegment segment) {
-    return MermaidDiagram(
-      spec: segment.spec,
-      textStyle: textStyle,
+  static final _fence = RegExp(r'^```\s*(\S*)\s*(.*)$');
+  static final _heading = RegExp(r'^#{1,4}\s+(.+)$');
+  static final _display = RegExp(
+    r'(?<!\\)\$\$(.+?)\$\$|\\\[(.+?)\\\]',
+    dotAll: true,
+  );
+  static final _span = RegExp(
+    r'(?<!\\)\$(?![\s$])([^\n$]+?)(?<![\\\s])\$|\\\((.+?)\\\)|\*\*(.+?)\*\*',
+  );
+
+  Widget _table(BuildContext context, List<List<String>> rows) => StudyTable(
+    rows: rows,
+    cellBuilder: (value, style) => _inline(context, value, style),
+  );
+
+  Widget _inline(BuildContext context, String text, TextStyle style) {
+    String unescape(String value) => value.replaceAll(r'\$', r'$');
+    final spans = <InlineSpan>[];
+    var start = 0;
+    for (final match in _span.allMatches(text)) {
+      if (start < match.start) {
+        spans.add(TextSpan(text: unescape(text.substring(start, match.start))));
+      }
+      if (match[3] != null) {
+        spans.add(
+          TextSpan(
+            text: match[3],
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        );
+      } else {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: _formula(context, match[1] ?? match[2]!, displayMode, style),
+          ),
+        );
+      }
+      start = match.end;
+    }
+    if (spans.isEmpty) {
+      return Text(unescape(text), style: style, textAlign: textAlign);
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: unescape(text.substring(start))));
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      style: style,
+      textAlign: textAlign,
     );
   }
 
-  Widget _buildMathWidget(BuildContext context, _MathSegment segment) {
+  Widget _formula(
+    BuildContext context,
+    String latex,
+    bool display,
+    TextStyle style,
+  ) {
+    final size = style.fontSize ?? 16;
+    final math = _buildMathWidget(
+      context,
+      _MathSegment(latex.trim(), displayMode: display),
+      style.copyWith(fontSize: display ? size.clamp(20, 32).toDouble() : size),
+    );
+    final scrolling = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: math,
+    );
+    if (!display) return scrolling;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: scrolling,
+    );
+  }
+
+  Widget _buildMathWidget(
+    BuildContext context,
+    _MathSegment segment,
+    TextStyle style,
+  ) {
     try {
       return Math.tex(
         segment.latex,
-        textStyle: TextStyle(
-          fontSize: segment.displayMode ? 20 : null,
-          color: DefaultTextStyle.of(context).style.color,
-        ),
+        mathStyle: segment.displayMode ? MathStyle.display : MathStyle.text,
+        textStyle: style,
         textScaleFactor: MediaQuery.textScalerOf(context).scale(16) / 16,
         onErrorFallback: (FlutterMathException e) {
           _effectiveLogger.w(
@@ -99,140 +271,10 @@ class RichContentRenderer extends StatelessWidget {
       );
     }
   }
-
-  WrapAlignment _wrapAlignment(TextAlign align) {
-    return switch (align) {
-      TextAlign.center => WrapAlignment.center,
-      TextAlign.end => WrapAlignment.end,
-      TextAlign.left || TextAlign.start => WrapAlignment.start,
-      TextAlign.right || TextAlign.end => WrapAlignment.end,
-      TextAlign.justify => WrapAlignment.spaceBetween,
-    };
-  }
-
-  static const int _dollar = 36; // '$'
-  static const String _doubleDollar = '\$\$';
-
-  static List<_ContentSegment> _parseContent(String text) {
-    final segments = <_ContentSegment>[];
-    final lines = text.split('\n');
-    final textBuffer = StringBuffer();
-    var i = 0;
-
-    while (i < lines.length) {
-      final line = lines[i];
-      if (_isMermaidFenceStart(line)) {
-        segments.addAll(_parseTextSegments(textBuffer.toString()));
-        textBuffer.clear();
-        final specBuf = StringBuffer();
-        i++;
-        while (i < lines.length && !_isFenceEnd(lines[i])) {
-          if (specBuf.isNotEmpty) specBuf.writeln();
-          specBuf.write(lines[i]);
-          i++;
-        }
-        if (i < lines.length) i++; // skip closing fence
-        segments.add(_DiagramSegment(specBuf.toString()));
-        continue;
-      }
-      if (textBuffer.isNotEmpty) textBuffer.writeln();
-      textBuffer.write(line);
-      i++;
-    }
-
-    segments.addAll(_parseTextSegments(textBuffer.toString()));
-
-    if (segments.isEmpty) {
-      segments.add(_TextSegment(''));
-    }
-
-    return segments;
-  }
-
-  static bool _isMermaidFenceStart(String line) {
-    final t = line.trim();
-    if (t == '```mermaid' || t == '```mermaid ') {
-      return true;
-    }
-    return t.startsWith('```') &&
-        t.length > 3 &&
-        t.substring(3).trim() == 'mermaid';
-  }
-
-  static bool _isFenceEnd(String line) => line.trim() == '```';
-
-  /// Math-aware text segmentation (pure `$…$` / `$$…$$`), preserving plain
-  /// text runs. Extracted from the original char-level parser so fenced diagram
-  /// blocks can be peeled off before math parsing runs.
-  static List<_ContentSegment> _parseTextSegments(String text) {
-    final segments = <_ContentSegment>[];
-    final buffer = StringBuffer();
-    var i = 0;
-
-    while (i < text.length) {
-      final code = text.codeUnitAt(i);
-      if (i + 1 < text.length &&
-          code == _dollar &&
-          text.codeUnitAt(i + 1) == _dollar) {
-        if (buffer.isNotEmpty) {
-          segments.add(_TextSegment(buffer.toString()));
-          buffer.clear();
-        }
-        final end = text.indexOf(_doubleDollar, i + 2);
-        if (end != -1) {
-          segments.add(_MathSegment(
-              text.substring(i + 2, end), displayMode: true));
-          i = end + 2;
-        } else {
-          buffer.write(_doubleDollar);
-          i += 2;
-        }
-      } else if (code == _dollar) {
-        if (buffer.isNotEmpty) {
-          segments.add(_TextSegment(buffer.toString()));
-          buffer.clear();
-        }
-        final end = text.indexOf(String.fromCharCode(_dollar), i + 1);
-        if (end != -1 && end > i + 1) {
-          segments.add(_MathSegment(
-              text.substring(i + 1, end), displayMode: false));
-          i = end + 1;
-        } else {
-          buffer.writeCharCode(_dollar);
-          i++;
-        }
-      } else {
-        buffer.write(text[i]);
-        i++;
-      }
-    }
-
-    if (buffer.isNotEmpty) {
-      segments.add(_TextSegment(buffer.toString()));
-    }
-
-    if (segments.isEmpty) {
-      segments.add(_TextSegment(''));
-    }
-
-    return segments;
-  }
 }
 
-abstract class _ContentSegment {}
-
-class _TextSegment extends _ContentSegment {
-  final String text;
-  _TextSegment(this.text);
-}
-
-class _MathSegment extends _ContentSegment {
+class _MathSegment {
   final String latex;
   final bool displayMode;
   _MathSegment(this.latex, {this.displayMode = false});
-}
-
-class _DiagramSegment extends _ContentSegment {
-  final String spec;
-  _DiagramSegment(this.spec);
 }

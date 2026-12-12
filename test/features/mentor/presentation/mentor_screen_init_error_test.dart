@@ -51,7 +51,7 @@ void main() {
 
       // Generic l10n message should be visible
       expect(
-        find.text('Failed to initialize mentor. Please check your API configuration in Settings and try again.'),
+        find.text('Could not start the mentor.'),
         findsOneWidget,
       );
       // Raw exception text must not leak to UI

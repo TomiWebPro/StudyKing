@@ -181,10 +181,7 @@ void main() {
         await tester.pumpWidget(_buildTestApp(lessons: []));
         await tester.pumpAndSettle();
 
-        expect(
-          find.text('No lessons - use Planner to generate!'),
-          findsOneWidget,
-        );
+        expect(find.text('No lessons yet'), findsOneWidget);
         expect(find.text('Start AI Tutoring'), findsOneWidget);
         expect(find.byIcon(Icons.school_outlined), findsOneWidget);
       },

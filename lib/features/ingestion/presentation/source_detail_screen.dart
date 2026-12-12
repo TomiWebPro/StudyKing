@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -781,7 +782,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                           ),
                           title: Text(q.text, maxLines: 2, overflow: TextOverflow.ellipsis),
                           subtitle: Text(l10n.questionSubtitle(questionTypeLabel(q.type, l10n), q.difficultyText ?? difficultyWord(q.difficulty, l10n))),
-                          trailing: Icon(Icons.chevron_right),
+                          trailing: DirectionalChevron(),
                           onTap: () {
                             Navigator.pushNamed(context, AppRoutes.questionBank, arguments: q.id);
                           },

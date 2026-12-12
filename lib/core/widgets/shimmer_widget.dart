@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -30,16 +31,19 @@ class _ShimmerWidgetState extends State<ShimmerWidget>
       vsync: this,
       duration: Timeouts.dashboardAnimation,
     );
-    _animation = Tween<double>(begin: 0.3, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-    );
+    _animation = Tween<double>(
+      begin: 0.65,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
     _controller.repeat(reverse: true);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final enabled = TickerMode.valuesOf(context).enabled;
+    final enabled =
+        TickerMode.valuesOf(context).enabled &&
+        !MediaQuery.disableAnimationsOf(context);
     if (enabled) {
       if (!_controller.isAnimating) {
         _controller.repeat(reverse: true);
@@ -74,7 +78,7 @@ class _ShimmerWidgetState extends State<ShimmerWidget>
                 height: widget.height,
                 decoration: BoxDecoration(
                   color: widget.color,
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: AppRadius.circularMd,
                 ),
               ),
             );

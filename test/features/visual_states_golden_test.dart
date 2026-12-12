@@ -16,7 +16,7 @@ import 'package:studyking/features/dashboard/presentation/widgets/lessons_needin
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/presentation/widgets/lesson_list_item.dart';
-import 'package:studyking/features/planner/presentation/widgets/daily_plans_section.dart';
+import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_nav_buttons.dart';
 import 'package:studyking/features/practice/presentation/widgets/weak_areas_sheet.dart';
@@ -99,7 +99,7 @@ Widget _surface(_Screen screen, _State state, AppLocalizations l10n) {
     _Screen.lessons => (
       l10n.lessonsTab,
       Icons.school_outlined,
-      l10n.noLessonsUsePlanner,
+      l10n.noLessonsYet,
     ),
     _Screen.planner => (
       l10n.studyPlanner,
@@ -153,11 +153,24 @@ Widget _surface(_Screen screen, _State state, AppLocalizations l10n) {
               ),
       ),
       _State.error => ErrorRetryWidget(
-        message: screen == _Screen.mentor
-            ? l10n.mentorInitFailedGeneric
-            : screen == _Screen.lessons
-            ? l10n.lessonsLoadFailed
-            : l10n.errorOccurred,
+        title: switch (screen) {
+          _Screen.mentor => l10n.mentorLoadFailed,
+          _Screen.tutor => l10n.tutorLoadFailed,
+          _Screen.lessons => l10n.lessonsLoadFailed,
+          _Screen.dashboard => l10n.dashboardLoadFailed,
+          _Screen.planner => l10n.plannerLoadFailed,
+          _Screen.practice => l10n.practiceLoadFailed,
+        },
+        message: screen == _Screen.mentor || screen == _Screen.tutor
+            ? l10n.checkApiSettingsHint
+            : null,
+        secondaryAction: screen == _Screen.mentor || screen == _Screen.tutor
+            ? OutlinedButton.icon(
+                onPressed: () {},
+                icon: const Icon(Icons.settings),
+                label: Text(l10n.goToSettings),
+              )
+            : null,
         onRetry: () {},
       ),
     },

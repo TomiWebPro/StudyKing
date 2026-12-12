@@ -128,7 +128,7 @@ void main() {
       expect(find.text('Hello'), findsOneWidget);
     });
 
-    testWidgets('renders avatars for tutor and student', (tester) async {
+    testWidgets('uses an inline role heading without a bubble', (tester) async {
       await tester.pumpWidget(wrapApp(
         ChatBubble(
           message: ConversationMessage(
@@ -142,11 +142,11 @@ void main() {
         ),
       ));
 
-      expect(find.byType(CircleAvatar), findsOneWidget);
+      expect(find.byType(CircleAvatar), findsNothing);
       expect(find.byIcon(Icons.smart_toy), findsOneWidget);
     });
 
-    testWidgets('text scaling enlarges avatars and feedback icons', (tester) async {
+    testWidgets('text scaling enlarges role and feedback icons', (tester) async {
       for (final scale in [1.0, 2.0]) {
         await tester.pumpWidget(wrapApp(MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(scale)),
@@ -163,12 +163,12 @@ void main() {
           ),
         )));
         await tester.pumpAndSettle();
-        expect(tester.getSize(find.byType(CircleAvatar)).width, scale == 1 ? 32 : 40);
+        expect(tester.getSize(find.byIcon(Icons.smart_toy)).width, scale == 1 ? 20 : 30);
         expect(tester.getSize(find.byIcon(Icons.thumb_up_outlined)).width, scale == 1 ? 16 : 24);
       }
     });
 
-    testWidgets('renders student avatar on the right', (tester) async {
+    testWidgets('student and tutor use the same reading edge', (tester) async {
       await tester.pumpWidget(wrapApp(
         ChatBubble(
           message: ConversationMessage(
@@ -182,7 +182,7 @@ void main() {
         ),
       ));
 
-      expect(find.byIcon(Icons.person), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Hi')).dx, tester.getTopLeft(find.byIcon(Icons.person)).dx);
     });
 
     testWidgets('streaming respects platform motion changes while mounted', (tester) async {
@@ -423,7 +423,7 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
     });
 
-    testWidgets('system message shows avatar on the left', (tester) async {
+    testWidgets('system message has an info icon', (tester) async {
       await tester.pumpWidget(wrapApp(
         ChatBubble(
           message: ConversationMessage(
@@ -439,9 +439,8 @@ void main() {
 
       expect(find.text('System message'), findsOneWidget);
       expect(find.text('System'), findsOneWidget);
-      // System is not student, so avatar is shown (isTutor=false, shows person icon)
-      expect(find.byType(CircleAvatar), findsOneWidget);
-      expect(find.byIcon(Icons.person), findsOneWidget);
+      expect(find.byType(CircleAvatar), findsNothing);
+      expect(find.byIcon(Icons.info_outline), findsOneWidget);
     });
 
     testWidgets('streaming with reduceMotion true renders static dots', (tester) async {

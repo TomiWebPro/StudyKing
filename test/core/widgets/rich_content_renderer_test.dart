@@ -99,7 +99,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(Wrap), findsOneWidget);
+      expect(find.byType(Math), findsNWidgets(2));
     });
 
     testWidgets('handles text with only math', (tester) async {
@@ -111,7 +111,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(Wrap), findsOneWidget);
+      expect(find.byType(Math), findsNWidgets(1));
     });
 
     testWidgets('applies custom text style', (tester) async {
@@ -129,6 +129,23 @@ void main() {
       expect(richText.text.style?.color, equals(Colors.red));
     });
 
+    testWidgets('keeps prices as text next to an equation', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: RichContentRenderer(
+              content: r'Prices are $5 and $7. Total $x=12$.',
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(Math), findsOneWidget);
+      expect(
+        find.textContaining(r'$5 and $7', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('handles escaped dollar signs', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
@@ -140,7 +157,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(Wrap), findsOneWidget);
+      expect(find.byType(Math), findsNWidgets(1));
     });
 
     testWidgets('handles unmatched dollar signs gracefully', (tester) async {
@@ -166,7 +183,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(Wrap), findsOneWidget);
+      expect(find.byType(Math), findsNWidgets(1));
     });
 
     testWidgets(
