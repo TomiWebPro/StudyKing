@@ -308,6 +308,7 @@ class MentorService {
         yield chunk;
       }
     } catch (e) {
+      _logger.w('Mentor chat stream failed', e);
       final partialContent = buffer.toString();
       if (partialContent.isNotEmpty) {
         await _memory.addAssistantMessage(partialContent);
