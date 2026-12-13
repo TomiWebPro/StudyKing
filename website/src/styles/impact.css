@@ -27,3 +27,8 @@
 
 /* Walls panels keep their checklist readable inside a card. */
 #walls .panel .jobs ul { margin-top: 14px }
+
+@media (max-width: 760px) {
+  .hero:has(.impact-landscape) { padding-bottom: 70vw }
+  .hero:has(.impact-landscape)::after { background: none }
+}
