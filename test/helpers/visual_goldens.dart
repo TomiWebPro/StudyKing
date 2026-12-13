@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -112,6 +114,48 @@ void visualMatrix(
             );
           }
         }
+      });
+    }
+  }
+}
+
+/// Capture a real screen after interactions, using the same output paths
+/// and pixel ratio as visualMatrix.
+void interactiveGoldens(
+  String name,
+  Widget Function(Locale) build,
+  Future<void> Function(WidgetTester, Locale) interact,
+) {
+  for (final locale in visualLocales) {
+    for (final size in [phone, desktop]) {
+      testWidgets('$name ${locale.languageCode} ${size.width}', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(key: key, child: build(locale)),
+        );
+        await tester.pumpAndSettle();
+        await interact(tester, locale);
+        await tester.pumpAndSettle();
+
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(key),
+        );
+        final png = await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          try {
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            return data!.buffer.asUint8List();
+          } finally {
+            image.dispose();
+          }
+        });
+        await expectVisualGolden(
+          png!,
+          buildGoldenPath(name, locale, size, ThemeMode.light),
+        );
       });
     }
   }

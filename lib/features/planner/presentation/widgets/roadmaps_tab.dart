@@ -25,6 +25,7 @@ class RoadmapsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
+    final now = ref.watch(clockProvider).now();
     final activeRoadmaps = state.roadmaps
         .where((r) => r.status == 'active')
         .toList();
@@ -155,6 +156,7 @@ class RoadmapsTab extends ConsumerWidget {
                   }
                   return RoadmapCard(
                     roadmap: roadmap,
+                    asOf: now,
                     onToggleMilestone: (roadmapId, milestoneId, isCompleted) {
                       ref
                           .read(plannerProvider.notifier)

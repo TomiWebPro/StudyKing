@@ -51,7 +51,7 @@ class ExportSection extends ConsumerWidget {
           child: FilledButton.icon(
             onPressed: () => _exportPDF(context, exportService, studentId),
             icon: const Icon(Icons.picture_as_pdf),
-            label: Text(l10n.exportComprehensiveReport),
+            label: Text(l10n.exportPdf),
           ),
         ),
         const SizedBox(height: 12),
@@ -63,11 +63,6 @@ class ExportSection extends ConsumerWidget {
               onPressed: () => _exportCSV(context, exportService, studentId),
               icon: const Icon(Icons.table_chart, size: AppIconSize.inline),
               label: Text(l10n.exportCsv),
-            ),
-            TextButton.icon(
-              onPressed: () => _exportPDF(context, exportService, studentId),
-              icon: const Icon(Icons.picture_as_pdf, size: AppIconSize.inline),
-              label: Text(l10n.exportPdf),
             ),
             TextButton.icon(
               onPressed: () => _exportJSON(context, exportService, studentId),

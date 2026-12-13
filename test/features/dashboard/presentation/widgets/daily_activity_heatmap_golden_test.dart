@@ -50,6 +50,6 @@ void main() {
       scale,
     ),
     sizes: const [Size(375, 400), Size(1200, 400)],
-    sweep: const [Size(375, 400)],
+    sweep: const [Size(375, 400), Size(1200, 400)],
   );
 }

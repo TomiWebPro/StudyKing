@@ -1,6 +1,6 @@
 # Spanish short composer hint "Pregunte" drops the object and reads as an incomplete sentence
 
-Status: open
+Status: claimed by codex at 2026-12-12T19:13:33Z
 Shard: plan
 Screenshots:
 - build/screenshots/20261212-111035-b3466b63/mentor_screen_es_375x1.5_light.png (375px phone, es, 1.5x text)

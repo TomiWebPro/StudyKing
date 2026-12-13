@@ -1,6 +1,6 @@
 # Tutor composer hint flips from "Message" to "Chat" when text scale grows
 
-Status: open
+Status: claimed by codex at 2026-12-12T19:13:38Z
 Shard: flows
 Screenshots:
 - build/screenshots/20261212-111035-b3466b63/tutor_screen_en_375_light.png (375px phone, 1.0x: "Message")

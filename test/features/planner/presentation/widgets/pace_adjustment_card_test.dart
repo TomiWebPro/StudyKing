@@ -397,7 +397,7 @@ void main() {
       await container.read(plannerProvider.notifier).loadExistingPlan();
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Study pace adjusted successfully'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Save'));
       await tester.pumpAndSettle();
 
       // Math 2h + Physics 1h = 3h = 180 min (the sum), not 90 min (average).
@@ -438,7 +438,7 @@ void main() {
 
       // Apply persists the dragged pace, not the stale persisted pace.
       await tester.tap(
-        find.widgetWithText(OutlinedButton, 'Study pace adjusted successfully'),
+        find.widgetWithText(OutlinedButton, 'Save'),
       );
       await tester.pumpAndSettle();
       expect(fake.adjustPaceTargets, [draggedValue * 60]);

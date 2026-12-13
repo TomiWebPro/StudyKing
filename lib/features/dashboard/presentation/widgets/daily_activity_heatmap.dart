@@ -61,7 +61,12 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _buildGrid(context, constraints.maxWidth),
+  );
+
+  Widget _buildGrid(BuildContext context, double width) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
@@ -177,7 +182,17 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
     // Put endpoints on a separate baseline. A partial month may share
     // its only week with the first day of the next month.
     final monthHeight = lineHeight * 2 + 4;
-    final gridWidth = columns.length * rowPitch;
+    // Keep phone targets at least 24dp. On wider cards trade a few dp of
+    // horizontal hit area for a complete year, retaining full row height.
+    final available = width - dayWidth - 4;
+    final fit = available / columns.length;
+    final weekPitch = fit >= 20 ? math.min(fit, rowPitch) : rowPitch;
+    final gridWidth = fit >= 20
+        ? math.min(available, columns.length * weekPitch)
+        : columns.length * weekPitch;
+    final stripWidth = available >= gridWidth
+        ? gridWidth
+        : math.max(1, (available / weekPitch).floor()) * weekPitch;
 
     void select(DailyTrendEntry entry) {
       setState(() => _selectedDate = entry.date);
@@ -185,8 +200,8 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
       final position = _scroll.position;
       // The reversed viewport measures offsets from the latest week.
       final week = _calendarDaysBetween(startDate, entry.date) ~/ 7;
-      final near = (columns.length - 1 - week) * rowPitch;
-      final far = near + rowPitch;
+      final near = (columns.length - 1 - week) * weekPitch;
+      final far = near + weekPitch;
       final viewportEnd = position.pixels + position.viewportDimension;
       if (near < position.pixels) {
         _scroll.jumpTo(near.clamp(0, position.maxScrollExtent));
@@ -201,10 +216,10 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
       if (!_scroll.hasClients) return;
       final visibleWeeks = math.max(
         1,
-        (_scroll.position.viewportDimension / rowPitch).floor() - 1,
+        (_scroll.position.viewportDimension / weekPitch).floor() - 1,
       );
       final position = _scroll.position;
-      final offset = position.pixels - direction * visibleWeeks * rowPitch;
+      final offset = position.pixels - direction * visibleWeeks * weekPitch;
       _scroll.jumpTo(offset.clamp(0, position.maxScrollExtent));
       final newIndex = (index + direction * visibleWeeks * 7).clamp(
         0,
@@ -225,10 +240,10 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
           var left = start;
           var yearLeft = start;
           for (var i = 0; i < monthLabels.length; i++) {
-            final anchor = monthLabels[i].offset * rowPitch;
+            final anchor = monthLabels[i].offset * weekPitch;
             if (anchor >= end) break;
             if (i + 1 < monthLabels.length &&
-                monthLabels[i + 1].offset * rowPitch <= start &&
+                monthLabels[i + 1].offset * weekPitch <= start &&
                 !(i == 0 && start <= 0)) {
               continue;
             }
@@ -267,8 +282,9 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
           Column(
             children: [
               for (final entry in column)
-                SizedBox.square(
-                  dimension: rowPitch,
+                SizedBox(
+                  width: weekPitch,
+                  height: rowPitch,
                   child: entry == null
                       ? null
                       : Tooltip(
@@ -301,110 +317,99 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
 
     final rtl = Directionality.of(context) == TextDirection.rtl;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Fit whole weeks at both ends of the reversed viewport and keep
-        // the legend aligned with the last column on wider screens.
-        final available = constraints.maxWidth - dayWidth - 4;
-        final stripWidth = available >= gridWidth
-            ? gridWidth
-            : math.max(1, (available / rowPitch).floor()) * rowPitch;
-
-        return Align(
-          alignment: AlignmentDirectional.centerStart,
-          heightFactor: 1,
-          child: SizedBox(
-            width: stripWidth + dayWidth + 4,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SectionHeader(
-                  icon: Icons.calendar_view_day,
-                  title: l10n.heatmapTitle,
-                ),
-                const SizedBox(height: 12),
-                Semantics(
-                  container: true,
-                  excludeSemantics: true,
-                  label: l10n.heatmapDays(
-                    dateMap.values.where((entry) => entry.attempts > 0).length,
-                  ),
-                  value: _semanticLabel(selected, l10n),
-                  onTap: () => select(selected),
-                  onScrollLeft: () => page(rtl ? -1 : 1),
-                  onScrollRight: () => page(rtl ? 1 : -1),
-                  increasedValue: index + 1 < days.length
-                      ? _semanticLabel(days[index + 1], l10n)
-                      : null,
-                  decreasedValue: index > 0
-                      ? _semanticLabel(days[index - 1], l10n)
-                      : null,
-                  onIncrease: index + 1 < days.length
-                      ? () => select(days[index + 1])
-                      : null,
-                  onDecrease: index > 0 ? () => select(days[index - 1]) : null,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      heightFactor: 1,
+      child: SizedBox(
+        width: stripWidth + dayWidth + 4,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SectionHeader(
+              icon: Icons.calendar_view_day,
+              title: l10n.heatmapTitle,
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              container: true,
+              excludeSemantics: true,
+              label: l10n.heatmapDays(
+                dateMap.values.where((entry) => entry.attempts > 0).length,
+              ),
+              value: _semanticLabel(selected, l10n),
+              onTap: () => select(selected),
+              onScrollLeft: () => page(rtl ? -1 : 1),
+              onScrollRight: () => page(rtl ? 1 : -1),
+              increasedValue: index + 1 < days.length
+                  ? _semanticLabel(days[index + 1], l10n)
+                  : null,
+              decreasedValue: index > 0
+                  ? _semanticLabel(days[index - 1], l10n)
+                  : null,
+              onIncrease: index + 1 < days.length
+                  ? () => select(days[index + 1])
+                  : null,
+              onDecrease: index > 0 ? () => select(days[index - 1]) : null,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Column(
                     children: [
-                      Column(
-                        children: [
-                          SizedBox(height: monthHeight),
-                          for (final label in dayLabels)
-                            SizedBox(
-                              height: rowPitch,
-                              width: dayWidth,
-                              child: Center(
-                                child: Text(
-                                  label,
-                                  style: labelStyle,
-                                  textScaler: axisScaler,
-                                ),
-                              ),
+                      SizedBox(height: monthHeight),
+                      for (final label in dayLabels)
+                        SizedBox(
+                          height: rowPitch,
+                          width: dayWidth,
+                          child: Center(
+                            child: Text(
+                              label,
+                              style: labelStyle,
+                              textScaler: axisScaler,
                             ),
-                        ],
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Scrollbar(
-                            controller: _scroll,
-                            thumbVisibility: stripWidth < gridWidth,
-                            child: SingleChildScrollView(
-                              padding: EdgeInsets.only(
-                                bottom: stripWidth < gridWidth ? 12 : 0,
-                              ),
-                              scrollDirection: Axis.horizontal,
-                              controller: _scroll,
-                              reverse: true,
-                              child: SizedBox(
-                                width: gridWidth,
-                                child: Column(
-                                  children: [monthBand(stripWidth), weeks()],
-                                ),
-                              ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Scrollbar(
+                        controller: _scroll,
+                        thumbVisibility: stripWidth < gridWidth,
+                        child: SingleChildScrollView(
+                          padding: EdgeInsets.only(
+                            bottom: stripWidth < gridWidth ? 12 : 0,
+                          ),
+                          scrollDirection: Axis.horizontal,
+                          controller: _scroll,
+                          reverse: true,
+                          child: SizedBox(
+                            width: gridWidth,
+                            child: Column(
+                              children: [monthBand(stripWidth), weeks()],
                             ),
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _buildLegend(l10n, labelStyle, palette, cellSize),
-                if (_selectedDate != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _semanticLabel(selected, l10n),
-                      style: theme.textTheme.bodySmall,
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
-        );
-      },
+            const SizedBox(height: 8),
+            _buildLegend(l10n, labelStyle, palette, cellSize),
+            if (_selectedDate != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _semanticLabel(selected, l10n),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 

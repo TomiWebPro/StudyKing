@@ -188,6 +188,22 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
   }
 }
 
+class _RetryTracker extends _FakeStudyProgressTracker {
+  _RetryTracker(this.throwsOnLoad);
+
+  final bool throwsOnLoad;
+  int calls = 0;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (++calls == 1) {
+      if (throwsOnLoad) throw StateError('offline');
+      return Result.failure('offline');
+    }
+    return Result.success({'accuracy': 85, 'weeklyActivity': 42});
+  }
+}
+
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository() : super();
   @override
@@ -220,6 +236,7 @@ Widget _buildTestApp({
   NavigatorObserver? navigatorObserver,
   Map<String, int>? srDueCounts,
   AttemptRepository? attemptRepo,
+  StudyProgressTracker? tracker,
   bool showNoQuestionsBanner = false,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
@@ -237,7 +254,7 @@ Widget _buildTestApp({
       attemptRepositoryProvider.overrideWithValue(attemptRepo ?? _FakeAttemptRepository()),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
-      studyProgressTrackerProvider.overrideWithValue(_FakeStudyProgressTracker()),
+      studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
     child: MaterialApp(
@@ -715,6 +732,31 @@ void main() {
     });
 
     group('error state', () {
+      for (final width in [375.0, 1200.0]) {
+        testWidgets('failed activity shows retry instead of zeros at $width', (tester) async {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final tracker = _RetryTracker(width == 375);
+          final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            tracker: tracker,
+          ));
+          await tester.pumpAndSettle();
+          expect(find.text('Could not load practice.'), findsOneWidget);
+          for (final value in ['0%', '0 questions', '0 days']) {
+            expect(find.text(value), findsNothing);
+          }
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+          expect(tracker.calls, 2);
+          expect(find.text('Could not load practice.'), findsNothing);
+          expect(find.text('42 questions'), findsOneWidget);
+          expect(find.text('85%'), findsOneWidget);
+        });
+      }
+
       testWidgets('shows error UI with retry button on load failure', (tester) async {
         final failingRepo = _FailingSubjectRepository();
 

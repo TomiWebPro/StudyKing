@@ -193,6 +193,27 @@ void main() {
       expect(find.text('M2'), findsOneWidget);
     });
 
+    testWidgets('first and last markers stay inside the timeline', (tester) async {
+      final start = DateTime(2026, 1, 1);
+      final end = DateTime(2026, 1, 31);
+      await tester.pumpWidget(buildApp(
+        MilestoneTimeline(
+          asOf: start,
+          roadmap: RoadmapModel(
+            id: 'r', studentId: 's', goal: 'Course',
+            createdAt: start, targetCompletionDate: end,
+            milestones: [
+              MilestoneModel(id: 'm1', title: 'Start', deadline: start, order: 1),
+              MilestoneModel(id: 'm2', title: 'Finish', deadline: end, order: 2),
+            ],
+          ),
+        ),
+      ));
+      final bounds = tester.getRect(find.byType(MilestoneTimeline));
+      expect(tester.getRect(find.text('M1')).left, greaterThanOrEqualTo(bounds.left));
+      expect(tester.getRect(find.text('M2')).right, lessThanOrEqualTo(bounds.right));
+    });
+
     testWidgets('handles totalDuration <= 0 gracefully', (tester) async {
       final now = DateTime.now();
       await tester.pumpWidget(buildApp(

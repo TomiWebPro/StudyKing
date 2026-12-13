@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,11 @@ import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/presentation/widgets/lesson_list_item.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart'
+    show AbsenceDeviation;
+import 'package:studyking/features/planner/providers/planner_providers.dart'
+    show plannerProvider, PlannerState, PlannerNotifier;
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_nav_buttons.dart';
 import 'package:studyking/features/practice/presentation/widgets/weak_areas_sheet.dart';
@@ -38,14 +44,16 @@ import '../helpers/visual_goldens.dart';
 
 enum _Overlay { weakEmpty, weakPopulated, catchUp, confirmation, errorSnackBar }
 
-class _ShowOverlay extends StatefulWidget {
+class _FakePlannerService extends Fake implements PlannerService {}
+
+class _ShowOverlay extends ConsumerStatefulWidget {
   const _ShowOverlay(this.overlay);
   final _Overlay overlay;
   @override
-  State<_ShowOverlay> createState() => _ShowOverlayState();
+  ConsumerState<_ShowOverlay> createState() => _ShowOverlayState();
 }
 
-class _ShowOverlayState extends State<_ShowOverlay> {
+class _ShowOverlayState extends ConsumerState<_ShowOverlay> {
   @override
   void initState() {
     super.initState();
@@ -68,10 +76,7 @@ class _ShowOverlayState extends State<_ShowOverlay> {
             onSubjectSelected: (_) {},
           );
         case _Overlay.catchUp:
-          showModalBottomSheet<void>(
-            context: context,
-            builder: (_) => CatchUpSheet(daysAway: 3, onStrategy: (_) {}),
-          );
+          showCatchUpSheet(context, ref);
         case _Overlay.confirmation:
           showConfirmationDialog(
             context,
@@ -198,7 +203,77 @@ Widget _surface(
   );
 }
 
+Widget _overlayApp(
+  _Overlay overlay,
+  Locale locale,
+  ThemeMode theme,
+  double scale,
+) => ProviderScope(
+  overrides: [
+    if (overlay == _Overlay.catchUp)
+      plannerProvider.overrideWith(
+        (ref) => PlannerNotifier(_FakePlannerService())
+          ..currentState = const PlannerState(
+            adherenceDeviation: AbsenceDeviation(daysSinceLastActivity: 3),
+          ),
+      ),
+    studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+    masteryGraphServiceProvider.overrideWithValue(
+      FakeMasteryGraphService(
+        weakTopics: [
+          if (overlay == _Overlay.weakPopulated)
+            MasteryState(
+              studentId: 'test-student',
+              topicId: 't1',
+              lastAttempt: DateTime(2020),
+              lastUpdated: DateTime(2020),
+            ),
+        ],
+      ),
+    ),
+  ],
+  child: visualApp(_ShowOverlay(overlay), locale, theme, scale),
+);
+
 void main() {
+  testWidgets('catch-up launcher exposes all three strategies at 2x', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final size in [phone, desktop]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          _overlayApp(_Overlay.catchUp, locale, ThemeMode.light, 2),
+        );
+        await tester.pumpAndSettle();
+        final sheet = find.byType(CatchUpSheet);
+        final route =
+            ModalRoute.of(tester.element(sheet))! as ModalBottomSheetRoute;
+        expect(route.isScrollControlled, isTrue);
+        expect(route.useSafeArea, isTrue);
+        expect(tester.widget<CatchUpSheet>(sheet).daysAway, 3);
+        final bounds = tester.getRect(sheet);
+        expect(bounds.width, lessThanOrEqualTo(640));
+        expect(bounds.center.dx, closeTo(size.width / 2, 1));
+        for (final label in [
+          l10n.catchUpRedistribute,
+          l10n.catchUpExtend(3),
+          l10n.regeneratePlan,
+        ]) {
+          final action = find.text(label);
+          await tester.ensureVisible(action);
+          await tester.pumpAndSettle();
+          expect(action.hitTestable(), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      }
+    }
+  });
+
   testWidgets(
     'production state fixtures contain the real controls and skeletons',
     (tester) async {
@@ -237,6 +312,54 @@ void main() {
     },
   );
 
+  testWidgets('mentor actions keep full labels and padded tap targets', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final size in [phone, desktop]) {
+        tester.view.physicalSize = size;
+        for (final scale in [1.0, 2.0]) {
+          await tester.pumpWidget(
+            _surface(
+              _Screen.mentor,
+              _State.empty,
+              locale,
+              ThemeMode.light,
+              scale,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final chips = find.byType(ActionChip);
+          final first = tester.getRect(chips.first);
+          for (var index = 1; index < 3; index++) {
+            final rect = tester.getRect(chips.at(index));
+            expect(rect.width, closeTo(first.width, .01));
+            if (size == desktop && scale == 1) {
+              expect(rect.top, first.top);
+            }
+          }
+          for (final text in [
+            l10n.mentorCapabilityScheduleShort,
+            l10n.mentorCapabilityProgressShort,
+            l10n.mentorCapabilityTopicsShort,
+          ]) {
+            final label = find.text(text);
+            final paragraph = tester.renderObject<RenderParagraph>(label);
+            expect(paragraph.didExceedMaxLines, isFalse, reason: text);
+            final chip = find.ancestor(
+              of: label,
+              matching: find.byType(ActionChip),
+            );
+            expect(tester.getSize(chip).height, greaterThanOrEqualTo(48));
+          }
+        }
+      }
+    }
+  });
+
   setUpAll(loadScreenshotFonts);
   for (final screen in _Screen.values) {
     for (final state in _State.values) {
@@ -252,25 +375,7 @@ void main() {
   for (final overlay in _Overlay.values) {
     visualMatrix(
       'overlay_${overlay.name}',
-      (locale, theme, scale) => ProviderScope(
-        overrides: [
-          studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
-          masteryGraphServiceProvider.overrideWithValue(
-            FakeMasteryGraphService(
-              weakTopics: [
-                if (overlay == _Overlay.weakPopulated)
-                  MasteryState(
-                    studentId: 'test-student',
-                    topicId: 't1',
-                    lastAttempt: DateTime(2020),
-                    lastUpdated: DateTime(2020),
-                  ),
-              ],
-            ),
-          ),
-        ],
-        child: visualApp(_ShowOverlay(overlay), locale, theme, scale),
-      ),
+      (locale, theme, scale) => _overlayApp(overlay, locale, theme, scale),
       sizes: const [phone, desktop],
       sweep: const [phone],
       scales: const [2],

@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -54,7 +55,9 @@ import '../../../helpers/visual_goldens.dart';
 /// LLM whose chat stream yields instantly — lets TutorScreen's greeting
 /// complete within `renderWidgetToPng`'s `_pumpAndSettle` frame budget.
 class _FakeLlmService extends LlmService {
-  _FakeLlmService()
+  final Locale fixtureLocale;
+
+  _FakeLlmService([this.fixtureLocale = const Locale('en')])
     : super(
         config: const LlmConfiguration(
           provider: LlmProvider.openRouter,
@@ -91,9 +94,9 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    yield localeName == 'es'
+    yield fixtureLocale.languageCode == 'es'
         ? r'''## Funciones lineales
-La pendiente de $y=2x+1$ es **2**. Por cada unidad que aumenta $x$, el valor de $y$ aumenta dos unidades.
+La pendiente de $y=2x+1$ es **2**. Si $x$ aumenta en uno, $y$ aumenta en dos.
 ```line Dos pendientes
 | x | A | B |
 |---|---|---|
@@ -358,7 +361,7 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
         topicTitle: 'Algebra',
         subjectId: 'math',
         durationMinutes: 45,
-        tutorService: _FakeTutorService(),
+        tutorService: _FakeTutorService(llmService: _FakeLlmService(locale)),
       ),
     ),
   );
@@ -380,6 +383,50 @@ void main() {
       await loader.load();
     }
   });
+  testWidgets('the tutor title and lesson share the form column', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, desktop, const Size(1440, 900)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        _buildScreen(const Locale('en'), ThemeMode.light, 1),
+      );
+      await tester.pumpAndSettle();
+      final title = tester.getTopLeft(find.text('Algebra')).dx;
+      final bar = tester.getRect(find.byType(LinearProgressIndicator).first);
+      final inset = size == phone
+          ? 12.0
+          : (size.width - ResponsiveUtils.formMaxWidth) / 2;
+      expect(title, closeTo(inset, 1));
+      expect(bar.left, closeTo(title, 1));
+      expect(bar.right, closeTo(size.width - inset, 1));
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('Spanish lesson includes the localized chart and question', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [phone, desktop]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        _buildScreen(const Locale('es'), ThemeMode.light, 2),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Dos pendientes'), findsOneWidget);
+      expect(
+        find.textContaining('representa la ecuación?', findRichText: true),
+        findsWidgets,
+      );
+      expect(find.text('Comparing slopes'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('enlarged tutor chart scrolls to the data table', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

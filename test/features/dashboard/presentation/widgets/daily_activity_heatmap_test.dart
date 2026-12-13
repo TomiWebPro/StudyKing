@@ -87,23 +87,27 @@ void main() {
           await tester.pumpAndSettle();
           final strip = tester.getRect(find.byType(SingleChildScrollView));
           final cell = tester.getSize(find.byKey(ValueKey(anchor)));
-          expect(cell.width, greaterThanOrEqualTo(24));
-          expect(strip.width % cell.width, closeTo(0, .01));
+          final phone = width == 375;
+          expect(cell.width, greaterThanOrEqualTo(phone ? 24 : 20));
+          expect(cell.height, greaterThanOrEqualTo(24));
+          final visibleWeeks = strip.width / cell.width;
+          expect(visibleWeeks, closeTo(phone ? visibleWeeks.floor() : 53, .01));
           expect(
             tester.getRect(find.text('More')).right,
             closeTo(strip.right, 1),
           );
           expect(find.text('Oct 2026'), findsOneWidget);
-          expect(find.text('Oct 2025'), findsNothing);
+          expect(find.text('Oct 2025'), phone ? findsNothing : findsOneWidget);
           expect(
             tester
                 .widgetList<Scrollbar>(find.byType(Scrollbar))
                 .any((bar) => bar.thumbVisibility == true),
-            isTrue,
+            phone,
           );
           final scroll = tester
               .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
               .controller!;
+          if (!phone) expect(scroll.position.maxScrollExtent, closeTo(0, .01));
           scroll.jumpTo(scroll.position.maxScrollExtent);
           await tester.pumpAndSettle();
           expect(find.text('Oct 2025'), findsOneWidget);

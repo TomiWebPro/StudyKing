@@ -508,8 +508,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: ResponsiveUtils.horizontalSpacing(context),
                   children: [
-                    for (final field in fields)
-                      SizedBox(width: 240, child: field),
+                    for (final field in fields) Expanded(child: field),
                   ],
                 );
               },

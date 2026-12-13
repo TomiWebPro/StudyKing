@@ -129,27 +129,34 @@ void main() {
     }
   });
 
-  testWidgets('desktop duration inputs are compact and aligned', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1200, 800);
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      buildApp(const StudyPlanTab(), subjects: _SubjectList()),
-    );
-    await tester.pumpAndSettle();
-    final fields = find.byWidgetPredicate(
-      (w) => w is TextField && w.keyboardType == TextInputType.number,
-    );
-    expect(fields, findsNWidgets(2));
-    expect(tester.getSize(fields.first).width, 240);
-    expect(tester.getSize(fields.last), tester.getSize(fields.first));
-    expect(
-      tester.getTopLeft(fields.first).dy,
-      tester.getTopLeft(fields.last).dy,
-    );
-  });
+  for (final width in [375.0, 1200.0, 1440.0]) {
+    testWidgets('duration inputs fill the form at $width', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: _SubjectList()),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      expect(fields, findsNWidgets(2));
+      final days = tester.getRect(fields.first);
+      final hours = tester.getRect(fields.last);
+      final name = tester.getRect(find.byType(TextField).last);
+      expect(days.width, hours.width);
+      expect(days.left, name.left);
+      expect(hours.right, name.right);
+      if (width == 375) {
+        expect(days.width, name.width);
+        expect(hours.top, greaterThan(days.bottom));
+      } else {
+        expect(days.top, hours.top);
+        expect(hours.left, greaterThan(days.right));
+      }
+    });
+  }
 
   group('StudyPlanTab', () {
     testWidgets('shows create study plan title', (tester) async {

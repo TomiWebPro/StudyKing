@@ -10,6 +10,7 @@ class MetricCard extends StatelessWidget {
   final Color accent;
   final Color? valueColor;
   final double minLabelHeight;
+  final EdgeInsetsGeometry? padding;
 
   const MetricCard({
     super.key,
@@ -19,6 +20,7 @@ class MetricCard extends StatelessWidget {
     required this.accent,
     this.valueColor,
     this.minLabelHeight = 0,
+    this.padding,
   });
 
   @override
@@ -28,7 +30,7 @@ class MetricCard extends StatelessWidget {
       excludeSemantics: true,
       child: GradientContainer(
         accent: accent,
-        padding: ResponsiveUtils.cardPadding(context),
+        padding: padding ?? ResponsiveUtils.cardPadding(context),
         child: StatTile(
           icon: icon,
           label: label,

@@ -58,7 +58,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get positiveDays => 'Enter at least one day';
 
   @override
-  String get hoursHelper => 'Hours each day (1–24)';
+  String get hoursHelper => 'Hours each day (1‑24)';
 
   @override
   String get daysHelper => 'Number of study days';
@@ -3678,6 +3678,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get failedToRedistributeWorkload => 'Failed to redistribute workload';
 
   @override
+  String get studyPace => 'Study pace';
+
+  @override
   String get planAdjusted => 'Study pace adjusted successfully';
 
   @override
@@ -6636,7 +6639,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String estimatedFinish(String date) {
-    return '→ Estimated finish: $date';
+    return 'Estimated finish: $date';
   }
 
   @override

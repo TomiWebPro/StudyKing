@@ -792,9 +792,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       body: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth:
-                ResponsiveUtils.formMaxWidth +
-                ResponsiveUtils.screenPadding(context).horizontal,
+            maxWidth: ResponsiveUtils.paddedFormWidth(context),
           ),
           child: Column(
             children: [
@@ -803,7 +801,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               else if (!_isInitialized)
                 const Expanded(child: LoadingScreen())
               else ...[
-                if (_suggestedAction != null)
+                if (_suggestedAction != null &&
+                    _messages.any((item) => item.message.role == MessageRole.student))
                   _buildSuggestedActionCard(l10n)
                 else if (_suggestedActionError)
                   _buildSuggestedActionError(l10n),
@@ -1157,10 +1156,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     color: Theme.of(context).colorScheme.primary,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    l10n.upcomingLessons,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.title,
+                  Expanded(
+                    child: Text(
+                      l10n.upcomingLessons,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.title,
+                      ),
                     ),
                   ),
                 ],
@@ -1183,7 +1184,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         child: Text(
                           '$title — $timeStr',
                           style: Theme.of(context).textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       TextButton.icon(
@@ -1731,30 +1731,33 @@ class MentorWelcome extends StatelessWidget {
     return EmptyStateWidget(
       icon: Icons.auto_awesome,
       title: l10n.mentorSubtitle,
-      footer: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        alignment: WrapAlignment.center,
-        children: [
-          _buildFeatureChip(
-            context,
-            Icons.schedule,
-            l10n.mentorCapabilityScheduleShort,
-            onSchedule,
-          ),
-          _buildFeatureChip(
-            context,
-            Icons.trending_up,
-            l10n.mentorCapabilityProgressShort,
-            onProgress,
-          ),
-          _buildFeatureChip(
-            context,
-            Icons.lightbulb_outline,
-            l10n.mentorCapabilityTopicsShort,
-            onTopics,
-          ),
-        ],
+      footer: LayoutBuilder(
+        builder: (context, constraints) {
+          const gap = 8.0;
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final available = constraints.maxWidth;
+          final columns = ((available + gap) / (144 * scale + gap))
+              .floor()
+              .clamp(1, 3);
+          final width = ((available - gap * (columns - 1)) / columns)
+              .clamp(0.0, 160 * scale);
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final (icon, label, action) in [
+                (Icons.schedule, l10n.mentorCapabilityScheduleShort, onSchedule),
+                (Icons.trending_up, l10n.mentorCapabilityProgressShort, onProgress),
+                (Icons.lightbulb_outline, l10n.mentorCapabilityTopicsShort, onTopics),
+              ])
+                SizedBox(
+                  width: width,
+                  child: _buildFeatureChip(context, icon, label, action),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1765,26 +1768,22 @@ class MentorWelcome extends StatelessWidget {
     String label,
     VoidCallback onTap,
   ) {
-    final width = 148 * MediaQuery.textScalerOf(context).scale(14) / 14;
-    return SizedBox(
-      width: width,
-      child: ActionChip(
-        avatar: Icon(icon, size: AppIconSize.small),
-        label: SizedBox(
-          width: double.infinity,
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
+    return ActionChip(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      avatar: Icon(icon, size: AppIconSize.small),
+      label: SizedBox(
+        width: double.infinity,
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
+            fontWeight: FontWeight.w600,
           ),
+          textAlign: TextAlign.center,
         ),
-        onPressed: onTap,
       ),
+      onPressed: onTap,
     );
   }
 }

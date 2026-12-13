@@ -1,6 +1,6 @@
 # Calendar weekday headers are ellipsized at phone width
 
-Status: open
+Status: claimed by codex at 2026-12-12T19:16:31Z
 Shard: plan
 Screenshots:
 - build/screenshots/20261212-121649-2b0cb1ed/planner_calendar_en_375_light.png (375px phone)

@@ -9,16 +9,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class MilestoneTimeline extends StatelessWidget {
   final RoadmapModel roadmap;
 
-  const MilestoneTimeline({super.key, required this.roadmap});
+  final DateTime? asOf;
+
+  const MilestoneTimeline({super.key, required this.roadmap, this.asOf});
 
   static Widget _buildTimelineContent(
     BuildContext context,
     AppLocalizations l10n,
     DateTime now,
     DateTime startDate,
-    DateTime endDate,
     double totalDuration,
-    double totalWidth,
     RoadmapModel roadmap,
   ) {
     final theme = Theme.of(context);
@@ -37,8 +37,7 @@ class MilestoneTimeline extends StatelessWidget {
               .difference(startDate)
               .inMilliseconds
               .toDouble();
-          final left = (msDuration / totalDuration * totalWidth)
-              .clamp(0.0, totalWidth);
+          final fraction = (msDuration / totalDuration).clamp(0.0, 1.0);
           final isPast = milestone.deadline.isBefore(now);
           final isCompleted = milestone.isCompleted;
           final color = isCompleted
@@ -47,13 +46,15 @@ class MilestoneTimeline extends StatelessWidget {
                   ? theme.colorScheme.error
                   : theme.colorScheme.tertiary;
 
-          return Positioned(
-            left: left - 6,
-            top: 0,
+          // Align uses the space remaining after laying out the label,
+          // keeping both ends of the timeline fully visible.
+          return Align(
+            alignment: Alignment(fraction * 2 - 1, -1),
             child: Semantics(
               label: l10n.milestoneOfWithDeadline(
                   milestone.title, DateFormat.yMMMd(l10n.localeName).format(milestone.deadline)),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
                     width: 12,
@@ -98,6 +99,7 @@ class MilestoneTimeline extends StatelessWidget {
     }
 
     final l10n = AppLocalizations.of(context)!;
+    final now = asOf ?? DateTime.now();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -114,7 +116,6 @@ class MilestoneTimeline extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final totalWidth = constraints.maxWidth;
-              final now = DateTime.now();
               final startDate = roadmap.createdAt;
               final endDate = roadmap.targetCompletionDate ??
                   startDate.add(Timeouts.defaultPlanSpan);
@@ -126,7 +127,7 @@ class MilestoneTimeline extends StatelessWidget {
               final minGap = 24.0;
               final overflow = totalWidth < totalMilestones * minGap;
               final timelineContent = MilestoneTimeline._buildTimelineContent(
-                context, l10n, now, startDate, endDate, totalDuration, totalWidth, roadmap,
+                context, l10n, now, startDate, totalDuration, roadmap,
               );
               if (overflow) {
                 return SingleChildScrollView(
@@ -148,7 +149,7 @@ class MilestoneTimeline extends StatelessWidget {
           spacing: 8,
           runSpacing: 4,
           children: roadmap.milestones.map((ms) {
-            final isPast = ms.deadline.isBefore(DateTime.now());
+            final isPast = ms.deadline.isBefore(now);
             return Semantics(
               label: l10n.milestoneOfWithDeadline(
                   ms.title, DateFormat.yMMMd(l10n.localeName).format(ms.deadline)),

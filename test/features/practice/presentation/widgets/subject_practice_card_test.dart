@@ -4,8 +4,9 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/practice/presentation/widgets/subject_practice_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp(Widget child) {
+Widget _buildTestApp(Widget child, {Locale? locale}) {
   return MaterialApp(
+    locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(body: child),
@@ -14,6 +15,27 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('SubjectPracticeCard', () {
+    testWidgets('stored color and icon survive localization', (tester) async {
+      for (final (language, name) in [('en', 'Physics'), ('es', 'Física')]) {
+        await tester.pumpWidget(_buildTestApp(
+          SubjectPracticeCard(
+            subject: Subject(
+              id: 'physics',
+              name: name,
+              color: '#4CAF50',
+              iconName: 'Icons.science',
+            ),
+            onTap: () {},
+          ),
+          locale: Locale(language),
+        ));
+        await tester.pumpAndSettle();
+        final icon = tester.widget<Icon>(find.byIcon(Icons.science));
+        expect(icon.color, const Color(0xFF4CAF50));
+        expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      }
+    });
+
     testWidgets('renders subject name', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         SubjectPracticeCard(

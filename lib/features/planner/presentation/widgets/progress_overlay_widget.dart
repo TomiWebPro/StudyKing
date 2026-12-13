@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -34,7 +36,12 @@ class ProgressOverlayWidget extends StatelessWidget {
                   size: AppIconSize.inline,
                 ),
                 const SizedBox(width: 8),
-                Text(l10n.progressOverview, style: theme.textTheme.titleMedium),
+                Expanded(
+                  child: Text(
+                    l10n.progressOverview,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
               ],
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
@@ -121,73 +128,72 @@ class ProgressOverlayWidget extends StatelessWidget {
       );
     }
 
+    // Compare planned and actual minutes from the same baseline. Let the
+    // weekday labels take their natural height below the plot.
+    final peak = data.weeklyProgress.fold<int>(
+      1,
+      (maximum, day) =>
+          math.max(maximum, math.max(day.plannedMinutes, day.actualMinutes)),
+    );
+    final weekday = DateFormat.E(l10n.localeName);
+
+    Widget bar(String label, int minutes, Color color) => Flexible(
+      child: Semantics(
+        label: '$label ${l10n.minutesValue(minutes)}',
+        child: Container(
+          width: 12,
+          height: 60 * minutes.clamp(0, peak) / peak,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.mark),
+            ),
+          ),
+        ),
+      ),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(l10n.weekly, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
-        SizedBox(
-          height: ResponsiveUtils.verticalSpacing(context) * 8,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: data.weeklyProgress.map((day) {
-              final maxVal = data.weeklyProgress.fold<int>(
-                0,
-                (m, d) => m > d.plannedMinutes ? m : d.plannedMinutes,
-              );
-              final plannedH = maxVal > 0
-                  ? (day.plannedMinutes / maxVal * 60).clamp(4.0, 60.0)
-                  : 4.0;
-              final actualH = maxVal > 0
-                  ? (day.actualMinutes / maxVal * 60).clamp(0.0, 60.0)
-                  : 0.0;
-              final dayLabel = DateFormat.E(
-                l10n.localeName,
-              ).format(day.date).substring(0, 1);
-
-              return Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Semantics(
-                        label:
-                            '${l10n.actual} ${l10n.minutesValue(day.actualMinutes)}',
-                        child: Container(
-                          width: 12,
-                          height: actualH,
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(AppRadius.mark),
-                            ),
+        Row(
+          children: [
+            for (final day in data.weeklyProgress)
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: 60,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          bar(
+                            l10n.actual,
+                            day.actualMinutes,
+                            theme.colorScheme.primary,
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Semantics(
-                        label:
-                            '${l10n.planned} ${l10n.minutesValue(day.plannedMinutes)}',
-                        child: Container(
-                          width: 12,
-                          height: plannedH,
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primaryContainer,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(AppRadius.mark),
-                            ),
+                          const SizedBox(width: 2),
+                          bar(
+                            l10n.planned,
+                            day.plannedMinutes,
+                            theme.colorScheme.primaryContainer,
                           ),
-                        ),
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(dayLabel, style: theme.textTheme.labelSmall),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      weekday.format(day.date).substring(0, 1),
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ],
                 ),
-              );
-            }).toList(),
-          ),
+              ),
+          ],
         ),
         const SizedBox(height: 4),
         Row(

@@ -173,7 +173,7 @@ abstract class AppLocalizations {
   /// Hours each day (1–24)
   ///
   /// In en, this message translates to:
-  /// **'Hours each day (1–24)'**
+  /// **'Hours each day (1‑24)'**
   String get hoursHelper;
 
   /// Number of study days
@@ -6236,6 +6236,12 @@ abstract class AppLocalizations {
   /// **'Failed to redistribute workload'**
   String get failedToRedistributeWorkload;
 
+  /// Heading for the study pace adjustment controls
+  ///
+  /// In en, this message translates to:
+  /// **'Study pace'**
+  String get studyPace;
+
   /// Success message when study pace is adjusted
   ///
   /// In en, this message translates to:
@@ -10890,7 +10896,7 @@ abstract class AppLocalizations {
   /// Pace adjustment card label for the estimated completion date
   ///
   /// In en, this message translates to:
-  /// **'→ Estimated finish: {date}'**
+  /// **'Estimated finish: {date}'**
   String estimatedFinish(String date);
 
   /// Number of subjects in the plan summary

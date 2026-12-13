@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp(Widget child) {
+Widget _buildTestApp(Widget child, {Locale? locale}) {
   return MaterialApp(
+    locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
@@ -48,6 +50,32 @@ void main() {
 
       expect(tapped, isTrue);
     });
+
+    for (final language in ['en', 'es']) {
+      testWidgets('compact badge and semantics in $language', (tester) async {
+        final formatted = formatCompactNumber(1234, language);
+        await tester.pumpWidget(_buildTestApp(
+          const SizedBox(
+            width: 168,
+            child: PracticeModeCard(
+              icon: Icons.schedule,
+              title: 'Review',
+              subtitle: 'Due',
+              color: Colors.blue,
+              badge: 1234,
+            ),
+          ),
+          locale: Locale(language),
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text(formatted), findsOneWidget);
+        expect(find.text('1234'), findsNothing);
+        expect(find.byWidgetPredicate((w) => w is Semantics &&
+            w.properties.label == 'Review, Due, $formatted'), findsOneWidget);
+        expect(tester.getRect(find.byIcon(Icons.schedule))
+            .overlaps(tester.getRect(find.text(formatted))), isFalse);
+      });
+    }
 
     testWidgets('shows badge count when badge is provided', (tester) async {
       await tester.pumpWidget(_buildTestApp(

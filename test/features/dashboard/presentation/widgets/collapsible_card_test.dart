@@ -16,6 +16,25 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('DashboardCard', () {
+    testWidgets('a self-padded data body keeps a single inset', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const DashboardCard(
+          padBody: false,
+          asyncValue: AsyncValue.data('loaded'),
+          body: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Report'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final material = find.descendant(
+        of: find.byType(Card), matching: find.byType(Material),
+      ).first;
+      expect(tester.getTopLeft(find.text('Report')).dx -
+          tester.getTopLeft(material).dx, 16);
+    });
+
     testWidgets('renders body when no asyncValue', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const DashboardCard(

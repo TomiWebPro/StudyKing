@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/summary_row.dart';
@@ -17,6 +18,26 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('SummaryRow', () {
+    testWidgets('one shared inset for header and metric icons', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final (width, inset) in [(375.0, 12.0), (1200.0, 20.0)]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpWidget(
+          _buildTestApp(const DashboardCard(body: SummaryRow())),
+        );
+        await tester.pumpAndSettle();
+        final row = tester.getTopLeft(find.byType(SummaryRow)).dx;
+        final material = find
+            .descendant(of: find.byType(Card), matching: find.byType(Material))
+            .first;
+        expect(row - tester.getTopLeft(material).dx, inset);
+        expect(tester.getTopLeft(find.byIcon(Icons.summarize)).dx, row);
+        // The gradient adds a one-pixel border.
+        expect(tester.getTopLeft(find.byIcon(Icons.check_circle)).dx, row + 1);
+      }
+    });
+
     testWidgets(
       'Spanish summary cards share heights within each row at every scale',
       (tester) async {

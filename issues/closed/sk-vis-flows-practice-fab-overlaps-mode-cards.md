@@ -1,6 +1,6 @@
 # Practice FAB floats on top of the mode cards instead of clearing them
 
-Status: open
+Status: claimed by codex at 2026-12-12T19:20:12Z
 Shard: flows
 Screenshots:
 - build/screenshots/20261212-111035-b3466b63/practice_screen_en_375_light.png (375px phone)

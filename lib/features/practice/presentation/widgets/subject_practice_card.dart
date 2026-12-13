@@ -23,7 +23,7 @@ class SubjectPracticeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final color = ColorUtils.getSubjectColor(context, subject.name);
+    final color = ColorUtils.stringToColor(subject.color);
     return Semantics(
       button: true,
       label: subject.name,
@@ -38,7 +38,7 @@ class SubjectPracticeCard extends StatelessWidget {
             padding: ResponsiveUtils.cardPadding(context),
             child: Row(
               children: [
-                RowLeading.tile(context, Icons.school, color),
+                RowLeading.tile(context, subject.icon, color),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(

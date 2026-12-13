@@ -290,7 +290,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(
           ResponsiveUtils.breakpointOf(context).isXs &&
-                  MediaQuery.textScalerOf(context).scale(16) > 20
+                  (state.plan != null || MediaQuery.textScalerOf(context).scale(16) > 20)
               ? l10n.studyPlannerShort
               : l10n.studyPlanner,
         ),

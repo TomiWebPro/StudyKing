@@ -11,13 +11,21 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/models/roadmap_model.dart';
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/presentation/planner_screen.dart';
+import 'package:studyking/features/planner/presentation/widgets/calendar_view_widget.dart';
+import 'package:studyking/features/planner/presentation/widgets/roadmap_card.dart';
+import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
@@ -36,6 +44,89 @@ class _FixedClock implements Clock {
   DateTime now() => DateTime(2026, 1, 15, 12, 0, 0);
 }
 
+(PersonalLearningPlan, RoadmapModel) _physicsPlan(
+  Locale locale,
+  String studentId,
+) {
+  final es = locale.languageCode == 'es';
+  final subject = es ? 'Física' : 'Physics';
+  final topics = es
+      ? ['Velocidad', 'Aceleración', 'Fuerzas']
+      : ['Velocity', 'Acceleration', 'Forces'];
+  final goal = SyllabusGoal(
+    subjectId: 'subj-1',
+    subjectTitle: subject,
+    targetDays: topics.length,
+  );
+  final days = [
+    for (final (index, topic) in topics.indexed)
+      DailyPlan(
+        date: DateTime(2026, 1, 14 + index),
+        dayNumber: index + 1,
+        priorityTopics: [
+          PlannedTopic(
+            topicId: 'topic-$index',
+            subjectId: goal.subjectId,
+            topicTitle: topic,
+            priority: .8,
+            reason: es ? 'Repaso' : 'Review',
+            readinessScore: .65,
+            reviewUrgency: .5,
+            estimatedQuestions: 15,
+            estimatedMinutes: 60,
+            reasons: const [],
+          ),
+        ],
+        reviewQuestionIds: const [],
+        stretchGoalQuestionIds: const [],
+        targetQuestions: 15,
+        targetMinutes: 60,
+      ),
+  ];
+  final plan = PersonalLearningPlan(
+    studentId: studentId,
+    name: subject,
+    generatedAt: days.first.date,
+    dailyPlans: days,
+    planDurationDays: days.length,
+    targetMinutesPerDay: 60,
+    summary: PlanSummary(
+      totalQuestions: 45,
+      totalMinutes: 180,
+      newTopics: 2,
+      reviewTopics: 1,
+      estimatedCoverage: .75,
+      focusAreas: topics,
+    ),
+    recommendations: const [],
+    metadata: {
+      'syllabus_goals': [goal.toJson()],
+      'subject_plans': {
+        goal.subjectId: [for (final day in days) day.toJson()],
+      },
+    },
+  );
+  final roadmap = RoadmapModel(
+    id: 'motion',
+    studentId: studentId,
+    subjectId: goal.subjectId,
+    goal: es ? 'Entender el movimiento' : 'Understand motion',
+    createdAt: days.first.date,
+    targetCompletionDate: days.last.date,
+    milestones: [
+      for (final (index, topic) in topics.indexed)
+        MilestoneModel(
+          id: 'step-$index',
+          order: index + 1,
+          title: topic,
+          deadline: days[index].date,
+          isCompleted: index == 0,
+        ),
+    ],
+  );
+  return (plan, roadmap);
+}
+
 /// Builds `PlannerScreen` wrapped in `MaterialApp` + `ProviderScope` with
 /// hand-written fakes — no Hive I/O, deterministic via [_FixedClock] and
 /// `fixedStudentId: 'test-student'` per `AGENTS.md`.
@@ -52,6 +143,7 @@ Widget buildPlannerGolden(
   double textScale,
   String studentId, {
   int tab = 0,
+  bool populated = false,
 }) {
   final themeData = theme == ThemeMode.dark
       ? AppTheme.darkTheme()
@@ -59,21 +151,38 @@ Widget buildPlannerGolden(
 
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
+  final fixture = populated ? _physicsPlan(locale, studentId) : null;
+  final plans = FakePlanRepository(plan: fixture?.$1);
+  final adherence = FakeAdherenceRepo();
+  if (fixture != null) {
+    adherence.addRecord(
+      PlanAdherenceModel(
+        id: 'day-one',
+        studentId: studentId,
+        date: fixture.$1.dailyPlans.first.date,
+        plannedQuestions: 15,
+        actualQuestions: 15,
+        plannedMinutes: 60,
+        actualMinutes: 60,
+        adherenceScore: 1,
+      ),
+    );
+  }
   final svc = PlannerService(
-    planRepo: FakePlanRepository(),
+    planRepo: plans,
     masteryService: MasteryGraphService(),
     repository: FakeMasteryGraphRepository(),
     topicRepository: FakeTopicRepository(),
-    roadmapRepo: FakeRoadmapRepository(),
+    roadmapRepo: FakeRoadmapRepository(roadmap: fixture?.$2),
     sessionRepo: FakeSessionRepository(),
     pendingActionRepo: FakePendingActionRepository(),
     planOrchestrator: FakePlanAdherenceOrchestrator(),
-    adherenceRepo: FakeAdherenceRepo(),
+    adherenceRepo: adherence,
     planContextRepo: FakePlanContextRepository(),
     planService: PersonalLearningPlanService(
       repository: FakeMasteryGraphRepository(),
       topicRepository: FakeTopicRepository(),
-      planRepository: FakePlanRepository(),
+      planRepository: plans,
       // QuestionRepository defaults to an in-memory instance that won't
       // init Hive until a method is called (and plan generation isn't
       // triggered during a static golden render).
@@ -100,8 +209,27 @@ Widget buildPlannerGolden(
     home: ProviderScope(
       overrides: [
         plannerServiceProvider.overrideWithValue(svc),
+        if (populated)
+          syllabusProgressForCardsProvider(studentId).overrideWith(
+            (_) async => {
+              'subj-1': SyllabusProgressScope(
+                masteryStates: [
+                  MasteryState(
+                    studentId: studentId,
+                    subjectId: 'subj-1',
+                    topicId: 'topic-0',
+                    masteryLevel: MasteryLevel.proficient,
+                    totalAttempts: 15,
+                    lastAttempt: DateTime(2026, 1, 14),
+                    lastUpdated: DateTime(2026, 1, 14),
+                  ),
+                ],
+                totalTopics: 3,
+              ),
+            },
+          ),
         subjectRepositoryProvider.overrideWith(
-          (ref) => FakeSubjectRepository(),
+          (ref) => FakeSubjectRepository(name: fixture?.$1.name ?? 'Physics'),
         ),
         topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository()),
         clockProvider.overrideWithValue(const _FixedClock()),
@@ -113,6 +241,87 @@ Widget buildPlannerGolden(
 
 void main() {
   setUpAll(loadScreenshotFonts);
+  testWidgets('the hours range stays on one line at large text sizes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      final helper = lookupAppLocalizations(locale).hoursHelper;
+      for (final size in [phone, desktop]) {
+        tester.view.physicalSize = size;
+        for (final scale in [1.5, 2.0]) {
+          await tester.pumpWidget(
+            buildPlannerGolden(locale, ThemeMode.light, scale, 'test-student'),
+          );
+          await tester.pumpAndSettle();
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.text(helper),
+          );
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: helper.indexOf('('),
+              extentOffset: helper.length,
+            ),
+          );
+          expect(boxes, isNotEmpty);
+          expect(boxes.map((box) => box.top).toSet(), hasLength(1));
+          expect(paragraph.didExceedMaxLines, isFalse);
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
+    }
+  });
+
+  for (final (tab, state) in [
+    (0, 'progress'),
+    (0, 'summary'),
+    (0, 'schedule'),
+    (1, 'calendar'),
+    (2, 'roadmaps'),
+  ]) {
+    interactiveGoldens(
+      'planner_populated_$state',
+      (locale) => buildPlannerGolden(
+        locale,
+        ThemeMode.light,
+        1,
+        'test-student',
+        tab: tab,
+        populated: true,
+      ),
+      (tester, locale) async {
+        final l10n = lookupAppLocalizations(locale);
+        final target = switch (state) {
+          'progress' => find.byType(ProgressOverlayWidget),
+          'summary' => find.text(l10n.subjectProgress),
+          'schedule' => find.text(l10n.yourStudySchedule),
+          'calendar' => find.byType(CalendarViewWidget),
+          _ => find.byType(RoadmapCard),
+        };
+        if (state == 'summary' || state == 'schedule') {
+          await tester.scrollUntilVisible(
+            target,
+            300,
+            scrollable: find
+                .descendant(
+                  of: find.byType(CustomScrollView).first,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(target, findsOneWidget);
+        if (state == 'summary') {
+          expect(find.text(l10n.planSummary), findsOneWidget);
+        }
+        if (state == 'schedule') {
+          expect(find.byKey(const ValueKey('daily_plan_1')), findsOneWidget);
+        }
+      },
+    );
+  }
   visualMatrix(
     'planner_screen',
     (locale, mode, scale) =>

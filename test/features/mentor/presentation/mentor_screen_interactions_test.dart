@@ -360,7 +360,7 @@ void main() {
   });
 
   group('MentorScreen - Suggested Actions', () {
-    testWidgets('suggested action card appears after initialization', (tester) async {
+    testWidgets('suggested action card appears only after the student sends a message', (tester) async {
       final tracker = FakeProgressTracker();
       tracker.setRecommendations([
         {
@@ -372,6 +372,12 @@ void main() {
       await tester.pumpWidget(buildMentorTestApp(progressTracker: tracker));
       await tester.pumpAndSettle();
 
+      expect(find.textContaining('Focus on reviewing fundamentals'), findsNothing);
+      expect(find.byType(TextField).hitTestable(), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'How am I doing?');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.lightbulb_outline), findsOneWidget);
       expect(
         find.textContaining('Focus on reviewing fundamentals'),
@@ -391,6 +397,12 @@ void main() {
       await tester.pumpWidget(buildMentorTestApp(progressTracker: tracker));
       await tester.pumpAndSettle();
 
+      expect(find.textContaining('Focus on reviewing fundamentals'), findsNothing);
+      expect(find.byType(TextField).hitTestable(), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'How am I doing?');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.lightbulb_outline), findsOneWidget);
 
       await tester.tap(find.byTooltip('Dismiss'));

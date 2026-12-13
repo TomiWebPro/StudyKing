@@ -32,6 +32,10 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class FakePlanRepository extends PlanRepository {
+  FakePlanRepository({PersonalLearningPlan? plan}) {
+    if (plan != null) _storage[plan.studentId] = plan;
+  }
+
   final Map<String, PersonalLearningPlan> _storage = {};
   bool failOnInit = false;
 
@@ -152,6 +156,10 @@ class FakeTopicRepository extends TopicRepository {
 }
 
 class FakeRoadmapRepository extends RoadmapRepository {
+  FakeRoadmapRepository({RoadmapModel? roadmap}) {
+    if (roadmap != null) _storage[roadmap.id] = roadmap;
+  }
+
   final Map<String, RoadmapModel> _storage = {};
   bool failOnInit = false;
   bool failOnGet = false;
@@ -286,8 +294,10 @@ class FakePlanContextRepository extends PlanContextRepository {
 }
 
 class FakeSubjectRepository extends SubjectRepository {
-  final List<Subject> _subjects = [
-    Subject(id: 'subj-1', name: 'Physics', color: '#2196F3', iconName: 'school'),
+  final List<Subject> _subjects;
+
+  FakeSubjectRepository({String name = 'Physics'}) : _subjects = [
+    Subject(id: 'subj-1', name: name, color: '#2196F3', iconName: 'school'),
   ];
 
   @override

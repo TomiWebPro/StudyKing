@@ -10,6 +10,7 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,7 +28,10 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
 import 'package:studyking/features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider;
+    show masteryGraphServiceProvider, readinessScorerProvider;
+import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show sourceRepositoryProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart'
     show llmAgentProvider, longTermMemoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -47,7 +51,13 @@ import '../../../helpers/visual_goldens.dart';
 /// All Riverpod overrides use hand-written fakes (not `mockito`/`mocktail`) per
 /// `AGENTS.md`. No Hive I/O: `StudentIdService.getStudentId()` returns a UUID
 /// without requiring Hive box initialization.
-Widget _buildMentorScreen(Locale locale, ThemeMode theme, double textScale) {
+Widget _buildMentorScreen(
+  Locale locale,
+  ThemeMode theme,
+  double textScale, {
+  FakeLlmService? llm,
+  List<Session> lessons = const [],
+}) {
   final themeData = theme == ThemeMode.dark
       ? AppTheme.darkTheme()
       : AppTheme.lightTheme();
@@ -68,14 +78,22 @@ Widget _buildMentorScreen(Locale locale, ThemeMode theme, double textScale) {
     // MentorScreen already contains its own Scaffold.
     home: ProviderScope(
       overrides: [
+        sourceRepositoryProvider.overrideWithValue(
+          FakeMentorSourceRepository(),
+        ),
+        readinessScorerProvider.overrideWithValue(
+          ReadinessScorer(topicMasteryMap: {}),
+        ),
         learningMethodAnalyticsServiceProvider.overrideWithValue(
           FakeMentorAnalytics(),
         ),
-        llmServiceProvider.overrideWithValue(FakeLlmService()),
+        llmServiceProvider.overrideWithValue(llm ?? FakeLlmService()),
         settingsProvider.overrideWith(
           (ref) => SettingsController(FakeSettingsRepo()),
         ),
-        plannerServiceProvider.overrideWithValue(FakePlannerService()),
+        plannerServiceProvider.overrideWithValue(
+          FakePlannerService(lessons: lessons),
+        ),
         mentorEngagementNudgeRepoProvider.overrideWithValue(FakeNudgeRepo()),
         mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
         masteryGraphServiceProvider.overrideWithValue(
@@ -100,4 +118,68 @@ Widget _buildMentorScreen(Locale locale, ThemeMode theme, double textScale) {
 void main() {
   setUpAll(loadScreenshotFonts);
   visualMatrix('mentor_screen', _buildMentorScreen);
+
+  for (final retry in [false, true]) {
+    interactiveGoldens(
+      retry ? 'mentor_retry' : 'mentor_conversation',
+      (locale) => _buildMentorScreen(
+        locale,
+        ThemeMode.light,
+        1,
+        llm: FakeLlmService(
+          shouldThrow: retry,
+          reply: locale.languageCode == 'es'
+              ? 'Empieza con dos puntos de la recta. Calcula cuánto cambia la altura y divide ese cambio por la distancia horizontal.\n\nDespués dibuja otra recta con la misma pendiente. ¿Qué observas al compararlas?'
+              : 'Start with two points on the line. Find the change in height, then divide it by the horizontal distance between the points.\n\nNow draw another line with the same slope. What do you notice when you compare them?',
+        ),
+      ),
+      (tester, locale) async {
+        final l10n = lookupAppLocalizations(locale);
+        final question = locale.languageCode == 'es'
+            ? '¿Cómo puedo practicar la pendiente?'
+            : 'How can I practice finding the slope?';
+        await tester.enterText(find.byType(TextField), question);
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip(l10n.dismiss).first);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        expect(find.textContaining(question, findRichText: true), findsWidgets);
+        expect(
+          find.textContaining(
+            retry
+                ? l10n.messageFailedRetry
+                : locale.languageCode == 'es'
+                ? 'Después dibuja'
+                : 'Now draw',
+            findRichText: true,
+          ),
+          findsWidgets,
+        );
+      },
+    );
+  }
+  interactiveGoldens(
+    'mentor_upcoming',
+    (locale) => _buildMentorScreen(
+      locale,
+      ThemeMode.light,
+      1,
+      lessons: [
+        Session(
+          id: 'algebra',
+          studentId: 'student',
+          type: SessionType.tutoring,
+          topicId: locale.languageCode == 'es' ? 'Rectas' : 'Lines',
+          startTime: DateTime(2027, 1, 15, 14),
+        ),
+      ],
+    ),
+    (tester, locale) async {
+      final l10n = lookupAppLocalizations(locale);
+      expect(find.text(l10n.upcomingLessons), findsOneWidget);
+      expect(find.text(l10n.rescheduleLesson), findsOneWidget);
+    },
+  );
 }

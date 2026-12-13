@@ -115,6 +115,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   int _questionsToday = 0;
   bool _questionCountLoadFailed = false;
   bool _isLoadingActivity = true;
+  bool _activityLoadFailed = false;
   int _weeklyAccuracy = 0;
   int _weeklyActivity = 0;
   int _practiceStreak = 0;
@@ -241,16 +242,25 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
   Future<void> _loadActivity() async {
     try {
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      final student = _studentIdService.getStudentId();
+      if (student.isFailure) throw StateError(student.error ?? 'No student');
+      final studentId = student.data!;
       final statsResult = await _progressTracker.getOverallStats(studentId);
-      final stats = statsResult.data ?? <String, dynamic>{};
+      if (statsResult.isFailure) {
+        throw StateError(statsResult.error ?? 'Missing stats');
+      }
+      final stats = statsResult.data!;
       final weeklyAcc = stats['accuracy'] as int? ?? 0;
       final weeklyAct = stats['weeklyActivity'] as int? ?? 0;
 
+      if (!mounted) return;
       final allMasteryResult = await ref
           .read(masteryGraphServiceProvider)
           .getAllTopicMastery(studentId);
-      final allMastery = allMasteryResult.data ?? <MasteryState>[];
+      if (allMasteryResult.isFailure) {
+        throw StateError(allMasteryResult.error ?? 'Missing allMastery');
+      }
+      final allMastery = allMasteryResult.data!;
       int weak = 0, medium = 0, strong = 0;
       for (final ms in allMastery) {
         switch (ms.masteryLevel) {
@@ -266,7 +276,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final sessionsResult = await _sessionRepo.getByStudent(studentId);
-      final sessions = sessionsResult.data ?? <Session>[];
+      if (sessionsResult.isFailure) {
+        throw StateError(sessionsResult.error ?? 'Missing sessions');
+      }
+      final sessions = sessionsResult.data!;
       final now = DateTime.now();
       final streak = computePracticeStreak(
         now: now,
@@ -292,7 +305,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       });
     } catch (e) {
       _logger.w('Failed to load activity stats', e);
-      if (mounted) setState(() => _isLoadingActivity = false);
+      if (!mounted) return;
+      setState(() {
+        _isLoadingActivity = false;
+        _activityLoadFailed = true;
+      });
     }
   }
 
@@ -1143,6 +1160,19 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final theme = Theme.of(context);
     final detail = theme.textTheme.labelLarge?.copyWith(
         color: theme.colorScheme.onSurface,fontWeight: FontWeight.w600);
+    if (_activityLoadFailed) {
+      return ErrorRetryWidget(
+        title: l10n.practiceLoadFailed,
+        retryLabel: l10n.retry,
+        onRetry: () {
+          setState(() {
+            _activityLoadFailed = false;
+            _isLoadingActivity = true;
+          });
+          _loadActivity();
+        },
+      );
+    }
     if (_isLoadingActivity) {
       return Card(
         child: Padding(

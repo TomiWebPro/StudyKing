@@ -12,6 +12,9 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// Each body widget is expected to provide its own heading if needed.
 class DashboardCard extends StatelessWidget {
   final Widget body;
+
+  /// Disable for bodies that already provide their own card inset.
+  final bool padBody;
   final Widget? loadingSkeleton;
   final Widget? errorWidget;
   final AsyncValue? asyncValue;
@@ -20,6 +23,7 @@ class DashboardCard extends StatelessWidget {
   const DashboardCard({
     super.key,
     required this.body,
+    this.padBody = true,
     this.loadingSkeleton,
     this.errorWidget,
     this.asyncValue,
@@ -28,51 +32,60 @@ class DashboardCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Widget padded(Widget child) =>
+        Padding(padding: ResponsiveUtils.cardPadding(context), child: child);
+
+    final data = padBody ? padded(body) : body;
     Widget content;
     if (asyncValue != null) {
       content = asyncValue!.when(
-        loading: () => loadingSkeleton ?? const SizedBox(
-          height: 100,
-          child: Center(child: LoadingIndicator(strokeWidth: 2)),
+        loading: () => padded(
+          loadingSkeleton ??
+              const SizedBox(
+                height: 100,
+                child: Center(child: LoadingIndicator(strokeWidth: 2)),
+              ),
         ),
-        error: (e, _) => errorWidget ?? Center(
-          child: Padding(
-            padding: ResponsiveUtils.cardPadding(context),
-            child: Column(
-              children: [
-                Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
-                const SizedBox(height: 8),
-                Text(
-                  AppLocalizations.of(context)!.somethingWentWrong,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+        error: (e, _) =>
+            errorWidget ??
+            Center(
+              child: Padding(
+                padding: ResponsiveUtils.cardPadding(context),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.error_outline,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      AppLocalizations.of(context)!.somethingWentWrong,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (onRetry != null)
+                      TextButton.icon(
+                        onPressed: onRetry,
+                        icon: const Icon(
+                          Icons.refresh,
+                          size: AppIconSize.small,
+                        ),
+                        label: Text(AppLocalizations.of(context)!.retry),
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                if (onRetry != null)
-                  TextButton.icon(
-                    onPressed: onRetry,
-                    icon: const Icon(Icons.refresh, size: AppIconSize.small),
-                    label: Text(AppLocalizations.of(context)!.retry),
-                  ),
-              ],
+              ),
             ),
-          ),
-        ),
-        data: (_) => body,
+        data: (_) => data,
       );
     } else {
-      content = body;
+      content = data;
     }
 
     return Card(
-      child: SizedBox(
-        width: double.infinity,
-        child: Padding(
-          padding: ResponsiveUtils.cardPadding(context),
-          child: content,
-        ),
-      ),
+      child: SizedBox(width: double.infinity, child: content),
     );
   }
 }

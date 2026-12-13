@@ -172,8 +172,10 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
               children: [
                 Icon(Icons.speed, size: AppIconSize.inline, color: Theme.of(context).colorScheme.primary),
                 const SizedBox(width: 8),
-                Text(l10n.planAdjusted,
-                    style: Theme.of(context).textTheme.titleMedium),
+                Expanded(
+                  child: Text(l10n.studyPace,
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -183,7 +185,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
               child: OutlinedButton.icon(
                 onPressed: onApply,
                 icon: const Icon(Icons.check, size: AppIconSize.inline),
-                label: Text(l10n.planAdjusted),
+                label: Text(l10n.save),
               ),
             ),
           ],

@@ -1,6 +1,6 @@
 # TextButton is the only button variant left unthemed, so it renders as a Material pill
 
-Status: open
+Status: claimed by codex at 2026-12-12T19:11:41Z
 Shard: widgets
 Screenshots:
 - build/screenshots/20261212-113002-9fbd7c15/overlay_confirmation_en_375_light.png (375px phone)

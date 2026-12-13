@@ -117,21 +117,25 @@ Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker}) {
 
 void main() {
   group('ExportSection', () {
-    testWidgets('renders Comprehensive Report title', (tester) async {
-      tester.view.physicalSize = const Size(1200, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
+    for (final width in [375.0, 1200.0]) {
+      testWidgets('one primary PDF action at $width', (tester) async {
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(_buildTestApp(
+          const ExportSection(studentId: 'test-student'),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Export Full Progress Report'), findsOneWidget);
+        expect(find.text('Export PDF'), findsOneWidget);
+        expect(find.byIcon(Icons.picture_as_pdf), findsOneWidget);
+        expect(find.ancestor(
+          of: find.text('Export PDF'),
+          matching: find.bySubtype<FilledButton>(),
+        ), findsOneWidget);
       });
-
-      await tester.pumpWidget(_buildTestApp(
-        const ExportSection(studentId: 'test-student'),
-      ));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Export Full Progress Report'), findsWidgets);
-    });
+    }
 
     testWidgets('renders Export CSV button', (tester) async {
       tester.view.physicalSize = const Size(1200, 800);

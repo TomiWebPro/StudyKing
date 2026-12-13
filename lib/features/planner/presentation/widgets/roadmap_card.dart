@@ -13,6 +13,7 @@ import 'milestone_timeline.dart';
 
 class RoadmapCard extends StatelessWidget {
   final RoadmapModel roadmap;
+  final DateTime? asOf;
   final void Function(String roadmapId, String milestoneId, bool isCompleted)?
   onToggleMilestone;
   final VoidCallback? onEdit;
@@ -21,6 +22,7 @@ class RoadmapCard extends StatelessWidget {
   const RoadmapCard({
     super.key,
     required this.roadmap,
+    this.asOf,
     this.onToggleMilestone,
     this.onEdit,
     this.onDelete,
@@ -198,7 +200,7 @@ class RoadmapCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 8),
-            MilestoneTimeline(roadmap: roadmap),
+            MilestoneTimeline(roadmap: roadmap, asOf: asOf),
           ],
         ),
       ),

@@ -56,7 +56,7 @@
   "@positiveDays": {
     "description": "Enter at least one day"
   },
-  "hoursHelper": "Hours each day (1–24)",
+  "hoursHelper": "Hours each day (1‑24)",
   "@hoursHelper": {
     "description": "Hours each day (1–24)"
   },
@@ -4869,6 +4869,8 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "studyPace": "Study pace",
+  "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Study pace adjusted successfully",
   "@planAdjusted": {
     "description": "Success message when study pace is adjusted"
@@ -8696,7 +8698,7 @@
       "newTime": { "type": "String" }
     }
   },
-  "estimatedFinish": "→ Estimated finish: {date}",
+  "estimatedFinish": "Estimated finish: {date}",
   "@estimatedFinish": {
     "description": "Pace adjustment card label for the estimated completion date",
     "placeholders": {

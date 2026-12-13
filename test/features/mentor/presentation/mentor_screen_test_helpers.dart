@@ -66,7 +66,8 @@ class FakeSettingsRepo extends SettingsRepository {
 }
 
 class FakePlannerService extends PlannerService {
-  FakePlannerService() : super(planOrchestrator: _FakeAdherenceOrchestrator());
+  final List<Session> lessons;
+  FakePlannerService({this.lessons = const []}) : super(planOrchestrator: _FakeAdherenceOrchestrator());
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async => Result.success(null);
@@ -75,7 +76,7 @@ class FakePlannerService extends PlannerService {
   @override
   Future<Result<List<PendingActionModel>>> loadPendingActions() async => Result.success([]);
   @override
-  Future<Result<List<Session>>> getScheduledLessons() async => Result.success([]);
+  Future<Result<List<Session>>> getScheduledLessons() async => Result.success(lessons);
   @override
   Future<Result<List<Session>>> getMissedLessons() async => Result.success([]);
   @override
@@ -133,7 +134,8 @@ class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
 
-  FakeLlmService({this.shouldThrow = false, this.responseDelay, bool hasApiKey = true})
+  final String reply;
+  FakeLlmService({this.reply = 'Mentor response', this.shouldThrow = false, this.responseDelay, bool hasApiKey = true})
       : super(
           config: LlmConfiguration(
             provider: LlmProvider.openRouter,
@@ -155,7 +157,7 @@ class FakeLlmService extends LlmService {
   }) async* {
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
-    yield 'Mentor response';
+    yield reply;
   }
 }
 
@@ -280,7 +282,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
   }
 }
 
-class _FakeMentorSourceRepository extends SourceRepository {
+class FakeMentorSourceRepository extends SourceRepository {
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async =>
       Result.success([]);
@@ -376,7 +378,7 @@ Widget buildMentorTestApp({
       llmAgentProvider.overrideWith((ref, studentId) => null),
       longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
       learningMethodAnalyticsServiceProvider.overrideWithValue(FakeMentorAnalytics()),
-      sourceRepositoryProvider.overrideWithValue(_FakeMentorSourceRepository()),
+      sourceRepositoryProvider.overrideWithValue(FakeMentorSourceRepository()),
       readinessScorerProvider.overrideWithValue(ReadinessScorer(topicMasteryMap: {})),
       if (voiceService != null)
         voiceServiceProvider.overrideWithValue(voiceService),

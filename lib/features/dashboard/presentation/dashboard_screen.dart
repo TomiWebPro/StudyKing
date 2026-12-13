@@ -404,6 +404,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ],
                   SizedBox(height: vs),
                   DashboardCard(
+                    padBody: false,
                     asyncValue: workloadAsync,
                     onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
@@ -434,6 +435,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ),
                   SizedBox(height: vs),
                   DashboardCard(
+                    padBody: false,
                     asyncValue: dueReviewsAsync,
                     onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
@@ -460,6 +462,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ),
                   SizedBox(height: vs),
                   DashboardCard(
+                    padBody: false,
                     asyncValue: allMasteryAsync,
                     onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
@@ -499,6 +502,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ),
                   SizedBox(height: vs),
                   DashboardCard(
+                    padBody: false,
                     asyncValue: allMasteryAsync,
                     onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
                     errorWidget: ErrorRetryWidget(
@@ -534,6 +538,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   if (learningInsightsData != null) ...[
                     SizedBox(height: vs),
                     DashboardCard(
+                      padBody: false,
                       asyncValue: learningInsightsAsync,
                       onRetry: _onRetry(
                         dashboardLearningInsightsProvider(studentId),
@@ -728,6 +733,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       dashboardMasteryRemainingLessonsProvider(studentId),
     );
     return DashboardCard(
+      padBody: false,
       asyncValue: estimateAsync,
       onRetry: _onRetry(dashboardMasteryRemainingLessonsProvider(studentId)),
       errorWidget: ErrorRetryWidget(

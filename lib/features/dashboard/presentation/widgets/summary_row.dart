@@ -36,8 +36,8 @@ class SummaryRow extends StatelessWidget {
             final width =
                 (constraints.maxWidth - (columns - 1) * gap) / columns;
             // Account for the one-pixel gradient border on either side.
-            final available =
-                width - ResponsiveUtils.cardPadding(context).horizontal - 2;
+            const tilePadding = EdgeInsets.symmetric(vertical: 8);
+            final available = width - tilePadding.horizontal - 2;
             final painter = TextPainter(
               textDirection: Directionality.of(context),
               textScaler: MediaQuery.textScalerOf(context),
@@ -69,6 +69,7 @@ class SummaryRow extends StatelessWidget {
             return ResponsiveUtils.cardRows(
               [
                 MetricCard(
+                  padding: tilePadding,
                   minLabelHeight: heights[0 ~/ columns],
                   icon: Icons.check_circle,
                   value: formatPercentWhole(
@@ -80,6 +81,7 @@ class SummaryRow extends StatelessWidget {
                   valueColor: AppTheme.progressColor(accuracy / 100.0, context),
                 ),
                 MetricCard(
+                  padding: tilePadding,
                   minLabelHeight: heights[1 ~/ columns],
                   icon: Icons.timer,
                   value: l10n.hoursAbbreviation(
@@ -94,6 +96,7 @@ class SummaryRow extends StatelessWidget {
                   accent: Theme.of(context).colorScheme.primary,
                 ),
                 MetricCard(
+                  padding: tilePadding,
                   minLabelHeight: heights[2 ~/ columns],
                   icon: Icons.trending_up,
                   value: formatCompactNumber(dailyActivity, l10n.localeName),
@@ -101,6 +104,7 @@ class SummaryRow extends StatelessWidget {
                   accent: Theme.of(context).colorScheme.tertiary,
                 ),
                 MetricCard(
+                  padding: tilePadding,
                   minLabelHeight: heights[3 ~/ columns],
                   icon: Icons.book,
                   value: formatCompactNumber(topicsStudied, l10n.localeName),
@@ -108,6 +112,7 @@ class SummaryRow extends StatelessWidget {
                   accent: Theme.of(context).colorScheme.secondary,
                 ),
                 MetricCard(
+                  padding: tilePadding,
                   minLabelHeight: heights[4 ~/ columns],
                   icon: Icons.quiz_outlined,
                   value: formatCompactNumber(

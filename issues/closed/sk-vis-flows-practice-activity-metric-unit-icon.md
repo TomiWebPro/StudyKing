@@ -1,6 +1,6 @@
 # Practice activity row: unitless "This Week" value and fire icon on the wrong tile
 
-Status: open
+Status: claimed by codex at 2026-12-12T19:20:06Z
 Shard: flows
 Screenshots:
 - build/screenshots/20261212-111035-b3466b63/practice_screen_en_375_light.png (375px phone, activity row "80% / 25 / 0 days")

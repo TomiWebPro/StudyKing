@@ -917,9 +917,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         body: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth:
-                  ResponsiveUtils.formMaxWidth +
-                  ResponsiveUtils.screenPadding(context).horizontal,
+              maxWidth: ResponsiveUtils.paddedFormWidth(context),
             ),
             child: Column(
               children: [

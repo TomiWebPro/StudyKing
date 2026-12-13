@@ -5,6 +5,8 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class PracticeModeCard extends StatelessWidget {
   final IconData icon;
@@ -37,9 +39,28 @@ class PracticeModeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isAvailable = onTap != null;
-    final semanticLabel = badge != null && badge! > 0
-        ? '$title, $subtitle, $badge'
+    final count = badge;
+    final badgeLabel = count != null && count > 0
+        ? formatCompactNumber(count, AppLocalizations.of(context)!.localeName)
+        : null;
+    final semanticLabel = badgeLabel != null
+        ? '$title, $subtitle, $badgeLabel'
         : '$title, $subtitle';
+    final statusBadge = badgeLabel == null
+        ? null
+        : StatusBadge(
+            label: badgeLabel,
+            emphasis: true,
+            background: Theme.of(context).colorScheme.error,
+            foreground: Theme.of(context).colorScheme.onError,
+          );
+    // Longer compact forms (e.g. Spanish thousands) can cover the icon.
+    final inlineBadge = (badgeLabel?.length ?? 0) > 3;
+    final leading = RowLeading.tile(
+      context,
+      icon,
+      isAvailable ? color : Theme.of(context).colorScheme.onSurfaceVariant,
+    );
     return Card(
       child: Semantics(
         button: true,
@@ -66,13 +87,15 @@ class PracticeModeCard extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    RowLeading.tile(
-                      context,
-                      icon,
-                      isAvailable
-                          ? color
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                    if (statusBadge != null && inlineBadge)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.center,
+                        children: [leading, statusBadge],
+                      )
+                    else
+                      leading,
                     const SizedBox(height: 8),
                     ConstrainedBox(
                       constraints: BoxConstraints(minHeight: minTitleHeight),
@@ -93,17 +116,12 @@ class PracticeModeCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (badge != null && badge! > 0)
+              if (statusBadge != null && !inlineBadge)
                 Positioned.directional(
                   textDirection: Directionality.of(context),
                   top: 8,
                   end: 8,
-                  child: StatusBadge(
-                    label: badge.toString(),
-                    emphasis: true,
-                    background: Theme.of(context).colorScheme.error,
-                    foreground: Theme.of(context).colorScheme.onError,
-                  ),
+                  child: statusBadge,
                 ),
             ],
           ),

@@ -36,9 +36,18 @@ class ResponsiveUtils {
   static double loadingSize(BuildContext context) =>
       breakpointOf(context).isTablet ? 48 : 36;
 
+  // Widths describe the usable content between screen gutters. ScreenAppBar
+  // and centeredPadding take these values directly. Use the form width for
+  // Planner, Tutor and Mentor, the flow width for lists such as Lessons, and
+  // the dashboard width for multi-column analytics.
   static const double formMaxWidth = 840;
   static const double flowMaxWidth = 1024;
   static const double dashboardMaxWidth = 1120;
+
+  /// Tutor and Mentor paint edge-to-edge backgrounds and pad their own rows.
+  /// Include both gutters in that outer box to align rows with the app bar.
+  static double paddedFormWidth(BuildContext context) =>
+      formMaxWidth + screenPadding(context).horizontal;
 
   static EdgeInsets centeredPadding(
     BuildContext context,
