@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+
+final _logger = const Logger('PlanProviders');
 
 class PlanProgressData {
   final int plannedMinutesToday;
@@ -42,6 +45,15 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();
+  if (planResult.isFailure) {
+    // A failed plan read must surface as AsyncError (the section's
+    // retry branch) instead of masquerading as "no plan".
+    _logger.w(
+      'Failed to load plan for progress: '
+      '${planResult.error ?? 'unknown error'}',
+    );
+    throw StateError(planResult.error ?? 'Failed to load plan');
+  }
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();
 
@@ -60,9 +72,16 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   }
 
   final metricsResult = await service.getAdherenceMetrics();
+  if (metricsResult.isFailure) {
+    _logger.w(
+      'Failed to load adherence metrics for progress: '
+      '${metricsResult.error ?? 'unknown error'}',
+    );
+  }
   final metrics = metricsResult.data ?? <String, int>{};
-  final actualMinutesToday = metrics['actualMinutesToday'] as int;
-  final actualQuestionsToday = metrics['actualQuestionsToday'] as int;
+  // Failed/empty metrics degrade to 0 instead of a null-cast TypeError.
+  final actualMinutesToday = metrics['actualMinutesToday'] ?? 0;
+  final actualQuestionsToday = metrics['actualQuestionsToday'] ?? 0;
 
   final todayProgress = plannedMinutesToday > 0
       ? (actualMinutesToday / plannedMinutesToday).clamp(0.0, 1.5)

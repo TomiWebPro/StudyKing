@@ -14,6 +14,8 @@ class _FakePlannerService extends PlannerService {
   PersonalLearningPlan? _plan;
   List<PlanAdherenceModel> _adherenceRecords = [];
   Map<String, int> _metrics = {};
+  bool _failLoadPlan = false;
+  bool _failMetrics = false;
 
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
@@ -21,9 +23,12 @@ class _FakePlannerService extends PlannerService {
   void setAdherenceRecords(List<PlanAdherenceModel> records) =>
       _adherenceRecords = records;
   void setMetrics(Map<String, int> m) => _metrics = m;
+  void setFailLoadPlan() => _failLoadPlan = true;
+  void setFailMetrics() => _failMetrics = true;
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    if (_failLoadPlan) return Result.failure('plan read failed');
     return Result.success(_plan);
   }
 
@@ -49,6 +54,7 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+    if (_failMetrics) return Result.failure('metrics read failed');
     return Result.success(_metrics);
   }
 
@@ -154,6 +160,83 @@ void main() {
       expect(progress.completedDays, 0);
       expect(progress.cumulativeProgress, 0.0);
       expect(progress.weeklyProgress, isEmpty);
+    });
+
+    test('failed plan read surfaces AsyncError, not the empty card', () async {
+      final service = _FakePlannerService()..setFailLoadPlan();
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Behavioral: the failure propagates instead of degrading to a
+      // zeroed PlanProgressData that renders "No data uploaded".
+      await expectLater(
+        container.read(planProgressProvider.future),
+        throwsA(
+          predicate((e) => e.toString().contains('plan read failed')),
+        ),
+      );
+      final state = container.read(planProgressProvider);
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
+    });
+
+    test('failed or empty metrics degrade to 0 without throwing', () async {
+      PersonalLearningPlan planForToday() => PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime(2026, 3, 30, 12, 0),
+            dailyPlans: [
+              DailyPlan(
+                date: DateTime(2026, 3, 30, 10, 0),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15,
+              totalMinutes: 60,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.5,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+      for (final failMetrics in [true, false]) {
+        final service = _FakePlannerService()..setPlan(planForToday());
+        if (failMetrics) {
+          service.setFailMetrics();
+        } else {
+          service.setMetrics({});
+        }
+        final container = ProviderContainer(
+          overrides: [
+            plannerServiceProvider.overrideWithValue(service),
+            clockProvider.overrideWithValue(
+              _FixedClock(DateTime(2026, 3, 30, 12, 0)),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // Pre-fix both cases threw a null-cast TypeError; now the
+        // planned values survive and actuals degrade to 0.
+        final progress = await container.read(planProgressProvider.future);
+        expect(progress.plannedMinutesToday, 60);
+        expect(progress.plannedQuestionsToday, 15);
+        expect(progress.actualMinutesToday, 0);
+        expect(progress.actualQuestionsToday, 0);
+        expect(progress.todayProgress, 0.0);
+      }
     });
 
     test('weeklyProgress carries planned and actual minutes across a spring-forward transition',

@@ -125,19 +125,40 @@ final syllabusProgressForCardsProvider =
     final topicRepo = ref.watch(topicRepositoryProvider);
 
     final planResult = await plannerService.loadExistingPlan();
+    if (planResult.isFailure) {
+      _logger.w(
+        'Failed to load plan for syllabus progress for cards: '
+        '${planResult.error ?? 'unknown error'}',
+      );
+      throw StateError(planResult.error ?? 'Failed to load plan');
+    }
     final plan = planResult.data;
     if (plan == null || plan.syllabusGoals.isEmpty) return {};
 
     final goals = plan.syllabusGoals;
 
-    // One mastery fetch for all subjects.
+    // One mastery fetch for all subjects. A failed read must surface
+    // as AsyncError, not fabricated 0% progress for every subject.
     final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final allMastery =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+    if (masteryResult.isFailure) {
+      _logger.w(
+        'Failed to load mastery for syllabus progress for cards: '
+        '${masteryResult.error ?? 'unknown error'}',
+      );
+      throw StateError(masteryResult.error ?? 'Failed to load mastery');
+    }
+    final allMastery = masteryResult.data ?? <MasteryState>[];
 
     // One topics fetch for all subjects, then filter per subject.
     final topicsResult = await topicRepo.getAll();
-    final allTopics = topicsResult.isSuccess ? (topicsResult.data ?? []) : <Topic>[];
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for syllabus progress for cards: '
+        '${topicsResult.error ?? 'unknown error'}',
+      );
+      throw StateError(topicsResult.error ?? 'Failed to load topics');
+    }
+    final allTopics = topicsResult.data ?? <Topic>[];
 
     final result = <String, SyllabusProgressScope>{};
     for (final goal in goals) {
@@ -153,7 +174,9 @@ final syllabusProgressForCardsProvider =
     }
     return result;
   } catch (e) {
+    // Log and propagate so the provider exposes AsyncError (retry)
+    // instead of an empty map indistinguishable from "no plan".
     _logger.w('Failed to load syllabus progress for cards', e);
-    return {};
+    rethrow;
   }
 });
