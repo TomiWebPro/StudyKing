@@ -143,6 +143,25 @@ void main() {
           SpacedRepetitionEngine.maxInterval);
       expect(data.reviewLog, hasLength(30));
     });
+
+    test('review log is capped at maxReviewLogEntries keeping the latest',
+        () {
+      const cap = SpacedRepetitionEngine.maxReviewLogEntries;
+      QuestionSRData data = const QuestionSRData();
+      SM2Result? last;
+      for (var i = 0; i < cap + 25; i++) {
+        last = engine.scheduleReview(
+          questionId: 'q1',
+          grade: 5,
+          currentData: data,
+          now: now.add(Duration(days: i)),
+        );
+        data = last.updatedData;
+      }
+      expect(data.reviewLog, hasLength(cap));
+      expect(data.reviewLog.last.nextReview, last!.nextReview);
+      expect(data.reviewLog.last.grade, 5);
+    });
   });
 
   group('SpacedRepetitionEngine.computeRecallProbability', () {
@@ -237,6 +256,27 @@ void main() {
           const Duration(days: 7));
       expect(result.nextReview,
           reviewTime.add(const Duration(days: 7)));
+    });
+
+    test('a legacy review due later today is preserved, not made due immediately',
+        () {
+      // Later the same calendar day: _calendarDayDiff == 0, which
+      // previously fell through to the reset branch (due immediately).
+      final result = engine.migrateFromLegacy(
+        questionId: 'q1',
+        legacyNextReview: now.add(const Duration(hours: 4)),
+        legacyLastReview: now.subtract(const Duration(days: 2)),
+        totalAttempts: 9,
+        accuracy: 0.9,
+        now: now,
+      );
+      expect(result.updatedData.repetitions, 3);
+      expect(result.updatedData.easeFactor, 2.0);
+      expect(result.updatedData.previousInterval,
+          const Duration(days: 1));
+      expect(result.nextReview.isAfter(now), isTrue);
+      expect(result.nextReview, now.add(const Duration(days: 1)));
+      expect(engine.isConceptDue([result.updatedData], now: now), isFalse);
     });
 
     test('a 1-calendar-day window spanning a spring-forward seeds the 1-day branch',
@@ -335,6 +375,124 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test(
+        'one malformed log entry is skipped while SM-2 state and the rest '
+        'of the log survive', () {
+      final payload = <String, dynamic>{
+        'r': 3,
+        'ef': 2.2,
+        'pi': 6 * 24 * 60 * 60 * 1000,
+        'lr': 1700000000000,
+        'log': [
+          {
+            'questionId': 'q1',
+            'timestamp': '2026-01-01T12:00:00.000',
+            'grade': 4,
+            'easeFactor': 2.6,
+            'intervalMs': 86400000,
+            'nextReview': '2026-01-02T12:00:00.000',
+          },
+          'not-a-map',
+          {
+            'questionId': 'q1',
+            'timestamp': 'not-a-date',
+            'grade': 4,
+            'easeFactor': 2.6,
+            'intervalMs': 86400000,
+            'nextReview': '2026-01-02T12:00:00.000',
+          },
+          {
+            'timestamp': '2026-01-01T12:00:00.000',
+            'grade': 'five',
+            'easeFactor': 2.6,
+            'intervalMs': 86400000,
+            'nextReview': '2026-01-02T12:00:00.000',
+          },
+          {
+            'questionId': 'q1',
+            'timestamp': '2026-01-03T12:00:00.000',
+            'grade': 5,
+            'easeFactor': 2.8,
+            'intervalMs': 518400000,
+            'nextReview': '2026-01-09T12:00:00.000',
+          },
+        ],
+      };
+
+      var data = const QuestionSRData();
+      expect(() => data = QuestionSRData.fromJson(payload), returnsNormally);
+      expect(data.repetitions, 3);
+      expect(data.easeFactor, 2.2);
+      expect(data.previousInterval,
+          const Duration(days: 6));
+      expect(data.lastReview,
+          DateTime.fromMillisecondsSinceEpoch(1700000000000));
+      expect(data.reviewLog, hasLength(2));
+      expect(data.reviewLog.first.grade, 4);
+      expect(data.reviewLog.last.grade, 5);
+      expect(data.reviewLog.last.nextReview,
+          DateTime(2026, 1, 9, 12, 0));
+    });
+
+    test('fromJson tolerates a non-list log and keeps the scalar fields', () {
+      final data = QuestionSRData.fromJson({
+        'r': 2,
+        'ef': 2.0,
+        'pi': 86400000,
+        'lr': 1700000000000,
+        'log': 'corrupt',
+      });
+      expect(data.repetitions, 2);
+      expect(data.easeFactor, 2.0);
+      expect(data.reviewLog, isEmpty);
+    });
+
+    test('fromJson tolerates double-encoded numeric fields without throwing',
+        () {
+      final payload = jsonDecode(
+        '{"r":3.0,"ef":2,"pi":86400000.0,"lr":1700000000000.0,'
+        '"log":[{"questionId":"q1","timestamp":"2026-01-01T12:00:00.000",'
+        '"grade":4.0,"easeFactor":2,"intervalMs":86400000.0,'
+        '"nextReview":"2026-01-02T12:00:00.000"}]}',
+      ) as Map<String, dynamic>;
+
+      var data = const QuestionSRData();
+      expect(() => data = QuestionSRData.fromJson(payload), returnsNormally);
+      expect(data.repetitions, 3);
+      expect(data.easeFactor, 2.0);
+      expect(data.previousInterval, const Duration(days: 1));
+      expect(data.lastReview,
+          DateTime.fromMillisecondsSinceEpoch(1700000000000));
+      expect(data.reviewLog.single.grade, 4);
+      expect(data.reviewLog.single.easeFactor, 2.0);
+      expect(data.reviewLog.single.interval, const Duration(days: 1));
+    });
+
+    test('persisted reviewLog is capped keeping the latest entries', () {
+      const cap = SpacedRepetitionEngine.maxReviewLogEntries;
+      final entries = [
+        for (var i = 0; i < cap + 25; i++)
+          ReviewLogEntry(
+            questionId: 'q1',
+            timestamp: DateTime(2026, 1, 1).add(Duration(days: i)),
+            grade: 4,
+            easeFactor: 2.5,
+            interval: const Duration(days: 1),
+            nextReview: DateTime(2026, 1, 2).add(Duration(days: i)),
+          ),
+      ];
+      final data = QuestionSRData(reviewLog: entries);
+
+      final persisted = data.toJson()['log'] as List<dynamic>;
+      expect(persisted, hasLength(cap));
+      final reloaded = QuestionSRData.fromJson(data.toJson());
+      expect(reloaded.reviewLog, hasLength(cap));
+      // Scheduling still uses the latest entry correctly.
+      expect(reloaded.reviewLog.last.nextReview, entries.last.nextReview);
+      expect(engine.variantGroupNextReview([reloaded]),
+          entries.last.nextReview);
     });
 
     test('fromJson tolerates legacy payloads without a reviewLog', () {
