@@ -1,3 +1,6 @@
+import 'dart:io' show InternetAddress;
+import 'dart:typed_data' show Uint8List;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
@@ -175,6 +178,179 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
       scraper.dispose();
+    });
+  });
+
+  group('web scraper ssrf guard', () {
+    InternetAddress publicAddress() =>
+        InternetAddress.fromRawAddress(Uint8List.fromList([93, 184, 216, 34]));
+
+    Future<List<InternetAddress>> publicLookup(String host) async =>
+        [publicAddress()];
+
+    Future<List<InternetAddress>> privateLookup(String host) async =>
+        [InternetAddress.fromRawAddress(Uint8List.fromList([10, 1, 2, 3]))];
+
+    Future<List<InternetAddress>> unexpectedLookup(String host) async =>
+        throw StateError('unexpected DNS lookup for $host');
+
+    test(
+        'rejects loopback, private, link-local and multicast hosts '
+        'without sending a request', () async {
+      final client =
+          MockClient((_) async => throw StateError('unexpected fetch'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: unexpectedLookup,
+      );
+      addTearDown(scraper.dispose);
+      const blocked = [
+        'http://127.0.0.1/',
+        'http://localhost/',
+        'http://LOCALHOST/',
+        'http://169.254.169.254/',
+        'http://[::1]/',
+        'http://[::]/',
+        'http://10.0.0.5/',
+        'http://192.168.1.1/',
+        'http://172.16.5.4/',
+        'http://172.31.255.255/',
+        'http://0.0.0.0/',
+        'http://224.0.0.1/',
+        'http://255.255.255.255/',
+        'http://[fe80::1]/',
+        'http://[fc00::1]/',
+        'http://[ff02::1]/',
+        'http://[::ffff:127.0.0.1]/',
+        'http://app.local/',
+        'http://service.localhost/',
+        // Obfuscated numeric IPv4 forms of 127.0.0.1.
+        'http://2130706433/',
+        'http://0x7f.0.0.1/',
+        'http://0177.0.0.1/',
+      ];
+      for (final url in blocked) {
+        final result = await scraper.fetchPageContent(url);
+        expect(result.isFailure, isTrue, reason: url);
+        expect(result.error, contains('Blocked'), reason: url);
+      }
+    });
+
+    test('rejects a hostname that resolves to a private address', () async {
+      final client =
+          MockClient((_) async => throw StateError('unexpected fetch'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: privateLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://internal.example.com/');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Blocked'));
+    });
+
+    test('rejects a redirect from a public host to a private host',
+        () async {
+      var requestCount = 0;
+      final client = MockClient((request) async {
+        requestCount++;
+        if (request.url.host == 'example.com') {
+          return http.Response('', 302, headers: {
+            'location': 'http://169.254.169.254/latest/meta-data/'
+          });
+        }
+        return okResponse();
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Blocked'));
+      expect(requestCount, equals(1));
+    });
+
+    test('follows a redirect to another public host', () async {
+      final requested = <String>[];
+      final client = MockClient((request) async {
+        requested.add(request.url.toString());
+        if (request.url.host == 'example.com') {
+          return http.Response('', 302,
+              headers: {'location': 'https://cdn.example.com/page'});
+        }
+        return okResponse();
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isSuccess, isTrue);
+      expect(requested, equals([
+        'https://example.com/start',
+        'https://cdn.example.com/page',
+      ]));
+    });
+
+    test('stops after too many redirects', () async {
+      var requestCount = 0;
+      final client = MockClient((request) async {
+        requestCount++;
+        return http.Response('', 302,
+            headers: {'location': 'https://example.com/loop'});
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/loop');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('too many redirects'));
+      expect(requestCount, equals(6));
+    });
+
+    test('rejects a redirect without a target', () async {
+      final client = MockClient((_) async => http.Response('', 302));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('invalid redirect'));
+    });
+
+    test('still scrapes valid public urls', () async {
+      final client = MockClient((_) async => okResponse());
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('Readable web page content'));
     });
   });
 }
