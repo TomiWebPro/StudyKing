@@ -473,6 +473,27 @@ void main() {
       expect(text, isNot(contains('window.x')));
     });
 
+    test('stripHtmlToText keeps short lines (#688)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>Intro</h1><p>Short.</p></body></html>',
+      );
+
+      expect(text, contains('Intro'));
+      expect(text, contains('Short.'));
+    });
+
+    test('stripHtmlToText keeps short headings, list items and cells (#688)',
+        () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h2>Setup</h2><ul><li>Yes</li></ul>'
+        '<table><tr><td>42</td></tr></table></body></html>',
+      );
+
+      expect(text, contains('Setup'));
+      expect(text, contains('Yes'));
+      expect(text, contains('42'));
+    });
+
     test('extractPageMetadata parses head metadata', () {
       final meta = DocumentExtractor.extractPageMetadata(
         '<html><head><title>Page Title</title>'
@@ -1122,6 +1143,85 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+  });
+
+  group('DocumentExtractor ODT text completeness (#686, #687)', () {
+    Future<String> extractOdt(String officeBodyXml) async {
+      final contentXml =
+          '<office:document-content xmlns:office="urn:o" '
+          'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+          '<office:text>$officeBodyXml</office:text>'
+          '</office:document-content>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'content.xml',
+          utf8.encode(contentXml).length,
+          utf8.encode(contentXml),
+        ));
+      final dir = await Directory.systemTemp.createTemp('sk_odt');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/doc.odt';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('keeps bare text around a span (#686)', () async {
+      final text = await extractOdt(
+        '<text:p>Hello <text:span>world</text:span></text:p>',
+      );
+
+      expect(text, contains('Hello world'));
+    });
+
+    test('keeps hyperlink text and surrounding bare text (#686)', () async {
+      final text = await extractOdt(
+        '<text:p>See <text:a xlink:href="https://example.com">the docs</text:a>'
+        ' now</text:p>',
+      );
+
+      expect(text, contains('See the docs now'));
+    });
+
+    test('extracts plain-text table cells (#686)', () async {
+      final text = await extractOdt(
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell><text:p>Physics</text:p></table:table-cell>'
+        '<table:table-cell><text:p>42</text:p></table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect(text, contains('Physics'));
+      expect(text, contains('42'));
+    });
+
+    test('one-cell table text appears exactly once (#687)', () async {
+      final text = await extractOdt(
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell><text:p><text:span>Alpha</text:span></text:p>'
+        '</table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect('Alpha'.allMatches(text).length, 1, reason: text);
     });
   });
 }

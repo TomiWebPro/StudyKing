@@ -706,7 +706,7 @@ class DocumentExtractor {
   /// DOM parser. This is a Readability-style two-pass extraction: non-content
   /// subtrees (script/style/nav/aside/footer/...) are removed, the most text-
   /// dense block is selected as the main content, and its text is rendered with
-  /// short/empty lines dropped. Falls back to naive tag-stripping if parsing
+  /// empty lines dropped. Falls back to naive tag-stripping if parsing
   /// fails.
   static String stripHtmlToText(String html) {
     try {
@@ -850,7 +850,7 @@ class DocumentExtractor {
     final lines = blocks
         .expand((b) => b.split(RegExp(r'\s*\n\s*')))
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && l.length >= 20)
+        .where((l) => l.isNotEmpty)
         .toList();
     return lines.join('\n\n');
   }
@@ -908,7 +908,7 @@ class DocumentExtractor {
     final lines = result
         .split('\n')
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && l.length > 20)
+        .where((l) => l.isNotEmpty)
         .toList();
     return lines.join('\n\n');
   }
@@ -1377,6 +1377,13 @@ class DocumentExtractor {
       final figures = <SourceFigure>[];
 
       for (final paragraph in document.findAllElements('text:p')) {
+        // Paragraphs inside table cells are rendered once by the table
+        // pass below; emitting them here too would duplicate cell text.
+        // Figures in such paragraphs are still collected.
+        if (_isInsideOdtTableCell(paragraph)) {
+          _collectOdtParagraphFigures(archive, paragraph, figures);
+          continue;
+        }
         _extractOdtParagraph(archive, paragraph, buffer, figures);
       }
 
@@ -1391,36 +1398,72 @@ class DocumentExtractor {
     }
   }
 
+  static bool _isInsideOdtTableCell(XmlElement element) {
+    XmlNode? current = element.parent;
+    while (current != null) {
+      if (current is XmlElement && current.name.local == 'table-cell') {
+        return true;
+      }
+      current = current.parent;
+    }
+    return false;
+  }
+
+  /// Walks [paragraph]'s nodes in document order, writing bare text nodes
+  /// verbatim and recursing into inline elements (`span`, `a`, …) so plain
+  /// text and link text are not dropped. `text:s`/`text:tab`/
+  /// `text:line-break` map to space/tab/newline.
+  static String _odtParagraphText(XmlElement paragraph) {
+    final buffer = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is XmlText) {
+        buffer.write(node.value);
+        return;
+      }
+      if (node is XmlElement) {
+        switch (node.name.local) {
+          case 'tab':
+            buffer.write('\t');
+            return;
+          case 'line-break':
+            buffer.writeln();
+            return;
+          case 's':
+            final count =
+                int.tryParse(node.getAttribute('text:c') ?? '') ?? 1;
+            buffer.write(' ' * (count > 0 ? count : 1));
+            return;
+          default:
+            for (final child in node.nodes) {
+              writeNode(child);
+            }
+        }
+      }
+    }
+
+    for (final node in paragraph.nodes) {
+      writeNode(node);
+    }
+    return buffer.toString();
+  }
+
   void _extractOdtParagraph(
     Archive archive,
     XmlElement paragraph,
     StringBuffer buffer,
     List<SourceFigure> figures,
   ) {
-    final hasChildElements = paragraph.childElements.isNotEmpty;
+    buffer.write(_odtParagraphText(paragraph));
+    _collectOdtParagraphFigures(archive, paragraph, figures);
+    buffer.writeln();
+  }
 
-    if (hasChildElements) {
-      for (final child in paragraph.childElements) {
-        final localName = child.name.local;
-        if (localName == 'span') {
-          buffer.write(child.innerText);
-        } else if (localName == 's') {
-          final textContent = child.innerText;
-          if (textContent.isNotEmpty) {
-            buffer.write(textContent);
-          } else {
-            buffer.write(' ');
-          }
-        } else if (localName == 'tab') {
-          buffer.write('\t');
-        } else if (localName == 'line-break') {
-          buffer.writeln();
-        }
-      }
-    } else {
-      buffer.write(paragraph.innerText);
-    }
-
+  void _collectOdtParagraphFigures(
+    Archive archive,
+    XmlElement paragraph,
+    List<SourceFigure> figures,
+  ) {
     for (final image in paragraph.findAllElements('draw:image')) {
       final href = image.getAttribute('xlink:href') ?? '';
       if (href.isNotEmpty && !href.startsWith('data:')) {
@@ -1442,8 +1485,6 @@ class DocumentExtractor {
         }
       }
     }
-
-    buffer.writeln();
   }
 
   String _extractOdtTable(XmlElement table) {
@@ -1453,9 +1494,7 @@ class DocumentExtractor {
       for (final cell in row.findAllElements('table:table-cell')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
-          for (final text in paragraph.findAllElements('text:span')) {
-            cellText.write(text.innerText);
-          }
+          cellText.write(_odtParagraphText(paragraph));
         }
         final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {
