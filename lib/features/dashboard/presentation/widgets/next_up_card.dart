@@ -3,6 +3,7 @@ import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -42,6 +43,20 @@ class NextUpCard extends ConsumerWidget {
     final cs = theme.colorScheme;
 
     final l10n = AppLocalizations.of(context)!;
+    // A failed or still-loading due-reviews read must never render as
+    // "All caught up": errors surface through the dashboard's retry widget
+    // and loading shows a spinner until the real count arrives.
+    if (dueReviewsAsync.hasError && !dueReviewsAsync.hasValue) {
+      return const SizedBox.shrink();
+    }
+    if (dueReviewsAsync.isLoading && !dueReviewsAsync.hasValue) {
+      return Card(
+        child: Padding(
+          padding: ResponsiveUtils.cardPadding(context),
+          child: const Center(child: LoadingIndicator(strokeWidth: 2)),
+        ),
+      );
+    }
     final dueCount = dueReviewsAsync.valueOrNull?.totalDue ?? 0;
     final upcomingLessons = upcomingLessonsAsync.valueOrNull ?? [];
     final weakCount = weakCountAsync.valueOrNull ?? 0;
