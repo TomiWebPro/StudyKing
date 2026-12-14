@@ -33,7 +33,6 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
@@ -237,6 +236,8 @@ class FakeMasteryGraphService extends MasteryGraphService {
     required int timeSpentMs,
     String? subjectId,
     String? subtopicId,
+    DateTime? sm2NextReview,
+    DateTime? now,
   }) async {
     recordedAttempts.add({
       'studentId': studentId,
@@ -285,7 +286,6 @@ class FakeMasteryRecorder extends MasteryRecorder {
           masteryGraphService: MasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: AttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: QuestionRepository(),
         );
 

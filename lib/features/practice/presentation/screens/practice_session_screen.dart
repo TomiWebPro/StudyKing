@@ -429,8 +429,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     if (!mounted) return;
 
     if (recordResult.isFailure) {
-      // The attempt was never persisted: do not count it, do not show
-      // feedback, and re-enable Submit so the student can retry.
+      // MasteryRecorder only reports failure when nothing was persisted
+      // (a later sub-write failure is compensated by deleting the
+      // attempt and restoring the question), so re-enabling Submit for
+      // a retry cannot store a second attempt or advance SM-2 twice.
       _logger.w('Failed to record mastery attempt', recordResult.error);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

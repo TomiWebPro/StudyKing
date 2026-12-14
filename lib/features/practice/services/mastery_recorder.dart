@@ -5,7 +5,6 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -31,7 +30,6 @@ class MasteryRecorder {
   final MasteryGraphService _masteryGraphService;
   final SpacedRepetitionEngine _srEngine;
   final AttemptRepository _attemptRepo;
-  final QuestionMasteryStateRepository _questionMasteryRepo;
   final QuestionRepository _questionRepo;
   final LlmAnswerEvaluator? _evaluator;
 
@@ -39,13 +37,11 @@ class MasteryRecorder {
     required MasteryGraphService masteryGraphService,
     required SpacedRepetitionEngine srEngine,
     required AttemptRepository attemptRepo,
-    required QuestionMasteryStateRepository questionMasteryRepo,
     required QuestionRepository questionRepo,
     LlmAnswerEvaluator? evaluator,
   })  : _masteryGraphService = masteryGraphService,
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
-        _questionMasteryRepo = questionMasteryRepo,
         _questionRepo = questionRepo,
         _evaluator = evaluator;
 
@@ -172,6 +168,7 @@ class MasteryRecorder {
     DateTime? timestamp,
   }) async {
     final now = timestamp ?? DateTime.now();
+    StudentAttempt? attempt;
 
     try {
       final questionResult = await _questionRepo.get(questionId);
@@ -192,7 +189,7 @@ class MasteryRecorder {
         now: now,
       );
 
-      final attempt = StudentAttempt(
+      attempt = StudentAttempt(
         id: '${questionId}_${now.millisecondsSinceEpoch}',
         studentId: studentId,
         questionId: questionId,
@@ -212,19 +209,9 @@ class MasteryRecorder {
         return Result.failure(attemptResult.error);
       }
 
-      final masteryResult = await _masteryGraphService.recordAttempt(
-        studentId: studentId,
-        topicId: topicId,
-        questionId: questionId,
-        isCorrect: isCorrect,
-        confidence: confidence,
-        timeSpentMs: timeSpentMs,
-        subjectId: subjectId,
-      );
-      if (masteryResult.isFailure) {
-        _logger.w('MasteryGraphService.recordAttempt failed: ${masteryResult.error}');
-      }
-
+      // Save the SM-2 payload before the mastery graph write. If this
+      // save fails, no mastery state has been touched yet, so deleting
+      // the just-created attempt makes the failure fully retry-safe.
       final updatedQuestion = question.copyWith(
         nextReview: srResult.nextReview,
         srDataJson: _serializeSrData(srResult.updatedData),
@@ -238,36 +225,80 @@ class MasteryRecorder {
           'Failed to update spaced-repetition data for question $questionId',
           questionSaveResult.error,
         );
-        return Result.failure(questionSaveResult.error);
+        if (await _deleteAttempt(attempt.id)) {
+          return Result.failure(questionSaveResult.error);
+        }
+        // Compensation failed: the attempt is persisted, so report
+        // success rather than inviting a retry that stores it twice.
+        _logger.w(
+          'Attempt for question $questionId persisted but spaced-repetition save failed and compensation delete failed; treating attempt as unit of success',
+          questionSaveResult.error,
+        );
+        return Result.success(null);
       }
 
-      final questionMasteryResult = await _questionMasteryRepo.getQuestionMasteryState(
-        studentId,
-        questionId,
+      // Single authoritative mastery write: the graph service applies
+      // the topic and question updates (including the SM-2 next review)
+      // exactly once for this answer.
+      final masteryResult = await _masteryGraphService.recordAttempt(
+        studentId: studentId,
+        topicId: topicId,
+        questionId: questionId,
+        isCorrect: isCorrect,
+        confidence: confidence,
+        timeSpentMs: timeSpentMs,
+        subjectId: subjectId,
+        sm2NextReview: srResult.nextReview,
+        now: now,
       );
-      if (questionMasteryResult.isSuccess && questionMasteryResult.data != null) {
-        final updatedQM = questionMasteryResult.data!.recordAttempt(
-          isCorrect: isCorrect,
-          confidence: confidence,
-          timeSpentMs: timeSpentMs,
-          now: now,
-          sm2NextReview: srResult.nextReview,
+      if (masteryResult.isFailure) {
+        _logger.w(
+          'MasteryGraphService.recordAttempt failed: ${masteryResult.error}',
         );
-        final qmUpdateResult =
-            await _questionMasteryRepo.updateQuestionMasteryState(updatedQM);
-        if (qmUpdateResult.isFailure) {
-          _logger.w(
-            'Failed to update question mastery state for question $questionId',
-            qmUpdateResult.error,
-          );
-          return Result.failure(qmUpdateResult.error);
+        final deleted = await _deleteAttempt(attempt.id);
+        final restoredResult = await _questionRepo.save(questionId, question);
+        if (deleted && restoredResult.isSuccess) {
+          return Result.failure(masteryResult.error);
         }
+        // Compensation incomplete: do not invite a blind retry, which
+        // would store a second attempt and advance SM-2 again.
+        _logger.w(
+          'Attempt for question $questionId persisted but mastery write failed and compensation was incomplete (deleted: $deleted, question restored: ${restoredResult.isSuccess}); treating attempt as unit of success',
+          masteryResult.error,
+        );
+        return Result.success(null);
       }
 
       return Result.success(null);
     } catch (e) {
       _logger.w('MasteryRecorder.recordAttempt failed', e);
+      if (attempt != null && await _deleteAttempt(attempt.id)) {
+        return Result.failure(e.toString());
+      }
+      if (attempt != null) {
+        _logger.w(
+          'Attempt persisted but a later step threw and compensation delete failed; treating attempt as unit of success',
+          e,
+        );
+        return Result.success(null);
+      }
       return Result.failure(e.toString());
+    }
+  }
+
+  Future<bool> _deleteAttempt(String attemptId) async {
+    try {
+      final result = await _attemptRepo.delete(attemptId);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to delete attempt $attemptId during compensation',
+          result.error,
+        );
+      }
+      return result.isSuccess;
+    } catch (e) {
+      _logger.w('Failed to delete attempt $attemptId during compensation', e);
+      return false;
     }
   }
 

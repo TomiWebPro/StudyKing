@@ -13,7 +13,6 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
@@ -125,7 +124,6 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     attemptRepo: AttemptRepository(),
     masteryGraphService: MasteryGraphService(),
     srEngine: SpacedRepetitionEngine(),
-    questionMasteryRepo: QuestionMasteryStateRepository(),
     questionRepo: QuestionRepository(),
   );
 
@@ -150,7 +148,6 @@ class _FailingMasteryRecorder extends MasteryRecorder {
     attemptRepo: AttemptRepository(),
     masteryGraphService: MasteryGraphService(),
     srEngine: SpacedRepetitionEngine(),
-    questionMasteryRepo: QuestionMasteryStateRepository(),
     questionRepo: QuestionRepository(),
   );
 

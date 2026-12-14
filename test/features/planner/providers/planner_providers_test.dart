@@ -469,6 +469,8 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     required int timeSpentMs,
     String? subjectId,
     String? subtopicId,
+    DateTime? sm2NextReview,
+    DateTime? now,
   }) async {
     return Result.success(null);
   }
