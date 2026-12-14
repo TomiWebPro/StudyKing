@@ -120,25 +120,40 @@ class AudioChunker {
   // MP3 frame-aware chunking
   // ---------------------------------------------------------------------------
 
-  /// Bitrate (kbps) for a given MPEG version (3=MPEG-1, 1=MPEG-2, 0=MPEG-2.5),
-  /// layer (3=Layer I, 2=Layer II, 1=Layer III) and bitrate index (1..13).
-  /// Tables are the canonical MPEG bitrate tables (index 0 = free, 15 = illegal;
-  /// both return 0 so such headers are rejected as undecodable).
+  /// Bitrate (kbps) for a given MPEG version (3=MPEG-1, 2=MPEG-2, 0=MPEG-2.5),
+  /// layer (3=Layer I, 2=Layer II, 1=Layer III) and bitrate index (1..14).
+  /// Tables are the canonical ISO 11172-3 / 13818-3 bitrate tables (index
+  /// 0 = free, 15 = illegal; both return 0 so such headers are rejected as
+  /// undecodable). MPEG-2 and MPEG-2.5 share one set of tables.
   static int _bitrateKbps(int version, int layer, int idx) {
     if (idx == 0 || idx == 0xF) return 0;
-    const l1 = [32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448];
-    const l2 = [32, 48, 64, 96, 112, 128, 160, 192, 224, 256, 320, 384];
-    // Layer III uses a different table than Layer I/II, and MPEG-2/2.5 L3 is
-    // lower than MPEG-1 L3.
-    const l3Mpeg1 = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 224, 256, 320];
-    const l3Mpeg2 = [32, 48, 56, 64, 80, 96, 112, 128, 160, 224, 256, 320];
+    const mpeg1L1 = [
+      32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448
+    ];
+    const mpeg1L2 = [
+      32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384
+    ];
+    const mpeg1L3 = [
+      32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320
+    ];
+    const mpeg2L1 = [
+      32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256
+    ];
+    const mpeg2L2 = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    const mpeg2L3 = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
     final List<int> table;
-    if (layer == 1) {
-      table = version == 3 ? l3Mpeg1 : l3Mpeg2;
-    } else if (layer == 2) {
-      table = l2;
+    if (version == 3) {
+      table = layer == 3
+          ? mpeg1L1
+          : layer == 2
+              ? mpeg1L2
+              : mpeg1L3;
     } else {
-      table = l1;
+      table = layer == 3
+          ? mpeg2L1
+          : layer == 2
+              ? mpeg2L2
+              : mpeg2L3;
     }
     final i = idx - 1;
     return (i >= 0 && i < table.length) ? table[i] : 0;
@@ -153,9 +168,9 @@ class AudioChunker {
     // 11-bit sync: 0xFF followed by 111 in the top 3 bits of the second byte.
     if (b0 != 0xFF || (b1 & 0xE0) != 0xE0) return null;
 
-    final version = (b1 >> 3) & 0x3; // 3 = MPEG-1, 2 = reserved, 1 = MPEG-2, 0 = MPEG-2.5
+    final version = (b1 >> 3) & 0x3; // 3 = MPEG-1, 2 = MPEG-2, 1 = reserved, 0 = MPEG-2.5
     final layer = (b1 >> 1) & 0x3; // 3 = Layer I, 2 = Layer II, 1 = Layer III
-    if (version == 2 || layer == 0) return null; // reserved
+    if (version == 1 || layer == 0) return null; // reserved
 
     final b2 = b[offset + 2];
     final bitrateIdx = (b2 >> 4) & 0xF;
