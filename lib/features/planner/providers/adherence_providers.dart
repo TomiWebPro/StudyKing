@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
@@ -63,9 +64,9 @@ final adherenceSummaryProvider =
 
     final totalDays = dayScores.length;
     final completedDays =
-        dayScores.values.where((score) => score >= 0.5).length;
+        dayScores.values.where((score) => score >= lowAdherenceThreshold).length;
     final lowAdherenceDays =
-        dayScores.values.where((score) => score < 0.3).length;
+        dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
     final averageAdherence = totalDays > 0
         ? dayScores.values.fold<double>(0, (sum, score) => sum + score) /
             totalDays
@@ -83,7 +84,7 @@ final adherenceSummaryProvider =
     for (var i = sortedDays.length - 1; i >= 0; i--) {
       final day = sortedDays[i];
       final daysDiff = _calendarDayDiff(now, day);
-      if (dayScores[day]! < 0.5 || daysDiff < 0) {
+      if (dayScores[day]! < lowAdherenceThreshold || daysDiff < 0) {
         break;
       }
       if (currentStreak == 0) {
@@ -100,12 +101,12 @@ final adherenceSummaryProvider =
     }
 
     // Best streak: longest run of consecutive calendar days with
-    // adherence >= 0.5 (a gap day breaks the run).
+    // adherence >= lowAdherenceThreshold (a gap day breaks the run).
     int bestStreak = 0;
     int runStreak = 0;
     DateTime? previousDay;
     for (final day in sortedDays) {
-      if (dayScores[day]! >= 0.5) {
+      if (dayScores[day]! >= lowAdherenceThreshold) {
         if (previousDay != null &&
             _calendarDayDiff(day, previousDay) == 1) {
           runStreak++;

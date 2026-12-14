@@ -4,6 +4,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -69,18 +70,42 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = lowAdherenceThreshold}) async {
     return Result.capture(() async {
       final metricsResult = await getByStudent(studentId);
       if (metricsResult.isFailure) return 0;
       final metrics = metricsResult.data!;
-      int consecutive = 0;
+      if (metrics.isEmpty) return 0;
+
+      // Adherence records are written per session, so one calendar day
+      // can hold several records. Collapse to one mean score per day
+      // (matching adherenceSummaryProvider) before counting, so three
+      // low sessions on a single day count as one low day.
+      final dayTotals = <DateTime, double>{};
+      final dayCounts = <DateTime, int>{};
       for (final metric in metrics) {
-        if (metric.adherenceScore < threshold) {
-          consecutive++;
-        } else {
-          break;
-        }
+        final day = metric.date.dateOnly;
+        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+      }
+      final dayScores = <DateTime, double>{
+        for (final day in dayTotals.keys)
+          day: dayTotals[day]! / dayCounts[day]!,
+      };
+
+      // Walk backwards from today requiring adjacent calendar days.
+      // A missing day (gap) or a non-low day ends the streak, so stale
+      // records from weeks ago never surface as a current streak.
+      // Calendar construction (not Duration arithmetic) steps whole
+      // days, staying correct across DST transitions.
+      var consecutive = 0;
+      var expected = _clock.now().dateOnly;
+      while (true) {
+        final score = dayScores[expected];
+        if (score == null || score >= threshold) break;
+        consecutive++;
+        expected =
+            DateTime(expected.year, expected.month, expected.day - 1);
       }
       return consecutive;
     }, context: 'getConsecutiveLowAdherenceDays');

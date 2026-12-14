@@ -670,7 +670,7 @@ class PersonalLearningPlanService {
         return Result.failure(createResult.error);
       }
 
-      if (adherenceScore < 0.3 && plannedMinutes > 0) {
+      if (adherenceScore < criticalAdherenceThreshold && plannedMinutes > 0) {
         final missedMinutes = plannedMinutes - actualMinutes;
         if (missedMinutes > 0) {
           final result = await redistributeMissedWorkload(studentId, missedMinutes, plan);
@@ -680,7 +680,7 @@ class PersonalLearningPlanService {
         }
       }
 
-      if (adherenceScore >= 0.5 && todayPlan != null) {
+      if (adherenceScore >= lowAdherenceThreshold && todayPlan != null) {
         final completedTopicIds = todayPlan.priorityTopics
             .map((t) => t.topicId)
             .toList();

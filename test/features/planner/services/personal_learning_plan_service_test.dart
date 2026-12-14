@@ -1742,20 +1742,39 @@ void main() {
         });
 
         test('returns success with consecutive low days from records', () async {
-          final now = DateTime.now();
+          final today = DateTime.now().dateOnly;
           await adherenceRepo.create(PlanAdherenceModel(
             id: 'adh-1', studentId: 'student1',
-            date: now.subtract(const Duration(days: 2)),
+            date: today,
             adherenceScore: 0.3,
           ));
           await adherenceRepo.create(PlanAdherenceModel(
             id: 'adh-2', studentId: 'student1',
-            date: now.subtract(const Duration(days: 1)),
+            date: DateTime(today.year, today.month, today.day - 1),
             adherenceScore: 0.4,
           ));
           final result = await svc.getConsecutiveLowAdherenceDays('student1');
           expect(result.isSuccess, isTrue);
-          expect(result.data, greaterThan(0));
+          expect(result.data, equals(2));
+        });
+
+        test('returns 0 when low records have no activity near today', () async {
+          // Streaks anchor at today: low records from days ago with
+          // nothing since must not surface as a current streak.
+          final today = DateTime.now().dateOnly;
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-stale-1', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 2),
+            adherenceScore: 0.3,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-stale-2', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 1),
+            adherenceScore: 0.4,
+          ));
+          final result = await svc.getConsecutiveLowAdherenceDays('student1');
+          expect(result.isSuccess, isTrue);
+          expect(result.data, equals(0));
         });
 
         test('returns failure when repository init fails', () async {
