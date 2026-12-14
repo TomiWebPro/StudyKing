@@ -668,6 +668,21 @@ void main() {
     });
   });
 
+  test('off switch tracks have at least 3:1 contrast against the surface', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final track = theme.switchTheme.trackColor!.resolve({})!;
+      final surface = theme.scaffoldBackgroundColor;
+      final levels = [track.computeLuminance(), surface.computeLuminance()]
+        ..sort();
+
+      expect(
+        (levels.last + .05) / (levels.first + .05),
+        greaterThanOrEqualTo(3),
+        reason: '${theme.brightness}',
+      );
+    }
+  });
+
   group('AppTheme edge cases', () {
     test('calling lightTheme multiple times returns consistent result', () {
       final theme1 = AppTheme.lightTheme();

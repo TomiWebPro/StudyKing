@@ -204,7 +204,7 @@ class AppTheme {
               ? null
               : states.contains(WidgetState.selected)
               ? colorScheme.primary
-              : colorScheme.outlineVariant,
+              : colorScheme.outline,
         ),
         thumbColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)

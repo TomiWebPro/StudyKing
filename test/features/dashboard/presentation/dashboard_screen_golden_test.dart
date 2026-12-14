@@ -478,6 +478,31 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
       Result.success([]);
 }
 
+class _SettingsGoldenPage extends StatefulWidget {
+  const _SettingsGoldenPage();
+
+  @override
+  State<_SettingsGoldenPage> createState() => _SettingsGoldenPageState();
+}
+
+class _SettingsGoldenPageState extends State<_SettingsGoldenPage> {
+  // The accessibility switches sit below the fold at both fixture widths.
+  final _controller = ScrollController(initialScrollOffset: 650);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PrimaryScrollController(
+    controller: _controller,
+    automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
+    child: const SettingsScreen(),
+  );
+}
+
 /// Builds `DashboardScreen` wrapped in `MaterialApp` + `ProviderScope` with
 /// hand-written fakes (no Hive I/O) so the full dashboard renders its populated
 /// state deterministically. Each matrix cell gets a fresh tree with the correct
@@ -612,7 +637,7 @@ Widget _buildDashboardApp({
       // DashboardScreen does not own a Scaffold; wrap it so AppBar/Tooltip
       // overlays and scroll physics behave as in production.
       initialRoute: variant == 'settings' ? '/settings' : '/',
-      routes: {'/settings': (_) => const SettingsScreen()},
+      routes: {'/settings': (_) => const _SettingsGoldenPage()},
       home: shell
           ? StudyKingShell(
               selectedIndex: 0,
