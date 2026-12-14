@@ -821,6 +821,9 @@ class ContentPipeline {
         .map((s) => s
             .replaceAll(RegExp(r'^```(?:json)?\s*'), '')
             .replaceAll(RegExp(r'\s*```$'), '')
+            // A malformed JSON array still starts with '['; strip it so
+            // the first topic is not dropped by the bracket filter below.
+            .replaceAll(RegExp(r'^\['), '')
             .replaceAll(RegExp(r'^[\-\*\d\.\)\s]+'), '')
             .trim())
         .where((s) => s.isNotEmpty && !s.startsWith('[') && !s.startsWith(']'))

@@ -42,6 +42,20 @@ void main() {
       expect(restored.sourceId, isEmpty);
     });
 
+    test('copyWith with null preserves sourceId', () {
+      final original = Lesson(
+        id: 'l1',
+        subjectId: 's1',
+        title: 'T',
+        topicId: 't1',
+        createdAt: DateTime(2026, 5, 12),
+        sourceId: 'src-keep',
+      );
+      final copy = original.copyWith();
+      // Behavioral: omitting sourceId keeps the existing traceability edge.
+      expect(copy.sourceId, 'src-keep');
+    });
+
     test('copyWith preserves and updates sourceId', () {
       final original = Lesson(
         id: 'l1',

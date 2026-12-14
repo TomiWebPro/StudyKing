@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
+import '../../../../helpers/hive_test_utils.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_adapter.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -98,6 +99,43 @@ void main() {
       final restored = box.get('l-legacy')!;
       expect(restored.sourceId, isEmpty);
       await box.close();
+    });
+
+    test('reading a pre-sourceId payload (11 fields) defaults sourceId to empty', () {
+      // Simulate a record written before field 11 existed: exactly
+      // 11 fields, indices 0..10, no sourceId entry at all.
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(11);
+      writer.writeByte(0);
+      writer.write('l-old');
+      writer.writeByte(1);
+      writer.write('sub1');
+      writer.writeByte(2);
+      writer.write('Old Lesson');
+      writer.writeByte(3);
+      writer.write('t1');
+      writer.writeByte(4);
+      writer.write(<dynamic>[]);
+      writer.writeByte(5);
+      writer.write(1);
+      writer.writeByte(6);
+      writer.write(GeneratedBy.manual.index);
+      writer.writeByte(7);
+      writer.write(DateTime(2026, 7, 23));
+      writer.writeByte(8);
+      writer.write(null);
+      writer.writeByte(9);
+      writer.write(null);
+      writer.writeByte(10);
+      writer.write(ValidationStatus.pending.index);
+
+      final restored = LessonAdapter().read(TestBinaryReader(cache));
+
+      // Behavioral: the missing field 11 must not throw; it defaults.
+      expect(restored.id, 'l-old');
+      expect(restored.sourceId, isEmpty);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 }

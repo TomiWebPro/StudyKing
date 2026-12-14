@@ -19,9 +19,13 @@ import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -209,6 +213,162 @@ class _FailingLinkSubjectRepository extends _FakeSubjectRepository {
   }
 }
 
+/// Subject repository whose getAll either fails or throws, to exercise
+/// _loadAllSubjects failure handling in detectSubject.
+class _VariableSubjectRepository extends _FakeSubjectRepository {
+  final bool shouldThrow;
+
+  _VariableSubjectRepository(super.subjects, {this.shouldThrow = false});
+
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    if (shouldThrow) throw StateError('simulated subject load failure');
+    return Result.failure('simulated subject load failure');
+  }
+}
+
+/// Subject repository whose addTopicToSubject throws (exercises the
+/// _addTopicToSubject catch path in ContentPipeline).
+class _ThrowingLinkSubjectRepository extends _FakeSubjectRepository {
+  _ThrowingLinkSubjectRepository(super.subjects);
+
+  @override
+  Future<Result<void>> addTopicToSubject(String subjectId, String topicId) async {
+    throw StateError('simulated subject link throw');
+  }
+}
+
+/// Topic repository whose getAll either fails or throws, to exercise
+/// resolveClassifiedTopics load-failure handling.
+class _VariableTopicRepository extends _FakeTopicRepository {
+  final bool shouldThrow;
+
+  _VariableTopicRepository(super.topics, {this.shouldThrow = false});
+
+  @override
+  Future<Result<List<Topic>>> getAll() async {
+    if (shouldThrow) throw StateError('simulated topic load failure');
+    return Result.failure('simulated topic load failure');
+  }
+}
+
+/// Source repository whose save fails once a subjectId is stamped, to
+/// exercise the subject auto-detect save-failure path in processFullPipeline.
+class _FailingSubjectSaveSourceRepository extends _FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.subjectId.isNotEmpty) {
+      return Result.failure('simulated subject save failure');
+    }
+    return super.save(key, item);
+  }
+}
+
+/// LLM service whose chat always returns a failure Result.
+class _FailingLlmService extends LlmService {
+  _FailingLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+            baseUrl: '',
+            model: 'm',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async =>
+      Result.failure('simulated llm failure');
+}
+
+/// LLM service whose chat always throws.
+class _ThrowingLlmService extends LlmService {
+  _ThrowingLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+            baseUrl: '',
+            model: 'm',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    throw StateError('simulated llm throw');
+  }
+}
+
+/// Slide deck generator stub that succeeds without touching Hive/LLM.
+class _SuccessfulSlideDeckGenerator extends SlideDeckGenerator {
+  bool called = false;
+
+  _SuccessfulSlideDeckGenerator()
+      : super(
+          llmService: _ScriptLlmService(['x']),
+          modelId: 'm',
+          lessonRepository: LessonRepository(),
+        );
+
+  @override
+  Future<Result<List<Lesson>>> generateSlideDeck({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    SlideDeckStyle style = SlideDeckStyle.detailed,
+  }) async {
+    called = true;
+    return Result.success([]);
+  }
+}
+
+/// Flashcard generator stub that succeeds without touching Hive/LLM.
+class _SuccessfulFlashcardGenerator extends FlashcardGenerator {
+  bool called = false;
+
+  _SuccessfulFlashcardGenerator()
+      : super(
+          llmService: _ScriptLlmService(['x']),
+          flashcardRepository: FlashcardRepository(),
+        );
+
+  @override
+  Future<Result<List<Flashcard>>> generateFlashcards({
+    required String content,
+    required String sourceId,
+    required String topicId,
+    required String subjectId,
+    required String modelId,
+    String localeName = 'en',
+    int maxCards = 20,
+  }) async {
+    called = true;
+    return Result.success([]);
+  }
+}
+
 class _FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<void>> create(covariant dynamic question) async => Result.success(null);
@@ -268,6 +428,7 @@ class _FakeWebScraper extends WebScraper {
 class _RecordingLessonAgentService extends LessonAgentService {
   String? capturedSourceId;
   String? capturedSubjectId;
+  Lesson? lessonToReturn;
 
   _RecordingLessonAgentService()
       : super(
@@ -299,7 +460,7 @@ class _RecordingLessonAgentService extends LessonAgentService {
   }) async {
     capturedSourceId = sourceId;
     capturedSubjectId = subjectId;
-    return null;
+    return lessonToReturn;
   }
 }
 
@@ -311,6 +472,8 @@ ContentPipeline _buildPipeline({
   required ChunkedContentProcessor chunks,
   LessonAgentService? lessons,
   ExtractionResult? extraction,
+  SlideDeckGenerator? slides,
+  FlashcardGenerator? flashcards,
 }) {
   return ContentPipeline(
     llmService: llm,
@@ -318,6 +481,8 @@ ContentPipeline _buildPipeline({
     topicRepository: topics,
     questionRepository: _FakeQuestionRepository(),
     lessonAgentService: lessons,
+    slideDeckGenerator: slides,
+    flashcardGenerator: flashcards,
     documentExtractor: _FakeDocumentExtractor(
       extraction ?? ExtractionResult(text: 'physics content about motion', extractionMethod: 'x'),
     ),
@@ -723,6 +888,365 @@ void main() {
       expect(topics.created, isEmpty);
       expect(result.data!.topicId, isEmpty);
       expect(result.data!.syllabusTopicIds, isEmpty);
+    });
+  });
+
+  group('ContentPipeline failure-path coverage', () {
+    ContentPipeline pipelineWith({
+      LlmService? llm,
+      _FakeSourceRepository? sources,
+      _FakeTopicRepository? topics,
+      _FakeSubjectRepository? subjects,
+    }) {
+      return _buildPipeline(
+        llm: llm ?? _ScriptLlmService(['x']),
+        sources: sources ?? _FakeSourceRepository(),
+        topics: topics ?? _FakeTopicRepository([]),
+        subjects: subjects ?? _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+      );
+    }
+
+    test('matchTopicNames falls back to split parsing on invalid JSON array', () {
+      // Invalid JSON (trailing comma / unterminated) must not lose the
+      // topics: the catch falls back to delimiter splitting.
+      final matched = ContentPipeline.matchTopicNames(
+        '[Algebra, Geometry',
+        ['Algebra', 'Geometry'],
+      );
+      expect(matched, ['Algebra', 'Geometry']);
+    });
+
+    test('detectSubject fails cleanly on keyword miss with no model', () async {
+      final pipeline = pipelineWith(
+        subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
+      );
+      final result = await pipeline.detectSubject(
+        text: 'cooking recipes and gardening',
+        classificationModelId: '',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No subject keyword match'));
+    });
+
+    test('detectSubject surfaces LLM fallback failure', () async {
+      final pipeline = pipelineWith(
+        llm: _FailingLlmService(),
+        subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
+      );
+      final result = await pipeline.detectSubject(
+        text: 'cooking recipes and gardening',
+        classificationModelId: 'm',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated llm failure'));
+    });
+
+    test('detectSubject never throws when the LLM fallback throws', () async {
+      final pipeline = pipelineWith(
+        llm: _ThrowingLlmService(),
+        subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
+      );
+      final result = await pipeline.detectSubject(
+        text: 'cooking recipes and gardening',
+        classificationModelId: 'm',
+      );
+      expect(result.isFailure, isTrue);
+    });
+
+    test('detectSubject fails cleanly when subjects fail to load', () async {
+      final pipeline = pipelineWith(
+        subjects: _VariableSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
+      );
+      final result = await pipeline.detectSubject(
+        text: 'physics motion',
+        classificationModelId: 'm',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No subjects available'));
+    });
+
+    test('detectSubject fails cleanly when subject loading throws', () async {
+      final pipeline = pipelineWith(
+        subjects: _VariableSubjectRepository(
+          [Subject(id: 'phys', name: 'Physics')],
+          shouldThrow: true,
+        ),
+      );
+      final result = await pipeline.detectSubject(
+        text: 'physics motion',
+        classificationModelId: 'm',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No subjects available'));
+    });
+
+    test('resolveClassifiedTopics returns empty when topics fail to load', () async {
+      final pipeline = pipelineWith(topics: _VariableTopicRepository([]));
+      final ids = await pipeline.resolveClassifiedTopics(
+        topicNames: const ['Algebra'],
+        possibleTopics: const ['Algebra'],
+        subjectId: 's1',
+      );
+      expect(ids, isEmpty);
+    });
+
+    test('resolveClassifiedTopics returns empty when topic loading throws', () async {
+      final pipeline = pipelineWith(
+        topics: _VariableTopicRepository([], shouldThrow: true),
+      );
+      final ids = await pipeline.resolveClassifiedTopics(
+        topicNames: const ['Algebra'],
+        possibleTopics: const ['Algebra'],
+        subjectId: 's1',
+      );
+      expect(ids, isEmpty);
+    });
+
+    test('resolveClassifiedTopics creates and links a missing topic', () async {
+      final topics = _FakeTopicRepository([]);
+      final subjects = _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]);
+      final pipeline = pipelineWith(topics: topics, subjects: subjects);
+      final ids = await pipeline.resolveClassifiedTopics(
+        topicNames: const ['Algebra'],
+        possibleTopics: const ['Algebra'],
+        subjectId: 's1',
+      );
+      // Behavioral: the new topic is persisted, linked, and reported.
+      expect(topics.created, hasLength(1));
+      expect(ids, [topics.created.single.id]);
+      expect(subjects.linkedPairs, ['s1:${topics.created.single.id}']);
+    });
+
+    test('resolveClassifiedTopics excludes topic when linking throws', () async {
+      final topics = _FakeTopicRepository([]);
+      final pipeline = pipelineWith(
+        topics: topics,
+        subjects: _ThrowingLinkSubjectRepository([Subject(id: 's1', name: 'Maths')]),
+      );
+      final ids = await pipeline.resolveClassifiedTopics(
+        topicNames: const ['Algebra'],
+        possibleTopics: const ['Algebra'],
+        subjectId: 's1',
+      );
+      expect(topics.created, hasLength(1));
+      expect(ids, isEmpty);
+    });
+
+    test('classifyTopics returns empty when the LLM call fails', () async {
+      final pipeline = pipelineWith(llm: _FailingLlmService());
+      final ids = await pipeline.classifyTopics(
+        'algebra content',
+        const ['Algebra'],
+        'm',
+        's1',
+      );
+      expect(ids, isEmpty);
+    });
+
+    test('classifyTopics returns empty when the LLM call throws', () async {
+      final pipeline = pipelineWith(llm: _ThrowingLlmService());
+      final ids = await pipeline.classifyTopics(
+        'algebra content',
+        const ['Algebra'],
+        'm',
+        's1',
+      );
+      expect(ids, isEmpty);
+    });
+
+    test('processFullPipeline fails when persisting the auto-detected subject fails', () async {
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService(['x']),
+        sources: _FailingSubjectSaveSourceRepository(),
+        topics: _FakeTopicRepository([]),
+        subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        extraction: ExtractionResult(text: 'physics motion forces', extractionMethod: 'x'),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'physics motion forces',
+        type: SourceType.pdf,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated subject save failure'));
+    });
+
+    test('lesson generation success is reported through the pipeline', () async {
+      final topics = _FakeTopicRepository([
+        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: '', syllabusText: ''),
+      ]);
+      final lessons = _RecordingLessonAgentService()
+        ..lessonToReturn = Lesson(
+          id: 'les1',
+          subjectId: 's1',
+          title: 'Algebra lesson',
+          topicId: 't1',
+          createdAt: DateTime(2026, 1, 1),
+        );
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService(['x']),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(
+            topicNames: const ['Algebra'],
+            confidences: const {'Algebra': 1.0},
+          ),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        lessons: lessons,
+        extraction: ExtractionResult(
+          text: 'algebra content',
+          extractionMethod: 'x',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'a'),
+            SourceChunk(chunkIndex: 1, text: 'b'),
+          ],
+        ),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'algebra content',
+        type: SourceType.pdf,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 's1',
+        possibleTopics: const ['Algebra'],
+        generateLessons: true,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(lessons.capturedSourceId, result.data!.id);
+    });
+
+    test('slide deck generation runs through the pipeline', () async {
+      final topics = _FakeTopicRepository([
+        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: '', syllabusText: ''),
+      ]);
+      final slides = _SuccessfulSlideDeckGenerator();
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService(['x']),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(
+            topicNames: const ['Algebra'],
+            confidences: const {'Algebra': 1.0},
+          ),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        slides: slides,
+        extraction: ExtractionResult(
+          text: 'algebra content',
+          extractionMethod: 'x',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'a'),
+            SourceChunk(chunkIndex: 1, text: 'b'),
+          ],
+        ),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'algebra content',
+        type: SourceType.pdf,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 's1',
+        possibleTopics: const ['Algebra'],
+        generateSlideDecks: true,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(slides.called, isTrue);
+    });
+
+    test('flashcard generation runs through the pipeline', () async {
+      final topics = _FakeTopicRepository([
+        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: '', syllabusText: ''),
+      ]);
+      final flashcards = _SuccessfulFlashcardGenerator();
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService(['x']),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(
+            topicNames: const ['Algebra'],
+            confidences: const {'Algebra': 1.0},
+          ),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        flashcards: flashcards,
+        extraction: ExtractionResult(
+          text: 'algebra content',
+          extractionMethod: 'x',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'a'),
+            SourceChunk(chunkIndex: 1, text: 'b'),
+          ],
+        ),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'algebra content',
+        type: SourceType.pdf,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 's1',
+        possibleTopics: const ['Algebra'],
+        generateFlashcards: true,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(flashcards.called, isTrue);
+      expect(result.data!.generatedFlashcardIds, isEmpty);
+    });
+
+    test('syllabus excerpt is capped at 500 chars for long content', () async {
+      final topics = _FakeTopicRepository([]);
+      final longContent = 'syllabus line ' * 100;
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService([jsonEncode(['Topic A'])]),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        extraction: ExtractionResult(text: longContent, extractionMethod: 'x'),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus',
+        content: longContent,
+        type: SourceType.syllabus,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 's1',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.syllabusTopicIds, hasLength(1));
+      expect(topics.created.single.syllabusText, hasLength(500));
     });
   });
 }

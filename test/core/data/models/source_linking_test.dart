@@ -30,6 +30,18 @@ void main() {
       expect(restored.topicId, 't1');
     });
 
+    test('fromJson parses topicIds when syllabusTopicIds key is missing', () {
+      final restored = Source.fromJson({
+        'id': 'partial',
+        'title': 'Partial',
+        'type': 'pdf',
+        'topicIds': ['t1', 't2'],
+      });
+      // Behavioral: present linking key is honored, missing one defaults.
+      expect(restored.topicIds, ['t1', 't2']);
+      expect(restored.syllabusTopicIds, isEmpty);
+    });
+
     test('fromJson defaults missing linking keys to empty (migration-safe)', () {
       final restored = Source.fromJson({
         'id': 'legacy',
