@@ -1228,5 +1228,143 @@ void main() {
         expect(service.pendingFallbackReminders, isEmpty);
       });
     });
+
+    group('Windows in-app fallback due-list management', () {
+      NotificationService windowsService() {
+        final service = NotificationService();
+        service.debugPlatformOverride = TargetPlatform.windows;
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      test('clearDueFallbackReminders empties the due list but keeps the '
+          'pending rolled alarm', () async {
+        final service = windowsService();
+        await service.showDailyReminder(
+          id: 21,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+        final scheduled = service.pendingFallbackReminders.single.nextDue;
+        await service.checkDueFallbackReminders(now: scheduled);
+        expect(service.dueFallbackReminders, hasLength(1));
+
+        final cleared = await service.clearDueFallbackReminders();
+
+        expect(cleared.isSuccess, isTrue);
+        expect(service.dueFallbackReminders, isEmpty);
+        // The daily alarm keeps its rolled next-day occurrence.
+        expect(service.pendingFallbackReminders, hasLength(1));
+      });
+
+      test('checkDueFallbackReminders without an explicit now uses the '
+          'wall clock and surfaces nothing before the fire time', () async {
+        final service = windowsService();
+        final now = DateTime.now();
+        await service.showDailyReminder(
+          id: 22,
+          title: 'T',
+          body: 'B',
+          remindAt: TimeOfDay(hour: now.hour, minute: now.minute),
+        );
+        expect(service.pendingFallbackReminders, hasLength(1));
+
+        final result = await service.checkDueFallbackReminders();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+        expect(service.dueFallbackReminders, isEmpty);
+        expect(service.pendingFallbackReminders, hasLength(1));
+      });
+
+      test(
+          'cancelAll clears retained fallback alarms and succeeds when the '
+          'OS cancel-all has no native handler', () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            if (methodCall.method == 'cancelAll') {
+              throw PlatformException(
+                code: 'no-native-handler',
+                message: 'no Windows implementation',
+              );
+            }
+            return null;
+          },
+        );
+        final service = windowsService();
+        await service.showDailyReminder(
+          id: 23,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+        final scheduled = service.pendingFallbackReminders.single.nextDue;
+        await service.checkDueFallbackReminders(now: scheduled);
+        expect(service.dueFallbackReminders, hasLength(1));
+        expect(service.pendingFallbackReminders, hasLength(1));
+
+        final cleared = await service.cancelAll();
+
+        expect(cleared.isSuccess, isTrue);
+        expect(service.pendingFallbackReminders, isEmpty);
+        expect(service.dueFallbackReminders, isEmpty);
+
+        // Without any retained fallback entry the same OS failure is
+        // reported instead of being swallowed.
+        final missing = await service.cancelAll();
+        expect(missing.isFailure, isTrue);
+      });
+
+      test('InAppReminder.copyWith preserves nextDue when omitted and '
+          'replaces it when given', () {
+        final reminder = InAppReminder(
+          id: 24,
+          title: 'Study',
+          body: 'Time to study',
+          payload: 'payload-24',
+          nextDue: DateTime(2026, 1, 1, 9, 0),
+          dailyTime: const TimeOfDay(hour: 9, minute: 0),
+          repeatsDaily: true,
+        );
+
+        final unchanged = reminder.copyWith();
+        expect(unchanged.nextDue, reminder.nextDue);
+        expect(unchanged.id, 24);
+        expect(unchanged.payload, 'payload-24');
+        expect(unchanged.repeatsDaily, isTrue);
+
+        final movedTo = DateTime(2026, 1, 2, 9, 0);
+        final moved = reminder.copyWith(nextDue: movedTo);
+        expect(moved.nextDue, movedTo);
+        // The original is immutable.
+        expect(reminder.nextDue, DateTime(2026, 1, 1, 9, 0));
+      });
+
+      test('a past-target lesson reminder on the fallback path is clamped '
+          'to fire imminently instead of being dropped', () async {
+        final service = windowsService();
+        final before = DateTime.now();
+
+        final result = await service.scheduleLessonReminder(
+          sessionId: 'sess-past',
+          lessonTitle: 'Kinematics',
+          startTime: before.subtract(const Duration(minutes: 30)),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final pending = service.pendingFallbackReminders.single;
+        expect(pending.repeatsDaily, isFalse);
+        // Clamped to (schedule-time + 1s): still in the near future, not
+        // the requested past wall-clock time.
+        expect(pending.nextDue.isAfter(before), isTrue);
+        expect(
+          pending.nextDue.difference(before),
+          lessThan(const Duration(seconds: 5)),
+        );
+      });
+    });
   });
 }

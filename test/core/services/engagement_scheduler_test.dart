@@ -591,6 +591,28 @@ class _FlakyDailyReminderNotificationService extends NotificationService {
   }
 }
 
+/// Notification service stub whose due-check can be made to fail or
+/// throw, used to verify the scheduler propagates/logs those
+/// outcomes instead of silently dropping due reminders.
+class _StubDueCheckNotificationService extends NotificationService {
+  String? failureMessage;
+  bool shouldThrow = false;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<InAppReminder>>> checkDueFallbackReminders({
+    DateTime? now,
+  }) async {
+    if (shouldThrow) throw StateError('simulated due-check boom');
+    if (failureMessage != null) return Result.failure(failureMessage!);
+    return Result.success([]);
+  }
+}
+
 /// Clock stub returning a fixed instant, used to pin the
 /// scheduler's day-count arithmetic to dates around a DST
 /// transition without depending on the test process timezone.
@@ -2262,7 +2284,11 @@ void main() {
     });
 
     group('Windows reminder fallback wiring', () {
-      EngagementScheduler fallbackScheduler(NotificationService notif) {
+      EngagementScheduler fallbackScheduler(
+        NotificationService notif, {
+        Clock? clock,
+        EngagementSchedulerConfig? config,
+      }) {
         return EngagementScheduler(
           tracker: _FakeTracker(),
           masteryService: _FakeMasteryForScheduler(),
@@ -2273,11 +2299,13 @@ void main() {
             adherenceRepo: _FakeAdherenceRepo(),
           ),
           sessionRepository: _FakeSessionRepo(),
-          config: const EngagementSchedulerConfig(
-            checkHour: 9,
-            checkMinute: 0,
-            studentId: 'test-student',
-          ),
+          config: config ??
+              const EngagementSchedulerConfig(
+                checkHour: 9,
+                checkMinute: 0,
+                studentId: 'test-student',
+              ),
+          clock: clock,
           l10n: lookupAppLocalizations(const Locale('en')),
         );
       }
@@ -2401,6 +2429,81 @@ void main() {
 
         expect(surfaced.isSuccess, isTrue);
         expect(surfaced.data, isEmpty);
+      });
+
+      test('a failing due check is propagated instead of swallowed',
+          () async {
+        final notif = _StubDueCheckNotificationService()
+          ..failureMessage = 'simulated due-check failure';
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        final result = await scheduler.checkAndSurfaceDueReminders(
+          now: DateTime(2026, 1, 1, 9, 0),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated due-check failure'));
+        expect(scheduler.dueInAppReminders, isEmpty);
+      });
+
+      test('a throwing due check becomes a logged failure result', () async {
+        final notif = _StubDueCheckNotificationService()..shouldThrow = true;
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        final result = await scheduler.checkAndSurfaceDueReminders(
+          now: DateTime(2026, 1, 1, 9, 0),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated due-check boom'));
+        expect(scheduler.dueInAppReminders, isEmpty);
+      });
+
+      test('fallback poller surfaces due reminders after init with no '
+          'manual check call', () async {
+        final notif = _WindowsFallbackNotificationService();
+        final clock = _MutableClock(DateTime.now());
+        final scheduler = fallbackScheduler(
+          notif,
+          clock: clock,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+            // Production polls every minute; a short interval lets the
+            // real poller tick within this test without a minute wait.
+            fallbackPollInterval: Duration(milliseconds: 50),
+          ),
+        );
+        addTearDown(scheduler.dispose);
+
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+        expect(notif.pendingFallbackReminders, hasLength(1));
+        final fireTime = notif.pendingFallbackReminders.single.nextDue;
+        // The scheduler clock stands just past the fire time; only the
+        // scheduled poller started by init() can surface it now.
+        clock.current = fireTime.add(const Duration(seconds: 1));
+        expect(scheduler.dueInAppReminders, isEmpty);
+
+        await scheduler.init();
+
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (scheduler.dueInAppReminders.isEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+
+        expect(scheduler.dueInAppReminders, hasLength(1));
+        expect(
+          scheduler.dueInAppReminders.single.id,
+          NotificationIds.dailyReminder,
+        );
       });
     });
   });

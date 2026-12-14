@@ -35,12 +35,19 @@ class EngagementSchedulerConfig {
   final int eveningCheckMinute;
   final String studentId;
 
+  /// How often the in-app fallback poller checks for due reminders while
+  /// the app runs. Production default is
+  /// [EngagementScheduler.fallbackPollInterval] (1 minute); tests pass a
+  /// shorter interval so the poller can be observed without real waits.
+  final Duration fallbackPollInterval;
+
   const EngagementSchedulerConfig({
     this.checkHour = 9,
     this.checkMinute = 0,
     this.eveningCheckHour = 21,
     this.eveningCheckMinute = 0,
     this.studentId = fallbackStudentId,
+    this.fallbackPollInterval = EngagementScheduler.fallbackPollInterval,
   });
 
   Duration get nextCheckDelay {
@@ -327,7 +334,7 @@ class EngagementScheduler {
   /// surfaced immediately without waiting for the first tick.
   void _startFallbackPolling() {
     _fallbackPollTimer?.cancel();
-    _fallbackPollTimer = Timer.periodic(fallbackPollInterval, (_) async {
+    _fallbackPollTimer = Timer.periodic(_config.fallbackPollInterval, (_) async {
       await checkAndSurfaceDueReminders();
     });
     checkAndSurfaceDueReminders();
