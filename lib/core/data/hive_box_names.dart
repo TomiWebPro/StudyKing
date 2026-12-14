@@ -49,6 +49,7 @@ class HiveBoxNames {
   static const String lessonRecaps = 'lesson_recaps';
   static const String idleTasks = 'idle_tasks';
   static const String bulkIngestionJobs = 'bulk_ingestion_jobs';
+  static const String chunkEmbeddings = 'chunk_embeddings';
 
   /// All boxes included in a full backup (all boxes except those excluded).
   /// `planContext` is included so a restore brings back the active plan
@@ -89,6 +90,7 @@ class HiveBoxNames {
         sessionsTyped,
         settings,
         sources,
+        chunkEmbeddings,
         studentAvailability,
         subjects,
         tasks,
@@ -137,6 +139,7 @@ class HiveBoxNames {
         sessions,
         sessionsTyped,
         sources,
+        chunkEmbeddings,
         subjects,
         tasks,
         topicDependencies,
