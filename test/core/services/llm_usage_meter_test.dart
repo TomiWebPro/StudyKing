@@ -435,6 +435,86 @@ void main() {
       expect(meter.getRecords(limit: 0), isEmpty);
     });
 
+    test('fromJson tolerates numeric strings for token and cost fields', () {
+      final restored = LlmUsageRecord.fromJson({
+        'id': 's1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': '100',
+        'outputTokens': 50.0,
+        'cost': '0.002',
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      expect(restored.inputTokens, equals(100));
+      expect(restored.outputTokens, equals(50));
+      expect(restored.cost, closeTo(0.002, 1e-9));
+    });
+
+    test('fromJson throws FormatException on malformed timestamp', () {
+      expect(
+        () => LlmUsageRecord.fromJson({
+          'id': 'bad',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'inputTokens': 10,
+          'outputTokens': 5,
+          'cost': 0.001,
+          'timestamp': 'not-a-timestamp',
+        }),
+        throwsFormatException,
+      );
+    });
+
+    // NOTE: these reload tests live before 'enforces 1000 record cap' on
+    // purpose. That test schedules ~1000 fire-and-forget saves whose flood
+    // keeps landing in the shared box long after it ends; any box-assertion
+    // test placed after it would read stale records instead of its own.
+    test('init skips a malformed record and loads the valid one', () async {
+      meter.recordUsage(
+        id: 'good',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      // Drain this meter's own save chain so the box holds exactly the
+      // valid record before the corrupt one is injected underneath it.
+      await meter.persistenceComplete;
+      // Missing feature/modelId, non-numeric token count and malformed
+      // timestamp: must not abort loading of the valid record above.
+      await Hive.box(HiveBoxNames.llmUsageRecords).put('bad', {
+        'id': 'bad',
+        'inputTokens': 'not-a-number',
+        'timestamp': 'not-a-timestamp',
+      });
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      final ids = reloaded.getRecords().map((r) => r.id);
+      expect(ids, contains('good'));
+      expect(ids, isNot(contains('bad')));
+    });
+
+    test('init skips a non-map entry and loads the valid record', () async {
+      meter.recordUsage(
+        id: 'good',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await meter.persistenceComplete;
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('garbage', 'not-a-map-at-all');
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      expect(reloaded.getRecords().map((r) => r.id), contains('good'));
+      expect(reloaded.getRecords(), hasLength(1));
+    });
+
     test('enforces 1000 record cap', () {
       for (int i = 0; i < 1005; i++) {
         meter.recordUsage(id: 'r$i', feature: 'chat', modelId: 'gpt-4', inputTokens: 1, outputTokens: 1);

@@ -64,17 +64,17 @@ class LlmTask {
   };
 
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
+    id: _requireTaskString(json['id'], 'id'),
+    feature: _requireTaskString(json['feature'], 'feature'),
+    modelId: _requireTaskString(json['modelId'], 'modelId'),
     status: LlmTaskStatus.values.firstWhere(
       (s) => s.name == json['status'],
       orElse: () => LlmTaskStatus.queued,
     ),
-    startTime: DateTime.parse(json['startTime'] as String),
-    endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
-    tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
-    estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
+    startTime: _toTaskDateTime(json['startTime']),
+    endTime: _toNullableTaskDateTime(json['endTime']),
+    tokensUsed: _toTaskInt(json['tokensUsed'], 'tokensUsed'),
+    estimatedCost: _toTaskDouble(json['estimatedCost'], 'estimatedCost'),
     error: json['error'] as String?,
     description: json['description'] as String?,
     taskType: json['taskType'] as String?,
@@ -114,6 +114,60 @@ class LlmTask {
   }
 }
 
+/// Requires a non-null [String] for load-bearing identity fields. Throws
+/// [FormatException] (caught per-entry by the caller) so one renamed or
+/// mistyped field cannot abort loading of every other task.
+String _requireTaskString(Object? value, String field) {
+  if (value is String) return value;
+  throw FormatException('LlmTask has invalid $field: $value');
+}
+
+/// Tolerates missing values (legacy records predate the field), `num`
+/// values and numeric strings; throws [FormatException] on anything
+/// unparseable so the bad entry is skipped instead of silently zeroed.
+int _toTaskInt(Object? value, String field) {
+  if (value == null) return 0;
+  if (value is num) return value.toInt();
+  if (value is String) {
+    final parsed = int.tryParse(value) ?? double.tryParse(value)?.toInt();
+    if (parsed != null) return parsed;
+  }
+  throw FormatException('LlmTask has invalid $field: $value');
+}
+
+/// Tolerates missing values, `num` values and numeric strings; throws
+/// [FormatException] on unparseable input.
+double _toTaskDouble(Object? value, String field) {
+  if (value == null) return 0.0;
+  if (value is num) return value.toDouble();
+  if (value is String) {
+    final parsed = double.tryParse(value);
+    if (parsed != null) return parsed;
+  }
+  throw FormatException('LlmTask has invalid $field: $value');
+}
+
+/// Accepts [DateTime] instances and ISO-8601 strings; throws
+/// [FormatException] on malformed input so the caller skips just the bad
+/// entry instead of aborting the whole restore.
+DateTime _toTaskDateTime(Object? value) {
+  if (value is DateTime) return value;
+  if (value is String) {
+    final parsed = DateTime.tryParse(value);
+    if (parsed != null) return parsed;
+  }
+  throw FormatException('LlmTask has invalid startTime: $value');
+}
+
+/// The end time is supplementary: missing or malformed values fall back to
+/// `null` so one bad optional field never dooms the whole task.
+DateTime? _toNullableTaskDateTime(Object? value) {
+  if (value == null) return null;
+  if (value is DateTime) return value;
+  if (value is String) return DateTime.tryParse(value);
+  return null;
+}
+
 class LlmTaskManager {
   static final Logger _logger = const Logger('LlmTaskManager');
 
@@ -129,18 +183,38 @@ class LlmTaskManager {
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
+  /// Opens the tasks box and restores persisted tasks. A single malformed
+  /// record must not abort loading of the rest: each entry is parsed in its
+  /// own try/catch and only the bad entry is skipped (logged at `.w` with
+  /// its box key). Box-open failures are likewise logged and leave the
+  /// manager starting empty, so the fire-and-forget `init()` call in
+  /// `llm_providers.dart` can never surface as an unhandled async error.
   Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    _loadFromBox();
+    try {
+      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+      _loadFromBox();
+    } catch (e) {
+      _logger.w(
+        'LlmTaskManager.init could not open the tasks box; starting empty',
+        e,
+      );
+    }
   }
 
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
     _tasks.clear();
-    for (final entry in box.values) {
-      if (entry is Map) {
-        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+    for (final key in box.keys) {
+      try {
+        final entry = box.get(key);
+        if (entry is Map) {
+          _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+        } else {
+          _logger.w('Skipping non-map LLM task for key=$key');
+        }
+      } catch (e) {
+        _logger.w('Skipping malformed LLM task for key=$key', e);
       }
     }
     if (_tasks.isNotEmpty) {

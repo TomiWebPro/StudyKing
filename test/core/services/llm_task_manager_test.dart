@@ -545,5 +545,77 @@ void main() {
         );
       }
     });
+
+    test('fromJson tolerates numeric strings and unknown status names', () {
+      final restored = LlmTask.fromJson({
+        'id': 'task_1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'no-such-status',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': '500',
+        'estimatedCost': '0.01',
+      });
+      expect(restored.tokensUsed, equals(500));
+      expect(restored.estimatedCost, closeTo(0.01, 1e-9));
+      expect(restored.status, equals(LlmTaskStatus.queued));
+    });
+
+    test('fromJson throws FormatException on malformed startTime', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'bad',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'startTime': 'not-a-timestamp',
+        }),
+        throwsFormatException,
+      );
+    });
+
+    test('init skips a malformed task and loads the valid one', () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      await box.put('task_good', {
+        'id': 'task_good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'queued',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': 10,
+        'estimatedCost': 0.001,
+      });
+      // Missing modelId plus malformed timestamp: must not abort loading
+      // of the valid task above.
+      await box.put('task_bad', {
+        'id': 'task_bad',
+        'feature': 'chat',
+        'startTime': 'not-a-timestamp',
+      });
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      final ids = reloaded.tasks.map((t) => t.id);
+      expect(ids, contains('task_good'));
+      expect(ids, isNot(contains('task_bad')));
+    });
+
+    test('init skips a non-map entry and loads the valid task', () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      await box.put('task_good', {
+        'id': 'task_good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'queued',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      await box.put('garbage', 42);
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      expect(reloaded.tasks.map((t) => t.id), contains('task_good'));
+      expect(reloaded.tasks, hasLength(1));
+    });
   });
 }
