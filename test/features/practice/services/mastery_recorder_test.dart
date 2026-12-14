@@ -327,7 +327,7 @@ void main() {
       );
     });
 
-    test('recordAttempt continues when mastery graph returns failure',
+    test('recordAttempt returns failure when mastery graph returns failure',
         () async {
       final question = Question(
         id: 'q1',
@@ -352,11 +352,12 @@ void main() {
         userAnswer: 'correct',
       );
 
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Mastery graph failure'));
       expect(fakeAttemptRepo.attempts, hasLength(1));
     });
 
-    test('recordAttempt works when questionMasteryState returns failure',
+    test('recordAttempt returns failure when questionMasteryState read fails',
         () async {
       final question = Question(
         id: 'q1',
@@ -381,7 +382,9 @@ void main() {
         userAnswer: 'correct',
       );
 
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('QM state failure'));
+      expect(fakeAttemptRepo.attempts, hasLength(1));
     });
 
     test('recordAttempt with custom timestamp and confidence values', () async {
