@@ -797,10 +797,32 @@ class EngagementScheduler {
     }
     return ProactiveEngagementTriggers(
       sessionRepository: sessionRepo,
-      spacedRepetitionService: spacedService,
-      plannerService: planner,
+      dueReviewCountLoader: ({DateTime? asOf}) async {
+        final dueResult =
+            await spacedService.getQuestionsDueForReview(asOf: asOf);
+        if (dueResult.isFailure) {
+          return Result.failure(dueResult.error);
+        }
+        return Result.success((dueResult.data ?? []).length);
+      },
+      scheduledLessonsLoader: () => planner.getScheduledLessons(),
       l10n: _l10n,
       clock: _clock,
+    );
+  }
+
+  /// Maps a core-local trigger spec onto the persistable planner nudge
+  /// model. This scheduler is allowlisted core→feature wiring, so the
+  /// mapping lives here rather than in the core-only trigger service.
+  EngagementNudgeModel _toEngagementNudge(TriggerNudgeSpec spec) {
+    return EngagementNudgeModel(
+      id: spec.id,
+      studentId: spec.studentId,
+      nudgeType: spec.nudgeType,
+      message: spec.message,
+      severity: spec.severity,
+      topicId: spec.topicId,
+      sentAt: spec.sentAt,
     );
   }
 
@@ -814,9 +836,15 @@ class EngagementScheduler {
       final triggers = _resolveProactiveTriggers();
       if (triggers == null) return Result.success(const []);
       await triggers.updateLocalization(_l10n);
-      return await triggers.buildTriggerNudges(
+      final specsResult = await triggers.buildTriggerNudges(
         _config.studentId,
         preLessonWindowDays: preLessonWindowDays,
+      );
+      if (specsResult.isFailure) {
+        return Result.failure(specsResult.error);
+      }
+      return Result.success(
+        (specsResult.data ?? []).map(_toEngagementNudge).toList(),
       );
     } catch (e) {
       _logger.w('evaluateProactiveTriggers failed', e);
@@ -856,7 +884,8 @@ class EngagementScheduler {
         );
         return Result.failure(nudgesResult.error);
       }
-      final nudges = nudgesResult.data ?? [];
+      final nudges =
+          (nudgesResult.data ?? []).map(_toEngagementNudge).toList();
       if (nudges.isEmpty) return Result.success(null);
 
       final todayStr = _clock.now().dateOnly.toIso8601String();

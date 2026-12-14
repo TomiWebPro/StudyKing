@@ -8,10 +8,42 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
-import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Loads the number of spaced-repetition questions due for review.
+/// Injected as a function so this core service does not import feature
+/// services (see the core→feature architecture guard); the scheduler
+/// adapts its feature-backed due-review source to this signature.
+typedef DueReviewCountLoader = Future<Result<int>> Function({DateTime? asOf});
+
+/// Loads scheduled (planned) lessons. Injected as a function for the
+/// same core→feature boundary reason as [DueReviewCountLoader].
+typedef ScheduledLessonsLoader = Future<Result<List<Session>>> Function();
+
+/// A persistable nudge produced by a firing proactive trigger, expressed
+/// with plain core types only. `nudgeType`/`severity` carry the same
+/// string names the planner feature's nudge model uses (`planAdjustment`,
+/// `revision`, `lessonReminder`; `low`/`medium`/`high`), so the
+/// allowlisted scheduler can map a spec onto that model 1:1.
+class TriggerNudgeSpec {
+  final String id;
+  final String studentId;
+  final String nudgeType;
+  final String message;
+  final String severity;
+  final String? topicId;
+  final DateTime sentAt;
+
+  const TriggerNudgeSpec({
+    required this.id,
+    required this.studentId,
+    required this.nudgeType,
+    required this.message,
+    required this.severity,
+    this.topicId,
+    required this.sentAt,
+  });
+}
 
 /// Streak-at-risk snapshot: the current consecutive-day streak, whether the
 /// student already studied today, and whether the streak needs a nudge.
@@ -54,8 +86,9 @@ class ProactiveTriggerSummary {
 ///
 /// Sources (wired explicitly, never inferred from chat context):
 /// - streak-at-risk from [SessionRepository] (consecutive days + today),
-/// - due-review counts from [SpacedRepetitionService],
-/// - upcoming lessons from [PlannerService] (pre-lesson window).
+/// - due-review counts from an injected [DueReviewCountLoader],
+/// - upcoming lessons from an injected [ScheduledLessonsLoader]
+///   (pre-lesson window).
 ///
 /// All public methods return [Result] per repo conventions. Calendar
 /// arithmetic uses [addCalendarDays]/[DateTimeX] from `time_utils` so a
@@ -65,22 +98,22 @@ class ProactiveEngagementTriggers {
   static final Logger _logger = const Logger('ProactiveEngagementTriggers');
 
   final SessionRepository _sessionRepository;
-  final SpacedRepetitionService _spacedRepetitionService;
-  final PlannerService _plannerService;
+  final DueReviewCountLoader _dueReviewCountLoader;
+  final ScheduledLessonsLoader _scheduledLessonsLoader;
   final Clock _clock;
   AppLocalizations _l10n;
 
   ProactiveEngagementTriggers({
     required SessionRepository sessionRepository,
-    required SpacedRepetitionService spacedRepetitionService,
-    required PlannerService plannerService,
+    required DueReviewCountLoader dueReviewCountLoader,
+    required ScheduledLessonsLoader scheduledLessonsLoader,
     required AppLocalizations l10n,
     Clock? clock,
-  })  : _sessionRepository = sessionRepository,
-        _spacedRepetitionService = spacedRepetitionService,
-        _plannerService = plannerService,
-        _l10n = l10n,
-        _clock = clock ?? SystemClock();
+  }) : _sessionRepository = sessionRepository,
+       _dueReviewCountLoader = dueReviewCountLoader,
+       _scheduledLessonsLoader = scheduledLessonsLoader,
+       _l10n = l10n,
+       _clock = clock ?? SystemClock();
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
     _l10n = l10n;
@@ -94,8 +127,8 @@ class ProactiveEngagementTriggers {
   /// `getByDate(clock.now())` (calendar-day bounds, not a 24h span).
   Future<Result<StreakRisk>> checkStreakAtRisk() async {
     try {
-      final consecutiveResult =
-          await _sessionRepository.getConsecutiveStudyDays();
+      final consecutiveResult = await _sessionRepository
+          .getConsecutiveStudyDays();
       if (consecutiveResult.isFailure) {
         _logger.w(
           'Failed to load consecutive study days for streak check',
@@ -105,8 +138,7 @@ class ProactiveEngagementTriggers {
       }
       final consecutiveDays = consecutiveResult.data ?? 0;
 
-      final todayResult =
-          await _sessionRepository.getByDate(_clock.now());
+      final todayResult = await _sessionRepository.getByDate(_clock.now());
       if (todayResult.isFailure) {
         _logger.w(
           'Failed to load today sessions for streak check',
@@ -118,11 +150,13 @@ class ProactiveEngagementTriggers {
         (s) => s.completed || s.actualDurationMs > 0,
       );
 
-      return Result.success(StreakRisk(
-        consecutiveDays: consecutiveDays,
-        studiedToday: studiedToday,
-        atRisk: consecutiveDays > 0 && !studiedToday,
-      ));
+      return Result.success(
+        StreakRisk(
+          consecutiveDays: consecutiveDays,
+          studiedToday: studiedToday,
+          atRisk: consecutiveDays > 0 && !studiedToday,
+        ),
+      );
     } catch (e) {
       _logger.w('checkStreakAtRisk failed', e);
       return Result.failure(e.toString());
@@ -132,17 +166,12 @@ class ProactiveEngagementTriggers {
   /// Number of spaced-repetition questions currently due for review.
   Future<Result<int>> getDueReviewCount({DateTime? asOf}) async {
     try {
-      final dueResult = await _spacedRepetitionService.getQuestionsDueForReview(
-        asOf: asOf ?? _clock.now(),
-      );
+      final dueResult = await _dueReviewCountLoader(asOf: asOf ?? _clock.now());
       if (dueResult.isFailure) {
-        _logger.w(
-          'Failed to load due-review questions',
-          dueResult.error,
-        );
+        _logger.w('Failed to load due-review questions', dueResult.error);
         return Result.failure(dueResult.error);
       }
-      return Result.success((dueResult.data ?? []).length);
+      return Result.success(dueResult.data ?? 0);
     } catch (e) {
       _logger.w('getDueReviewCount failed', e);
       return Result.failure(e.toString());
@@ -161,7 +190,7 @@ class ProactiveEngagementTriggers {
     DateTime? asOf,
   }) async {
     try {
-      final scheduledResult = await _plannerService.getScheduledLessons();
+      final scheduledResult = await _scheduledLessonsLoader();
       if (scheduledResult.isFailure) {
         _logger.w(
           'Failed to load scheduled lessons for pre-lesson check',
@@ -175,8 +204,7 @@ class ProactiveEngagementTriggers {
         if (s.completed || s.endTime != null) return false;
         if (!s.startTime.isAfter(now)) return false;
         return !s.startTime.isAfter(windowEnd);
-      }).toList()
-        ..sort((a, b) => a.startTime.compareTo(b.startTime));
+      }).toList()..sort((a, b) => a.startTime.compareTo(b.startTime));
       return Result.success(lessons);
     } catch (e) {
       _logger.w('getImminentLessons failed', e);
@@ -219,14 +247,16 @@ class ProactiveEngagementTriggers {
         imminentLessons = lessonsResult.data ?? [];
       }
 
-      return Result.success(ProactiveTriggerSummary(
-        consecutiveDays: consecutiveDays,
-        studiedToday: studiedToday,
-        streakAtRisk: streakAtRisk,
-        dueReviewCount: dueReviewCount,
-        revisionDue: dueReviewCount > 0,
-        imminentLessons: imminentLessons,
-      ));
+      return Result.success(
+        ProactiveTriggerSummary(
+          consecutiveDays: consecutiveDays,
+          studiedToday: studiedToday,
+          streakAtRisk: streakAtRisk,
+          dueReviewCount: dueReviewCount,
+          revisionDue: dueReviewCount > 0,
+          imminentLessons: imminentLessons,
+        ),
+      );
     } catch (e) {
       _logger.w('evaluateAll failed', e);
       return Result.failure(e.toString());
@@ -239,7 +269,7 @@ class ProactiveEngagementTriggers {
   /// - revision-due → `revision` (uses `nudgeRevisionNeeded`),
   /// - pre-lesson → `lessonReminder` per imminent lesson without an armed
   ///   OS alarm (uses `notificationUpcomingLessonBody`).
-  Future<Result<List<EngagementNudgeModel>>> buildTriggerNudges(
+  Future<Result<List<TriggerNudgeSpec>>> buildTriggerNudges(
     String studentId, {
     int preLessonWindowDays = 1,
     DateTime? asOf,
@@ -254,34 +284,34 @@ class ProactiveEngagementTriggers {
       }
       final summary = summaryResult.data!;
       final now = asOf ?? _clock.now();
-      final nudges = <EngagementNudgeModel>[];
+      final nudges = <TriggerNudgeSpec>[];
 
       if (summary.streakAtRisk) {
-        nudges.add(EngagementNudgeModel(
-          id: 'proactive_streak_${now.millisecondsSinceEpoch}_$studentId',
-          studentId: studentId,
-          nudgeType: NudgeType.planAdjustment.name,
-          message: _l10n.mentorContextStreakAtRisk(summary.consecutiveDays),
-          severity: summary.consecutiveDays >= 7
-              ? NudgeSeverity.high.name
-              : NudgeSeverity.medium.name,
-          sentAt: now,
-        ));
+        nudges.add(
+          TriggerNudgeSpec(
+            id: 'proactive_streak_${now.millisecondsSinceEpoch}_$studentId',
+            studentId: studentId,
+            nudgeType: 'planAdjustment',
+            message: _l10n.mentorContextStreakAtRisk(summary.consecutiveDays),
+            severity: summary.consecutiveDays >= 7 ? 'high' : 'medium',
+            sentAt: now,
+          ),
+        );
       }
 
       if (summary.revisionDue) {
-        nudges.add(EngagementNudgeModel(
-          id: 'proactive_revision_${now.millisecondsSinceEpoch}_$studentId',
-          studentId: studentId,
-          nudgeType: NudgeType.revision.name,
-          message: _l10n.nudgeRevisionNeeded(summary.dueReviewCount),
-          severity: summary.dueReviewCount >= 10
-              ? NudgeSeverity.high.name
-              : (summary.dueReviewCount >= 3
-                  ? NudgeSeverity.medium.name
-                  : NudgeSeverity.low.name),
-          sentAt: now,
-        ));
+        nudges.add(
+          TriggerNudgeSpec(
+            id: 'proactive_revision_${now.millisecondsSinceEpoch}_$studentId',
+            studentId: studentId,
+            nudgeType: 'revision',
+            message: _l10n.nudgeRevisionNeeded(summary.dueReviewCount),
+            severity: summary.dueReviewCount >= 10
+                ? 'high'
+                : (summary.dueReviewCount >= 3 ? 'medium' : 'low'),
+            sentAt: now,
+          ),
+        );
       }
 
       for (final lesson in summary.imminentLessons) {
@@ -289,20 +319,22 @@ class ProactiveEngagementTriggers {
         // app is backgrounded/terminated; persisting a second foreground
         // nudge would double-fire.
         if (lesson.reminderScheduled) continue;
-        final title = lesson.tutorMetadata?.topicTitle ??
-            lesson.topicId ??
-            'Lesson';
-        final timeStr =
-            DateFormat.jm(_l10n.localeName).format(lesson.startTime);
-        nudges.add(EngagementNudgeModel(
-          id: 'proactive_prelesson_${lesson.id}_${now.millisecondsSinceEpoch}',
-          studentId: studentId,
-          nudgeType: NudgeType.lessonReminder.name,
-          message: _l10n.notificationUpcomingLessonBody(title, timeStr),
-          severity: NudgeSeverity.low.name,
-          topicId: lesson.topicId,
-          sentAt: now,
-        ));
+        final title =
+            lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? 'Lesson';
+        final timeStr = DateFormat.jm(
+          _l10n.localeName,
+        ).format(lesson.startTime);
+        nudges.add(
+          TriggerNudgeSpec(
+            id: 'proactive_prelesson_${lesson.id}_${now.millisecondsSinceEpoch}',
+            studentId: studentId,
+            nudgeType: 'lessonReminder',
+            message: _l10n.notificationUpcomingLessonBody(title, timeStr),
+            severity: 'low',
+            topicId: lesson.topicId,
+            sentAt: now,
+          ),
+        );
       }
 
       return Result.success(nudges);
@@ -340,9 +372,8 @@ class ProactiveEngagementTriggers {
       var armed = 0;
       for (final lesson in lessons) {
         if (lesson.reminderScheduled) continue;
-        final title = lesson.tutorMetadata?.topicTitle ??
-            lesson.topicId ??
-            'Lesson';
+        final title =
+            lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? 'Lesson';
         final scheduleResult = await service.scheduleLessonReminder(
           sessionId: lesson.id,
           lessonTitle: title,
