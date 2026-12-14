@@ -21,6 +21,11 @@ class StudyTimerService {
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
+  // Guards completeSession/cancelSession against concurrent or repeated
+  // calls (e.g. reconcile-triggered completion racing the screen's own
+  // completion call on resume). Set synchronously before the first await
+  // so a second caller always observes it.
+  bool _isFinishing = false;
 
   StudyTimerService({
     required SessionRepository repository,
@@ -53,8 +58,14 @@ class StudyTimerService {
     _onTick.remove(callback);
   }
 
-  Result<void> reconcileElapsedMs(int expectedMs) {
-    if (!hasActiveSession || _isPaused) return Result.success(null);
+  /// Adds [expectedMs] of background time to the running session.
+  ///
+  /// Returns `true` in [Result.data] when the added time reaches the
+  /// planned duration and session completion was started, so callers
+  /// (e.g. the focus timer screen) know they must not call
+  /// [completeSession] again for the same boundary.
+  Result<bool> reconcileElapsedMs(int expectedMs) {
+    if (!hasActiveSession || _isPaused) return Result.success(false);
     _elapsedMs += expectedMs;
     // Reset the tick clock so the next periodic tick measures only
     // post-reconcile time. Without this, `_lastTickTime` still points
@@ -65,8 +76,9 @@ class StudyTimerService {
     if (_elapsedMs ~/ msPerSecond >= plannedSeconds) {
       _timer?.cancel();
       completeSession();
+      return Result.success(true);
     }
-    return Result.success(null);
+    return Result.success(false);
   }
 
   Future<Result<int>> getDailyCapMinutes() async {
@@ -215,79 +227,95 @@ class StudyTimerService {
   }
 
   Future<Result<Session>> completeSession() async {
+    if (_isFinishing) {
+      return Result.failure('Already_finishing');
+    }
     if (_currentSession == null) {
       return Result.failure('No_active_session');
     }
 
-    _timer?.cancel();
-    final now = _clock.now();
-    _currentSession = _currentSession!.copyWith(
-      endTime: now,
-      actualDurationMs: _elapsedMs,
-      completed: true,
-    );
-
-    final saveResult =
-        await _repository.save(_currentSession!.id, _currentSession!);
-    if (saveResult.isFailure) {
-      _logger.w('Failed to persist completed session', saveResult.error);
-      return Result.failure(saveResult.error);
-    }
-
-    final completed = _currentSession!;
-    final elapsedMs = _elapsedMs;
-    _currentSession = null;
-    _elapsedMs = 0;
-    _isPaused = false;
-
-    // Sub-minute completions are not announced: the localized
-    // body only carries whole minutes, so anything shorter would
-    // render as "0 minutes".
-    if (elapsedMs >= msPerMinute) {
-      final notifResult = await _notificationService?.showSessionComplete(
-        id: _clock.now().millisecondsSinceEpoch.remainder(100000),
-        minutes: elapsedMs ~/ msPerMinute,
+    _isFinishing = true;
+    try {
+      _timer?.cancel();
+      final now = _clock.now();
+      _currentSession = _currentSession!.copyWith(
+        endTime: now,
+        actualDurationMs: _elapsedMs,
+        completed: true,
       );
-      if (notifResult?.isFailure ?? true) {
-        _logger.w('Failed to show session complete notification');
+
+      final saveResult =
+          await _repository.save(_currentSession!.id, _currentSession!);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist completed session', saveResult.error);
+        return Result.failure(saveResult.error);
       }
-    }
 
-    for (final cb in _onSessionComplete) {
-      cb(completed);
-    }
+      final completed = _currentSession!;
+      final elapsedMs = _elapsedMs;
+      _currentSession = null;
+      _elapsedMs = 0;
+      _isPaused = false;
 
-    _logger.i('Session completed: ${completed.id}');
-    return Result.success(completed);
+      // Sub-minute completions are not announced: the localized
+      // body only carries whole minutes, so anything shorter would
+      // render as "0 minutes".
+      if (elapsedMs >= msPerMinute) {
+        final notifResult = await _notificationService?.showSessionComplete(
+          id: _clock.now().millisecondsSinceEpoch.remainder(100000),
+          minutes: elapsedMs ~/ msPerMinute,
+        );
+        if (notifResult?.isFailure ?? true) {
+          _logger.w('Failed to show session complete notification');
+        }
+      }
+
+      for (final cb in _onSessionComplete) {
+        cb(completed);
+      }
+
+      _logger.i('Session completed: ${completed.id}');
+      return Result.success(completed);
+    } finally {
+      _isFinishing = false;
+    }
   }
 
   Future<Result<Session>> cancelSession() async {
+    if (_isFinishing) {
+      return Result.failure('Already_finishing');
+    }
     if (_currentSession == null) {
       return Result.failure('No_active_session');
     }
 
-    _timer?.cancel();
-    final now = _clock.now();
-    _currentSession = _currentSession!.copyWith(
-      endTime: now,
-      actualDurationMs: _elapsedMs,
-      completed: false,
-    );
+    _isFinishing = true;
+    try {
+      _timer?.cancel();
+      final now = _clock.now();
+      _currentSession = _currentSession!.copyWith(
+        endTime: now,
+        actualDurationMs: _elapsedMs,
+        completed: false,
+      );
 
-    final saveResult =
-        await _repository.save(_currentSession!.id, _currentSession!);
-    if (saveResult.isFailure) {
-      _logger.w('Failed to persist cancelled session', saveResult.error);
-      return Result.failure(saveResult.error);
+      final saveResult =
+          await _repository.save(_currentSession!.id, _currentSession!);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist cancelled session', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
+
+      final cancelled = _currentSession!;
+      _currentSession = null;
+      _elapsedMs = 0;
+      _isPaused = false;
+
+      _logger.i('Session cancelled: ${cancelled.id}');
+      return Result.success(cancelled);
+    } finally {
+      _isFinishing = false;
     }
-
-    final cancelled = _currentSession!;
-    _currentSession = null;
-    _elapsedMs = 0;
-    _isPaused = false;
-
-    _logger.i('Session cancelled: ${cancelled.id}');
-    return Result.success(cancelled);
   }
 
   Future<Result<int>> getTodayDurationMs() async {

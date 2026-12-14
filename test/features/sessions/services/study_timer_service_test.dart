@@ -353,6 +353,29 @@ void main() {
         await svc.completeSession();
         expect(fakeNotifications.showSessionCompleteCalls, 0);
       });
+
+      test('is idempotent under concurrent calls', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        var completions = 0;
+        service.addOnSessionComplete((_) => completions++);
+        final results = await Future.wait([
+          service.completeSession(),
+          service.completeSession(),
+        ]);
+        expect(results.where((r) => r.isSuccess).length, 1);
+        expect(completions, 1);
+        expect(service.hasActiveSession, isFalse);
+      });
+
+      test('concurrent calls persist the session only once', () async {
+        final countingRepo = _CountingSaveRepository();
+        final svc = TestableStudyTimerService(repository: countingRepo);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        await Future.wait([svc.completeSession(), svc.completeSession()]);
+        // One save for startSession plus exactly one for the completion.
+        expect(countingRepo.saveCalls, 2);
+      });
     });
 
     group('cancelSession', () {
@@ -387,6 +410,29 @@ void main() {
         expect(service.elapsedMs, 0);
         expect(service.isPaused, isFalse);
       });
+
+      test('is idempotent under concurrent calls', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        final results = await Future.wait([
+          service.cancelSession(),
+          service.cancelSession(),
+        ]);
+        expect(results.where((r) => r.isSuccess).length, 1);
+        expect(service.hasActiveSession, isFalse);
+      });
+
+      test('a racing complete and cancel finishes only once', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        var completions = 0;
+        service.addOnSessionComplete((_) => completions++);
+        final results = await Future.wait([
+          service.completeSession(),
+          service.cancelSession(),
+        ]);
+        expect(results.where((r) => r.isSuccess).length, 1);
+        expect(completions, lessThanOrEqualTo(1));
+        expect(service.hasActiveSession, isFalse);
+      });
     });
 
     group('reconcileElapsedMs', () {
@@ -419,6 +465,41 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         final storedResult = await repository.get(sessionId);
         expect(storedResult.data!.completed, isTrue);
+      });
+
+      test('reports completion when the boundary is reached', () async {
+        await service.startSession(plannedDurationMinutes: 1);
+        final result = service.reconcileElapsedMs(120000);
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(service.hasActiveSession, isFalse);
+      });
+
+      test('reports no completion below the planned duration', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        final result = service.reconcileElapsedMs(5000);
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isFalse);
+        expect(service.hasActiveSession, isTrue);
+      });
+
+      test('resume past the planned duration completes exactly once', () async {
+        await service.startSession(
+          plannedDurationMinutes: 1,
+          studentId: 'student-1',
+        );
+        var completions = 0;
+        service.addOnSessionComplete((_) => completions++);
+        // Screen path: reconcile first, then the screen's own
+        // completeSession call for the same boundary.
+        final reconcileResult = service.reconcileElapsedMs(120000);
+        expect(reconcileResult.data, isTrue);
+        final secondResult = await service.completeSession();
+        await Future<void>.delayed(Duration.zero);
+        expect(secondResult.isFailure, isTrue);
+        expect(completions, 1);
+        expect(service.hasActiveSession, isFalse);
       });
 
       test('does not double-count a background gap on the next tick', () {
@@ -1239,6 +1320,18 @@ class _SaveFailingRepository extends SessionRepository {
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats() async =>
       Result.success({});
+}
+
+/// Counts save calls so tests can assert a session is persisted once
+/// even when completion is requested concurrently.
+class _CountingSaveRepository extends FakeSessionRepository {
+  int saveCalls = 0;
+
+  @override
+  Future<Result<void>> save(String key, Session session) async {
+    saveCalls++;
+    return super.save(key, session);
+  }
 }
 
 class _FakeNotificationService extends NotificationService {

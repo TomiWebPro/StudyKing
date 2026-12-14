@@ -114,8 +114,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (expectedMs > 2000) {
       final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
       final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-      _service.reconcileElapsedMs(clampedMs);
-      if (_service.elapsedMs >= maxPlannedMs) {
+      final reconcileResult = _service.reconcileElapsedMs(clampedMs);
+      final didTriggerCompletion = reconcileResult.data ?? false;
+      if (!didTriggerCompletion &&
+          _service.hasActiveSession &&
+          _service.elapsedMs >= maxPlannedMs) {
         _service.completeSession();
       }
       _checkMidSessionCap();
