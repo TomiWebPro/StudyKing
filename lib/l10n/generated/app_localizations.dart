@@ -9197,6 +9197,12 @@ abstract class AppLocalizations {
   /// **'Selected sections will be completely overwritten.'**
   String get selectedBoxesWillBeOverwritten;
 
+  /// Warning shown when restoring the settings section: the local AI provider/endpoints paired with the stored API key are kept instead of the backup's
+  ///
+  /// In en, this message translates to:
+  /// **'Your current AI provider and endpoints will be kept: a backup cannot replace the provider paired with your stored API key.'**
+  String get restoreKeepsLocalApiEndpoint;
+
   /// Title for automatic backup settings
   ///
   /// In en, this message translates to:

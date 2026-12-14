@@ -5594,6 +5594,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Selected sections will be completely overwritten.';
 
   @override
+  String get restoreKeepsLocalApiEndpoint =>
+      'Your current AI provider and endpoints will be kept: a backup cannot replace the provider paired with your stored API key.';
+
+  @override
   String get autoBackup => 'Automatic Backup';
 
   @override
