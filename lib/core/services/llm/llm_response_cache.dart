@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:studyking/core/data/hive_initializer.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -12,22 +13,125 @@ import 'package:studyking/core/utils/string_extensions.dart';
 
 class LlmResponseCache {
   static final Logger _logger = const Logger('LlmResponseCache');
+
+  LlmResponseCache({
+    this.maxEntries = CacheConfig.llmResponseCacheMaxEntries,
+    this.maxResponseBytes = CacheConfig.llmResponseCacheMaxResponseBytes,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now {
+    assert(maxEntries >= 0, 'maxEntries must not be negative');
+    assert(maxResponseBytes >= 0, 'maxResponseBytes must not be negative');
+  }
+
+  /// Maximum number of entries retained. Writes evict expired entries
+  /// first, then the oldest entries, so the box stays bounded within a
+  /// session and not only across app launches.
+  final int maxEntries;
+
+  /// Responses encoded as more than this many UTF-8 bytes are skipped.
+  final int maxResponseBytes;
+
+  final DateTime Function() _clock;
+
   Box<Map>? _box;
 
   Future<void> init() async {
-    if(kIsWeb) return;
+    if (kIsWeb) return;
     try {
       final box = await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final expired = box.toMap().entries.where((entry) {
-        final expiresAt = entry.value['expiresAt'];
-        return expiresAt is! int || expiresAt <= now;
-      }).map((entry) => entry.key).toList();
-      await box.deleteAll(expired);
+      final now = _clock().millisecondsSinceEpoch;
+      final snapshot = box.toMap();
+      final keysToDelete = _expiredKeys(snapshot, now);
+      final remaining = snapshot.length - keysToDelete.length;
+      if (remaining > maxEntries) {
+        keysToDelete.addAll(
+          _oldestKeys(
+            snapshot,
+            remaining - maxEntries,
+            exclude: keysToDelete.toSet(),
+          ),
+        );
+      }
+      await box.deleteAll(keysToDelete);
       _box = box;
     } catch (e, stackTrace) {
       _logger.w('Could not initialize response cache', e, stackTrace);
     }
+  }
+
+  static List<dynamic> _expiredKeys(
+    Map<dynamic, Map<dynamic, dynamic>> entries,
+    int nowMs,
+  ) {
+    return entries.entries
+        .where((entry) {
+          final expiresAt = entry.value['expiresAt'];
+          return expiresAt is! int || expiresAt <= nowMs;
+        })
+        .map((entry) => entry.key)
+        .toList();
+  }
+
+  static int _createdAtMs(Map<dynamic, dynamic> entry) {
+    final createdAt = entry['createdAt'];
+    if (createdAt is int) return createdAt;
+    final expiresAt = entry['expiresAt'];
+    return expiresAt is int ? expiresAt : 0;
+  }
+
+  /// Keys of the [count] oldest entries, oldest `createdAt` first.
+  /// Insertion order breaks ties (entries written within the same
+  /// millisecond), so eviction is deterministic.
+  static List<dynamic> _oldestKeys(
+    Map<dynamic, Map<dynamic, dynamic>> entries,
+    int count, {
+    Set<dynamic> exclude = const <dynamic>{},
+  }) {
+    if (count <= 0) return const <dynamic>[];
+    final indexed = <({int index, dynamic key, int createdAt})>[];
+    var index = 0;
+    for (final entry in entries.entries) {
+      if (!exclude.contains(entry.key)) {
+        indexed.add((
+          index: index,
+          key: entry.key,
+          createdAt: _createdAtMs(entry.value),
+        ));
+      }
+      index++;
+    }
+    indexed.sort((a, b) {
+      final byAge = a.createdAt.compareTo(b.createdAt);
+      return byAge != 0 ? byAge : a.index.compareTo(b.index);
+    });
+    return indexed.take(count).map((entry) => entry.key).toList();
+  }
+
+  /// Keys to remove before inserting [insertingKey]: every expired
+  /// entry, plus enough oldest live entries to keep the box within
+  /// [maxEntries] after the insert. Overwriting an existing key does
+  /// not count as a new entry and never evicts itself.
+  List<dynamic> _keysToEvictForInsert(
+    Map<dynamic, Map<dynamic, dynamic>> snapshot,
+    dynamic insertingKey,
+    int nowMs,
+  ) {
+    final keysToDelete = _expiredKeys(
+      snapshot,
+      nowMs,
+    ).where((key) => key != insertingKey).toList();
+    final remaining = snapshot.length - keysToDelete.length;
+    final projected = remaining + (snapshot.containsKey(insertingKey) ? 0 : 1);
+    if (projected > maxEntries) {
+      keysToDelete.addAll(
+        _oldestKeys(
+          snapshot,
+          projected - maxEntries,
+          exclude: {...keysToDelete.toSet(), insertingKey},
+        ),
+      );
+    }
+    return keysToDelete;
   }
 
   Future<void> _write(Future<void> Function() action) async {
@@ -54,7 +158,7 @@ class LlmResponseCache {
     final expiresAt = entry['expiresAt'];
     final response = entry['response'];
     if (expiresAt is! int ||
-        expiresAt <= DateTime.now().millisecondsSinceEpoch ||
+        expiresAt <= _clock().millisecondsSinceEpoch ||
         response is! String) {
       unawaited(_write(() => _box!.delete(key)));
       return null;
@@ -70,14 +174,44 @@ class LlmResponseCache {
     Duration ttl = const Duration(minutes: 10),
   }) {
     if (_box == null || !_box!.isOpen) return;
+    if (maxEntries <= 0) {
+      _logger.w('Skipping response cache write: cache is disabled');
+      return;
+    }
+    final responseBytes = utf8.encode(response).length;
+    if (responseBytes > maxResponseBytes) {
+      _logger.w(
+        'Skipping oversized response cache write '
+        '($responseBytes > $maxResponseBytes bytes)',
+      );
+      return;
+    }
     final key = buildKey(modelId, systemPrompt, message);
-    final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
-    unawaited(_write(() => _box!.put(key, {
-      'response': response,
-      'expiresAt': expiresAt,
-      'createdAt': DateTime.now().millisecondsSinceEpoch,
-      'modelId': modelId,
-    })));
+    final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
+    final expiresAt = now.add(ttl).millisecondsSinceEpoch;
+    // Prune expired entries and evict the oldest entries on write so
+    // the box stays bounded during the session, not only at startup.
+    final keysToDelete = _keysToEvictForInsert(_box!.toMap(), key, nowMs);
+    unawaited(
+      _write(() async {
+        // Invoke both operations before awaiting either: Hive applies
+        // them to its in-memory map synchronously, so invoking delete
+        // and put up front keeps the snapshot taken by the next set()
+        // consistent with this write.
+        final deleteFuture = keysToDelete.isEmpty
+            ? null
+            : _box!.deleteAll(keysToDelete);
+        final putFuture = _box!.put(key, {
+          'response': response,
+          'expiresAt': expiresAt,
+          'createdAt': nowMs,
+          'modelId': modelId,
+        });
+        await deleteFuture;
+        await putFuture;
+      }),
+    );
   }
 
   void invalidate(String modelId) {

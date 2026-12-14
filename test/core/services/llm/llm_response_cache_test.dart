@@ -240,5 +240,157 @@ void main() {
       expect(cache.get('model-a', 'sp', 'msg2'), equals('resp2'));
       expect(cache.size, equals(2));
     });
+
+    test('size stays bounded after many set calls', () async {
+      final bounded = LlmResponseCache(maxEntries: 3);
+      await bounded.init();
+      bounded.clear();
+
+      for (var i = 0; i < 10; i++) {
+        bounded.set('model-a', 'sp', 'msg-$i', 'resp-$i');
+      }
+
+      expect(bounded.size, equals(3));
+      // Oldest entries are evicted; the newest ones survive.
+      expect(bounded.get('model-a', 'sp', 'msg-0'), isNull);
+      expect(bounded.get('model-a', 'sp', 'msg-6'), isNull);
+      expect(bounded.get('model-a', 'sp', 'msg-7'), equals('resp-7'));
+      expect(bounded.get('model-a', 'sp', 'msg-9'), equals('resp-9'));
+    });
+
+    test('evicts the oldest live entry when over capacity', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 2, clock: () => now);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set('model-a', 'sp', 'oldest', 'resp-oldest');
+      now = now.add(const Duration(seconds: 1));
+      bounded.set('model-a', 'sp', 'middle', 'resp-middle');
+      now = now.add(const Duration(seconds: 1));
+      bounded.set('model-a', 'sp', 'newest', 'resp-newest');
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'oldest'), isNull);
+      expect(bounded.get('model-a', 'sp', 'middle'), equals('resp-middle'));
+      expect(bounded.get('model-a', 'sp', 'newest'), equals('resp-newest'));
+    });
+
+    test('prunes expired entries on set without a restart', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 10, clock: () => now);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set(
+        'model-a',
+        'sp',
+        'short-lived',
+        'resp-short',
+        ttl: const Duration(minutes: 5),
+      );
+      bounded.set(
+        'model-a',
+        'sp',
+        'long-lived',
+        'resp-long',
+        ttl: const Duration(hours: 24),
+      );
+      expect(bounded.size, equals(2));
+
+      now = now.add(const Duration(minutes: 10));
+      bounded.set(
+        'model-a',
+        'sp',
+        'fresh',
+        'resp-fresh',
+        ttl: const Duration(hours: 24),
+      );
+
+      // The expired entry is gone even though capacity was not reached
+      // and get() was never called for it in between.
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'long-lived'), equals('resp-long'));
+      expect(bounded.get('model-a', 'sp', 'fresh'), equals('resp-fresh'));
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'short-lived'), isNull);
+    });
+
+    test('evicts expired entries before live entries', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 2, clock: () => now);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set(
+        'model-a',
+        'sp',
+        'expiring',
+        'resp-expiring',
+        ttl: const Duration(minutes: 5),
+      );
+      now = now.add(const Duration(seconds: 1));
+      bounded.set(
+        'model-a',
+        'sp',
+        'live',
+        'resp-live',
+        ttl: const Duration(hours: 24),
+      );
+
+      now = now.add(const Duration(minutes: 10));
+      bounded.set(
+        'model-a',
+        'sp',
+        'newest',
+        'resp-newest',
+        ttl: const Duration(hours: 24),
+      );
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'live'), equals('resp-live'));
+      expect(bounded.get('model-a', 'sp', 'newest'), equals('resp-newest'));
+      expect(bounded.get('model-a', 'sp', 'expiring'), isNull);
+    });
+
+    test('overwriting an existing key does not evict other entries', () async {
+      final bounded = LlmResponseCache(maxEntries: 2);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set('model-a', 'sp', 'msg-a', 'resp-a');
+      bounded.set('model-a', 'sp', 'msg-b', 'resp-b');
+      bounded.set('model-a', 'sp', 'msg-a', 'resp-a-updated');
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'msg-a'), equals('resp-a-updated'));
+      expect(bounded.get('model-a', 'sp', 'msg-b'), equals('resp-b'));
+    });
+
+    test('skips responses larger than the byte cap', () async {
+      final bounded = LlmResponseCache(maxResponseBytes: 4);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set('model-a', 'sp', 'too-big', '12345');
+      expect(bounded.size, equals(0));
+      expect(bounded.get('model-a', 'sp', 'too-big'), isNull);
+
+      bounded.set('model-a', 'sp', 'fits', '1234');
+      expect(bounded.get('model-a', 'sp', 'fits'), equals('1234'));
+    });
+
+    test('init bounds a pre-existing oversized box', () async {
+      for (var i = 0; i < 5; i++) {
+        cache.set('model-a', 'sp', 'pre-$i', 'resp-$i');
+      }
+      expect(cache.size, equals(5));
+
+      final bounded = LlmResponseCache(maxEntries: 2);
+      await bounded.init();
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'pre-4'), equals('resp-4'));
+    });
   });
 }
