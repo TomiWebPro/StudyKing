@@ -48,7 +48,7 @@ class _FakeLlmService extends LlmService {
   }
 }
 
-ConversationManager buildManager(_FakeLlmService llm) {
+ConversationManager buildManager(LlmService llm) {
   return ConversationManager(
     llmService: llm,
     modelId: 'm',
