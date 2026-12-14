@@ -1043,7 +1043,7 @@ void main() {
     });
 
     group('validation edge cases', () {
-      testWidgets('handles null markscheme gracefully', (tester) async {
+      testWidgets('refuses to record attempt for null markscheme question', (tester) async {
         final now = DateTime.now();
         final qWithNullMarkscheme = Question(
           id: 'q-null',
@@ -1070,10 +1070,13 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
 
-      testWidgets('handles empty correctAnswer in markscheme', (tester) async {
+      testWidgets('refuses to record attempt for empty correctAnswer question', (tester) async {
         final now = DateTime.now();
         final qWithEmptyMarkscheme = Question(
           id: 'q-empty',
@@ -1100,7 +1103,10 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
     });
 
