@@ -21,6 +21,10 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/data/models/student_profile_model.dart';
+import 'package:studyking/core/data/repositories/student_profile_repository.dart';
+import 'package:studyking/core/providers/student_profile_providers.dart'
+    show studentProfileRepositoryProvider;
 
 
 class _FakeClock implements Clock {
@@ -55,6 +59,21 @@ class _FakeLlmService extends LlmService {
   }) async {
     if (shouldThrow) return Result.failure('Simulated LLM error');
     return Result.success('{"score": 0.8, "explanation": "Good job"}');
+  }
+}
+
+class _FakeStudentProfileRepository extends StudentProfileRepository {
+  final Map<String, StudentProfileModel> _store = {};
+
+  @override
+  Future<Result<StudentProfileModel?>> getProfile(String studentId) async {
+    return Result.success(_store[studentId]);
+  }
+
+  @override
+  Future<Result<void>> saveProfile(StudentProfileModel profile) async {
+    _store[profile.studentId] = profile;
+    return Result.success(null);
   }
 }
 
@@ -339,6 +358,21 @@ void main() {
       final a = container.read(tutorServiceProvider);
       final b = container.read(tutorServiceProvider);
       expect(a, same(b));
+    });
+
+    test('behavioral: studentProfileRepository override is wired through', () {
+      final fakeRepo = _FakeStudentProfileRepository();
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_FakeLlmService()),
+          studentProfileRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+      final service = container.read(tutorServiceProvider);
+      expect(service, isA<TutorService>());
+      expect(container.read(studentProfileRepositoryProvider), same(fakeRepo));
+      expect(container.read(tutorServiceProvider), same(service));
     });
 
     test('behavioral: clock override is wired through', () {

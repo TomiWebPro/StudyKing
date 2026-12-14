@@ -7,12 +7,15 @@ import 'package:studyking/core/services/student_profile_service.dart';
 class _FakeStudentProfileRepository extends StudentProfileRepository {
   final Map<String, StudentProfileModel> _store = {};
   bool failSave = false;
+  bool failGet = false;
+  bool failClear = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<StudentProfileModel?>> getProfile(String studentId) async {
+    if (failGet) return Result.failure('simulated read failure');
     return Result.success(_store[studentId]);
   }
 
@@ -25,6 +28,7 @@ class _FakeStudentProfileRepository extends StudentProfileRepository {
 
   @override
   Future<Result<void>> clearProfile(String studentId) async {
+    if (failClear) return Result.failure('simulated clear failure');
     _store.remove(studentId);
     return Result.success(null);
   }
@@ -127,6 +131,50 @@ void main() {
       expect(result.data!.goals, isNotEmpty);
       expect(result.data!.fatigueLevel, 'low');
     });
+
+    test('truncates goals longer than 120 chars (behavioral)', () async {
+      final longTopic = 'x' * 150;
+      final result = await service.updateFromSummary(
+        studentId: 'stu-long',
+        summary: 'Student will learn $longTopic in 30 days.',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.goals, isNotEmpty);
+      expect(result.data!.goals.every((g) => g.length <= 120), isTrue);
+    });
+
+    test('falls back to roadmap sentence when no explicit goal matches (behavioral)',
+        () async {
+      final longRoadmapSentence = 'roadmap ${'y' * 140} for revision';
+      final result = await service.updateFromSummary(
+        studentId: 'stu-roadmap',
+        // Leading '.' exercises the empty-sentence skip; the roadmap
+        // sentence itself is >120 chars so it is stored truncated.
+        summary: '. The student follows a $longRoadmapSentence plan.',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.goals, isNotEmpty);
+      expect(result.data!.goals.single.length, lessThanOrEqualTo(120));
+      expect(result.data!.goals.single, contains('roadmap'));
+    });
+
+    test('extracts analogies and text preferences (behavioral)', () async {
+      final result = await service.updateFromSummary(
+        studentId: 'stu-methods',
+        summary:
+            'The student loves analogies and prefers text explanations over diagrams.',
+      );
+      expect(result.data!.preferredMethods, contains('analogies'));
+      expect(result.data!.preferredMethods, contains('text'));
+    });
+
+    test('maps reversed high fatigue phrasing to high (behavioral)', () async {
+      final result = await service.updateFromSummary(
+        studentId: 'stu-fatigue',
+        summary: 'The student reports high fatigue after evening study.',
+      );
+      expect(result.data!.fatigueLevel, 'high');
+    });
   });
 
   group('StudentProfileService.getProfile / buildPromptBlock / clear', () {
@@ -156,6 +204,38 @@ void main() {
       expect(block.isSuccess, isTrue);
       expect(block.data, contains('Student profile'));
       expect(block.data, contains('Chemistry'));
+    });
+
+    test('default-constructed service degrades to null when read fails (behavioral)',
+        () async {
+      // No repository injected: the real repository's box is not open in
+      // this test isolate, so getProfile fails and the service must log
+      // and return success with null instead of throwing.
+      final defaultService = StudentProfileService();
+      final loaded = await defaultService.getProfile('stu-unknown');
+      expect(loaded.isSuccess, isTrue);
+      expect(loaded.data, isNull);
+    });
+
+    test('getProfile returns success null when the repository read fails',
+        () async {
+      fakeRepo.failGet = true;
+      final loaded = await service.getProfile('stu-1');
+      expect(loaded.isSuccess, isTrue);
+      expect(loaded.data, isNull);
+    });
+
+    test('clearProfile logs but does not throw when the repository clear fails',
+        () async {
+      await service.updateFromSummary(
+        studentId: 'stu-1',
+        summary: 'My goal is to learn Chemistry.',
+      );
+      fakeRepo.failClear = true;
+      final cleared = await service.clearProfile('stu-1');
+      // Best-effort clear: failure is logged, the Result still succeeds so
+      // callers (e.g. LongTermMemory.clearStudentMemory) never break.
+      expect(cleared.isSuccess, isTrue);
     });
 
     test('clearProfile removes stored signals', () async {

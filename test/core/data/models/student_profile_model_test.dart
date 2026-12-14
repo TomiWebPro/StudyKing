@@ -69,6 +69,49 @@ void main() {
       expect(restored.isEmpty, isTrue);
     });
 
+    test('copyWith with no arguments retains every field (behavioral)', () {
+      final profile = StudentProfileModel(
+        studentId: 'stu-1',
+        goals: ['g1'],
+        preferredMethods: ['visual'],
+        workloadLimitMinutesPerDay: 90,
+        maxSessionMinutes: 30,
+        commitments: ['exam soon'],
+        fatigueLevel: 'medium',
+        summaryCount: 3,
+      );
+      final unchanged = profile.copyWith();
+      expect(unchanged.studentId, 'stu-1');
+      expect(unchanged.goals, ['g1']);
+      expect(unchanged.preferredMethods, ['visual']);
+      expect(unchanged.workloadLimitMinutesPerDay, 90);
+      expect(unchanged.maxSessionMinutes, 30);
+      expect(unchanged.commitments, ['exam soon']);
+      expect(unchanged.fatigueLevel, 'medium');
+      expect(unchanged.summaryCount, 3);
+    });
+
+    test('copyWith can clear nullable fields back to null (behavioral)', () {
+      final profile = StudentProfileModel(
+        studentId: 'stu-1',
+        workloadLimitMinutesPerDay: 90,
+        maxSessionMinutes: 30,
+        fatigueLevel: 'high',
+      );
+      final cleared = profile.copyWith(
+        maxSessionMinutes: () => 45,
+        workloadLimitMinutesPerDay: () => null,
+        fatigueLevel: () => null,
+      );
+      expect(cleared.maxSessionMinutes, 45);
+      expect(cleared.workloadLimitMinutesPerDay, isNull);
+      expect(cleared.fatigueLevel, isNull);
+      // Original is untouched (copyWith does not mutate).
+      expect(profile.workloadLimitMinutesPerDay, 90);
+      expect(profile.maxSessionMinutes, 30);
+      expect(profile.fatigueLevel, 'high');
+    });
+
     test('copyWith overrides provided fields', () {
       final profile = StudentProfileModel.empty('stu-1');
       final updated = profile.copyWith(

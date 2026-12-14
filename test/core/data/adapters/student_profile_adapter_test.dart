@@ -62,6 +62,60 @@ void main() {
       await box.close();
     });
 
+    test('read() deserializes from disk after close and reopen (behavioral)', () async {
+      // box.get() right after put() returns the cached in-memory object and
+      // never calls adapter.read(); closing and reopening the box forces
+      // Hive to deserialize via read() so every field branch executes.
+      var box = await Hive.openBox<StudentProfileModel>('sp_reopen');
+      final updated = DateTime(2026, 6, 2, 9, 30);
+      await box.put(
+        'stu-9',
+        StudentProfileModel(
+          studentId: 'stu-9',
+          goals: ['learn biology in 90 days'],
+          preferredMethods: ['visual', 'practice'],
+          workloadLimitMinutesPerDay: 60,
+          maxSessionMinutes: 30,
+          commitments: ['exam 2026-07-01'],
+          fatigueLevel: 'medium',
+          updatedAt: updated,
+          summaryCount: 4,
+        ),
+      );
+      await box.close();
+
+      box = await Hive.openBox<StudentProfileModel>('sp_reopen');
+      final restored = box.get('stu-9')!;
+      expect(restored.studentId, 'stu-9');
+      expect(restored.goals, ['learn biology in 90 days']);
+      expect(restored.preferredMethods, ['visual', 'practice']);
+      expect(restored.workloadLimitMinutesPerDay, 60);
+      expect(restored.maxSessionMinutes, 30);
+      expect(restored.commitments, ['exam 2026-07-01']);
+      expect(restored.fatigueLevel, 'medium');
+      expect(restored.updatedAt, updated);
+      expect(restored.summaryCount, 4);
+      await box.close();
+    });
+
+    test('read() applies defaults for empty profile after reopen', () async {
+      var box = await Hive.openBox<StudentProfileModel>('sp_reopen_empty');
+      await box.put('stu-10', StudentProfileModel.empty('stu-10'));
+      await box.close();
+
+      box = await Hive.openBox<StudentProfileModel>('sp_reopen_empty');
+      final restored = box.get('stu-10')!;
+      expect(restored.studentId, 'stu-10');
+      expect(restored.goals, isEmpty);
+      expect(restored.preferredMethods, isEmpty);
+      expect(restored.commitments, isEmpty);
+      expect(restored.workloadLimitMinutesPerDay, isNull);
+      expect(restored.fatigueLevel, isNull);
+      expect(restored.summaryCount, 0);
+      expect(restored.isEmpty, isTrue);
+      await box.close();
+    });
+
     test('write/read with defaults', () async {
       final box = await Hive.openBox<StudentProfileModel>('sp_def');
       final profile = StudentProfileModel.empty('stu-2');

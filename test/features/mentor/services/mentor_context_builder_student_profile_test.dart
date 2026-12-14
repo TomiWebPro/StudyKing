@@ -103,12 +103,14 @@ class _FakeQuestionRepo extends QuestionRepository {
 class _FakeStudentProfileRepo extends StudentProfileRepository {
   StudentProfileModel? stored;
   bool fail = false;
+  bool throwOnGet = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<StudentProfileModel?>> getProfile(String studentId) async {
+    if (throwOnGet) throw StateError('simulated profile read explosion');
     if (fail) return Result.failure('simulated profile read failure');
     return Result.success(stored);
   }
@@ -173,6 +175,14 @@ void main() {
 
     test('degrades gracefully when profile read fails', () async {
       final repo = _FakeStudentProfileRepo()..fail = true;
+      final builder = build(profileRepo: repo);
+      final result = await builder.buildContextPrompt();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNot(contains('Student profile (evolving')));
+    });
+
+    test('degrades gracefully when profile read throws (behavioral)', () async {
+      final repo = _FakeStudentProfileRepo()..throwOnGet = true;
       final builder = build(profileRepo: repo);
       final result = await builder.buildContextPrompt();
       expect(result.isSuccess, isTrue);

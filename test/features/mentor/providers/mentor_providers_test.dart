@@ -2,7 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart' show defaultModelForProvider;
 import 'package:studyking/core/providers/app_providers.dart' show llmProviderProvider, l10nProvider, selectedModelProvider;
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show ConversationMemory, LlmConfiguration, LlmProvider, LlmService;
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/providers/student_profile_providers.dart'
+    show studentProfileRepositoryProvider;
+import 'package:studyking/core/data/models/student_profile_model.dart';
+import 'package:studyking/core/data/repositories/student_profile_repository.dart';
+import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
@@ -13,6 +20,46 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _FakeLlmService extends LlmService {
+  _FakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('ok');
+  }
+}
+
+class _FakeStudentProfileRepository extends StudentProfileRepository {
+  final Map<String, StudentProfileModel> _store = {};
+
+  @override
+  Future<Result<StudentProfileModel?>> getProfile(String studentId) async {
+    return Result.success(_store[studentId]);
+  }
+
+  @override
+  Future<Result<void>> saveProfile(StudentProfileModel profile) async {
+    _store[profile.studentId] = profile;
+    return Result.success(null);
+  }
+}
 
 class _FakeAttemptRepo extends AttemptRepository {
   final List<StudentAttempt> _attempts;
@@ -331,6 +378,26 @@ void main() {
 
       final trackerAfterUpdate = container.read(mentorProgressTrackerProvider);
       expect(trackerAfterUpdate, isA<StudyProgressTracker>());
+    });
+
+    test('mentorServiceProvider wires overridden studentProfileRepository (behavioral)',
+        () async {
+      final fakeRepo = _FakeStudentProfileRepository();
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_FakeLlmService()),
+          studentProfileRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final service = container.read(mentorServiceProvider('stu-1'));
+      expect(service, isA<MentorService>());
+      // Overridden repository is the instance the factory received.
+      expect(container.read(studentProfileRepositoryProvider), same(fakeRepo));
+      // Family provider is cached per studentId (behavioral singleton).
+      expect(container.read(mentorServiceProvider('stu-1')), same(service));
+      expect(container.read(mentorServiceProvider('stu-2')), isNot(same(service)));
     });
 
     test('mentorProgressTrackerProvider l10nProvider reset to null', () async {

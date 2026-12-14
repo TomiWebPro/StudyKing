@@ -83,6 +83,52 @@ class _FakeProfileRepo extends StudentProfileRepository {
   }
 }
 
+/// Profile service whose failure modes can be switched per test so the
+/// LongTermMemory best-effort branches (log-and-continue, log-and-fail)
+/// are exercised without touching Hive.
+class _ControllableProfileService extends StudentProfileService {
+  bool initThrows = false;
+  bool updateThrows = false;
+  bool updateFails = false;
+  bool getThrows = false;
+  bool getFails = false;
+  bool clearThrows = false;
+  bool clearFails = false;
+
+  _ControllableProfileService()
+      : super(repository: _FakeProfileRepo());
+
+  @override
+  Future<Result<void>> init() async {
+    if (initThrows) throw StateError('simulated profile init failure');
+    return super.init();
+  }
+
+  @override
+  Future<Result<StudentProfileModel>> updateFromSummary({
+    required String studentId,
+    required String summary,
+  }) async {
+    if (updateThrows) throw StateError('simulated profile update failure');
+    if (updateFails) return Result.failure('simulated profile update failure');
+    return super.updateFromSummary(studentId: studentId, summary: summary);
+  }
+
+  @override
+  Future<Result<StudentProfileModel?>> getProfile(String studentId) async {
+    if (getThrows) throw StateError('simulated profile read failure');
+    if (getFails) return Result.failure('simulated profile read failure');
+    return super.getProfile(studentId);
+  }
+
+  @override
+  Future<Result<void>> clearProfile(String studentId) async {
+    if (clearThrows) throw StateError('simulated profile clear failure');
+    if (clearFails) return Result.failure('simulated profile clear failure');
+    return super.clearProfile(studentId);
+  }
+}
+
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
       : super(
@@ -186,6 +232,131 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data!.workloadLimitMinutesPerDay, 90);
       expect(result.data!.fatigueLevel, 'high');
+    });
+
+    LongTermMemory ltmWith(StudentProfileService service) {
+      return LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: _FakePendingRepo(),
+        profileService: service,
+      );
+    }
+
+    test('init logs and completes when profile service init throws (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..initThrows = true;
+      final ltm = ltmWith(service);
+      await expectLater(ltm.init(), completes);
+    });
+
+    test('storeSessionSummary still stores summary when profile evolve fails (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..updateFails = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      await ltm.storeSessionSummary(
+        'stu-fail',
+        'sess-1',
+        'My goal is to learn Chemistry in 60 days.',
+      );
+
+      expect(ltm.getSessionSummary('stu-fail', 'sess-1'), contains('Chemistry'));
+      final profile = await ltm.getStructuredProfile('stu-fail');
+      expect(profile.data, isNull);
+    });
+
+    test('storeSessionSummary still stores summary when profile evolve throws (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..updateThrows = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      await ltm.storeSessionSummary(
+        'stu-throw',
+        'sess-1',
+        'My goal is to learn Chemistry in 60 days.',
+      );
+
+      expect(ltm.getSessionSummary('stu-throw', 'sess-1'), contains('Chemistry'));
+    });
+
+    test('null profile service: update fails, reads return success null (behavioral)',
+        () async {
+      final ltm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: _FakePendingRepo(),
+      );
+      await ltm.init();
+
+      final update = await ltm.updateStudentProfileFromSummary(
+        studentId: 'stu-1',
+        summary: 'My goal is to learn Chemistry.',
+      );
+      expect(update.isFailure, isTrue);
+      expect(update.error, contains('not wired'));
+
+      final profile = await ltm.getStructuredProfile('stu-1');
+      expect(profile.isSuccess, isTrue);
+      expect(profile.data, isNull);
+
+      final prompt = await ltm.getStructuredProfilePrompt('stu-1');
+      expect(prompt.isSuccess, isTrue);
+      expect(prompt.data, isNull);
+    });
+
+    test('updateStudentProfileFromSummary returns failure when service throws (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..updateThrows = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      final result = await ltm.updateStudentProfileFromSummary(
+        studentId: 'stu-1',
+        summary: 'My goal is to learn Chemistry.',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated profile update failure'));
+    });
+
+    test('getStructuredProfile returns failure when service throws (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..getThrows = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      final result = await ltm.getStructuredProfile('stu-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated profile read failure'));
+    });
+
+    test('getStructuredProfilePrompt propagates profile read failure (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..getFails = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      final prompt = await ltm.getStructuredProfilePrompt('stu-1');
+      expect(prompt.isFailure, isTrue);
+      expect(prompt.error, contains('simulated profile read failure'));
+    });
+
+    test('clearStudentMemory logs and completes when profile clear fails (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..clearFails = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      await expectLater(ltm.clearStudentMemory('stu-1'), completes);
+    });
+
+    test('clearStudentMemory logs and completes when profile clear throws (behavioral)',
+        () async {
+      final service = _ControllableProfileService()..clearThrows = true;
+      final ltm = ltmWith(service);
+      await ltm.init();
+
+      await expectLater(ltm.clearStudentMemory('stu-1'), completes);
     });
   });
 }

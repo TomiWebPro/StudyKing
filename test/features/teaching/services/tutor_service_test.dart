@@ -36,6 +36,7 @@ import 'package:studyking/core/data/repositories/question_mastery_state_reposito
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
+import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:uuid/uuid.dart';
@@ -48,6 +49,10 @@ import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
+import 'package:studyking/core/data/models/student_profile_model.dart';
+import 'package:studyking/core/data/repositories/student_profile_repository.dart';
+import 'package:studyking/core/services/long_term_memory.dart';
+import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/core/services/system_monitor_service.dart';
@@ -861,6 +866,43 @@ class FakeAgentLoop extends AgentLoop {
   }
 }
 
+/// Configurable student-profile repository for the startLesson profile
+/// injection tests below.
+class _FakeTutorStudentProfileRepository extends StudentProfileRepository {
+  StudentProfileModel? stored;
+  bool fail = false;
+  bool throwOnGet = false;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<StudentProfileModel?>> getProfile(String studentId) async {
+    if (throwOnGet) throw StateError('simulated profile read explosion');
+    if (fail) return Result.failure('simulated profile read failure');
+    return Result.success(stored);
+  }
+}
+
+/// LongTermMemory stub whose structured-profile prompt can be configured
+/// per test, exercising TutorService's LTM fallback injection path.
+class _FakeTutorLongTermMemory extends LongTermMemory {
+  String? promptBlock;
+  bool throwOnPrompt = false;
+
+  _FakeTutorLongTermMemory()
+      : super(
+          store: FakeAgentMemoryStore(),
+          pendingActionRepo: PendingActionRepository(),
+        );
+
+  @override
+  Future<Result<String?>> getStructuredProfilePrompt(String studentId) async {
+    if (throwOnPrompt) throw StateError('simulated profile prompt explosion');
+    return Result.success(promptBlock);
+  }
+}
+
 /// In-memory [AgentMemoryStore] for [LlmAgent] construction — mirrors
 /// `FakeAgentMemoryStore` from `llm_agent_test.dart`.
 class FakeAgentMemoryStore extends AgentMemoryStore {
@@ -1279,6 +1321,99 @@ void main() {
         expect(responses.join(), contains('Physics'));
         expect(manager.currentSyllabusId, equals('phys'));
         expect(manager.currentSyllabusTitle, equals('Physics'));
+      });
+    });
+
+    group('startLesson student profile injection', () {
+      TutorService serviceWith({
+        StudentProfileRepository? profileRepo,
+        LongTermMemory? longTermMemory,
+      }) {
+        return TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          studentProfileRepository: profileRepo,
+          longTermMemory: longTermMemory,
+        );
+      }
+
+      Future<ConversationManager> startWith(TutorService service) {
+        return service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          localeName: 'en',
+        );
+      }
+
+      test('injects profile block from repository when present (behavioral)',
+          () async {
+        final repo = _FakeTutorStudentProfileRepository()
+          ..stored = StudentProfileModel(
+            studentId: 'student-1',
+            goals: ['learn Organic Chemistry in 180 days'],
+            workloadLimitMinutesPerDay: 120,
+          );
+        final manager = await startWith(serviceWith(profileRepo: repo));
+        expect(manager.studentProfileContext,
+            contains('learn Organic Chemistry in 180 days'));
+        expect(manager.studentProfileContext, contains('120 min/day'));
+      });
+
+      test('leaves prompt unchanged when repository profile is empty (behavioral)',
+          () async {
+        final repo = _FakeTutorStudentProfileRepository()
+          ..stored = StudentProfileModel.empty('student-1');
+        final manager = await startWith(serviceWith(profileRepo: repo));
+        expect(manager.studentProfileContext, isNull);
+      });
+
+      test('leaves prompt unchanged when repository read fails (behavioral)',
+          () async {
+        final repo = _FakeTutorStudentProfileRepository()..fail = true;
+        final manager = await startWith(serviceWith(profileRepo: repo));
+        expect(manager.studentProfileContext, isNull);
+      });
+
+      test('leaves prompt unchanged when repository read throws (behavioral)',
+          () async {
+        final repo = _FakeTutorStudentProfileRepository()..throwOnGet = true;
+        final manager = await startWith(serviceWith(profileRepo: repo));
+        expect(manager.studentProfileContext, isNull);
+      });
+
+      test('falls back to LongTermMemory prompt when no repository wired (behavioral)',
+          () async {
+        final ltm = _FakeTutorLongTermMemory()
+          ..promptBlock =
+              'Student profile (evolving, from past session summaries):\n'
+              '- Goals: learn Physics in 90 days';
+        final manager = await startWith(serviceWith(longTermMemory: ltm));
+        expect(manager.studentProfileContext, contains('learn Physics in 90 days'));
+      });
+
+      test('leaves prompt unchanged when LongTermMemory prompt is empty (behavioral)',
+          () async {
+        final ltm = _FakeTutorLongTermMemory()..promptBlock = null;
+        final manager = await startWith(serviceWith(longTermMemory: ltm));
+        expect(manager.studentProfileContext, isNull);
+      });
+
+      test('leaves prompt unchanged when LongTermMemory prompt throws (behavioral)',
+          () async {
+        final ltm = _FakeTutorLongTermMemory()..throwOnPrompt = true;
+        final manager = await startWith(serviceWith(longTermMemory: ltm));
+        expect(manager.studentProfileContext, isNull);
       });
     });
 
