@@ -80,7 +80,7 @@ class ContentPipeline {
             ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
         _questionBankImporter = questionBankImporter ??
             QuestionBankImporter(
-              questionRepository: questionRepository,
+              createQuestion: questionRepository.create,
               topicRepository: topicRepository,
             ),
         _localeName = localeName,

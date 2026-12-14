@@ -47,8 +47,9 @@ QuestionBankImporter buildImporter({
   FakeQuestionRepository? questionRepo,
   FakeTopicRepository? topicRepo,
 }) {
+  final repo = questionRepo ?? FakeQuestionRepository();
   return QuestionBankImporter(
-    questionRepository: questionRepo ?? FakeQuestionRepository(),
+    createQuestion: repo.create,
     topicRepository: topicRepo ?? FakeTopicRepository(),
   );
 }

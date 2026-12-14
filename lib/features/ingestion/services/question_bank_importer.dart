@@ -8,8 +8,15 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/services/question_bank_csv_parser.dart';
 import 'package:studyking/features/ingestion/services/question_bank_gift_parser.dart';
-import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+
+/// Persists a single validated [Question].
+///
+/// Dependency inversion (same pattern as core `QuestionLookup`): the importer
+/// depends on this callback instead of importing the questions feature's
+/// concrete repository; the allowlisted `ContentPipeline` wiring passes
+/// `QuestionRepository.create` when it constructs the importer.
+typedef QuestionCreator = Future<Result<void>> Function(Question question);
 
 /// Imports structured question banks (CSV / GIFT) into validated [Question]
 /// models linked to their [sourceId] and topic.
@@ -24,13 +31,13 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 class QuestionBankImporter {
   static final Logger _logger = const Logger('QuestionBankImporter');
 
-  final QuestionRepository _questionRepository;
+  final QuestionCreator _createQuestion;
   final TopicRepository _topicRepository;
 
   QuestionBankImporter({
-    required QuestionRepository questionRepository,
+    required QuestionCreator createQuestion,
     required TopicRepository topicRepository,
-  })  : _questionRepository = questionRepository,
+  })  : _createQuestion = createQuestion,
         _topicRepository = topicRepository;
 
   /// File extensions treated as question banks.
@@ -160,7 +167,7 @@ class QuestionBankImporter {
       }
 
       for (final q in questions) {
-        final created = await _questionRepository.create(q);
+        final created = await _createQuestion(q);
         if (created.isFailure) {
           _logger.w('Failed to persist bank question ${q.id}', created.error);
           return Result.failure(created.error);
