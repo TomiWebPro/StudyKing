@@ -73,6 +73,10 @@ class FakeConversationRepository extends ConversationRepository {
 class FakeTutorSessionRepository extends TutorSessionRepository {
   final List<TutorSession> _sessions = [];
 
+  /// Every save call in order (the real Hive repository overwrites by id,
+  /// so the last entry for a session id is its persisted status).
+  List<TutorSession> get savedSessions => List.unmodifiable(_sessions);
+
   @override
   Future<Result<void>> saveSession(TutorSession session) async {
     _sessions.add(session);
@@ -459,6 +463,46 @@ class FailingTutorSessionRepository extends TutorSessionRepository {
   @override
   Future<Result<List<TutorSession>>> getActiveSessions() async {
     return Result.success(const []);
+  }
+}
+
+/// Hand-written fake [TutorSessionRepository] whose writes fail while
+/// [shouldFail] is set, so a failed final save can be repaired and the
+/// same lesson retried (#1008).
+class ToggleTutorSessionRepository extends TutorSessionRepository {
+  ToggleTutorSessionRepository({this.shouldFail = true});
+
+  bool shouldFail;
+  final List<TutorSession> _saved = [];
+
+  List<TutorSession> get savedSessions => List.unmodifiable(_saved);
+
+  @override
+  Future<Result<void>> saveSession(TutorSession session) async {
+    if (shouldFail) {
+      return Result.failure('Simulated session persistence failure');
+    }
+    _saved.add(session);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getStudentSessions(
+      String studentId) async {
+    return Result.success(
+        _saved.where((s) => s.studentId == studentId).toList());
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getSessionStats(
+      String studentId) async {
+    return Result.success(const <String, dynamic>{});
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions() async {
+    return Result.success(
+        _saved.where((s) => s.status == SessionStatus.inProgress).toList());
   }
 }
 
@@ -1059,6 +1103,41 @@ void main() {
         expect(manager.sessionId, startsWith('tutor_'));
         expect(manager.studentId, equals('student-1'));
       });
+
+      test(
+        'starting a second lesson cancels the previous in-progress '
+        'session instead of orphaning it (#1011)',
+        () async {
+          final first = await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 45,
+            localeName: 'en',
+          );
+          // Session ids are timestamp-based; keep the two starts apart.
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+          final second = await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 45,
+            localeName: 'en',
+          );
+
+          expect(second.sessionId, isNot(first.sessionId));
+          expect(tutorService.currentManager, same(second));
+          // The latest persisted state for the first session is cancelled,
+          // not left inProgress.
+          final firstSaves = tutorSessionRepo.savedSessions
+              .where((s) => s.id == first.sessionId)
+              .toList();
+          expect(firstSaves, isNotEmpty);
+          expect(firstSaves.last.status, SessionStatus.cancelled);
+        },
+      );
 
       test('injects persisted learning preference into the tutor prompt', () async {
         learningAnalytics.preference = LearningPreference(
@@ -2893,6 +2972,66 @@ void main() {
 
         expect(result.isFailure, isTrue);
       });
+
+      test(
+        'failed final save skips downstream completion writes and keeps '
+        'the manager so endLesson can be retried (#1008)',
+        () async {
+          final toggleRepo = ToggleTutorSessionRepository();
+          final toggleDb = DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: fakeQuestionRepo,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: toggleRepo,
+          );
+          final service = TutorService(
+            database: toggleDb,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            planOrchestrator: FakePlanAdherenceOrchestrator(),
+            masteryRecorder: masteryRecorder,
+            learningAnalytics: learningAnalytics,
+          );
+          final manager = await service.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            localeName: 'en',
+          );
+          await manager.sendMessage('Hello').toList();
+
+          final failed = await service.endLesson();
+
+          expect(failed.isFailure, isTrue);
+          // No downstream Session record is marked complete for a lesson
+          // whose primary tutor-session save did not persist.
+          expect(fakeSessionRepo.savedSessions, isEmpty);
+          expect(toggleRepo.savedSessions, isEmpty);
+          // Manager retained so the caller can retry the save.
+          expect(service.currentManager, same(manager));
+
+          toggleRepo.shouldFail = false;
+          final retried = await service.endLesson();
+
+          expect(retried.isSuccess, isTrue);
+          expect(service.currentManager, isNull);
+          // Downstream completion now runs exactly once.
+          expect(fakeSessionRepo.savedSessions, hasLength(1));
+          expect(
+            toggleRepo.savedSessions.last.status,
+            SessionStatus.completed,
+          );
+        },
+      );
 
       test('endLesson succeeds when only the recap store fails', () async {
         final recapService = LessonRecapService(
