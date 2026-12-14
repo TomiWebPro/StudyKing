@@ -350,7 +350,7 @@ Widget _buildApp({
         focusPracticeServiceProvider.overrideWithValue(focusPracticeService),
       studentIdValueProvider.overrideWithValue('test-student'),
       planOrchestratorProvider.overrideWithValue(planOrchestrator ?? _FakePlanAdherenceOrchestrator()),
-      settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepo(settings ?? SettingsBox()))),
+      settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepo(settings ?? SettingsBox(sessionDurationMinutes: 25)))),
       notificationServiceProvider.overrideWithValue(NotificationService()),
       focusSessionRepositoryProvider.overrideWith((ref) async => focusSessionRepo ?? _FakeFocusSessionRepository()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),

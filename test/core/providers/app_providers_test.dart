@@ -280,8 +280,15 @@ void main() {
 
       test('handles errors gracefully', () async {
         fakeRepo.shouldThrow = true;
-        await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
+        final result = await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
+        expect(result.isFailure, isTrue);
         expect(controller.currentState.apiKey, isEmpty);
+      });
+
+      test('persists OCR mode and reports success', () async {
+        final result = await controller.updateSettings(const SettingsUpdate(ocrMode: 'fast'));
+        expect(result.isSuccess, isTrue);
+        expect(controller.currentState.ocrMode, equals('fast'));
       });
     });
 
@@ -351,6 +358,7 @@ class _FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled,
+      ocrMode: update.ocrMode,
     );
     return Result.success(null);
   }

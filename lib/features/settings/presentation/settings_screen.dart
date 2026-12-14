@@ -256,9 +256,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
                   selected: {ref.watch(ocrModeProvider)},
-                  onSelectionChanged: (selected) {
-                    if (selected.isNotEmpty) {
-                      ref.read(ocrModeProvider.notifier).state = selected.first;
+                  onSelectionChanged: (selected) async {
+                    if (selected.isEmpty) return;
+                    final mode = selected.first;
+                    final scaffoldMessenger = ScaffoldMessenger.of(context);
+                    final result = await ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(SettingsUpdate(ocrMode: mode.name));
+                    if (!mounted) return;
+                    if (result.isFailure) {
+                      _logger.w('Failed to persist OCR mode', result.error);
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(content: Text(l10n.somethingWentWrong)),
+                      );
                     }
                   },
                   segments: [
