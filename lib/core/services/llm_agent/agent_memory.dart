@@ -58,7 +58,8 @@ class AgentMemoryStore {
     if (!existing.contains(sessionId)) {
       existing.add(sessionId);
       if (existing.length > 100) {
-        existing.removeAt(0);
+        final evicted = existing.removeAt(0);
+        await _box?.delete('agent_session_${studentId}_$evicted');
       }
       await _box?.put(listKey, jsonEncode(existing));
     }
@@ -108,7 +109,14 @@ class AgentMemoryStore {
   }
 
   Future<void> clearStudentMemory(String studentId) async {
-    final keys = _box?.keys.where((k) => k.toString().contains(studentId)).toList() ?? [];
+    if (studentId.isEmpty) return;
+    final keys = _box?.keys.where((k) {
+      final s = k.toString();
+      return s.startsWith('agent_fact_${studentId}_') ||
+          s.startsWith('agent_session_${studentId}_') ||
+          s == 'agent_profile_$studentId' ||
+          s == 'agent_sessions_$studentId';
+    }).toList() ?? [];
     for (final key in keys) {
       await _box?.delete(key);
     }

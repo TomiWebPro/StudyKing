@@ -107,5 +107,54 @@ void main() {
       expect(ids.first, equals('sess-5'));
       expect(ids.last, equals('sess-104'));
     });
+
+    test('evicted session summaries are deleted from the box', () async {
+      for (var i = 0; i < 105; i++) {
+        await store.storeSessionSummary('student-1', 'sess-$i', 'sum $i');
+      }
+
+      expect(store.getSessionSummary('student-1', 'sess-0'), isNull);
+      expect(store.getSessionSummary('student-1', 'sess-4'), isNull);
+      expect(store.getSessionSummary('student-1', 'sess-5'), equals('sum 5'));
+      final box = Hive.box(HiveBoxNames.agentMemory);
+      final blobKeys = box.keys
+          .where((k) =>
+              k.toString().startsWith('agent_session_student-1_'))
+          .toList();
+      expect(blobKeys, hasLength(100));
+    });
+
+    test('clearStudentMemory leaves a student with a prefixed id untouched',
+        () async {
+      await store.rememberFact('s1', 'style', 'visual');
+      await store.rememberFact('s10', 'style', 'auditory');
+      await store.storeSessionSummary('s1', 'a', 's1 summary');
+      await store.storeSessionSummary('s10', 'b', 's10 summary');
+      await store.storeStudentProfile('s1', {'k': 'v1'});
+      await store.storeStudentProfile('s10', {'k': 'v10'});
+
+      await store.clearStudentMemory('s1');
+
+      expect(store.recallFact('s1', 'style'), isNull);
+      expect(store.getSessionSummary('s1', 'a'), isNull);
+      expect(store.getStudentProfile('s1'), isNull);
+      expect(store.getSessionIds('s1'), isEmpty);
+      expect(store.recallFact('s10', 'style'), equals('auditory'));
+      expect(store.getSessionSummary('s10', 'b'), equals('s10 summary'));
+      expect(store.getStudentProfile('s10'), equals({'k': 'v10'}));
+      expect(store.getSessionIds('s10'), equals(['b']));
+    });
+
+    test('clearStudentMemory with an empty id clears nothing', () async {
+      await store.rememberFact('s1', 'style', 'visual');
+      await store.storeSessionSummary('s1', 'a', 's1 summary');
+      await store.storeStudentProfile('s1', {'k': 'v1'});
+
+      await store.clearStudentMemory('');
+
+      expect(store.recallFact('s1', 'style'), equals('visual'));
+      expect(store.getSessionSummary('s1', 'a'), equals('s1 summary'));
+      expect(store.getStudentProfile('s1'), equals({'k': 'v1'}));
+    });
   });
 }

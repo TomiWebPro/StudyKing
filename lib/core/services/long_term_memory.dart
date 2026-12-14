@@ -20,9 +20,9 @@ class LongTermMemory {
 
   Future<void> init() async {
     if (_initialized) return;
-    _initialized = true;
     await _store.init();
     await _pendingActionRepo.init();
+    _initialized = true;
   }
 
   Result<String?> recallFact(String studentId, String key) {

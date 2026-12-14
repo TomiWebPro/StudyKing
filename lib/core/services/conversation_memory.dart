@@ -198,6 +198,13 @@ class ConversationMemory {
     final repo = _repository;
     if (repo == null || sid == null) return;
     final storedResult = await repo.getSessionMessages(sid);
+    if (storedResult.isFailure) {
+      _logger.w(
+        'Failed to load conversation messages for session $sid',
+        storedResult.error,
+      );
+      return;
+    }
     final stored = storedResult.data ?? [];
     messages.clear();
     messages.addAll(stored);

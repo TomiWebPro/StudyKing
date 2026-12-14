@@ -271,6 +271,17 @@ void main() {
       );
       await expectLater(freshLtm.init(), completes);
     });
+
+    test('a failed init is retried on the next call', () async {
+      final flakyStore = _FlakyInitStore();
+      final ltmRetry = LongTermMemory(
+        store: flakyStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      await expectLater(ltmRetry.init(), throwsStateError);
+      await expectLater(ltmRetry.init(), completes);
+      expect(flakyStore.initCalls, equals(2));
+    });
   });
 
   group('LongTermMemory - failure propagation', () {
@@ -328,6 +339,16 @@ class _FailingCreatePendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
     return Result.success(<PendingActionModel>[]);
+  }
+}
+
+class _FlakyInitStore extends _FakeAgentMemoryStore {
+  int initCalls = 0;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+    if (initCalls == 1) throw StateError('store init failed');
   }
 }
 
