@@ -29,6 +29,7 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 
@@ -218,6 +219,31 @@ class FakeChunkedContentProcessor extends ChunkedContentProcessor {
       ];
 }
 
+/// Variant of [FakeChunkedContentProcessor] that yields one valid question
+/// per call, so the chunked question-write path can be exercised.
+class QuestionYieldingChunkedProcessor extends FakeChunkedContentProcessor {
+  QuestionYieldingChunkedProcessor(super.classificationResult);
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      ChunkQuestionResult(
+        chunkIndex: 0,
+        questionData: {
+          'text': 'What is 1+1?',
+          'type': 'singleChoice',
+          'options': ['1', '2'],
+          'correctAnswer': '2',
+          'explanation': 'Basic addition.',
+        },
+      ),
+    ];
+  }
+}
 /// Variant of [FakeChunkedContentProcessor] that reports a non-zero
 /// [failedChunkCount] after [generateQuestionsFromChunks] runs, so the
 /// pipeline's partial-failure surfacing can be exercised.
@@ -319,6 +345,50 @@ class FakeQuestionRepository extends QuestionRepository {
   Future<Result<void>> delete(String key) async => Result.success(null);
 }
 
+/// QuestionRepository whose creates always fail, to verify the pipeline
+/// surfaces failed question writes on the source instead of silently
+/// dropping the questions.
+class FailingCreateQuestionRepository extends FakeQuestionRepository {
+  int createAttempts = 0;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    createAttempts++;
+    return Result.failure('simulated question create failure');
+  }
+}
+
+/// SubjectRepository whose topic links always fail, to verify the pipeline
+/// does not report auto-created topics as created when the subject link
+/// write fails.
+class FailingLinkSubjectRepository extends SubjectRepository {
+  FailingLinkSubjectRepository() : super();
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async =>
+      Result.failure('simulated subject link failure');
+}
+
+/// SubjectRepository that records topic links, to verify auto-created
+/// topics are actually linked to the owning subject.
+class RecordingLinkSubjectRepository extends SubjectRepository {
+  RecordingLinkSubjectRepository() : super();
+
+  final List<String> linkedTopicIds = [];
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async {
+    linkedTopicIds.add(topicId);
+    return Result.success(null);
+  }
+}
+
 /// QuestionRepository whose deletes always fail, to verify the
 /// pipeline propagates stale-question deletion failures instead of
 /// silently keeping the old questions linked to the source.
@@ -374,6 +444,7 @@ ContentPipeline buildPipeline({
   required FakeTopicRepository topicRepo,
   required FakeWebScraper webScraper,
   QuestionRepository? questionRepository,
+  SubjectRepository? subjectRepository,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -381,6 +452,7 @@ ContentPipeline buildPipeline({
     sourceRepository: sourceRepo,
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
+    subjectRepository: subjectRepository,
     documentExtractor: docExtractor,
     webScraper: webScraper,
     chunkedProcessor: chunked,
@@ -450,7 +522,7 @@ void main() {
       expect(result.error, 'simulated create failure');
     });
 
-    test('detects duplicates by content hash', () async {
+    test('detects duplicates by content hash once completed', () async {
       final sourceRepo = FakeSourceRepository();
       final pipeline = buildPipeline(
         docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
@@ -475,6 +547,16 @@ void main() {
         studentId: 's1',
       );
       expect(first.isSuccess, isTrue);
+      // A pending source is not a duplicate yet: only a completed source
+      // blocks re-upload (#343). Mark the first upload completed, then the
+      // same content must be rejected.
+      final stored = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        stored.id,
+        stored.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
 
       final second = await pipeline.processUpload(
         title: 'T2',
@@ -484,6 +566,48 @@ void main() {
       );
       expect(second.isFailure, isTrue);
       expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('allows re-upload after a failed attempt', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'T',
+        content: 'retry content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(first.isSuccess, isTrue);
+      // The first attempt failed downstream: re-uploading the same file
+      // must not be rejected as DUPLICATE (#343).
+      final stored = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        stored.id,
+        stored.copyWith(processingStatus: ProcessingStatus.failed.name),
+      );
+
+      final second = await pipeline.processUpload(
+        title: 'T2',
+        content: 'retry content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(second.isSuccess, isTrue);
     });
   });
 
@@ -924,7 +1048,108 @@ void main() {
       expect(stored.errorMessage, contains('3 chunk(s) failed'));
     });
 
-    test('returns DUPLICATE failure when a matching source already exists',
+    test('surfaces failed question writes on the source (single-call path)',
+        () async {
+      // Every generated question fails to persist: nothing may be
+      // silently dropped — the loss is counted and surfaced (#345).
+      final questionRepo = FailingCreateQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'dense page content',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'dense page content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'g',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createAttempts, 2);
+      expect(result.data!.generatedQuestionIds, isEmpty);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedQuestionWrites'], 2);
+      expect(
+        stored.errorMessage,
+        contains('2 generated question(s) could not be saved'),
+      );
+    });
+
+    test('surfaces failed question writes on the source (chunked path)',
+        () async {
+      final questionRepo = FailingCreateQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: QuestionYieldingChunkedProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'g',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createAttempts, 1);
+      expect(result.data!.generatedQuestionIds, isEmpty);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedQuestionWrites'], 1);
+      expect(
+        stored.errorMessage,
+        contains('1 generated question(s) could not be saved'),
+      );
+    });
+
+    test('returns DUPLICATE failure when a completed source already exists',
         () async {
       final content = 'shared content';
       final existing = Source(
@@ -934,6 +1159,7 @@ void main() {
         content: content,
         studentId: 's1',
         contentHash: sha256.convert(utf8.encode(content)).toString(),
+        processingStatus: ProcessingStatus.completed.name,
       );
       final sourceRepo = FakeSourceRepository();
       await sourceRepo.create(existing);
@@ -966,6 +1192,60 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('DUPLICATE'));
+    });
+
+    test('retries a failed source with the same content instead of DUPLICATE',
+        () async {
+      // A bulk job whose first attempt failed carries no existingSourceId
+      // on retry: the pipeline must reuse the failed record and succeed
+      // instead of rejecting the same content as DUPLICATE (#343).
+      final content = 'retryable content';
+      final existing = Source(
+        id: 'failed-src',
+        title: 'Old',
+        type: SourceType.pdf,
+        content: content,
+        studentId: 's1',
+        contentHash: sha256.convert(utf8.encode(content)).toString(),
+        processingStatus: ProcessingStatus.failed.name,
+      );
+      final sourceRepo = FakeSourceRepository();
+      await sourceRepo.create(existing);
+
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: content,
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The retry updates the same record instead of stacking a duplicate.
+      expect(result.data!.id, 'failed-src');
+      expect(result.data!.processingStatus, ProcessingStatus.completed.name);
+      final stored = sourceRepo.getStored('failed-src')!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
     });
 
     test('clamps dense-page questions to per-chunk cap in single-chunk path',
@@ -1211,6 +1491,314 @@ void main() {
       // yields one topic name whose creation fails; no id may be
       // returned for it.
       expect(result.data!.topicId, isEmpty);
+    });
+  });
+
+  group('ContentPipeline topic link failures (#347)', () {
+    test('chunked path drops the topic id when the subject link fails',
+        () async {
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+        SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+      ];
+      final linkRepo = FailingLinkSubjectRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: chunks,
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        subjectRepository: linkRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'subj-a',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+    });
+
+    test('single-chunk path drops the topic id when the subject link fails',
+        () async {
+      final linkRepo = FailingLinkSubjectRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('Biology'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: linkRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'subj-a',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+    });
+
+    test('syllabus path skips topics whose subject link fails', () async {
+      final linkRepo = FailingLinkSubjectRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('["Algebra", "Geometry"]'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: linkRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus content',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'subj-a',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+    });
+
+    test('successful link records the auto-created topic', () async {
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+        SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+      ];
+      final linkRepo = RecordingLinkSubjectRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: chunks,
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        subjectRepository: linkRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'subj-a',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isNotEmpty);
+      expect(linkRepo.linkedTopicIds, [result.data!.topicId]);
+    });
+  });
+
+  group('ContentPipeline subject-scoped topic matching (#352)', () {
+    FakeTopicRepository twoSubjectRepo() => FakeTopicRepository([
+          Topic(
+            id: 'topic-a',
+            subjectId: 'subj-a',
+            title: 'Biology',
+            description: '',
+            syllabusText: '',
+          ),
+          Topic(
+            id: 'topic-b',
+            subjectId: 'subj-b',
+            title: 'Biology',
+            description: '',
+            syllabusText: '',
+          ),
+        ]);
+
+    test('chunked classification links the same-subject topic', () async {
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+        SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+      ];
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: chunks,
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: twoSubjectRepo(),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'subj-a',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-a');
+    });
+
+    test('single-chunk classification links the same-subject topic',
+        () async {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('Biology'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: twoSubjectRepo(),
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'subj-a',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-a');
+    });
+
+    test('empty subject still matches globally', () async {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('Biology'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: twoSubjectRepo(),
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      // No subject to scope by: falls back to the global title match.
+      expect(result.data!.topicId, 'topic-a');
     });
   });
 

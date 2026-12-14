@@ -42,6 +42,7 @@ class ContentPipeline {
   final DocumentExtractor _documentExtractor;
   final WebScraper _webScraper;
   final ChunkedContentProcessor _chunkedProcessor;
+  final SubjectRepository? _subjectRepository;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -56,6 +57,7 @@ class ContentPipeline {
     LessonAgentService? lessonAgentService,
     SlideDeckGenerator? slideDeckGenerator,
     FlashcardGenerator? flashcardGenerator,
+    SubjectRepository? subjectRepository,
     DocumentExtractor? documentExtractor,
     WebScraper? webScraper,
     ChunkedContentProcessor? chunkedProcessor,
@@ -70,6 +72,7 @@ class ContentPipeline {
         _lessonAgentService = lessonAgentService,
         _slideDeckGenerator = slideDeckGenerator,
         _flashcardGenerator = flashcardGenerator,
+        _subjectRepository = subjectRepository,
         _documentExtractor =
             documentExtractor ?? DocumentExtractor(llmService: llmService, modelId: transcriptionModelId, localeName: localeName, asrEngine: asrEngine),
         _webScraper = webScraper ?? WebScraper(),
@@ -98,10 +101,16 @@ class ContentPipeline {
   }) async {
     try {
       final contentHash = _computeContentHash(content);
-      final duplicate = await _findDuplicateByHash(contentHash);
-      if (duplicate != null) {
+      // Only a completed source blocks re-ingestion. A failed or pending
+      // source with the same hash is a retryable attempt, not a duplicate
+      // (#343): the new upload is allowed through so a transient failure
+      // never permanently locks the file out.
+      final completedDuplicate = await _findCompletedDuplicateByHash(
+        contentHash,
+      );
+      if (completedDuplicate != null) {
         return Result.failure(
-          'DUPLICATE:${duplicate.id}:${duplicate.title}',
+          'DUPLICATE:${completedDuplicate.id}:${completedDuplicate.title}',
         );
       }
       final source = Source(
@@ -138,17 +147,62 @@ class ContentPipeline {
     return sha256.convert(bytes).toString();
   }
 
-  Future<Source?> _findDuplicateByHash(String hash) async {
+  /// Reads all sources for dedupe checks. A failed read is logged and
+  /// treated as "no sources" so a transient box failure degrades to
+  /// skipping dedupe instead of crashing the pipeline — but never silently.
+  Future<List<Source>> _readSourcesForDedupe() async {
     try {
       final allResult = await _sourceRepository.getAll();
-      final all = allResult.data ?? [];
-      for (final s in all) {
-        if (s.contentHash == hash) return s;
+      if (allResult.isFailure) {
+        _logger.w(
+          'Failed to read sources for duplicate check',
+          allResult.error,
+        );
+        return [];
       }
+      return allResult.data ?? [];
     } catch (e) {
       _logger.w('Failed to check duplicates', e);
     }
+    return [];
+  }
+
+  /// Returns the completed source with [hash], if any. Only a completed
+  /// source counts as a true duplicate (#343): failed/pending sources with
+  /// the same hash are retryable attempts and must not block re-ingestion.
+  Future<Source?> _findCompletedDuplicateByHash(String hash) async {
+    final all = await _readSourcesForDedupe();
+    for (final s in all) {
+      if (s.contentHash == hash &&
+          s.processingStatus == ProcessingStatus.completed.name) {
+        return s;
+      }
+    }
     return null;
+  }
+
+  /// Returns a failed/pending source with [hash] so a retry can reuse
+  /// (update) the same record instead of stacking another row with the
+  /// same hash (#343). Returns null when there is nothing retryable.
+  Future<Source?> _findRetryableDuplicateByHash(String hash) async {
+    final all = await _readSourcesForDedupe();
+    for (final s in all) {
+      if (s.contentHash == hash &&
+          s.processingStatus != ProcessingStatus.completed.name) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  /// Subject repository for linking auto-created topics. Injectable for
+  /// tests; otherwise a real repository is opened on demand.
+  Future<SubjectRepository> _resolveSubjectRepo() async {
+    final injected = _subjectRepository;
+    if (injected != null) return injected;
+    final repo = SubjectRepository();
+    await repo.init();
+    return repo;
   }
 
   String userFriendlyError(dynamic error) {
@@ -200,16 +254,30 @@ class ContentPipeline {
     List<String> oldQuestionIds = const [],
   }) async {
     _cancelled = false;
-    final sourceId = existingSourceId ?? IdGenerator.generate('src');
+    var sourceId = existingSourceId ?? IdGenerator.generate('src');
     Source source;
     try {
       final contentHash = _computeContentHash(content);
       if (existingSourceId == null) {
-        final duplicate = await _findDuplicateByHash(contentHash);
-        if (duplicate != null && duplicate.id != sourceId) {
+        // Only a completed source blocks re-ingestion. A failed/pending
+        // source with the same hash is reused so a bulk retry (which
+        // carries no existingSourceId) updates the same record instead of
+        // being rejected as DUPLICATE (#343).
+        final completedDuplicate = await _findCompletedDuplicateByHash(
+          contentHash,
+        );
+        if (completedDuplicate != null && completedDuplicate.id != sourceId) {
           return Result.failure(
-            'DUPLICATE:${duplicate.id}:${duplicate.title}',
+            'DUPLICATE:${completedDuplicate.id}:${completedDuplicate.title}',
           );
+        }
+        final retryable = await _findRetryableDuplicateByHash(contentHash);
+        if (retryable != null) {
+          _logger.i(
+            'Reusing failed/pending source ${retryable.id} for retry '
+            'instead of creating a duplicate record',
+          );
+          sourceId = retryable.id;
         }
       }
       source = Source(
@@ -418,8 +486,9 @@ class ContentPipeline {
         }
 
         List<String> questionIds;
+        var failedQuestionWrites = 0;
         if (chunks.length > 1) {
-          questionIds = await _generateQuestionsChunked(
+          final chunkedQuestions = await _generateQuestionsChunked(
             chunks: chunks,
             subjectId: subjectId,
             topicId: updated.topicId,
@@ -429,8 +498,10 @@ class ContentPipeline {
             validator: validator,
             allowedTypes: allowedQuestionTypes,
           );
+          questionIds = chunkedQuestions.ids;
+          failedQuestionWrites = chunkedQuestions.failedWrites;
         } else {
-          questionIds = await _generateQuestions(
+          final singleCallQuestions = await _generateQuestions(
             textToClassify,
             subjectId,
             updated.topicId,
@@ -440,6 +511,8 @@ class ContentPipeline {
             validator: validator,
             allowedTypes: allowedQuestionTypes,
           );
+          questionIds = singleCallQuestions.ids;
+          failedQuestionWrites = singleCallQuestions.failedWrites;
         }
 
         if (questionIds.isNotEmpty) {
@@ -455,23 +528,37 @@ class ContentPipeline {
           'Stage 4 complete: ${questionIds.length} questions generated',
         );
 
-        // Surface partial failures from chunk-level LLM processing.
-        // Instead of silently marking as completed, record the failure count
-        // in extractionMeta and surface errorMessage so the student sees a
-        // signal (agent_must_read.md §9: content must not be blindly trusted).
+        // Surface partial failures from chunk-level LLM processing and from
+        // failed question writes. Instead of silently marking as completed,
+        // record the failure counts in extractionMeta and surface errorMessage
+        // so the student sees a signal (agent_must_read.md §9: content must
+        // not be blindly trusted).
         final failedChunks = _chunkedProcessor.failedChunkCount;
-        if (failedChunks > 0) {
+        if (failedChunks > 0 || failedQuestionWrites > 0) {
           final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
               ? updated.extractionMeta
               : '{}') as Map<String, dynamic>;
-          currentMeta['failedChunkCount'] = failedChunks;
+          final failureParts = <String>[];
+          if (failedChunks > 0) {
+            currentMeta['failedChunkCount'] = failedChunks;
+            failureParts.add(
+              '$failedChunks chunk(s) failed during LLM processing '
+              'after retries; partial results generated.',
+            );
+          }
+          if (failedQuestionWrites > 0) {
+            currentMeta['failedQuestionWrites'] = failedQuestionWrites;
+            failureParts.add(
+              '$failedQuestionWrites generated question(s) could not be '
+              'saved; partial results generated.',
+            );
+          }
           updated = updated.copyWith(
             extractionMeta: jsonEncode(currentMeta),
-            errorMessage: '$failedChunks chunk(s) failed during LLM processing '
-                'after retries; partial results generated.',
+            errorMessage: failureParts.join(' '),
           );
           _logger.w(
-            'Partial failure: $failedChunks chunk(s) failed after retries '
+            'Partial failure: ${failureParts.join(' ')} '
             'for source ${updated.id}',
           );
         }
@@ -668,7 +755,13 @@ class ContentPipeline {
       final topicsResult = await _topicRepository.getAll();
       final topics = topicsResult.data ?? [];
       final topicTitle = matchedTopic.first;
-      final topicMatch = topics.where(
+      // Only match topics belonging to the same subject (#352): a
+      // same-named topic under another subject must never be attached to
+      // this source. With no subject, fall back to the global list.
+      final candidates = subjectId.isNotEmpty
+          ? topics.where((t) => t.subjectId == subjectId).toList()
+          : topics;
+      final topicMatch = candidates.where(
         (t) => t.title.normalized.contains(topicTitle.normalized),
       ).firstOrNull;
       if (topicMatch != null) return topicMatch.id;
@@ -690,9 +783,21 @@ class ContentPipeline {
           // Do not link or return a topic id that was never persisted.
           return '';
         }
-        final subjRepo = SubjectRepository();
-        await subjRepo.init();
-        await subjRepo.addTopicToSubject(subjectId, newTopic.id);
+        final subjRepo = await _resolveSubjectRepo();
+        final linkResult = await subjRepo.addTopicToSubject(
+          subjectId,
+          newTopic.id,
+        );
+        if (linkResult.isFailure) {
+          _logger.w(
+            'Failed to link auto-created topic "$topicTitle" to subject $subjectId',
+            linkResult.error,
+          );
+          // The topic exists but the subject never references it: do not
+          // report it as created, so the source is not stamped with an
+          // unlinked topic id (#347).
+          return '';
+        }
         _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
         return newTopic.id;
       }
@@ -703,7 +808,7 @@ class ContentPipeline {
     return '';
   }
 
-  Future<List<String>> _generateQuestionsChunked({
+  Future<({List<String> ids, int failedWrites})> _generateQuestionsChunked({
     required List<SourceChunk> chunks,
     required String subjectId,
     required String topicId,
@@ -714,6 +819,7 @@ class ContentPipeline {
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
+    var failedWrites = 0;
     try {
         final chunkResults = await _chunkedProcessor.generateQuestionsFromChunks(
           chunks: chunks,
@@ -776,6 +882,15 @@ class ContentPipeline {
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
           questionIds.add(qId);
+        } else {
+          // A failed write must never silently drop the question (#345):
+          // log it with the question id and count it so the caller can
+          // surface the loss on the source.
+          failedWrites++;
+          _logger.w(
+            'Failed to persist generated question $qId',
+            result.error,
+          );
         }
       }
     } catch (e) {
@@ -791,7 +906,7 @@ class ContentPipeline {
         allowedTypes: allowedTypes,
       );
     }
-    return questionIds;
+    return (ids: questionIds, failedWrites: failedWrites);
   }
 
   Future<String> _classifyTopic(
@@ -826,7 +941,13 @@ class ContentPipeline {
         final topicsResult = await _topicRepository.getAll();
         final topics = topicsResult.data ?? [];
         final topicTitle = validTopic.first;
-        final topicMatch = topics.where(
+        // Only match topics belonging to the same subject (#352): a
+        // same-named topic under another subject must never be attached to
+        // this source. With no subject, fall back to the global list.
+        final candidates = subjectId.isNotEmpty
+            ? topics.where((t) => t.subjectId == subjectId).toList()
+            : topics;
+        final topicMatch = candidates.where(
           (t) => t.title.normalized.contains(topicTitle.normalized),
         ).firstOrNull;
         if (topicMatch != null) return topicMatch.id;
@@ -848,9 +969,21 @@ class ContentPipeline {
             // Do not link or return a topic id that was never persisted.
             return '';
           }
-          final subjRepo = SubjectRepository();
-          await subjRepo.init();
-          await subjRepo.addTopicToSubject(subjectId, newTopic.id);
+          final subjRepo = await _resolveSubjectRepo();
+          final linkResult = await subjRepo.addTopicToSubject(
+            subjectId,
+            newTopic.id,
+          );
+          if (linkResult.isFailure) {
+            _logger.w(
+              'Failed to link auto-created topic "$topicTitle" to subject $subjectId',
+              linkResult.error,
+            );
+            // The topic exists but the subject never references it: do not
+            // report it as created, so the source is not stamped with an
+            // unlinked topic id (#347).
+            return '';
+          }
           _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
           return newTopic.id;
         }
@@ -911,8 +1044,7 @@ class ContentPipeline {
 
       final createdIds = <String>[];
       await _topicRepository.init();
-      final subjRepo = SubjectRepository();
-      await subjRepo.init();
+      final subjRepo = await _resolveSubjectRepo();
 
       for (final name in topicNames) {
         final topic = Topic(
@@ -932,7 +1064,20 @@ class ContentPipeline {
           // linked to the subject or returned to the caller.
           continue;
         }
-        await subjRepo.addTopicToSubject(subjectId, topic.id);
+        final linkResult = await subjRepo.addTopicToSubject(
+          subjectId,
+          topic.id,
+        );
+        if (linkResult.isFailure) {
+          _logger.w(
+            'Failed to link auto-created syllabus topic "$name" to subject $subjectId',
+            linkResult.error,
+          );
+          // The topic exists but the subject never references it: do not
+          // report it as created, so the source is not stamped with an
+          // unlinked topic id (#347).
+          continue;
+        }
         createdIds.add(topic.id);
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
       }
@@ -989,7 +1134,7 @@ class ContentPipeline {
     'audioRecording',
   ];
 
-  Future<List<String>> _generateQuestions(
+  Future<({List<String> ids, int failedWrites})> _generateQuestions(
     String content,
     String subjectId,
     String topicId,
@@ -1000,6 +1145,7 @@ class ContentPipeline {
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
+    var failedWrites = 0;
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.generateQuestionUserPrompt(content);
@@ -1011,7 +1157,7 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return [];
+      if (result.isFailure) return (ids: <String>[], failedWrites: 0);
       final response = result.data!;
 
       final parsed = _parseQuestionResponse(response);
@@ -1068,12 +1214,21 @@ class ContentPipeline {
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
           questionIds.add(qId);
+        } else {
+          // A failed write must never silently drop the question (#345):
+          // log it with the question id and count it so the caller can
+          // surface the loss on the source.
+          failedWrites++;
+          _logger.w(
+            'Failed to persist generated question $qId',
+            result.error,
+          );
         }
       }
     } catch (e) {
       _logger.w('Question generation failed', e);
     }
-    return questionIds;
+    return (ids: questionIds, failedWrites: failedWrites);
   }
 
   bool _isValidGeneratedQuestion(
