@@ -2031,7 +2031,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = result.data!.take(100).map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = result.data!.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
       setState(() {
         _models = items;
         _isLoading = false;
@@ -2082,6 +2082,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
 
     final filtered = _models!
         .where((m) => m.name.normalized.contains(widget.searchController.text.normalized))
+        .take(100)
         .toList();
 
     return Column(

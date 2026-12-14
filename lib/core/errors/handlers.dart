@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../errors/exceptions.dart';
 import '../utils/logger.dart';
+import '../utils/string_extensions.dart';
 import '../widgets/snackbar_utils.dart';
 
 class AppErrorHandler {
@@ -196,82 +199,76 @@ class AppErrorHandler {
 
   @visibleForTesting
   static AppException convertToAppException(Object error, AppLocalizations? l10n) {
+    AppException build(ExceptionType type, String message) => AppException(
+          message: message,
+          type: type,
+          originalError: error,
+        );
+
+    // Classify by runtime type first. A typed error's message often
+    // contains keywords belonging to another category (e.g.
+    // StateError('Box not found'), FormatException('invalid json')),
+    // and the runtime type must win over string matching. Assertions
+    // are programming errors, not database failures, so they stay out
+    // of the database bucket.
     if (error is AppException) {
       return error;
     }
-
-    final errorStr = error.toString();
-
-    if (errorStr.contains('ConnectionFailedError') ||
-        errorStr.contains('SocketException') ||
-        errorStr.contains('Network')) {
-      return AppException(
-        message: l10n?.errorNetworkConnection ?? _kNetworkErrorMessage,
-        type: ExceptionType.network,
-        originalError: error,
-      );
-    }
-
-    if (errorStr.contains('401') || errorStr.contains('unauthorized') || errorStr.contains('invalid')) {
-      return AppException(
-        message: l10n?.errorInvalidApiKey ?? _kInvalidApiKeyMessage,
-        type: ExceptionType.invalidApiKey,
-        originalError: error,
-      );
-    }
-
-    if (errorStr.contains('429') || errorStr.contains('rate limit') || errorStr.contains('too many requests')) {
-      return AppException(
-        message: l10n?.errorApiRateLimit ?? _kApiRateLimitMessage,
-        type: ExceptionType.apiRateLimit,
-        originalError: error,
-      );
-    }
-
-    if (errorStr.contains('403') || errorStr.contains('forbidden')) {
-      return AppException(
-        message: l10n?.errorApiAuth ?? _kApiAuthMessage,
-        type: ExceptionType.apiAuth,
-        originalError: error,
-      );
-    }
-
-    if (errorStr.contains('404') || errorStr.contains('not found')) {
-      return AppException(
-        message: l10n?.errorApiNotFound ?? _kApiNotFoundMessage,
-        type: ExceptionType.apiNotFound,
-        originalError: error,
-      );
-    }
-
-    if (errorStr.contains('500') || errorStr.contains('502') || errorStr.contains('503')) {
-      return AppException(
-        message: l10n?.errorApiInternalServer ?? _kApiInternalServerMessage,
-        type: ExceptionType.apiInternalServer,
-        originalError: error,
-      );
-    }
-
     if (error is FormatException) {
-      return AppException(
-        message: error.message,
-        type: ExceptionType.validation,
-        originalError: error,
+      final formatMessage = error.message.toString();
+      return build(
+        ExceptionType.validation,
+        formatMessage.isEmpty ? error.toString() : formatMessage,
       );
     }
-
-    if (error is StateError || error is AssertionError) {
-      return AppException(
-        message: l10n?.errorDatabase ?? _kDatabaseMessage,
-        type: ExceptionType.database,
-        originalError: error,
-      );
+    if (error is StateError) {
+      return build(ExceptionType.database, l10n?.errorDatabase ?? _kDatabaseMessage);
+    }
+    if (error is AssertionError) {
+      return build(ExceptionType.unknown, l10n?.errorUnexpected ?? _kUnexpectedMessage);
+    }
+    if (error is TimeoutException) {
+      return build(ExceptionType.network, l10n?.errorNetworkConnection ?? _kNetworkErrorMessage);
     }
 
-    return AppException(
-      message: l10n?.errorUnexpected ?? _kUnexpectedMessage,
-      type: ExceptionType.unknown,
-      originalError: error,
-    );
+    final errorStr = error.toString().normalized;
+
+    // HTTP status codes next, word-bounded so digits embedded in larger
+    // values (e.g. '1500ms' contains '500') do not misclassify.
+    final statusMatch = RegExp(r'\b(401|403|404|429|5\d\d)\b').firstMatch(errorStr);
+    if (statusMatch != null) {
+      return switch (statusMatch.group(1)) {
+        '401' => build(ExceptionType.invalidApiKey, l10n?.errorInvalidApiKey ?? _kInvalidApiKeyMessage),
+        '403' => build(ExceptionType.apiAuth, l10n?.errorApiAuth ?? _kApiAuthMessage),
+        '404' => build(ExceptionType.apiNotFound, l10n?.errorApiNotFound ?? _kApiNotFoundMessage),
+        '429' => build(ExceptionType.apiRateLimit, l10n?.errorApiRateLimit ?? _kApiRateLimitMessage),
+        _ => build(ExceptionType.apiInternalServer, l10n?.errorApiInternalServer ?? _kApiInternalServerMessage),
+      };
+    }
+
+    // Generic keyword fallback (case-insensitive via .normalized).
+    if (errorStr.contains('connectionfailed') ||
+        errorStr.contains('socketexception') ||
+        errorStr.contains('network')) {
+      return build(ExceptionType.network, l10n?.errorNetworkConnection ?? _kNetworkErrorMessage);
+    }
+
+    if (errorStr.contains('unauthorized') || errorStr.contains('invalid')) {
+      return build(ExceptionType.invalidApiKey, l10n?.errorInvalidApiKey ?? _kInvalidApiKeyMessage);
+    }
+
+    if (errorStr.contains('rate limit') || errorStr.contains('too many requests')) {
+      return build(ExceptionType.apiRateLimit, l10n?.errorApiRateLimit ?? _kApiRateLimitMessage);
+    }
+
+    if (errorStr.contains('forbidden')) {
+      return build(ExceptionType.apiAuth, l10n?.errorApiAuth ?? _kApiAuthMessage);
+    }
+
+    if (errorStr.contains('not found')) {
+      return build(ExceptionType.apiNotFound, l10n?.errorApiNotFound ?? _kApiNotFoundMessage);
+    }
+
+    return build(ExceptionType.unknown, l10n?.errorUnexpected ?? _kUnexpectedMessage);
   }
 }
