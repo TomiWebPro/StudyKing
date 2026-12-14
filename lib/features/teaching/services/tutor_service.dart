@@ -1111,6 +1111,14 @@ class TutorService {
       // Vision §4.2: bind the task to the lesson's subject so the
       // IdleExecutor can skip prep when the student has paused that syllabus.
       subjectId: session.subjectId,
+      // Pre-run estimate so the executor's prep-budget gate can check the
+      // lesson_prep cap before generation starts (issue #884). Aligned
+      // with PreGenerateLessonTool / planner lesson prep (8k in / 3k out).
+      // (The adherence and weak-topic tasks above make no LLM calls, so
+      // they correctly carry no estimate; the master switch still gates
+      // them.)
+      estimatedInputTokens: 8000,
+      estimatedOutputTokens: 3000,
       // Vision Next-Term §4.1: payload carries the task kind + studentId so
       // the TaskReconstructor can rebuild this closure after a restart (the
       // TutorSession cannot survive process termination).
