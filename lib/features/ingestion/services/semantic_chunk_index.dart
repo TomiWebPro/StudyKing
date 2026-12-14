@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
@@ -13,8 +14,6 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/chunk_embedding.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
-import 'package:studyking/features/settings/data/models/settings_model.dart'
-    show UsageRecord;
 
 /// Hive-backed store + embedding driver for semantic chunk retrieval.
 ///
@@ -298,7 +297,8 @@ class SemanticChunkIndex {
         return Result.failure('Embedding response was empty');
       }
       if (taskId.isNotEmpty) {
-        final cost = UsageRecord.calculateTotalCost(inputTokens, 0, 0);
+        final cost =
+            const TokenPricingConfig().calculateTotalCost(inputTokens, 0, 0);
         _taskManager?.completeTask(
           taskId,
           tokensUsed: inputTokens,

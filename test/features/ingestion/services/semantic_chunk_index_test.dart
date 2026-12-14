@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -148,6 +149,30 @@ void main() {
       );
       final byType = meter.getTotalTokensPerTaskType();
       expect(byType['embeddings'] ?? 0, greaterThan(0));
+    });
+
+    test('completed embedding task carries the core-priced estimated cost',
+        () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'alpha text': [1.0, 0.0],
+      });
+      final tasks = LlmTaskManager();
+      final index = SemanticChunkIndex(
+        embeddingService: service,
+        taskManager: tasks,
+      );
+      final source = _source('src-1', [
+        {'chunkIndex': 0, 'text': 'alpha text'},
+      ]);
+      await index.indexSourceChunks(source);
+      final task =
+          tasks.tasks.singleWhere((t) => t.feature == 'embeddings');
+      // inputTokens heuristic is text.length ~/ 4 ('alpha text' -> 2); the
+      // cost must match the core pricing config exactly (no settings import).
+      final expected = const TokenPricingConfig().calculateTotalCost(2, 0, 0);
+      expect(task.tokensUsed, 2);
+      expect(task.estimatedCost, expected);
+      expect(task.estimatedCost, greaterThan(0));
     });
 
     test('returns failure when no embedding service is wired', () async {
