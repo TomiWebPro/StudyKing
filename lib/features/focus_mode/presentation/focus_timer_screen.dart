@@ -132,7 +132,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
       try {
         final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        final lastSessionResult = await focusSessionRepo.getLatest();
+        var studentId = ref.read(studentIdValueProvider);
+        if (studentId.isEmpty) {
+          studentId = await ref.read(studentIdProvider.future);
+        }
+        final lastSessionResult = await focusSessionRepo.getLatest(studentId);
         if (lastSessionResult.isSuccess && lastSessionResult.data != null) {
           _lastFocusSession = lastSessionResult.data;
         }

@@ -382,7 +382,7 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest() async => Result.success(null);
+  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
 
   @override
   Future<Result<void>> save(FocusSession session) async {
