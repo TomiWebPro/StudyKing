@@ -1065,13 +1065,20 @@ class MentorContextBuilder {
       parts.add(match.heading!);
     }
     if (match.topicConfidence != null && match.topicConfidence!.isNotEmpty) {
-      final confPct = formatPercent(
-        double.parse(match.topicConfidence!) * 100,
-        _localeName,
-        minFractionDigits: 0,
-        maxFractionDigits: 0,
-      );
-      parts.add('topic-confidence $confPct');
+      // topicConfidence is an unvalidated persisted string (Hive/backup
+      // import), so a non-numeric value ('high', '0,85', legacy data) must
+      // only drop this header segment — never throw and wipe the whole
+      // mentor context via the outer buildContextPrompt catch.
+      final conf = double.tryParse(match.topicConfidence!);
+      if (conf != null) {
+        final confPct = formatPercent(
+          conf.clamp(0.0, 1.0) * 100,
+          _localeName,
+          minFractionDigits: 0,
+          maxFractionDigits: 0,
+        );
+        parts.add('topic-confidence $confPct');
+      }
     }
     if (match.pageStart != null) {
       final start = match.pageStart!;

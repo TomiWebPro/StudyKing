@@ -811,6 +811,62 @@ void main() {
         expect(result.data, contains('Aldol condensation is a carbon-carbon'));
       });
 
+      test('non-numeric topicConfidence drops only that header segment, not '
+          'the whole context', () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals([
+          {'subjectId': 'chem-1', 'subjectTitle': 'Organic Chemistry'},
+        ]));
+        planner.setScheduledLessons([
+          Session(
+            id: 's1',
+            studentId: 'test-student',
+            subjectId: 'chem-1',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+            tutorMetadata: const TutorMetadata(topicTitle: 'Aldol Condensation'),
+          ),
+        ]);
+
+        final sourceRepo = _FakeSourceRepo();
+        sourceRepo.setSources([
+          Source(
+            id: 'chem-textbook',
+            title: 'Organic Chemistry Textbook',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            subjectId: 'chem-1',
+            topicId: 'topic-1',
+            // Unvalidated persisted string: parsing this with double.parse
+            // used to throw and wipe the entire context prompt.
+            topicConfidence: 'high',
+            chunks: jsonEncode([
+              {
+                'chunkIndex': 0,
+                'pageStart': 102,
+                'pageEnd': 105,
+                'text': 'Aldol condensation is a carbon-carbon bond.',
+                'heading': 'Aldol Condensation',
+              },
+            ]),
+          ),
+        ]);
+
+        final builder = _createBuilder(
+          plannerService: planner,
+          sourceRepository: sourceRepo,
+        );
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        // Other context sections survive...
+        expect(result.data, contains('Total attempts: 10'));
+        expect(result.data, contains('Relevant source excerpts'));
+        expect(result.data, contains('Organic Chemistry Textbook'));
+        expect(result.data, contains('Aldol condensation is a carbon-carbon'));
+        expect(result.data, contains('p.102-105'));
+        // ...while the unparseable confidence segment is omitted.
+        expect(result.data, isNot(contains('topic-confidence')));
+      });
+
       test('also searches by syllabus subject title when no upcoming lessons',
           () async {
         final planner = _FakePlannerService();
