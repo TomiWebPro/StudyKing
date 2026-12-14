@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -303,7 +304,11 @@ class AgentLoop {
               // Complete tool call — yield only text before the marker, then
               // break to execute the tool.
               final textBeforeTool = current.substring(0, markerMatch.start);
-              final remaining = textBeforeTool.substring(yieldedCount);
+              // Clamp: a previous chunk may have yielded a partial-marker
+              // prefix (e.g. "TOOL") that this chunk completes, leaving
+              // yieldedCount past the marker start. min() keeps the slice safe.
+              final safeYielded = min(yieldedCount, textBeforeTool.length);
+              final remaining = textBeforeTool.substring(safeYielded);
               if (remaining.isNotEmpty) {
                 yield remaining;
                 finalContent += remaining;
@@ -314,7 +319,8 @@ class AgentLoop {
               // Partial tool call (marker seen but ARGUMENTS incomplete or no
               // tool name yet). Yield text up to the marker, hold the rest.
               final textBeforeMarker = current.substring(0, markerMatch.start);
-              final remaining = textBeforeMarker.substring(yieldedCount);
+              final safeYielded = min(yieldedCount, textBeforeMarker.length);
+              final remaining = textBeforeMarker.substring(safeYielded);
               if (remaining.isNotEmpty) {
                 yield remaining;
                 finalContent += remaining;
@@ -322,13 +328,19 @@ class AgentLoop {
               yieldedCount = markerMatch.start;
             }
           } else {
-            // No tool call marker — yield the new text.
-            final remaining = current.substring(yieldedCount);
-            if (remaining.isNotEmpty) {
+            // No tool call marker — yield the new text, holding back any
+            // trailing slice that could be a split `TOOL_CALL:` prefix so a
+            // partial marker never leaks to the UI (and the next chunk can
+            // complete it without a RangeError).
+            final holdback = _markerPrefixHoldback(current);
+            final safeEnd = current.length - holdback;
+            final safeYielded = min(yieldedCount, safeEnd);
+            if (safeEnd > safeYielded) {
+              final remaining = current.substring(safeYielded, safeEnd);
               yield remaining;
               finalContent += remaining;
+              yieldedCount = safeEnd;
             }
-            yieldedCount = current.length;
           }
         }
 
@@ -336,7 +348,18 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
-          // No tool call in this turn — streaming is complete.
+          // No tool call in this turn — streaming is complete. Flush any
+          // trailing text withheld by the partial-marker holdback (the stream
+          // is over, so it cannot complete a marker). A partial marker, if
+          // any, stays held back and is never surfaced.
+          final endMarker = RegExp(r'TOOL_CALL:').firstMatch(response);
+          final flushEnd = endMarker?.start ?? response.length;
+          final safeYielded = min(yieldedCount, flushEnd);
+          if (flushEnd > safeYielded) {
+            final tail = response.substring(safeYielded, flushEnd);
+            yield tail;
+            finalContent += tail;
+          }
           break;
         }
 
@@ -450,6 +473,27 @@ class AgentLoop {
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Bare tool-call marker. `chatStream` yields per-SSE-delta content, so a
+  /// token-level split can deliver e.g. `"TOOL"` in one chunk and
+  /// `"_CALL: …"` in the next. The streaming loop must never emit a chunk
+  /// that could be a partial marker, and must never slice already-yielded
+  /// text out of a shorter pre-marker prefix (RangeError).
+  static const String _toolMarker = 'TOOL_CALL:';
+
+  /// Length of the longest trailing slice of [text] that is a strict prefix
+  /// of [_toolMarker] (e.g. `"TOOL"` → 4). That slice is held back from the
+  /// caller until the next chunk proves whether it completes the marker.
+  /// Returns 0 when no holdback is needed.
+  static int _markerPrefixHoldback(String text) {
+    final maxLen = min(text.length, _toolMarker.length - 1);
+    for (var len = maxLen; len > 0; len--) {
+      if (_toolMarker.startsWith(text.substring(text.length - len))) {
+        return len;
+      }
+    }
+    return 0;
+  }
 
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope

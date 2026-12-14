@@ -912,8 +912,9 @@ class FakeAgentMemoryStore extends AgentMemoryStore {
   String? recallFact(String studentId, String key) => _facts['${studentId}_$key'];
 
   @override
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
     _facts['${studentId}_$key'] = value;
+    return Result.success(null);
   }
 }
 

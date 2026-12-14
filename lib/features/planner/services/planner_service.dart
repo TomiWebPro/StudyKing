@@ -887,6 +887,22 @@ class PlannerService {
     }
   }
 
+  /// Returns the planner [Session] with [sessionId], or null when absent.
+  ///
+  /// Mentor reschedule flows pass planner `Session` ids (see
+  /// `getScheduledLessons`); they must be resolved against this planner
+  /// repository, not the tutor-sessions box, whose `TutorSession` ids are
+  /// minted independently (`tutor_<ms>` vs `Uuid().v4()`) and never coincide.
+  Future<Result<Session?>> getSession(String sessionId) async {
+    try {
+      await sessionRepo.init();
+      return await sessionRepo.get(sessionId);
+    } catch (e) {
+      _logger.w('Failed to get session $sessionId', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<List<Session>>> getScheduledLessons() async {
     try {
       await sessionRepo.init();

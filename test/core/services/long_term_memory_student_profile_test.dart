@@ -15,11 +15,16 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   final Map<String, List<String>> _lists = {};
 
   @override
+  bool get isInitialized => true;
+
+  @override
   Future<void> init() async {}
 
   @override
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(
+      String studentId, String key, String value) async {
     _store['agent_fact_${studentId}_$key'] = value;
+    return Result.success(null);
   }
 
   @override
@@ -28,13 +33,14 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> storeSessionSummary(
+  Future<Result<void>> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
     _summaries['agent_session_${studentId}_$sessionId'] = summary;
     _lists.putIfAbsent('agent_sessions_$studentId', () => []);
     if (!_lists['agent_sessions_$studentId']!.contains(sessionId)) {
       _lists['agent_sessions_$studentId']!.add(sessionId);
     }
+    return Result.success(null);
   }
 
   @override

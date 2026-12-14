@@ -45,25 +45,37 @@ class LongTermMemory {
     );
   }
 
-  Future<void> rememberFact(String studentId, String key, String value) async {
-    await _store.rememberFact(studentId, key, value);
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
+    final result = await _store.rememberFact(studentId, key, value);
+    if (result.isFailure) {
+      _logger.w('Failed to remember fact for $studentId', result.error);
+    }
+    return result;
   }
 
-  Future<void> storeStudentProfile(
+  Future<Result<void>> storeStudentProfile(
       String studentId, Map<String, dynamic> profile) async {
     final existing = getStudentProfile(studentId) ?? {};
     existing.addAll(profile);
-    await _store.storeStudentProfile(studentId, existing);
+    final result = await _store.storeStudentProfile(studentId, existing);
+    if (result.isFailure) {
+      _logger.w('Failed to store student profile for $studentId', result.error);
+    }
+    return result;
   }
 
   Map<String, dynamic>? getStudentProfile(String studentId) {
     return _store.getStudentProfile(studentId);
   }
 
-  Future<void> storeSessionSummary(
+  Future<Result<void>> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
-    await _store.storeSessionSummary(studentId, sessionId, summary);
+    final result = await _store.storeSessionSummary(studentId, sessionId, summary);
+    if (result.isFailure) {
+      _logger.w('Failed to store session summary for $studentId/$sessionId', result.error);
+    }
     await _evolveStructuredProfile(studentId, summary);
+    return result;
   }
 
   String? getSessionSummary(String studentId, String sessionId) {
@@ -81,6 +93,12 @@ class LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
+    // Fail fast when the store was never initialized: generating a summary
+    // via the LLM only to discard it would waste tokens on top of losing data.
+    if (!_store.isInitialized) {
+      _logger.w('Session summary skipped: AgentMemoryStore not initialized');
+      return '';
+    }
     final prompt = _buildSummaryPrompt(
       topicTitle: topicTitle ?? 'General',
       exerciseCount: exerciseCount,
@@ -102,7 +120,11 @@ class LongTermMemory {
     }
 
     final summary = result.data!;
-    await storeSessionSummary(studentId, sessionId, summary);
+    final storeResult = await storeSessionSummary(studentId, sessionId, summary);
+    if (storeResult.isFailure) {
+      _logger.w('Failed to persist generated session summary', storeResult.error);
+      return '';
+    }
     return summary;
   }
 
@@ -301,8 +323,11 @@ class LongTermMemory {
     return buffer.toString();
   }
 
-  Future<void> clearStudentMemory(String studentId) async {
-    await _store.clearStudentMemory(studentId);
+  Future<Result<void>> clearStudentMemory(String studentId) async {
+    final result = await _store.clearStudentMemory(studentId);
+    if (result.isFailure) {
+      _logger.w('Failed to clear student memory for $studentId', result.error);
+    }
     final service = _profileService;
     if (service != null) {
       try {
@@ -314,5 +339,6 @@ class LongTermMemory {
         _logger.w('Failed to clear structured student profile', e);
       }
     }
+    return result;
   }
 }
