@@ -44,6 +44,8 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  final List<String> chatFeatures = [];
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -56,6 +58,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
 
@@ -364,7 +367,7 @@ class _FakeTutorService extends TutorService {
   }
 
   @override
-  Future<void> endLesson() async {}
+  Future<Result<void>> endLesson() async => Result.success(null);
 }
 
 /// TutorService whose `startLesson` throws on the first call (the
@@ -919,6 +922,39 @@ void main() {
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(find.text('Lesson Complete'), findsOneWidget);
+    });
+
+    testWidgets('end lesson does not generate a discarded summary', (tester) async {
+      final llm = _FakeLlmService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: llm),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Lesson Complete'), findsOneWidget);
+      // TutorService.endLesson generates/stores the session summary; the
+      // screen must not pay for a second summary nobody displays.
+      expect(llm.chatFeatures, isNot(contains('teaching_summary')));
     });
 
     testWidgets('shows lesson time ended text when duration expires', (tester) async {

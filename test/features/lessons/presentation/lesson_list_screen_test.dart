@@ -49,12 +49,16 @@ class _FakeLessonRepository extends LessonRepository {
 
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
+  bool failLoad = false;
+  int getByStudentCalls = 0;
 
   _FakeSessionRepository({List<Session>? sessions})
     : _sessions = sessions ?? [];
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
+    getByStudentCalls++;
+    if (failLoad) return Result.failure('Unavailable');
     return Result.success(_sessions);
   }
 
@@ -74,10 +78,12 @@ Widget _buildTestApp({
   List<Session>? sessions,
   bool shouldThrow = false,
   TestNavigatorObserver? navigatorObserver,
+  _FakeSessionRepository? sessionRepository,
 }) {
   final lessonRepo = _FakeLessonRepository(lessons: lessons);
   lessonRepo.shouldThrow = shouldThrow;
-  final sessionRepo = _FakeSessionRepository(sessions: sessions);
+  final sessionRepo =
+      sessionRepository ?? _FakeSessionRepository(sessions: sessions);
 
   return ProviderScope(
     overrides: [
@@ -461,6 +467,109 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsNothing);
       expect(find.text('Completed'), findsNothing);
       expect(find.byIcon(Icons.book), findsOneWidget);
+    });
+
+    testWidgets(
+      'shows status-load error with retry when session load fails, not no-status',
+      (tester) async {
+        final now = DateTime.now();
+        final sessionRepo = _FakeSessionRepository(
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: now.add(const Duration(minutes: 30)),
+              completed: true,
+              status: SessionStatus.completed,
+            ),
+          ],
+        )..failLoad = true;
+        await tester.pumpWidget(
+          _buildTestApp(
+            lessons: [
+              Lesson(
+                id: 'l1',
+                subjectId: 's1',
+                title: 'Lesson 1',
+                topicId: 't1',
+                blocks: [_introBlock],
+                createdAt: now,
+              ),
+            ],
+            sessionRepository: sessionRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lesson 1'), findsOneWidget);
+        expect(find.text('Could not load lesson progress.'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle), findsNothing);
+        expect(find.text('Completed'), findsNothing);
+      },
+    );
+
+    testWidgets('retry reloads tutor statuses after a session load failure', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final sessionRepo = _FakeSessionRepository(
+        sessions: [
+          Session(
+            id: 's1',
+            studentId: 'test-student',
+            subjectId: 's1',
+            topicId: 't1',
+            lessonIds: ['l1', 'l2'],
+            type: SessionType.tutoring,
+            startTime: now,
+            endTime: now.add(const Duration(minutes: 30)),
+            completed: true,
+            status: SessionStatus.completed,
+          ),
+        ],
+      )..failLoad = true;
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+            Lesson(
+              id: 'l2',
+              subjectId: 's1',
+              title: 'Lesson 2',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessionRepository: sessionRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load lesson progress.'), findsOneWidget);
+      expect(sessionRepo.getByStudentCalls, 1);
+
+      sessionRepo.failLoad = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(sessionRepo.getByStudentCalls, greaterThanOrEqualTo(2));
+      expect(find.text('Could not load lesson progress.'), findsNothing);
+      expect(find.byIcon(Icons.check_circle), findsAtLeastNWidgets(2));
+      expect(find.text('Completed'), findsAtLeastNWidgets(2));
     });
 
     testWidgets('shows AI Tutoring icon button in app bar when lessons exist', (

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/database_service.dart';
@@ -19,6 +20,9 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
+import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
+import 'package:studyking/features/teaching/services/lesson_recap_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -209,6 +213,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> weakTopicsToReturn = [];
   int getWeakTopicsCallCount = 0;
   String? lastGetWeakTopicsStudentId;
+  bool shouldFailRecordAttempt = false;
 
   FakeMasteryGraphService();
 
@@ -241,6 +246,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
       'confidence': confidence,
       'timeSpentMs': timeSpentMs,
     });
+    if (shouldFailRecordAttempt) {
+      return Result.failure('Simulated mastery write failure');
+    }
     return Result.success(null);
   }
 }
@@ -404,6 +412,65 @@ class FakeFailingLessonRepository extends LessonRepository {
   }
 }
 
+/// Hand-written fake [ExerciseEvaluator] that always fails, simulating an
+/// evaluator/LLM infrastructure outage so the unevaluable-exercise path
+/// (no mastery write-through) can be asserted.
+class FailingExerciseEvaluator extends ExerciseEvaluator {
+  FailingExerciseEvaluator()
+      : super(
+          llmService: FakeLlmService(),
+          modelId: 'test-model',
+          localeName: 'en',
+        );
+
+  @override
+  Future<Result<EvaluationResult>> evaluate({
+    required String question,
+    required String studentAnswer,
+    required String subjectId,
+    required String topicTitle,
+    String? systemPrompt,
+    String? userPrompt,
+  }) async {
+    return Result.failure('Simulated evaluator failure');
+  }
+}
+
+/// Hand-written fake [TutorSessionRepository] whose writes always fail, so the
+/// endLesson final-save failure path can be asserted without Hive I/O.
+class FailingTutorSessionRepository extends TutorSessionRepository {
+  @override
+  Future<Result<void>> saveSession(TutorSession session) async {
+    return Result.failure('Simulated session persistence failure');
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getStudentSessions(
+      String studentId) async {
+    return Result.success(const []);
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getSessionStats(
+      String studentId) async {
+    return Result.success(const <String, dynamic>{});
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions() async {
+    return Result.success(const []);
+  }
+}
+
+/// Hand-written fake [LessonRecapRepository] whose writes always fail, so a
+/// failing recap store can be asserted to not break lesson end.
+class FailingLessonRecapRepository extends LessonRecapRepository {
+  @override
+  Future<Result<void>> saveRecap(LessonRecapModel recap) async {
+    return Result.failure('Simulated recap persistence failure');
+  }
+}
+
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _savedSessions = [];
 
@@ -449,6 +516,87 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
     return Result.success([]);
+  }
+}
+
+/// Hand-written in-memory [QuestionRepository] that serves created questions
+/// from a map so priority-review tests can seed and inspect `nextReview`
+/// without Hive I/O.
+class InMemoryPriorityQuestionRepository extends QuestionRepository {
+  final Map<String, Question> store = {};
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    store[question.id] = question;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    store[key] = item;
+    return Result.success(null);
+  }
+}
+
+/// Hand-written [SpacedRepetitionService] that serves topic questions from an
+/// in-memory store — mirroring production, where the SM-2 service and the
+/// question repository read the same Hive box.
+class StoreBackedSpacedRepetitionService extends SpacedRepetitionService {
+  StoreBackedSpacedRepetitionService(this.store)
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  final Map<String, Question> store;
+
+  @override
+  Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
+    return Result.success(
+      store.values.where((q) => q.topicId == topicId).toList(),
+    );
+  }
+}
+
+/// Hand-written [FakeMasteryRecorder] that mimics the real SM-2
+/// write-through: every recorded attempt reschedules its question a day out,
+/// so tests can prove priority review preserves fresh schedules and
+/// re-marks only the missed exercises.
+class Sm2LikeMasteryRecorder extends FakeMasteryRecorder {
+  Sm2LikeMasteryRecorder(this.store);
+
+  final Map<String, Question> store;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    await super.recordAttempt(
+      studentId: studentId,
+      questionId: questionId,
+      subjectId: subjectId,
+      topicId: topicId,
+      isCorrect: isCorrect,
+      timeSpentMs: timeSpentMs,
+      confidence: confidence,
+      userAnswer: userAnswer,
+      timestamp: timestamp,
+    );
+    final existing = store[questionId];
+    if (existing != null) {
+      store[questionId] = existing.copyWith(
+        nextReview: DateTime.now().add(const Duration(days: 1)),
+      );
+    }
+    return Result.success(null);
   }
 }
 
@@ -808,8 +956,9 @@ class FakeAgentMemoryStore extends AgentMemoryStore {
   String? recallFact(String studentId, String key) => _facts['${studentId}_$key'];
 
   @override
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
     _facts['${studentId}_$key'] = value;
+    return Result.success(null);
   }
 }
 
@@ -1498,6 +1647,146 @@ void main() {
         expect(masteryService.recordedAttempts.first['studentId'], equals('student-1'));
         expect(masteryService.recordedAttempts.first['topicId'], equals('topic-1'));
         expect(masteryService.recordedAttempts.first['isCorrect'], isTrue);
+      });
+
+      test(
+          'priority review preserves future nextReview and marks only due questions',
+          () async {
+        final questionStore = InMemoryPriorityQuestionRepository();
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: questionStore,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: tutorSessionRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService:
+              StoreBackedSpacedRepetitionService(questionStore.store),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: FakeMasteryRecorder(),
+          learningAnalytics: learningAnalytics,
+        );
+
+        final now = DateTime.now();
+        final futureReview = now.add(const Duration(days: 30));
+        questionStore.store['future-q'] = Question(
+          id: 'future-q',
+          text: 'Scheduled weeks out',
+          type: QuestionType.typedAnswer,
+          subjectId: 'math',
+          topicId: 'topic-1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: futureReview,
+        );
+        questionStore.store['due-q'] = Question(
+          id: 'due-q',
+          text: 'Long overdue',
+          type: QuestionType.typedAnswer,
+          subjectId: 'math',
+          topicId: 'topic-1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: now.subtract(const Duration(days: 2)),
+        );
+
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+
+        await service.endLesson();
+
+        // A question scheduled weeks out keeps its SM-2 schedule untouched.
+        expect(
+          questionStore.store['future-q']!.nextReview,
+          equals(futureReview),
+        );
+        // Only the actually-due question is pulled back for priority review.
+        expect(
+          questionStore.store['due-q']!.nextReview!.isBefore(now),
+          isTrue,
+        );
+      });
+
+      test(
+          'priority review marks missed lesson exercises but preserves correct ones',
+          () async {
+        final questionStore = InMemoryPriorityQuestionRepository();
+        final recorder = Sm2LikeMasteryRecorder(questionStore.store);
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: questionStore,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: tutorSessionRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService:
+              StoreBackedSpacedRepetitionService(questionStore.store),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: recorder,
+          learningAnalytics: learningAnalytics,
+        );
+
+        exerciseEvaluator.score = 0.9;
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        exerciseEvaluator.score = 0.2;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+
+        await service.endLesson();
+
+        final attempts = recorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        final missedId =
+            attempts.firstWhere((a) => !a.isCorrect).questionId;
+        final correctId = attempts.firstWhere((a) => a.isCorrect).questionId;
+        // The missed exercise is pulled back for priority review even though
+        // the SM-2 engine rescheduled it a day out.
+        expect(
+          questionStore.store[missedId]!.nextReview!
+              .isBefore(DateTime.now()),
+          isTrue,
+        );
+        // The correctly answered exercise keeps its fresh SM-2 schedule.
+        expect(
+          questionStore.store[correctId]!.nextReview!
+              .isAfter(DateTime.now()),
+          isTrue,
+        );
       });
 
       test(
@@ -2232,8 +2521,8 @@ void main() {
       });
 
       test(
-          'restored task with no recognisable payload is drained gracefully '
-          '(no crash)', () async {
+          'restored task with no recognisable payload is left queued '
+          '(no silent completion)', () async {
         var shouldDefer = true;
         final taskManager = LlmTaskManager();
         final executor = IdleExecutor(
@@ -2282,11 +2571,13 @@ void main() {
         await executor.processNext();
         await Future.delayed(Duration.zero);
 
-        // Unknown task → reconstructor returns null → drained as no-op
-        // (graceful, not a crash).
+        // Unknown task → no reconstructor matches → left queued (not
+        // silently marked completed) so a later-registered owner can still
+        // resume it (issue #573).
         final task = executor.queue.first;
-        expect(task.isCompleted, isTrue);
+        expect(task.isCompleted, isFalse);
         expect(task.error, isNull);
+        expect(executor.hasPendingTasks, isTrue);
 
         executor.dispose();
       });
@@ -2398,6 +2689,40 @@ void main() {
         expect(masteryService.recordedAttempts.length, equals(1));
         expect(masteryService.recordedAttempts.first['isCorrect'], isFalse);
       });
+
+      test('logs a warning when the lesson mastery write fails', () async {
+        masteryService.shouldFailRecordAttempt = true;
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final manager = await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            localeName: 'en',
+          );
+          await manager.sendMessage('Hello').toList();
+
+          manager.recordCorrectAnswer();
+
+          final result = await tutorService.endLesson();
+
+          // Best-effort teardown: lesson end still succeeds, but the failed
+          // mastery write must be logged rather than silently discarded.
+          expect(result.isSuccess, isTrue);
+          expect(masteryService.recordedAttempts.length, equals(1));
+          final joined = logs.join('\n');
+          expect(joined,
+              contains('Failed to record lesson mastery attempt'));
+          expect(joined, contains('Simulated mastery write failure'));
+        } finally {
+          debugPrint = originalDebugPrint;
+        }
+      });
     });
 
     group('_persistExercisesAsQuestions', () {
@@ -2452,6 +2777,215 @@ void main() {
         await tutorService.endLesson();
 
         expect(fakeQuestionRepo.createdQuestions, isEmpty);
+      });
+    });
+
+    group('lessonPlanToBlocks derives blocks from the generated plan', () {
+      test('live path persists section blocks, not the fallback placeholder',
+          () async {
+        await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          localeName: 'en',
+        );
+
+        // The fake LLM plan carries goals ["Learn"] and one "Intro" section.
+        final blocks = tutorService.currentLessonBlocks!;
+        expect(blocks, hasLength(2));
+
+        final goalsBlock = blocks.first;
+        expect(goalsBlock.type, equals(LessonBlockType.text));
+        expect(goalsBlock.content, contains('Learn'));
+
+        final sectionBlock = blocks.last;
+        expect(sectionBlock.type, equals(LessonBlockType.text));
+        expect(sectionBlock.content, contains('Intro'));
+        expect(sectionBlock.sectionTitle, equals('Intro'));
+        expect(sectionBlock.order, equals(1));
+
+        for (final block in blocks) {
+          expect(block.content, isNot('Lesson plan for this session'));
+        }
+
+        // The tutor prompt consumes the generated blocks, not the placeholder.
+        expect(
+          tutorService.currentManager!.lessonPlanContext,
+          contains('Intro'),
+        );
+      });
+
+      test('blocks carry sequential order and stable lesson identity', () async {
+        await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        final blocks = tutorService.currentLessonBlocks!;
+        final orders = blocks.map((b) => b.order).toList();
+        expect(orders, orderedEquals([0, 1]));
+        for (final block in blocks) {
+          expect(block.subjectId, equals('math'));
+          expect(block.lessonId, equals('topic-1'));
+          expect(block.id, isNotEmpty);
+        }
+      });
+    });
+
+    group('endLesson surfaces persistence failures', () {
+      TutorService serviceWithFailingSessionRepo() {
+        final failingDb = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: FailingTutorSessionRepository(),
+        );
+        return TutorService(
+          database: failingDb,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+        );
+      }
+
+      test('startLesson still proceeds when the initial save fails', () async {
+        final service = serviceWithFailingSessionRepo();
+
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(manager.sessionId, startsWith('tutor_'));
+      });
+
+      test('endLesson returns failure when the final session save fails',
+          () async {
+        final service = serviceWithFailingSessionRepo();
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('endLesson succeeds when only the recap store fails', () async {
+        final recapService = LessonRecapService(
+          llmService: llmService,
+          modelId: 'test-model',
+          repository: FailingLessonRecapRepository(),
+          localeName: 'en',
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          lessonRecapService: recapService,
+        );
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+      });
+    });
+
+    group('unevaluable exercises skip mastery write-through', () {
+      test('evaluator failure creates no question and no attempt', () async {
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: FailingExerciseEvaluator(),
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+        );
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('some answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        expect(fakeQuestionRepo.createdQuestions, isEmpty);
+        expect(masteryRecorder.recordedAttempts, isEmpty);
+        expect(masteryService.recordedAttempts, isEmpty);
+      });
+
+      test('gradable exercises still record attempts alongside failures',
+          () async {
+        // Sanity: the shared FakeExerciseEvaluator grades normally, so the
+        // skip logic only filters unevaluable entries, not all of them.
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.evaluatedExercises.last.evaluable, isTrue);
+
+        await tutorService.endLesson();
+
+        expect(masteryRecorder.recordedAttempts, hasLength(1));
+        expect(masteryRecorder.recordedAttempts.first.isCorrect, isTrue);
       });
     });
 

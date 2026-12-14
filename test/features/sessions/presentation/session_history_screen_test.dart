@@ -674,6 +674,51 @@ void main() {
 
       expect(find.byKey(const Key('s1')), findsOneWidget);
     });
+
+    testWidgets('undo restore failure is logged and reported (#760)', (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final now = DateTime.now();
+        final repo = _FakeSessionRepository(failOnSave: true, seed: [
+          Session(
+            id: 's1', studentId: 'u1', subjectId: 'math',
+            startTime: now, actualDurationMs: 600000,
+            type: SessionType.manual,
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(repo));
+        await tester.pumpAndSettle();
+
+        await tester.drag(find.byKey(const Key('s1')), const Offset(-600, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('s1')), findsNothing);
+
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+
+        // Failed restore: error reported, session not silently reloaded
+        // or resurrected, and the checked save Result is logged.
+        expect(find.textContaining('Failed to save session'), findsOneWidget);
+        expect(find.textContaining('save failed'), findsOneWidget);
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') && l.contains('Failed to restore session on undo')),
+          isNotEmpty,
+        );
+        expect(find.byKey(const Key('s1')), findsNothing);
+        expect(repo.sessions, isEmpty);
+      } finally {
+        debugPrint = original;
+      }
+    });
   });
 
   group('SessionHistoryScreen - Export functionality', () {

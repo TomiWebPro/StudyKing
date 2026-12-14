@@ -129,6 +129,55 @@ void main() {
       expect(result['subjects'], equals([]));
     });
 
+    test(
+        'suggests a dep-less unmastered topic when another topic has '
+        'prerequisites, skipping mastered topics', () async {
+      final subject = Subject(
+        id: 's1',
+        name: 'Math',
+        topicIds: ['t-mastered', 't-blocked', 't-free'],
+      );
+      Topic topic(String id, String title) => Topic(
+            id: id,
+            subjectId: 's1',
+            title: title,
+            description: '',
+            syllabusText: '',
+          );
+      mastery.allMastery = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't-mastered')
+            .copyWith(readinessScore: 0.9),
+      ];
+      subjectRepo = FakeSubjectRepository([subject]);
+      topicRepo = FakeTopicRepository([
+        topic('t-mastered', 'Mastered'),
+        topic('t-blocked', 'Blocked'),
+        topic('t-free', 'Free'),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository([
+        TopicDependency(topicId: 't-blocked', prerequisites: ['t0']),
+      ]);
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': 's1'});
+
+      final topics = result['topics'] as List;
+      final byId = {
+        for (final t in topics)
+          (t as Map<String, dynamic>)['id'] as String: t,
+      };
+      expect(byId['t-blocked']!['isReady'], isFalse);
+      expect(byId['t-free']!['isReady'], isTrue);
+      expect(result['suggestedNextTopic'], equals('t-free'));
+    });
+
     test('returns an error entry for an unknown subject', () async {
       subjectRepo = FakeSubjectRepository();
       topicRepo = FakeTopicRepository();

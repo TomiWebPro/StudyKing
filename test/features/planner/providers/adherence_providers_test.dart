@@ -13,6 +13,7 @@ class _FakePlannerService extends PlannerService {
   List<PlanAdherenceModel> _adherenceRecords = [];
   Map<String, int> _metrics = {};
   bool _throwOnAdherence = false;
+  bool _failOnAdherence = false;
   bool _throwOnPlan = false;
   bool _throwOnMetrics = false;
 
@@ -22,6 +23,7 @@ class _FakePlannerService extends PlannerService {
   void setAdherenceRecords(List<PlanAdherenceModel> records) => _adherenceRecords = records;
   void setMetrics(Map<String, int> m) => _metrics = m;
   void setThrowOnAdherence() => _throwOnAdherence = true;
+  void setFailOnAdherence() => _failOnAdherence = true;
   void setThrowOnPlan() => _throwOnPlan = true;
   void setThrowOnMetrics() => _throwOnMetrics = true;
 
@@ -34,6 +36,7 @@ class _FakePlannerService extends PlannerService {
   @override
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
     if (_throwOnAdherence) throw Exception('adherence error');
+    if (_failOnAdherence) return Result.failure('adherence storage failed');
     return Result.success(_adherenceRecords);
   }
 
@@ -127,9 +130,34 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(adherenceSummaryProvider('test-student').future);
-      expect(data.averageAdherence, 0.0);
-      expect(data.totalDays, 0);
+      // A thrown read must surface as an async error, not an all-zero
+      // summary indistinguishable from genuine inactivity (#679).
+      await expectLater(
+        container.read(adherenceSummaryProvider('test-student').future),
+        throwsA(predicate((e) => e.toString().contains('adherence error'))),
+      );
+      final state = container.read(adherenceSummaryProvider('test-student'));
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
+    });
+
+    test('surfaces a failed adherence Result as an error, not 0%', () async {
+      final service = _FakePlannerService();
+      service.setFailOnAdherence();
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(adherenceSummaryProvider('test-student').future),
+        throwsA(predicate(
+          (e) => e.toString().contains('adherence storage failed'),
+        )),
+      );
     });
 
     test('bestStreak is not inflated by the current streak', () async {

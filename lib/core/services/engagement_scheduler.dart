@@ -31,17 +31,39 @@ class EngagementSchedulerConfig {
 
   final int checkHour;
   final int checkMinute;
+  final int eveningCheckHour;
+  final int eveningCheckMinute;
   final String studentId;
 
   const EngagementSchedulerConfig({
     this.checkHour = 9,
     this.checkMinute = 0,
+    this.eveningCheckHour = 21,
+    this.eveningCheckMinute = 0,
     this.studentId = fallbackStudentId,
   });
 
   Duration get nextCheckDelay {
     final now = DateTime.now();
     final nextCheck = DateTime(now.year, now.month, now.day, checkHour, checkMinute);
+    return nextCheck.isAfter(now)
+        ? nextCheck.difference(now)
+        : nextCheck.add(Timeouts.day).difference(now);
+  }
+
+  /// Delay until the next end-of-day check. At 21:00 today's study
+  /// duration is meaningful, so the overwork signal — which cannot fire
+  /// at the 09:00 morning check when today's total is still ~0 — is
+  /// evaluated there instead.
+  Duration get nextEveningCheckDelay {
+    final now = DateTime.now();
+    final nextCheck = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      eveningCheckHour,
+      eveningCheckMinute,
+    );
     return nextCheck.isAfter(now)
         ? nextCheck.difference(now)
         : nextCheck.add(Timeouts.day).difference(now);
@@ -76,16 +98,32 @@ class EngagementScheduler {
   final Clock _clock;
 
   Timer? _dailyTimer;
+  Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
   Timer? _fallbackPollTimer;
   bool _isInitialized = false;
   int _notificationIdCounter = 1000;
-  /// Lesson ids that already had an upcoming-lesson reminder shown for
-  /// the current 30-minute window. The 5-minute lesson check
-  /// re-evaluates the same window on every tick, so without this set
-  /// each tick would stack another notification for the same lesson.
-  /// Entries are cleared once the lesson starts or completes.
+  /// Keys of lessons that already had an upcoming-lesson reminder shown
+  /// for their current 30-minute window, as `lessonId|startTimeMillis`.
+  /// Keying by start time (not just lesson id) means a lesson rescheduled
+  /// to a later window gets a fresh key and is reminded again when it
+  /// re-enters the window. The 5-minute lesson check re-evaluates the
+  /// same window on every tick, so without this set each tick would stack
+  /// another notification for the same lesson. Entries are cleared once
+  /// the lesson starts, completes, leaves the window, or is OS-armed.
   final Set<String> _notifiedLessonKeys = {};
+
+  /// Future of the lesson check currently running, if any. The 5-minute
+  /// timer does not await its previous async callback and
+  /// [runDailyChecksNow] can invoke the same check, so without this
+  /// guard two overlapping checks could both pass the dedupe test before
+  /// either records the key and stack two reminders for one lesson.
+  Future<void>? _lessonCheckInFlight;
+
+  /// Drops every tracked key for [lessonId] (any previous start time).
+  void _forgetNotifiedLesson(String lessonId) {
+    _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
+  }
   ({bool enabled, int hour, int minute})? _lastAppliedDailyReminder;
 
   /// How often the in-app fallback poller checks for due reminders while
@@ -141,21 +179,30 @@ class EngagementScheduler {
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
   ///
+  /// The master "study reminders" switch is part of the armed spec: it
+  /// only hides the sub-toggles in the settings UI while
+  /// [SettingsBox.dailyReminderEnabled] stays persisted `true`, so the
+  /// spec must AND the two together — otherwise flipping the master
+  /// switch off leaves a stale armed alarm behind.
+  ///
   /// Settings flow through [updateSettings] both at app startup
   /// (re-registering the alarm after a reboot cleared it) and on every
   /// settings change (so flipping the toggle on or off takes effect
   /// immediately). The last-applied reminder spec is tracked so
-  /// unrelated settings updates do not re-register the alarm.
+  /// unrelated settings updates do not re-register the alarm. The spec
+  /// is recorded only after the arm/cancel succeeds: a transient
+  /// failure leaves the previous value (or null) in place so the next
+  /// [updateSettings] with an unchanged spec retries instead of
+  /// treating the failed sync as applied.
   Future<void> _syncDailyReminderSchedule() async {
     final settings = _settingsBox;
     if (settings == null) return;
     final spec = (
-      enabled: settings.dailyReminderEnabled,
+      enabled: settings.studyRemindersEnabled && settings.dailyReminderEnabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
     );
     if (spec == _lastAppliedDailyReminder) return;
-    _lastAppliedDailyReminder = spec;
     try {
       _notificationService.setAppLocalizations(_l10n);
       final initResult = await _notificationService.init();
@@ -175,6 +222,7 @@ class EngagementScheduler {
           _logger.w(
             'Failed to schedule daily reminder: ${scheduleResult.error}',
           );
+          return;
         }
       } else {
         final cancelResult = await _notificationService.cancelNotification(
@@ -184,8 +232,10 @@ class EngagementScheduler {
           _logger.w(
             'Failed to cancel daily reminder: ${cancelResult.error}',
           );
+          return;
         }
       }
+      _lastAppliedDailyReminder = spec;
     } catch (e) {
       _logger.w('Failed to sync daily reminder schedule', e);
     }
@@ -214,6 +264,7 @@ class EngagementScheduler {
       // app starts, instead of waiting for the next daily check.
       await _sendWeeklyDigestIfDue();
       _scheduleDailyCheck();
+      _scheduleEveningCheck();
       _startLessonCheckTimer();
       _startFallbackPolling();
       return Result.success(null);
@@ -346,15 +397,29 @@ class EngagementScheduler {
       _notificationService.dueFallbackReminders;
 
   void _scheduleDailyCheck() {
+    _dailyTimer?.cancel();
     _dailyTimer = Timer(_config.nextCheckDelay, _runDailyChecks);
+  }
+
+  /// Arms the end-of-day timer. At 21:00 today's study duration is
+  /// meaningful, so the today-based overwork signal — which cannot fire
+  /// at the 09:00 morning check when today's total is still ~0 — is
+  /// evaluated here. The morning and evening checks evaluate disjoint
+  /// signal sets, so running both never double-notifies for one signal.
+  void _scheduleEveningCheck() {
+    _eveningTimer?.cancel();
+    _eveningTimer = Timer(_config.nextEveningCheckDelay, _runEveningChecks);
   }
 
   Future<void> _runDailyChecks() async {
     _scheduleDailyCheck();
-    await _sendNudgeNotifications(_config.studentId);
-    await _sendMentorNudges();
-    await _sendWeeklyDigestIfDue();
+    await runMorningChecksNow();
     await checkAndSurfaceDueReminders();
+  }
+
+  Future<void> _runEveningChecks() async {
+    _scheduleEveningCheck();
+    await runEveningChecksNow();
   }
 
   Future<void> _sendMentorNudges() async {
@@ -392,12 +457,45 @@ class EngagementScheduler {
     }
   }
 
+  /// Morning automatic check (default 09:00): revision, plan-adjustment,
+  /// weak-topic, adherence, mentor-wellbeing and weekly-digest signals.
+  /// The today-based overwork signal is intentionally excluded — at 09:00
+  /// today's study total is still ~0, so it is evaluated by the evening
+  /// check instead. Also invoked by the morning timer.
+  Future<Result<void>> runMorningChecksNow() async {
+    try {
+      await _sendRevisionNudges(_config.studentId);
+      await _sendPlanAdjustmentNudges(_config.studentId);
+      await _sendWeakTopicNudges(_config.studentId);
+      await _sendAdherenceNudges(_config.studentId);
+      await _sendMentorNudges();
+      await _sendWeeklyDigestIfDue();
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('runMorningChecksNow failed: $e');
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// End-of-day automatic check (default 21:00): evaluates the
+  /// today-based overwork signal, whose daily study total is only
+  /// meaningful once the day's sessions have happened. Also invoked by
+  /// the evening timer.
+  Future<Result<void>> runEveningChecksNow() async {
+    try {
+      await _sendOverworkNudges(_config.studentId);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('runEveningChecksNow failed: $e');
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> runDailyChecksNow() async {
     try {
-      await _sendNudgeNotifications(_config.studentId);
-      await _sendMentorNudges();
+      await runMorningChecksNow();
+      await runEveningChecksNow();
       await _checkUpcomingLessons();
-      await _sendWeeklyDigestIfDue();
       await checkAndSurfaceDueReminders();
       return Result.success(null);
     } catch (e) {
@@ -420,7 +518,29 @@ class EngagementScheduler {
     };
   }
 
-  Future<void> _checkUpcomingLessons() async {
+  /// Runs [_checkUpcomingLessonsInner] unless a check is already in
+  /// flight; overlapping callers share that in-flight future instead of
+  /// racing its check-then-await-then-add dedupe.
+  Future<void> _checkUpcomingLessons() {
+    final inFlight = _lessonCheckInFlight;
+    if (inFlight != null) return inFlight;
+    final completer = Completer<void>();
+    _lessonCheckInFlight = completer.future;
+    _checkUpcomingLessonsInner().then((_) {
+      if (identical(_lessonCheckInFlight, completer.future)) {
+        _lessonCheckInFlight = null;
+      }
+      completer.complete();
+    }, onError: (Object error, StackTrace stackTrace) {
+      if (identical(_lessonCheckInFlight, completer.future)) {
+        _lessonCheckInFlight = null;
+      }
+      completer.completeError(error, stackTrace);
+    });
+    return completer.future;
+  }
+
+  Future<void> _checkUpcomingLessonsInner() async {
     final s = _settingsBox;
     if (s != null && (!s.studyRemindersEnabled || !s.lessonNotificationsEnabled)) return;
     if (_plannerService == null) return;
@@ -429,11 +549,14 @@ class EngagementScheduler {
       final lessons = lessonsResult.data ?? [];
       final now = DateTime.now();
       for (final lesson in lessons) {
-        final lessonKey = lesson.id;
+        // Dedupe is per window: the key carries the start time, so a
+        // rescheduled lesson (same id, new start) is a new key and can
+        // be reminded again when its new window arrives.
+        final lessonKey = '${lesson.id}|${lesson.startTime.millisecondsSinceEpoch}';
         if (lesson.completed || lesson.endTime != null) {
           // The lesson is over; stop tracking it so a lesson that is
           // rescheduled into a future window can be reminded about again.
-          _notifiedLessonKeys.remove(lessonKey);
+          _forgetNotifiedLesson(lesson.id);
           continue;
         }
         // Skip lessons whose upcoming-lesson reminder is already armed as
@@ -441,17 +564,24 @@ class EngagementScheduler {
         // The OS alarm fires while the app is backgrounded/terminated and
         // the foreground timer would otherwise double-fire.
         if (lesson.reminderScheduled) {
-          _notifiedLessonKeys.remove(lessonKey);
+          _forgetNotifiedLesson(lesson.id);
           continue;
         }
         final diff = lesson.startTime.difference(now);
         if (diff.inMinutes <= 0) {
           // The reminder window has passed; drop the key so the
           // tracked set does not grow without bound.
-          _notifiedLessonKeys.remove(lessonKey);
+          _forgetNotifiedLesson(lesson.id);
           continue;
         }
-        if (diff.inMinutes > 30) continue;
+        if (diff.inMinutes > 30) {
+          // Outside the window (e.g. just rescheduled hours ahead):
+          // drop any key from the previous window so the tracked set
+          // stays bounded and the lesson is reminded afresh when it
+          // re-enters the window.
+          _forgetNotifiedLesson(lesson.id);
+          continue;
+        }
         // Each lesson is reminded about at most once per window:
         // every 5-minute tick matches the same lesson for up to 30
         // minutes, so re-notifying would stack duplicates.
@@ -473,14 +603,6 @@ class EngagementScheduler {
     } catch (e) {
       _logger.w('Failed to check upcoming lessons: $e');
     }
-  }
-
-  Future<void> _sendNudgeNotifications(String studentId) async {
-    await _sendOverworkNudges(studentId);
-    await _sendRevisionNudges(studentId);
-    await _sendPlanAdjustmentNudges(studentId);
-    await _sendWeakTopicNudges(studentId);
-    await _sendAdherenceNudges(studentId);
   }
 
   Future<void> _sendOverworkNudges(String studentId) async {
@@ -624,7 +746,15 @@ class EngagementScheduler {
       final now = DateTime.now();
       final cutoff = now.subtract(const Duration(hours: 24));
       for (final session in sessions) {
-        if (session.endTime == null && !session.completed && session.startTime.isBefore(cutoff)) {
+        // Only sessions that actually started are orphans. A planned
+        // lesson that was missed (`endTime == null`, never started) must
+        // be left for the missed-lessons workflow
+        // (`PlannerService.getMissedLessons` / `dismissAllMissed`), which
+        // requires `endTime == null` to surface it for rescheduling.
+        if (session.status == SessionStatus.inProgress &&
+            session.endTime == null &&
+            !session.completed &&
+            session.startTime.isBefore(cutoff)) {
           final finalized = session.copyWith(
             status: SessionStatus.cancelled,
             endTime: session.startTime.add(
@@ -695,14 +825,19 @@ class EngagementScheduler {
       final now = _clock.now();
       final weakResult = await _masteryService.getTopicsNeedingReview(studentId);
       if (weakResult.isSuccess) {
-        for (final state in weakResult.data!) {
+        for (var i = 0; i < weakResult.data!.length; i++) {
+          final state = weakResult.data![i];
           // Calendar-day count: elapsed-time `difference().inDays`
           // truncates a 23h/25h DST day, so a 3-calendar-day gap
           // can compute as 2 days and suppress the revision nudge.
           final daysSince = _calendarDayDiff(now, state.lastAttempt);
           if (daysSince >= 3) {
             nudges.add(EngagementNudgeModel(
-              id: 'revision_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+              // The topic discriminator (and loop index, in case a topic
+              // repeats) keeps ids distinct within one synchronous run:
+              // millisecond + studentId alone collides, and the Hive
+              // box keyed by id would keep only the last nudge.
+              id: 'revision_${DateTime.now().millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
               studentId: studentId,
               nudgeType: NudgeType.revision.name,
               message: _l10n.nudgeRevision(daysSince, state.topicId),
@@ -743,16 +878,40 @@ class EngagementScheduler {
   Future<Result<String>> getWeeklyDigest(String studentId) async {
     try {
       final statsResult = await _tracker.getOverallStats(studentId);
-      final stats = statsResult.data ?? <String, dynamic>{};
+      if (statsResult.isFailure || statsResult.data == null) {
+        _logger.w(
+          'Failed to load overall stats for weekly digest: ${statsResult.error ?? 'missing stats'}',
+        );
+        return Result.failure(
+          statsResult.error ?? 'Failed to load overall stats for weekly digest',
+        );
+      }
+      final stats = statsResult.data!;
       final accuracy = stats['accuracy'] as int? ?? 0;
       final rawHours = (stats['totalStudyTimeHours'] as num?)?.toDouble() ?? 0.0;
       final localeName = _l10n.localeName;
       final totalHours = formatDecimal(rawHours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
       final weeklyActivity = stats['weeklyActivity'] as int? ?? 0;
       final badgesResult = await _tracker.getBadges(studentId);
-      final badges = badgesResult.data ?? [];
+      if (badgesResult.isFailure || badgesResult.data == null) {
+        _logger.w(
+          'Failed to load badges for weekly digest: ${badgesResult.error ?? 'missing badges'}',
+        );
+        return Result.failure(
+          badgesResult.error ?? 'Failed to load badges for weekly digest',
+        );
+      }
+      final badges = badgesResult.data!;
       final weakResult = await _masteryService.getWeakTopics(studentId);
-      final weakCount = weakResult.isSuccess ? weakResult.data!.length : 0;
+      if (weakResult.isFailure || weakResult.data == null) {
+        _logger.w(
+          'Failed to load weak topics for weekly digest: ${weakResult.error ?? 'missing weak topics'}',
+        );
+        return Result.failure(
+          weakResult.error ?? 'Failed to load weak topics for weekly digest',
+        );
+      }
+      final weakCount = weakResult.data!.length;
       return Result.success(_l10n.nudgeWeeklyDigest(
         weeklyActivity,
         accuracy,
@@ -848,6 +1007,7 @@ class EngagementScheduler {
 
   void dispose() {
     _dailyTimer?.cancel();
+    _eveningTimer?.cancel();
     _lessonCheckTimer?.cancel();
     _fallbackPollTimer?.cancel();
   }

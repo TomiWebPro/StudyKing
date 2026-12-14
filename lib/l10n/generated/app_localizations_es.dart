@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -10,6 +11,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
+
+  @override
+  String get lessonStatusesLoadFailed =>
+      'No se pudo cargar el progreso de las lecciones.';
 
   @override
   String get roadmapsEmptyHelp =>
@@ -3419,8 +3424,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one:
-          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -4088,8 +4092,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one:
-          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4101,8 +4104,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one:
-          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
@@ -5275,6 +5277,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get searchInText => 'Buscar en texto';
+
+  @override
+  String get noSearchMatches =>
+      'No se encontraron coincidencias en esta fuente';
 
   @override
   String get noExtractedText => 'No hay texto extraído disponible';
@@ -7076,4 +7082,28 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get webSessionKeys =>
       'En el navegador, las claves de API se guardan solo durante esta sesión.';
+
+  @override
+  String get acceptableAnswersLabel =>
+      'Respuestas aceptables (separadas por comas, opcional)';
+
+  @override
+  String get correctAnswerRequired => 'Ingresa la respuesta correcta';
+
+  @override
+  String questionsSavedFailedCount(int saved, int failed) {
+    String _temp0 = intl.Intl.pluralLogic(
+      saved,
+      locale: localeName,
+      other: '$saved preguntas guardadas',
+      one: '1 pregunta guardada',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      failed,
+      locale: localeName,
+      other: '$failed no se pudieron guardar',
+      one: '1 no se pudo guardar',
+    );
+    return '$_temp0 — $_temp1';
+  }
 }

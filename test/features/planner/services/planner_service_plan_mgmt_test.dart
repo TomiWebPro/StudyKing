@@ -252,8 +252,9 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('acceptPendingAction returns failure when markCompleted fails',
-        () async {
+    test(
+        'acceptPendingAction returns failure when markCompleted fails '
+        'and does not leave the executed action re-executable', () async {
       pendingActionRepo.addAction(PendingActionModel(
         id: 'action-w1',
         studentId: 'test-student',
@@ -270,10 +271,117 @@ void main() {
       pendingActionRepo.failOnMarkCompleted = true;
       final result = await service.acceptPendingAction('action-w1');
       expect(result.isFailure, isTrue);
-      // The write failed, so the action must remain pending.
+      // The action was already claimed (executing) before execution,
+      // so the failed completion write must not leave it pending for
+      // replay (that would book a second lesson on retry).
       final pending = await service.loadPendingActions();
-      expect(pending.data, hasLength(1));
-      expect(pending.data!.first.status, 'pending');
+      expect(pending.data, isEmpty);
+      final stored = await pendingActionRepo.get('action-w1');
+      expect(stored.data?.status, 'executing');
+      final sessionsAfterFirst = (await sessionRepo.getAll()).data!;
+      expect(sessionsAfterFirst, hasLength(1));
+      // A retry must not execute it again.
+      final retry = await service.acceptPendingAction('action-w1');
+      expect(retry.data, isFalse);
+      expect((await sessionRepo.getAll()).data, hasLength(1));
+    });
+
+    test('accepting the same action twice books only one lesson', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-dup',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+        topicTitle: 'Test Topic',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'subject-1',
+          'scheduledTime':
+              DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+          'durationMinutes': 30,
+        },
+      ));
+      final first = await service.acceptPendingAction('action-dup');
+      expect(first.data, isTrue);
+      final second = await service.acceptPendingAction('action-dup');
+      expect(second.data, isFalse);
+      expect((await sessionRepo.getAll()).data, hasLength(1));
+      expect((await service.loadPendingActions()).data, isEmpty);
+    });
+
+    test('completed/rejected actions are never executed again', () async {
+      for (final entry in {
+        'action-done': 'completed',
+        'action-rej': 'rejected',
+      }.entries) {
+        pendingActionRepo.addAction(PendingActionModel(
+          id: entry.key,
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: entry.value,
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+        final result = await service.acceptPendingAction(entry.key);
+        expect(result.data, isFalse);
+      }
+      expect((await sessionRepo.getAll()).data, isEmpty);
+    });
+
+    test('failed execution reverts the claim so the action can be retried',
+        () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-retry',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+        topicTitle: 'Test Topic',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'subject-1',
+          'scheduledTime':
+              DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+          'durationMinutes': 30,
+        },
+      ));
+      sessionRepo.throwOnSave = true;
+      final failed = await service.acceptPendingAction('action-retry');
+      expect(failed.isFailure, isTrue);
+      expect((await pendingActionRepo.get('action-retry')).data?.status,
+          'pending');
+      sessionRepo.throwOnSave = false;
+      final retried = await service.acceptPendingAction('action-retry');
+      expect(retried.data, isTrue);
+      expect((await sessionRepo.getAll()).data, hasLength(1));
+    });
+
+    test('claim failure refuses to execute the action', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-claim',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+        topicTitle: 'Test Topic',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'subject-1',
+          'scheduledTime':
+              DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+          'durationMinutes': 30,
+        },
+      ));
+      pendingActionRepo.failOnMarkExecuting = true;
+      final result = await service.acceptPendingAction('action-claim');
+      expect(result.isFailure, isTrue);
+      expect((await sessionRepo.getAll()).data, isEmpty);
+      expect((await pendingActionRepo.get('action-claim')).data?.status,
+          'pending');
     });
 
     test('dismissPendingAction returns failure when markRejected fails',
@@ -459,8 +567,10 @@ void main() {
       await service.adjustPace(45.0);
     });
 
-    test('completes when no plan exists', () async {
-      await service.adjustPace(30.0);
+    test('returns failure when no plan exists', () async {
+      final result = await service.adjustPace(30.0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No plan found'));
     });
 
     test('returns failure when planRepo throws', () async {
@@ -556,7 +666,7 @@ void main() {
       expect(compressed[1].date.isSameDay(DateTime(2026, 3, 8)), isTrue);
     });
 
-    test('returns null when oldTarget is zero', () async {
+    test('returns failure when oldTarget is zero', () async {
       final now = DateTime.now();
       final plan = PersonalLearningPlan(
         studentId: 'test-student',
@@ -569,7 +679,8 @@ void main() {
       await planRepo.savePlan(plan);
 
       final result = await service.adjustPace(45.0);
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('invalid targetMinutesPerDay'));
     });
   });
 

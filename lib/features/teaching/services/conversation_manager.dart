@@ -383,24 +383,43 @@ class ConversationManager {
 
     if (phase == ConversationPhase.exercise) {
       final result = await _evaluateExerciseResponse(content);
-      await _memory.addSystemMessage(
-        jsonEncode({
-          'type': 'evaluation',
-          'score': result.score,
-          'explanation': result.explanation,
-          if (result.partialCredit != null)
-            'partialCredit': result.partialCredit,
-          if (result.conceptBreakdown != null)
-            'conceptBreakdown': result.conceptBreakdown,
-        }),
-      );
+      await _persistEvaluationResult(result);
     } else if (phase == ConversationPhase.feedback) {
-      if (_consecutiveIncorrect >= 2) {
-        _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
-        phase = ConversationPhase.adaptiveReview;
+      final lower = content.normalized;
+      final isUnderstandingSignal =
+          _getContinueKeywords().any((k) => lower.contains(k));
+      final isConfusionSignal =
+          _getConfusionKeywords().any((k) => lower.contains(k));
+      // While an exercise question is still pending, a further student
+      // answer (not a continue/confusion signal, and not a request for a
+      // new exercise) is another exercise answer: evaluate it against the
+      // pending question instead of treating it as plain chat, so every
+      // answer in the exercise block is recorded for lesson-end mastery/SM-2.
+      // The pending question is cleared only when the student signals
+      // understanding/continuation.
+      if (_lastExerciseQuestion.isNotEmpty &&
+          !isUnderstandingSignal &&
+          !isConfusionSignal &&
+          !_isExerciseRequest(content)) {
+        _logTransition(
+          phase,
+          ConversationPhase.exercise,
+          'pending exercise question re-entry',
+        );
+        phase = ConversationPhase.exercise;
+        final result = await _evaluateExerciseResponse(content);
+        await _persistEvaluationResult(result);
       } else {
-        _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
-        phase = ConversationPhase.teaching;
+        if (isUnderstandingSignal && !isConfusionSignal) {
+          _lastExerciseQuestion = '';
+        }
+        if (_consecutiveIncorrect >= 2) {
+          _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
+          phase = ConversationPhase.adaptiveReview;
+        } else {
+          _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
+          phase = ConversationPhase.teaching;
+        }
       }
     } else if (phase == ConversationPhase.adaptiveReview) {
       _adaptiveReviewExchanges++;
@@ -726,6 +745,11 @@ class ConversationManager {
     exerciseCount++;
 
     EvaluationResult result;
+    // Whether the evaluator actually graded this answer. A failed or
+    // throwing evaluator still yields a neutral placeholder score for
+    // pacing/UI, but the recorded exercise is marked unevaluable so lesson
+    // end skips mastery/SM-2 write-through for it.
+    var evaluable = true;
     try {
       final evalResult = await _exerciseEvaluator.evaluate(
         question: _lastExerciseQuestion,
@@ -735,6 +759,7 @@ class ConversationManager {
       );
       if (evalResult.isFailure) {
         _logger.w('Exercise evaluation failed: ${evalResult.error}');
+        evaluable = false;
         final l10n = lookupAppLocalizations(Locale(localeName));
         result = EvaluationResult(
           score: 0.5,
@@ -745,6 +770,7 @@ class ConversationManager {
       }
     } catch (e, st) {
       _logger.w('Exercise evaluation threw unexpected error', e, st);
+      evaluable = false;
       final l10n = lookupAppLocalizations(Locale(localeName));
       result = EvaluationResult(
         score: 0.5,
@@ -753,7 +779,7 @@ class ConversationManager {
     }
 
     lastEvaluationResult = result;
-    _recordEvaluatedExercise(content, result);
+    _recordEvaluatedExercise(content, result, evaluable: evaluable);
 
     if (result.score >= _masteryThreshold) {
       correctCount++;
@@ -778,12 +804,36 @@ class ConversationManager {
     return result;
   }
 
-  void _recordEvaluatedExercise(String studentAnswer, EvaluationResult result) {
+  /// Persists the latest evaluation as a system message so later turns (and
+  /// the tutor prompt built from history) can see the score and explanation.
+  Future<void> _persistEvaluationResult(EvaluationResult result) async {
+    final memResult = await _memory.addSystemMessage(
+      jsonEncode({
+        'type': 'evaluation',
+        'score': result.score,
+        'explanation': result.explanation,
+        if (result.partialCredit != null)
+          'partialCredit': result.partialCredit,
+        if (result.conceptBreakdown != null)
+          'conceptBreakdown': result.conceptBreakdown,
+      }),
+    );
+    if (memResult.isFailure) {
+      _logger.w('Failed to persist evaluation result: ${memResult.error}');
+    }
+  }
+
+  void _recordEvaluatedExercise(
+    String studentAnswer,
+    EvaluationResult result, {
+    bool evaluable = true,
+  }) {
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: _clock.now(),
+      evaluable: evaluable,
     ));
     if (_evaluatedExercises.length > _maxRecordedExercises) {
       _evaluatedExercises.removeRange(
@@ -901,13 +951,17 @@ class ConversationManager {
     return _continueKeywordsByLocale[localeName] ?? _continueKeywordsByLocale['en']!;
   }
 
-  void _detectExerciseRequest(String content) {
+  bool _isExerciseRequest(String content) {
     final lower = content.normalized;
     if (!_exerciseKeywordsByLocale.containsKey(localeName)) {
       _logger.w('No exercise keywords for locale $localeName, falling back to en');
     }
     final exerciseKeywords = _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
-    if (exerciseKeywords.any((k) => lower.contains(k))) {
+    return exerciseKeywords.any((k) => lower.contains(k));
+  }
+
+  void _detectExerciseRequest(String content) {
+    if (_isExerciseRequest(content)) {
       _logTransition(phase, ConversationPhase.exercise, 'keyword detected in student message');
       phase = ConversationPhase.exercise;
       _pendingExerciseQuestionCapture = true;

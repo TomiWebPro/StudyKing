@@ -651,17 +651,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _showSummaryDialog();
   }
 
-  Future<String> _endLessonInternal() async {
-    if (_manager == null) return '';
+  Future<void> _endLessonInternal() async {
+    if (_manager == null) return;
     _cancelClosingGraceTimer();
-    final summaryResult = await _manager!.generateSummary();
-    if (summaryResult.isFailure) {
-      _logger.w('Failed to generate summary: ${summaryResult.error}');
-    }
-    final summary = summaryResult.data ?? '';
+    // TutorService.endLesson already generates and stores the session
+    // summary and lesson recap; generating another summary here would be a
+    // duplicate LLM call whose text no caller displays.
     await _tutorService.endLesson();
     _timer?.cancel();
-    return summary;
   }
 
   void _startClosingGraceTimer() {
@@ -669,9 +666,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _closingTimer = Timer(const Duration(minutes: 3), () {
       if (!mounted || _manager == null) return;
       _logger.i('Closing grace period expired, auto-ending lesson');
-      _endLessonInternal().then((_) {
+      unawaited(_endLessonInternal().then<void>((_) {
         if (mounted) _showSummaryDialog();
-      });
+      }));
     });
   }
 
