@@ -23,6 +23,9 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/services/proactive_engagement_triggers.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 
 class EngagementSchedulerConfig {
   /// Id used when the persisted student id is unavailable (tests, or a very
@@ -73,7 +76,12 @@ class EngagementScheduler {
   SettingsBox? _settingsBox;
   final   PlannerService? _plannerService;
   final MentorService? _mentorService;
+  final SpacedRepetitionService? _spacedRepetitionService;
+  final ProactiveEngagementTriggers? _proactiveTriggers;
   final Clock _clock;
+
+  Timer? _proactiveTimer;
+  final Set<String> _sentProactiveKeys = {};
 
   Timer? _dailyTimer;
   Timer? _lessonCheckTimer;
@@ -109,6 +117,8 @@ class EngagementScheduler {
     SettingsBox? settingsBox,
     PlannerService? plannerService,
     MentorService? mentorService,
+    SpacedRepetitionService? spacedRepetitionService,
+    ProactiveEngagementTriggers? proactiveTriggers,
     Clock? clock,
   })  :         _tracker = tracker,
         _masteryService = masteryService,
@@ -122,6 +132,8 @@ class EngagementScheduler {
         _settingsBox = settingsBox,
         _plannerService = plannerService,
         _mentorService = mentorService,
+        _spacedRepetitionService = spacedRepetitionService,
+        _proactiveTriggers = proactiveTriggers,
         _clock = clock ?? SystemClock();
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
@@ -188,6 +200,10 @@ class EngagementScheduler {
     _l10n = l10n;
     _notificationService.setAppLocalizations(l10n);
     _planOrchestrator?.updateLocalization(l10n);
+    final triggers = _proactiveTriggers;
+    if (triggers != null) {
+      await triggers.updateLocalization(l10n);
+    }
     return Result.success(null);
   }
 
@@ -208,6 +224,7 @@ class EngagementScheduler {
       await _sendWeeklyDigestIfDue();
       _scheduleDailyCheck();
       _startLessonCheckTimer();
+      await armProactiveLessonReminders();
       return Result.success(null);
     } catch (e) {
       _logger.w('EngagementScheduler.init failed: $e');
@@ -312,6 +329,8 @@ class EngagementScheduler {
       await _sendNudgeNotifications(_config.studentId);
       await _sendMentorNudges();
       await _checkUpcomingLessons();
+      await sendProactiveTriggerNudges();
+      await armProactiveLessonReminders();
       await _sendWeeklyDigestIfDue();
       return Result.success(null);
     } catch (e) {
@@ -395,6 +414,7 @@ class EngagementScheduler {
     await _sendPlanAdjustmentNudges(studentId);
     await _sendWeakTopicNudges(studentId);
     await _sendAdherenceNudges(studentId);
+    await sendProactiveTriggerNudges();
   }
 
   Future<void> _sendOverworkNudges(String studentId) async {
@@ -763,6 +783,244 @@ class EngagementScheduler {
   void dispose() {
     _dailyTimer?.cancel();
     _lessonCheckTimer?.cancel();
+    _proactiveTimer?.cancel();
+  }
+
+  ProactiveEngagementTriggers? _resolveProactiveTriggers() {
+    final direct = _proactiveTriggers;
+    if (direct != null) return direct;
+    final sessionRepo = _sessionRepository;
+    final spacedService = _spacedRepetitionService;
+    final planner = _plannerService;
+    if (sessionRepo == null || spacedService == null || planner == null) {
+      return null;
+    }
+    return ProactiveEngagementTriggers(
+      sessionRepository: sessionRepo,
+      spacedRepetitionService: spacedService,
+      plannerService: planner,
+      l10n: _l10n,
+      clock: _clock,
+    );
+  }
+
+  /// Evaluates streak-at-risk, revision-due and pre-lesson triggers without
+  /// opening chat. Returns an empty list when the proactive dependencies
+  /// were not wired (preserves legacy scheduler behavior).
+  Future<Result<List<EngagementNudgeModel>>> evaluateProactiveTriggers({
+    int preLessonWindowDays = 1,
+  }) async {
+    try {
+      final triggers = _resolveProactiveTriggers();
+      if (triggers == null) return Result.success(const []);
+      await triggers.updateLocalization(_l10n);
+      return await triggers.buildTriggerNudges(
+        _config.studentId,
+        preLessonWindowDays: preLessonWindowDays,
+      );
+    } catch (e) {
+      _logger.w('evaluateProactiveTriggers failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  String _proactiveDedupeKey(EngagementNudgeModel nudge, String todayStr) {
+    if (nudge.nudgeType == NudgeType.planAdjustment.name &&
+        nudge.id.startsWith('proactive_streak')) {
+      return 'proactive_streak_$todayStr';
+    }
+    if (nudge.nudgeType == NudgeType.revision.name &&
+        nudge.id.startsWith('proactive_revision')) {
+      return 'proactive_revision_$todayStr';
+    }
+    return 'proactive_${nudge.nudgeType}_${nudge.message.hashCode}_$todayStr';
+  }
+
+  /// Persists + notifies for every firing proactive trigger. Safe to call
+  /// from timers and app-start hooks: no chat, no screen open required.
+  /// Repeats on the same calendar day are deduped so periodic ticks do not
+  /// stack duplicates; per-type settings toggles are respected.
+  Future<Result<void>> sendProactiveTriggerNudges() async {
+    try {
+      final triggers = _resolveProactiveTriggers();
+      if (triggers == null) return Result.success(null);
+      await triggers.updateLocalization(_l10n);
+
+      final nudgesResult = await triggers.buildTriggerNudges(
+        _config.studentId,
+      );
+      if (nudgesResult.isFailure) {
+        _logger.w(
+          'Failed to evaluate proactive triggers',
+          nudgesResult.error,
+        );
+        return Result.failure(nudgesResult.error);
+      }
+      final nudges = nudgesResult.data ?? [];
+      if (nudges.isEmpty) return Result.success(null);
+
+      final todayStr = _clock.now().dateOnly.toIso8601String();
+      _sentProactiveKeys.removeWhere((k) => !k.endsWith(todayStr));
+
+      // Lesson start times for pre-lesson notifications: the nudge carries
+      // the formatted wall-clock string, so resolve the raw startTime from
+      // the trigger evaluation instead of re-parsing localized text.
+      final lessonsById = <String, Session>{};
+      final lessonsResult = await triggers.getImminentLessons();
+      if (lessonsResult.isSuccess) {
+        for (final lesson in lessonsResult.data ?? <Session>[]) {
+          lessonsById[lesson.id] = lesson;
+        }
+      }
+
+      for (final nudge in nudges) {
+        final toggleKey = switch (nudge.nudgeType) {
+          'planAdjustment' => 'planAdjustment',
+          'revision' => 'revision',
+          'lessonReminder' => 'lessonReminder',
+          _ => nudge.nudgeType,
+        };
+        if (!_isNotificationEnabled(toggleKey)) {
+          _logger.d(
+            'Proactive ${nudge.nudgeType} nudge suppressed by settings',
+          );
+          continue;
+        }
+        final dedupeKey = _proactiveDedupeKey(nudge, todayStr);
+        if (_sentProactiveKeys.contains(dedupeKey)) continue;
+
+        final createResult = await _nudgeRepository.create(nudge);
+        if (createResult.isFailure) {
+          _logger.w(
+            'Failed to persist proactive ${nudge.nudgeType} nudge',
+            createResult.error,
+          );
+          continue;
+        }
+
+        final notifResult = await _notifyProactiveNudge(nudge, lessonsById);
+        if (notifResult.isFailure) {
+          _logger.w(
+            'Failed to show proactive ${nudge.nudgeType} notification',
+            notifResult.error,
+          );
+          continue;
+        }
+        _sentProactiveKeys.add(dedupeKey);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('sendProactiveTriggerNudges failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  Future<Result<void>> _notifyProactiveNudge(
+    EngagementNudgeModel nudge,
+    Map<String, Session> lessonsById,
+  ) async {
+    try {
+      if (nudge.nudgeType == NudgeType.lessonReminder.name) {
+        final lessonId = _lessonIdFromPreLessonNudgeId(nudge.id);
+        final lesson = lessonId != null ? lessonsById[lessonId] : null;
+        if (lesson != null) {
+          final title = lesson.tutorMetadata?.topicTitle ??
+              lesson.topicId ??
+              'Lesson';
+          return await _notificationService.showLessonReminder(
+            id: _notificationIdCounter++,
+            lessonTitle: title,
+            startTime: lesson.startTime,
+          );
+        }
+        _notificationService.setAppLocalizations(_l10n);
+        return await _notificationService.showNotification(
+          id: _notificationIdCounter++,
+          title: _l10n.notifTitleUpcomingLesson,
+          body: nudge.message,
+          payload: 'pre_lesson',
+          channelId: NotificationChannelIds.lessons,
+          channelName: _l10n.notifChannelLessons,
+        );
+      }
+      if (nudge.nudgeType == NudgeType.revision.name) {
+        _notificationService.setAppLocalizations(_l10n);
+        return await _notificationService.showNotification(
+          id: _notificationIdCounter++,
+          title: _l10n.notifTitleTimeToReview,
+          body: nudge.message,
+          payload: 'revision_due',
+          channelId: NotificationChannelIds.revision,
+          channelName: _l10n.notifChannelRevision,
+        );
+      }
+      return await _notificationService.showMentorMessage(
+        id: _notificationIdCounter++,
+        title: _l10n.mentorCheckIn,
+        body: nudge.message.length > 120
+            ? '${nudge.message.substring(0, 120)}...'
+            : nudge.message,
+      );
+    } catch (e) {
+      _logger.w('Proactive nudge notify failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  String? _lessonIdFromPreLessonNudgeId(String nudgeId) {
+    const prefix = 'proactive_prelesson_';
+    if (!nudgeId.startsWith(prefix)) return null;
+    final rest = nudgeId.substring(prefix.length);
+    final sep = rest.lastIndexOf('_');
+    if (sep <= 0) return null;
+    return rest.substring(0, sep);
+  }
+
+  /// Arms OS one-shot alarms for imminent lessons so pre-lesson nudges fire
+  /// while the app is backgrounded or terminated. Returns the number of
+  /// newly armed reminders.
+  Future<Result<int>> armProactiveLessonReminders() async {
+    try {
+      final triggers = _resolveProactiveTriggers();
+      if (triggers == null) return Result.success(0);
+      await triggers.updateLocalization(_l10n);
+      return await triggers.armPreLessonReminders(
+        notificationService: _notificationService,
+      );
+    } catch (e) {
+      _logger.w('armProactiveLessonReminders failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Starts a periodic background evaluation of the proactive triggers so
+  /// nudges fire without opening chat. The timer only evaluates + notifies;
+  /// navigation and LLM chat are never involved.
+  Future<Result<void>> startProactiveTriggerChecks({
+    Duration interval = const Duration(minutes: 15),
+  }) async {
+    try {
+      _proactiveTimer?.cancel();
+      _proactiveTimer = Timer.periodic(interval, (_) async {
+        await sendProactiveTriggerNudges();
+        await armProactiveLessonReminders();
+      });
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('startProactiveTriggerChecks failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  Future<Result<void>> stopProactiveTriggerChecks() async {
+    try {
+      _proactiveTimer?.cancel();
+      _proactiveTimer = null;
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('stopProactiveTriggerChecks failed', e);
+      return Result.failure(e.toString());
+    }
   }
 }
 
