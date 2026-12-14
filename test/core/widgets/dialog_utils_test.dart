@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 
 void main() {
@@ -17,6 +18,30 @@ void main() {
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('destructive button meets enlarged minimum size with large touch targets (#771)', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme(largeTouchTargets: true),
+      home: Builder(
+        builder: (context) => ElevatedButton(
+          onPressed: () => showConfirmationDialog(
+            context,
+            title: 'Delete?',
+            message: 'This cannot be undone.',
+            destructive: true,
+          ),
+          child: const Text('Open'),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Delete'));
+    expect(button.style?.minimumSize?.resolve({}), const Size(56, 56));
+    expect(tester.getSize(find.widgetWithText(FilledButton, 'Delete')).height, greaterThanOrEqualTo(56));
   });
 
   group('showConfirmationDialog', () {

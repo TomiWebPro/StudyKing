@@ -273,6 +273,18 @@ class LlmService {
        _bucketCapacity = rateLimitCapacity,
        _bucketRefillInterval = rateLimitRefill;
 
+  bool _disposed = false;
+
+  /// Closes the underlying [http.Client] and releases its connection pool.
+  /// Idempotent: provider rebuilds on config change must not leak the
+  /// previous client (#769), and a second call is a no-op. Callers that
+  /// inject a client transfer its ownership to this service.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _httpClient.close();
+  }
+
   String _baseUrl(String defaultUrl) {
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
     if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){

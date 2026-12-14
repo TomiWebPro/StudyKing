@@ -10,6 +10,25 @@ import 'package:studyking/core/providers/service_providers.dart'
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:http/http.dart' as http;
+
+/// Hand-written fake: counts [close] calls so provider-lifecycle tests can
+/// prove the previous service's client is closed on rebuild (#769).
+class _CountingHttpClient extends http.BaseClient {
+  int closeCount = 0;
+  bool get closed => closeCount > 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(const Stream.empty(), 200);
+  }
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
+}
 
 void main() {
   group('llm providers - default values', () {
@@ -140,6 +159,47 @@ void main() {
       expect(llm.config.provider, equals(LlmProvider.ollama));
       expect(llm.config.baseUrl, equals('http://localhost:11434'));
       expect(llm.config.apiKey, equals('ollama-key'));
+    });
+
+    test('closes previous http client when config changes (#769)', () {
+      final created = <_CountingHttpClient>[];
+      final container = ProviderContainer(
+        overrides: [
+          llmHttpClientFactoryProvider.overrideWith(
+            (ref) => () {
+              final client = _CountingHttpClient();
+              created.add(client);
+              return client;
+            },
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final subscription = container.listen<LlmService>(
+        llmServiceProvider,
+        (_, __) {},
+      );
+      addTearDown(subscription.close);
+
+      final first = container.read(llmServiceProvider);
+      expect(created, hasLength(1));
+      expect(created.single.closed, isFalse);
+
+      // Changing a watched config provider rebuilds llmServiceProvider;
+      // the previous service must be disposed, closing its client.
+      container.read(apiKeyProvider.notifier).state =
+          ApiCredential('rotated-key');
+
+      final second = container.read(llmServiceProvider);
+      expect(identical(first, second), isFalse);
+      expect(second.config.apiKey, equals('rotated-key'));
+      expect(created, hasLength(2));
+      expect(created[0].closed, isTrue,
+          reason: 'previous client must be closed on rebuild');
+      expect(created[0].closeCount, 1);
+      expect(created[1].closed, isFalse,
+          reason: 'current client must stay open');
     });
 
     test('populates the rate-limit bucket from studentIdValueProvider', () {
