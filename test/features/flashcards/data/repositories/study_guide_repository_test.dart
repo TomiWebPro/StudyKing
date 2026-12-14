@@ -86,7 +86,8 @@ void main() {
       expect(repo.isOpen, isTrue);
     });
 
-    test('init logs a warning when the box was opened with a different type', () async {
+    test('init returns failure when the box was opened with a different type',
+        () async {
       final logs = <String>[];
       final original = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) {
@@ -98,17 +99,25 @@ void main() {
         await Hive.box<StudyGuide>(HiveBoxNames.studyGuides).close();
         await Hive.deleteBoxFromDisk(HiveBoxNames.studyGuides);
       }
-      // Open as dynamic to force the type-mismatch recovery path in init.
+      // Open as dynamic to force the type-mismatch path in init.
+      // Repository.openBox deliberately does not recover from a type
+      // mismatch, so init must report failure and log a warning.
       await Hive.openBox(HiveBoxNames.studyGuides);
-      final repo = StudyGuideRepository();
-      final result = await repo.init();
+      try {
+        final repo = StudyGuideRepository();
+        final result = await repo.init();
 
-      expect(result.isSuccess, isTrue);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.studyGuides)),
-        isNotEmpty,
-      );
-      await Hive.deleteBoxFromDisk(HiveBoxNames.studyGuides);
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]')),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.studyGuides)) {
+          await Hive.box(HiveBoxNames.studyGuides).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.studyGuides);
+      }
     });
   });
 

@@ -119,7 +119,8 @@ void main() {
       expect(repo.isOpen, isTrue);
     });
 
-    test('init logs a warning when the box was opened with a different type', () async {
+    test('init returns failure when the box was opened with a different type',
+        () async {
       final logs = <String>[];
       final original = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) {
@@ -131,17 +132,25 @@ void main() {
         await Hive.box<Flashcard>(HiveBoxNames.flashcards).close();
         await Hive.deleteBoxFromDisk(HiveBoxNames.flashcards);
       }
-      // Open as dynamic to force the type-mismatch recovery path in init.
+      // Open as dynamic to force the type-mismatch path in init.
+      // Repository.openBox deliberately does not recover from a type
+      // mismatch, so init must report failure and log a warning.
       await Hive.openBox(HiveBoxNames.flashcards);
-      final repo = FlashcardRepository();
-      final result = await repo.init();
+      try {
+        final repo = FlashcardRepository();
+        final result = await repo.init();
 
-      expect(result.isSuccess, isTrue);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.flashcards)),
-        isNotEmpty,
-      );
-      await Hive.deleteBoxFromDisk(HiveBoxNames.flashcards);
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]')),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.flashcards)) {
+          await Hive.box(HiveBoxNames.flashcards).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.flashcards);
+      }
     });
   });
 

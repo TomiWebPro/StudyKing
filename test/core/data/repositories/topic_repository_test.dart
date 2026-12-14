@@ -821,7 +821,8 @@ void main() {
       expect((await repository.get('t1')).data, isNotNull);
     });
 
-    test('init logs a warning when the box was opened with a different type', () async {
+    test('init returns failure when the box was opened with a different type',
+        () async {
       final logs = <String>[];
       final original = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) {
@@ -829,16 +830,27 @@ void main() {
       };
       addTearDown(() => debugPrint = original);
 
-      // Reopen the box as dynamic to force the type-mismatch recovery path.
+      // Reopen the box as dynamic to force the type-mismatch path.
+      // Repository.openBox deliberately does not recover from a type
+      // mismatch, so init must report failure and leave no box behind.
       await repository.box.close();
       await Hive.openBox(HiveBoxNames.topics);
-      final result = await repository.init();
+      try {
+        final result = await repository.init();
 
-      expect(result.isSuccess, isTrue);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
-        isNotEmpty,
-      );
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.topics)) {
+          await Hive.box(HiveBoxNames.topics).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.topics);
+        // Reopen a fresh typed box so the shared tearDown can close it.
+        await repository.init();
+      }
     });
 
     test('getAll returns empty after init', () async {
