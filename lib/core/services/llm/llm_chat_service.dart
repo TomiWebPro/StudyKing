@@ -1215,11 +1215,12 @@ class LlmService {
     int? evalCount,
     String? taskType,
     String? sessionId,
+    List<Map<String, dynamic>>? messages,
   }) {
     final inputTokens =
         (usage?['prompt_tokens'] as int?) ??
         promptEvalCount ??
-        _estimateInputTokens(message, systemPrompt);
+        _estimateInputTokens(message, systemPrompt, messages: messages);
     final outputTokens =
         (usage?['completion_tokens'] as int?) ??
         evalCount ??
@@ -1296,6 +1297,7 @@ class LlmService {
           message: message,
           systemPrompt: systemPrompt,
           content: content,
+          messages: messages,
         );
         return Result.success(content);
       }
@@ -1432,7 +1434,7 @@ class LlmService {
         inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
         outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
       } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
+        inputTokens = _estimateInputTokens(message, systemPrompt, messages: messages);
         outputTokens = fullContent.length ~/ 4;
       }
       _recordCompletion(
@@ -1459,6 +1461,7 @@ class LlmService {
             usage: lastUsage,
             taskType: taskType,
             sessionId: sessionId,
+            messages: messages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1475,6 +1478,7 @@ class LlmService {
           usage: lastUsage,
           taskType: taskType,
           sessionId: sessionId,
+          messages: messages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1548,7 +1552,7 @@ class LlmService {
         final content = data['message']['content'] as String;
         final inputTokens =
             data['prompt_eval_count'] as int? ??
-            _estimateInputTokens(message, systemPrompt);
+            _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens = data['eval_count'] as int? ?? content.length ~/ 4;
         _recordCompletion(
           taskId: taskId,
@@ -1690,7 +1694,7 @@ class LlmService {
         outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
       } else {
         inputTokens =
-            promptEvalCount ?? _estimateInputTokens(message, systemPrompt);
+            promptEvalCount ?? _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         outputTokens = evalCount ?? fullContent.length ~/ 4;
       }
       _recordCompletion(
@@ -1719,6 +1723,7 @@ class LlmService {
             evalCount: evalCount,
             taskType: taskType,
             sessionId: sessionId,
+            messages: ollamaMessages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1737,6 +1742,7 @@ class LlmService {
           evalCount: evalCount,
           taskType: taskType,
           sessionId: sessionId,
+          messages: ollamaMessages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1805,6 +1811,7 @@ class LlmService {
           message: message,
           systemPrompt: systemPrompt,
           content: content,
+          messages: messages,
         );
         return Result.success(content);
       }
@@ -1941,7 +1948,7 @@ class LlmService {
         inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
         outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
       } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
+        inputTokens = _estimateInputTokens(message, systemPrompt, messages: messages);
         outputTokens = fullContent.length ~/ 4;
       }
       _recordCompletion(
@@ -1968,6 +1975,7 @@ class LlmService {
             usage: lastUsage,
             taskType: taskType,
             sessionId: sessionId,
+            messages: messages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1984,6 +1992,7 @@ class LlmService {
           usage: lastUsage,
           taskType: taskType,
           sessionId: sessionId,
+          messages: messages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1993,8 +2002,52 @@ class LlmService {
     }
   }
 
-  int _estimateInputTokens(String message, String systemPrompt) {
-    return (systemPrompt.length + message.length) ~/ 4;
+  /// Fixed per-image token estimate used when a provider payload carries
+  /// image parts but no usage block is returned (#897). Sized as a
+  /// low-detail image charge; the base64 payload itself is never counted
+  /// by characters, which would grossly overstate image turns.
+  static const int _imagePartTokenEstimate = 85;
+
+  /// Estimates input tokens from the actual messages payload built for
+  /// the request when [messages] is supplied — system prompt plus every
+  /// memory/history turn plus the newest turn, with image parts priced
+  /// at [_imagePartTokenEstimate] each (#897). Without a payload the
+  /// historic `(systemPrompt + message) ~/ 4` estimate is used, so
+  /// no-history calls are unchanged.
+  int _estimateInputTokens(
+    String message,
+    String systemPrompt, {
+    List<Map<String, dynamic>>? messages,
+  }) {
+    if (messages == null || messages.isEmpty) {
+      return (systemPrompt.length + message.length) ~/ 4;
+    }
+    var chars = 0;
+    var imageTokens = 0;
+    for (final entry in messages) {
+      final content = entry['content'];
+      if (content is String) {
+        chars += content.length;
+      } else if (content is List) {
+        for (final part in content) {
+          if (part is Map) {
+            final type = part['type'];
+            if (type == 'text') {
+              chars += (part['text'] as String? ?? '').length;
+            } else if (type == 'image_url' || type == 'image') {
+              imageTokens += _imagePartTokenEstimate;
+            }
+          }
+        }
+      }
+      // Ollama carries inline images under a separate `images` array on
+      // the message rather than as content parts.
+      final images = entry['images'];
+      if (images is List) {
+        imageTokens += images.length * _imagePartTokenEstimate;
+      }
+    }
+    return chars ~/ 4 + imageTokens;
   }
 
   void _trackUsage(
@@ -2007,6 +2060,7 @@ class LlmService {
     required String message,
     required String systemPrompt,
     required String content,
+    List<Map<String, dynamic>>? messages,
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
     if (usage != null) {
@@ -2031,7 +2085,7 @@ class LlmService {
         taskId: taskId,
         feature: feature,
         modelId: modelId,
-        inputTokens: _estimateInputTokens(message, systemPrompt),
+        inputTokens: _estimateInputTokens(message, systemPrompt, messages: messages),
         outputTokens: content.length ~/ 4,
         taskType: taskType,
         sessionId: sessionId,

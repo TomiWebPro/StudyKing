@@ -83,6 +83,9 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var emptyReplyRetried = false;
+    var emptyReplyPendingRetry = false;
+    var emptyReplyExhausted = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -113,10 +116,26 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
+          if (response.trim().isEmpty) {
+            // An empty/whitespace-only reply is a failed turn, not a
+            // successful empty answer (#1036): retry once, then fail
+            // below instead of completing the task with empty content.
+            if (!emptyReplyRetried) {
+              emptyReplyRetried = true;
+              emptyReplyPendingRetry = true;
+              _logger.w('LLM returned an empty reply; retrying once');
+              continue;
+            }
+            emptyReplyExhausted = true;
+            finalContent = '';
+            break;
+          }
+          emptyReplyPendingRetry = false;
           finalContent = response;
           break;
         }
 
+        emptyReplyPendingRetry = false;
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
           finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
@@ -185,7 +204,22 @@ class AgentLoop {
         toolCalls.last.result = resultStr;
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
+      if (emptyReplyExhausted ||
+          emptyReplyPendingRetry ||
+          (finalContent.trim().isEmpty && iteration < _maxIterations)) {
+        // Never complete a task as success with an empty final reply
+        // (#1036): fail the turn and surface a non-empty fallback so
+        // callers never persist an empty assistant message.
+        _logger.w('LLM returned an empty reply after retry; failing turn');
+        _taskManager?.failTask(taskId, _emptyReplyError);
+        return AgentResponse(
+          content: _emptyReplyFallback,
+          toolCalls: toolCalls,
+          error: _emptyReplyError,
+        );
+      }
+
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
         finalContent = 'I completed the required actions. Is there anything else you need help with?';
       }
 
@@ -268,6 +302,9 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var emptyReplyRetried = false;
+    var emptyReplyPendingRetry = false;
+    var emptyReplyExhausted = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -348,6 +385,20 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
+          if (response.trim().isEmpty) {
+            // Empty/whitespace-only streamed reply: retry once, then fail
+            // below with a fallback instead of completing as success
+            // with nothing yielded (#1036).
+            if (!emptyReplyRetried) {
+              emptyReplyRetried = true;
+              emptyReplyPendingRetry = true;
+              _logger.w('LLM returned an empty streamed reply; retrying once');
+              continue;
+            }
+            emptyReplyExhausted = true;
+            break;
+          }
+          emptyReplyPendingRetry = false;
           // No tool call in this turn — streaming is complete. Flush any
           // trailing text withheld by the partial-marker holdback (the stream
           // is over, so it cannot complete a marker). A partial marker, if
@@ -363,6 +414,7 @@ class AgentLoop {
           break;
         }
 
+        emptyReplyPendingRetry = false;
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
           finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
@@ -437,7 +489,22 @@ class AgentLoop {
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
+      if (emptyReplyExhausted ||
+          emptyReplyPendingRetry ||
+          (finalContent.trim().isEmpty && iteration < _maxIterations)) {
+        // Never complete as success with an empty streamed reply
+        // (#1036): fail the task and yield a non-empty fallback so
+        // callers (e.g. MentorService) never persist an empty
+        // assistant message to conversation memory.
+        _logger.w('LLM returned an empty streamed reply after retry; failing turn');
+        if (_taskManager != null) {
+          _taskManager.failTask(taskId, _emptyReplyError);
+        }
+        yield _emptyReplyFallback;
+        return;
+      }
+
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
         finalContent = 'I completed the required actions. Is there anything else you need help with?';
         yield finalContent;
       }
@@ -468,6 +535,13 @@ class AgentLoop {
       yield 'An error occurred during processing.';
     }
   }
+
+  /// User-visible fallback when the model returns only empty/whitespace
+  /// replies even after one retry (#1036). The turn is failed, not
+  /// completed, and this non-empty text is what callers surface/persist.
+  static const String _emptyReplyFallback =
+      "I didn't receive a response. Please try again.";
+  static const String _emptyReplyError = 'Empty LLM reply';
 
   /// Message yielded to the student when a [PrepTool] is deferred to the
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).

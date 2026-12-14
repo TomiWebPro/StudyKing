@@ -440,9 +440,12 @@ class QuestionAnswerValidator {
       case QuestionType.singleChoice:
         final normalizedCorrect = markscheme.correctAnswer.normalized;
         final normalizedUser = userAnswer.normalized;
+        final isCorrect = normalizedUser == normalizedCorrect;
         return ValidationResult(
-          isCorrect: normalizedUser == normalizedCorrect,
-          explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
+          isCorrect: isCorrect,
+          explanation: (markscheme.explanation?.isNotEmpty ?? false)
+              ? markscheme.explanation!
+              : (isCorrect ? msgs.correct : msgs.incorrect),
         );
       case QuestionType.multiChoice:
         final userAnswers = userAnswer.split(',').map((a) => a.normalized).toList();
@@ -451,7 +454,9 @@ class QuestionAnswerValidator {
             correctAnswers.every((a) => userAnswers.contains(a));
         return ValidationResult(
           isCorrect: isAllCorrect,
-          explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.someAnswersIncorrect(''),
+          explanation: (markscheme.explanation?.isNotEmpty ?? false)
+              ? markscheme.explanation!
+              : (isAllCorrect ? msgs.correct : msgs.someAnswersIncorrect('')),
         );
       default:
         return validateTypedAnswer(userAnswer, markscheme, messages: msgs);

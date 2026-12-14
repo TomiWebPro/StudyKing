@@ -208,6 +208,56 @@ void main() {
       expect(result.isCorrect, isTrue);
     });
 
+    test('correct single-choice answer without markscheme explanation shows correct message (#1050)', () {
+      final question = _question(
+        id: 'q-sc-correct-msg',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Option A',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'option a');
+      expect(result.isCorrect, isTrue);
+      expect(result.explanation, ValidationMessages.english.correct);
+      expect(result.explanation, isNot(contains('Incorrect')));
+    });
+
+    test('incorrect single-choice answer without markscheme explanation shows incorrect message (#1050)', () {
+      final question = _question(
+        id: 'q-sc-wrong-msg',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Option A',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'Option B');
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, ValidationMessages.english.incorrect);
+    });
+
+    test('correct multi-choice answer without markscheme explanation shows correct message (#1050)', () {
+      final question = _question(
+        id: 'q-mc-correct-msg',
+        type: QuestionType.multiChoice,
+        correctAnswer: 'A,B',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'B,A');
+      expect(result.isCorrect, isTrue);
+      expect(result.explanation, ValidationMessages.english.correct);
+      expect(result.explanation, isNot(contains('incorrect')));
+    });
+
+    test('incorrect multi-choice answer without markscheme explanation shows some-incorrect message (#1050)', () {
+      final question = _question(
+        id: 'q-mc-wrong-msg',
+        type: QuestionType.multiChoice,
+        correctAnswer: 'A,B',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'A');
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, ValidationMessages.english.someAnswersIncorrect(''));
+    });
+
     test('returns incorrect for canvas drawing answer via validateAnswerForQuestion (string input is not valid canvas data)', () {
       final question = _question(
         id: 'q-canvas',
