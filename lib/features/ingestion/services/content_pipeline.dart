@@ -83,6 +83,11 @@ class ContentPipeline {
 
   bool _cancelled = false;
 
+  /// Generated questions whose repository create failed during the current
+  /// run (#826). Reset at the start of each question-generation stage and
+  /// surfaced on the source instead of silently dropping the questions.
+  int _failedQuestionSaveCount = 0;
+
   void cancel() {
     _cancelled = true;
     _chunkedProcessor.cancel();
@@ -294,23 +299,15 @@ class ContentPipeline {
         );
       }
 
-      updated = updated.copyWith(
-        extractedText: extractionResult.text,
-        extractionMethod: extractionResult.extractionMethod,
-        chunks: extractionResult.chunksToJson(),
-        figuresJson: extractionResult.figuresToJson(),
-        extractionMeta: jsonEncode(extractionResult.toMetaJson()),
-      );
-      final extractionSave = await _saveSource(updated);
-      if (extractionSave.isFailure) {
-        return Result.failure(extractionSave.error);
-      }
-      _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
-
       final textToClassify = extractionResult.text.isNotEmpty
           ? extractionResult.text
           : content;
 
+      // Resolve the effective chunks before the first save so the persisted
+      // chunk index always matches the chunks actually processed below
+      // (#827): oversized extraction chunks are re-split, and extraction
+      // paths that carry no chunks (pasted/HTML/OCR text) get chunks derived
+      // from the text instead of persisting an empty index.
       final chunks =
           extractionResult.chunks.isNotEmpty &&
                   extractionResult.chunks.every(
@@ -323,6 +320,19 @@ class ContentPipeline {
               // (and bypass the per-chunk ceiling), so re-split it instead of
               // trusting it.
               : _chunkedProcessor.splitIntoChunks(textToClassify);
+
+      updated = updated.copyWith(
+        extractedText: extractionResult.text,
+        extractionMethod: extractionResult.extractionMethod,
+        chunks: _chunksToJson(chunks),
+        figuresJson: extractionResult.figuresToJson(),
+        extractionMeta: jsonEncode(extractionResult.toMetaJson()),
+      );
+      final extractionSave = await _saveSource(updated);
+      if (extractionSave.isFailure) {
+        return Result.failure(extractionSave.error);
+      }
+      _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
 
       _chunkedProcessor.reset();
 
@@ -418,6 +428,7 @@ class ContentPipeline {
       if (generateQuestions) {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
+        _failedQuestionSaveCount = 0;
 
         List<String> questionIds;
         if (chunks.length > 1) {
@@ -441,6 +452,44 @@ class ContentPipeline {
             generationModelId,
             validator: validator,
             allowedTypes: allowedQuestionTypes,
+          );
+        }
+
+        // Surface failed question persists (#826): a discarded create
+        // Result must never let the source complete as if every generated
+        // question reached the bank.
+        final failedQuestionSaves = _failedQuestionSaveCount;
+        if (failedQuestionSaves > 0) {
+          _logger.w(
+            '$failedQuestionSaves generated question(s) failed to persist '
+            'for source $sourceId',
+          );
+          if (questionIds.isEmpty && oldQuestionIds.isEmpty) {
+            final failureMessage =
+                'All generated questions failed to persist '
+                '($failedQuestionSaves) for source $sourceId.';
+            final failed = _withExtractionMeta(
+              updated.copyWith(
+                errorMessage: failureMessage,
+                processingStatus: ProcessingStatus.failed.name,
+              ),
+              'failedQuestionSaveCount',
+              failedQuestionSaves,
+            );
+            final failedSave = await _saveSource(failed);
+            if (failedSave.isFailure) {
+              return Result.failure(failedSave.error);
+            }
+            return Result.failure(failureMessage);
+          }
+          updated = _withExtractionMeta(
+            updated.copyWith(
+              errorMessage:
+                  '$failedQuestionSaves generated question(s) failed to persist; '
+                  'partial results generated.',
+            ),
+            'failedQuestionSaveCount',
+            failedQuestionSaves,
           );
         }
 
@@ -470,8 +519,9 @@ class ContentPipeline {
         } else if (oldQuestionIds.isNotEmpty) {
           // Regeneration produced nothing: keep the existing bank linked,
           // record the failure, and do not mark the source completed (#338).
-          const bankKeptMessage = 'Question regeneration produced no '
-              'questions; keeping the existing question bank.';
+          final bankKeptMessage = 'Question regeneration produced no '
+              'questions; keeping the existing question bank.'
+              '${failedQuestionSaves > 0 ? ' $failedQuestionSaves generated question(s) also failed to persist.' : ''}';
           updated = updated.copyWith(
             generatedQuestionIds: List<String>.from(oldQuestionIds),
             errorMessage: bankKeptMessage,
@@ -519,14 +569,35 @@ class ContentPipeline {
       if (generateLessons && _lessonAgentService != null && updated.topicId.isNotEmpty) {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
         final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-        await _lessonAgentService.generateLessonFromSource(
+        final lesson = await _lessonAgentService.generateLessonFromSource(
           subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
           topicId: updated.topicId,
           topicTitle: title,
           sourceContent: textForLesson,
           localeName: _localeName,
         );
-        _logger.d('Stage 5 complete: lesson generated from source');
+        if (lesson == null) {
+          // #825: a null lesson (LLM failure, empty blocks, or a failed
+          // repository create) must not be reported as a completed lesson.
+          // Record a partial-failure marker on the source instead.
+          const lessonFailureMessage =
+              'Lesson generation failed for this source; no lesson was generated.';
+          _logger.w(
+            'Stage 5 failed: lesson generation returned no lesson '
+            'for source ${updated.id}',
+          );
+          updated = _withExtractionMeta(
+            updated.copyWith(errorMessage: lessonFailureMessage),
+            'lessonGenerationFailed',
+            true,
+          );
+          final lessonSave = await _saveSource(updated);
+          if (lessonSave.isFailure) {
+            return Result.failure(lessonSave.error);
+          }
+        } else {
+          _logger.d('Stage 5 complete: lesson generated from source');
+        }
       }
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
@@ -717,6 +788,32 @@ class ContentPipeline {
 
   Source _updateStatus(Source source, ProcessingStatus status) {
     return source.copyWith(processingStatus: status.name);
+  }
+
+  /// Serialises the effective chunk list for persistence (#827). Empty lists
+  /// persist as `''`, matching the [SourceChunk] storage convention.
+  static String _chunksToJson(List<SourceChunk> chunks) {
+    if (chunks.isEmpty) return '';
+    return jsonEncode(chunks.map((c) => c.toJson()).toList());
+  }
+
+  /// Returns [source] with [key] set in its `extractionMeta` JSON, preserving
+  /// any existing meta entries. Malformed meta is logged and replaced.
+  Source _withExtractionMeta(Source source, String key, Object? value) {
+    Map<String, dynamic> meta;
+    try {
+      final decoded = jsonDecode(
+        source.extractionMeta.isNotEmpty ? source.extractionMeta : '{}',
+      );
+      meta = decoded is Map<String, dynamic>
+          ? Map<String, dynamic>.from(decoded)
+          : <String, dynamic>{};
+    } catch (e) {
+      _logger.w('Failed to decode extractionMeta for source ${source.id}', e);
+      meta = <String, dynamic>{};
+    }
+    meta[key] = value;
+    return source.copyWith(extractionMeta: jsonEncode(meta));
   }
 
   Future<Result<void>> _saveSource(Source source) async {
@@ -937,6 +1034,12 @@ class ContentPipeline {
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
           questionIds.add(qId);
+        } else {
+          _failedQuestionSaveCount++;
+          _logger.w(
+            'Failed to persist generated question $qId for source $sourceId',
+            result.error,
+          );
         }
       }
     } catch (e) {
@@ -1242,6 +1345,12 @@ class ContentPipeline {
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
           questionIds.add(qId);
+        } else {
+          _failedQuestionSaveCount++;
+          _logger.w(
+            'Failed to persist generated question $qId for source $sourceId',
+            result.error,
+          );
         }
       }
     } catch (e) {
