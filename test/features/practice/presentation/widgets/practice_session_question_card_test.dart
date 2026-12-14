@@ -580,6 +580,118 @@ void main() {
       expect(captured, 'Option B');
     });
 
+    testWidgets('shows restored draft in typed answer field', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: 'saved draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.controller!.text, 'saved draft');
+
+      // A parent-driven answer change on the same card instance (same
+      // question restored in place) is synced into the field too.
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: 'changed draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'changed draft',
+      );
+    });
+
+    testWidgets('shows restored draft in step-by-step answer field',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.stepByStep),
+          currentAnswer: 'step draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'step draft',
+      );
+    });
+
+    testWidgets('shows restored draft in essay field', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: 'long essay draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'long essay draft',
+      );
+    });
+
+    testWidgets('typed draft survives navigating away and back',
+        (tester) async {
+      String? captured;
+      Widget cardFor(String id, String keyId, String? answer) {
+        return PracticeSessionQuestionCard(
+          key: ValueKey(keyId),
+          question: question(id: id, text: 'Question $id?', type: QuestionType.typedAnswer),
+          currentAnswer: answer,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        );
+      }
+
+      await tester.pumpWidget(buildApp(cardFor('q1', 'question_0', null)));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'draft one');
+      expect(captured, 'draft one');
+
+      // Navigate Next: the next question starts empty.
+      await tester.pumpWidget(buildApp(cardFor('q2', 'question_1', null)));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '',
+      );
+
+      // Navigate Back: the parent restores the saved draft. It must be
+      // visible in the field, and editing continues from that text (so a
+      // submit after restore submits the visible text).
+      await tester.pumpWidget(buildApp(cardFor('q1', 'question_0', captured)));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'draft one',
+      );
+
+      await tester.enterText(find.byType(TextField), 'draft one updated');
+      expect(captured, 'draft one updated');
+    });
+
     testWidgets('handles essay onChanged callback', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(
