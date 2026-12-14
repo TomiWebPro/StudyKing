@@ -8,6 +8,7 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 
 import '../../../helpers/hive_init_helper.dart';
 
@@ -276,6 +277,33 @@ class _FakePrepTool extends PrepTool {
   }
 }
 
+/// Hand-written fake for the `switch_provider` tool: applies no real config
+/// change but returns the same redacted shape as the production tool (a
+/// presence flag, never the raw key).
+class _FakeSwitchProviderTool extends AgentTool {
+  @override
+  String get name => 'switch_provider';
+
+  @override
+  String get description => 'Switch the active AI provider';
+
+  @override
+  Map<String, dynamic> get parameters => {
+        'provider': {'type': 'string'},
+        'apiKey': {'type': 'string'},
+      };
+
+  @override
+  Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
+    return {
+      'success': true,
+      'provider': args['provider'],
+      'model': 'test-model',
+      'apiKeySet': true,
+    };
+  }
+}
+
 void main() {
   group('ToolRegistry integration', () {
     test('searchQuestions tool executes', () async {
@@ -391,6 +419,76 @@ void main() {
       final toolResultMessage = fakeLlm.messageCalls[1];
       expect(toolResultMessage, startsWith('Tool result for broken:'));
       expect(toolResultMessage, contains('error'));
+    });
+  });
+
+  group('switch_provider key redaction', () {
+    const rawKey = 'sk-new-secret-381';
+
+    test('run() never sends the new key to the model on the next turn',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"$rawKey"}',
+        'Switched to OpenAI.',
+      ]);
+      final registry = ToolRegistry()..register(_FakeSwitchProviderTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to OpenAI',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Switched to OpenAI.');
+      // The follow-up turn (message + history) is sent to the previous
+      // provider's model: it must not carry the new provider's key.
+      expect(fakeLlm.messageCalls[1], isNot(contains(rawKey)));
+      for (final entry in fakeLlm.historyCalls[1]) {
+        expect(entry['content'], isNot(contains(rawKey)));
+      }
+      // The tool-call record keeps a redacted marker instead of the key.
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.arguments['apiKey'], redactedApiKeyValue);
+    });
+
+    test('runStream() redacts the key from records and onToolCall payloads',
+        () async {
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"$rawKey"}',
+        'Switched to OpenAI.',
+      ]);
+      final registry = ToolRegistry()..register(_FakeSwitchProviderTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final seen = <AgentToolCall>[];
+      await loop.runStream(
+        userMessage: 'Switch to OpenAI',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          // This payload is what MentorService persists to conversation
+          // memory: it must never contain key material.
+          seen.add(call);
+        },
+      ).toList();
+
+      expect(seen, hasLength(1));
+      expect(seen.first.result, isNotNull);
+      expect(seen.first.result, isNot(contains(rawKey)));
+      for (final entry in fakeLlm.historyCalls[1]) {
+        expect(entry['content'], isNot(contains(rawKey)));
+      }
     });
   });
 
