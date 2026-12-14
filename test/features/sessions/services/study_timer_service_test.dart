@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -903,16 +905,29 @@ void main() {
         expect(result.error, contains('StudyTimerService.startSession'));
       });
 
-      test('completeSession propagates exception when repository save throws', () async {
+      test('completeSession returns failure and restores state when save throws', () async {
         final session = (await throwingService.startSession(
           plannedDurationMinutes: 25,
         )).data!;
         expect(session, isNotNull);
+        throwingService.reconcileElapsedMs(5000);
         throwingRepo.throwOnSave = true;
-        await expectLater(
-          () => throwingService.completeSession(),
-          throwsA(isA<Exception>()),
-        );
+
+        final result = await throwingService.completeSession();
+
+        expect(result.isFailure, isTrue);
+        // The pre-completion session is restored (not the completed
+        // copy) so the caller can retry.
+        expect(throwingService.hasActiveSession, isTrue);
+        expect(throwingService.currentSession!.id, session.id);
+        expect(throwingService.currentSession!.completed, isFalse);
+        expect(throwingService.currentSession!.endTime, isNull);
+        expect(throwingService.elapsedMs, 5000);
+
+        throwingRepo.throwOnSave = false;
+        final retry = await throwingService.completeSession();
+        expect(retry.isSuccess, isTrue);
+        expect(throwingService.hasActiveSession, isFalse);
       });
 
       test('getTodayDurationMs returns failure when repository throws', () async {
@@ -1118,6 +1133,96 @@ void main() {
         expect(fakeNotifications.showSessionCompleteCalls, 1);
         expect(fakeNotifications.lastSessionCompleteMinutes, 1);
       });
+
+      test('failed save restores session, elapsed and pause state for retry',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+        failingSaveService.pauseSession();
+        failingSaveRepo.failOnSave = true;
+
+        final result = await failingSaveService.completeSession();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'save failed');
+        expect(failingSaveService.hasActiveSession, isTrue);
+        expect(failingSaveService.currentSession!.id, started.id);
+        expect(failingSaveService.currentSession!.completed, isFalse);
+        expect(failingSaveService.currentSession!.endTime, isNull);
+        expect(failingSaveService.elapsedMs, 60000);
+        expect(failingSaveService.isPaused, isTrue);
+
+        // Not stuck: the coalescing guard cleared on failure, so a
+        // retry after the save recovers completes the session.
+        failingSaveRepo.failOnSave = false;
+        final retry = await failingSaveService.completeSession();
+        expect(retry.isSuccess, isTrue);
+        expect(failingSaveService.hasActiveSession, isFalse);
+        expect(failingSaveService.elapsedMs, 0);
+      });
+
+      test('overlapping completeSession calls persist once and never throw',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+        final calls = <Session>[];
+        failingSaveService.addOnSessionComplete((s) => calls.add(s));
+
+        // Hold the completion save open so both calls overlap, the
+        // way a timer-driven completion races a UI completion.
+        failingSaveRepo.saveGate = Completer<void>();
+        failingSaveRepo.saveCalls = 0;
+        final first = failingSaveService.completeSession();
+        final second = failingSaveService.completeSession();
+        expect(identical(first, second), isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+
+        failingSaveRepo.saveGate!.complete();
+        failingSaveRepo.saveGate = null;
+        final results = await Future.wait([first, second]);
+
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+        expect(results[0].data!.id, started.id);
+        expect(results[1].data!.id, started.id);
+        expect(results[0].data!.completed, isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(calls, hasLength(1));
+        expect(fakeNotifications.showSessionCompleteCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
+
+        // A call after completion is a clean failure, not a crash.
+        final after = await failingSaveService.completeSession();
+        expect(after.isFailure, isTrue);
+        expect(after.error, 'No_active_session');
+      });
+
+      test('reconcile-triggered auto-complete failure restores the session',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 1,
+        )).data!;
+        failingSaveRepo.failOnSave = true;
+
+        // Timer-driven completion: fire-and-forget, save fails.
+        failingSaveService.reconcileElapsedMs(120000);
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(failingSaveService.hasActiveSession, isTrue);
+        expect(failingSaveService.currentSession!.id, started.id);
+        expect(failingSaveService.currentSession!.completed, isFalse);
+        expect(failingSaveService.elapsedMs, 120000);
+
+        failingSaveRepo.failOnSave = false;
+        final retry = await failingSaveService.completeSession();
+        expect(retry.isSuccess, isTrue);
+        expect(failingSaveService.hasActiveSession, isFalse);
+      });
     });
   });
 }
@@ -1227,10 +1332,15 @@ class _FailingResultRepository extends SessionRepository {
 
 class _SaveFailingRepository extends SessionRepository {
   bool failOnSave = false;
+  int saveCalls = 0;
+  Completer<void>? saveGate;
   final Map<String, Session> _store = {};
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    saveCalls++;
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (failOnSave) return Result.failure('save failed');
     _store[session.id] = session;
     return Result.success(null);
