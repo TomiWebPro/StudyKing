@@ -66,6 +66,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   int _processingStageIndex = 0;
   int _processingTotalStages = 6;
   final Stopwatch _processingStopwatch = Stopwatch();
+  final GlobalKey _backgroundQueueKey = GlobalKey();
 
   @override
   void initState() {
@@ -221,6 +222,24 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// Scrolls the background-queue section into view (used by the
+  /// "View queue" snackbar action). The section is only in the tree when
+  /// the bulk service has jobs, so a missing context is logged rather
+  /// than silently ignored.
+  void _scrollToBackgroundQueue() {
+    final queueContext = _backgroundQueueKey.currentContext;
+    if (queueContext == null) {
+      _logger.w('View queue tapped but background queue section is not '
+          'visible (no jobs or not built).');
+      return;
+    }
+    Scrollable.ensureVisible(
+      queueContext,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
+  }
+
   /// Enqueues selected files into the background queue via
   /// [BulkIngestionService]. Shows a snackbar with the count and allows
   /// the student to navigate away — processing continues in the background.
@@ -314,9 +333,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         duration: Timeouts.snackbarSuccess,
         action: SnackBarAction(
           label: l10n.viewQueue,
-          onPressed: () {
-            // Scroll to the background queue section
-          },
+          onPressed: _scrollToBackgroundQueue,
         ),
         showCloseIcon: true,
       ),
@@ -1118,25 +1135,28 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (jobs.isEmpty) return const SizedBox.shrink();
 
     final l10n = AppLocalizations.of(context)!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          l10n.backgroundQueue,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: jobs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final job = jobs[index];
-            return _buildJobTile(job);
-          },
-        ),
-      ],
+    return Container(
+      key: _backgroundQueueKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.backgroundQueue,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: jobs.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final job = jobs[index];
+              return _buildJobTile(job);
+            },
+          ),
+        ],
+      ),
     );
   }
 
