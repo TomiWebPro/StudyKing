@@ -336,6 +336,7 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) {
     return _generate(subjectId, topicId, topicTitle, localeName, feature);
   }
@@ -349,6 +350,7 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async => null;
 }
 

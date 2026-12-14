@@ -48,6 +48,7 @@ class FakeLessonAgentService extends LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     if (onGenerateLesson != null) {
       return onGenerateLesson!(
