@@ -13,7 +13,7 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
-import 'package:studyking/core/routes/app_router.dart' show AppRoutes;
+import 'package:studyking/core/routes/app_router.dart' show AppRoutes, PracticeSessionArgs;
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
@@ -682,6 +682,60 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(observer.pushedRoutes.length, greaterThanOrEqualTo(2));
+    });
+
+    testWidgets('weak areas practice is scoped to weak questions per subject (#1069)', (tester) async {
+      final subjects = [
+        Subject(id: 's1', name: 'Math'),
+        Subject(id: 's2', name: 'Physics'),
+      ];
+      final masteryGraph = _FakeMasteryGraphService([
+        _makeWeakState(topicId: 't1'),
+        _makeWeakState(topicId: 't2'),
+      ]);
+      final questionRepo = _FakeQuestionRepository([
+        _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+        _makeQuestion(id: 'q-not-weak', subjectId: 's1', topicId: 't-other'),
+        _makeQuestion(id: 'q2', subjectId: 's2', topicId: 't2'),
+        _makeQuestion(id: 'q3', subjectId: 's2', topicId: 't2'),
+      ]);
+      final observer = TestNavigatorObserver();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository(subjects),
+        masteryGraphService: masteryGraph,
+        questionRepo: questionRepo,
+        navigatorObserver: observer,
+      ));
+      observer.reset();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      List<PracticeSessionArgs> practiceArgs() => observer.pushedRoutes
+          .where((r) => r.settings.name == AppRoutes.practiceSession)
+          .map((r) => r.settings.arguments! as PracticeSessionArgs)
+          .toList();
+
+      // First subject session contains exactly its weak questions.
+      expect(practiceArgs(), hasLength(1));
+      expect(practiceArgs()[0].subjectId, 's1');
+      expect(practiceArgs()[0].orderedQuestionIds, ['q1']);
+      expect(practiceArgs()[0].questionCount, 1);
+
+      // Finishing it opens the next subject's weak questions.
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(practiceArgs(), hasLength(2));
+      expect(practiceArgs()[1].subjectId, 's2');
+      expect(practiceArgs()[1].orderedQuestionIds, ['q2', 'q3']);
+      expect(practiceArgs()[1].questionCount, 2);
+      expect(practiceArgs()[1].orderedQuestionIds, isNot(contains('q-not-weak')));
     });
 
     testWidgets('quick practice navigates to practice session', (tester) async {

@@ -290,6 +290,36 @@ class _MidSessionCapService extends FakeStudyTimerService {
       Result.success(true);
 }
 
+/// Mid-session cap check stays in flight until [capCompleter] completes,
+/// so a test can end the session while the check is pending (#1076).
+class _DelayedMidSessionCapService extends FakeStudyTimerService {
+  final Completer<Result<bool>> capCompleter;
+  final List<void Function(int elapsedMs)> tickCallbacks = [];
+  int completeCallCount = 0;
+
+  _DelayedMidSessionCapService({required this.capCompleter});
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  void emitTick(int elapsedMs) {
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() => capCompleter.future;
+
+  @override
+  Future<Result<Session>> completeSession() {
+    completeCallCount++;
+    return super.completeSession();
+  }
+}
+
 class _FakeStartErrorService extends FakeStudyTimerService {
   @override
   Future<Result<Session>> startSession({
@@ -974,6 +1004,90 @@ void main() {
 
       expect(find.text('Daily Limit Reached'), findsNothing);
       expect(service.hasActiveSession, isFalse);
+    });
+
+    testWidgets('no cap dialog when session ends while cap check is in flight (#1076)',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final capCompleter = Completer<Result<bool>>();
+      final service = _DelayedMidSessionCapService(capCompleter: capCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+        navigatorObserver: observer,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      // Cap check starts and stays in flight.
+      service.emitTick(60000);
+      await tester.pump();
+
+      // The session ends (timer auto-complete) during the await.
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Break Time!'), findsOneWidget);
+      expect(service.hasActiveSession, isFalse);
+
+      capCompleter.complete(Result.success(true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Daily Limit Reached'), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cap dialog End after session ended does not fail (#1076)',
+        (tester) async {
+      final capCompleter = Completer<Result<bool>>();
+      final service = _DelayedMidSessionCapService(capCompleter: capCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      capCompleter.complete(Result.success(true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+
+      // Session ends while the dialog is open (auto-complete).
+      await service.completeSession();
+      await tester.pump();
+      expect(service.completeCallCount, 1);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Session'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Daily Limit Reached'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      // The stale End action must not complete() a second time.
+      expect(service.completeCallCount, 1);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('shows error snackbar when start fails', (tester) async {
