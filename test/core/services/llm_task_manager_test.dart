@@ -172,6 +172,41 @@ void main() {
       expect(restored.sessionId, isNull);
     });
 
+    test('isAggregatedParent defaults false and round-trips (#889)', () {
+      final original = LlmTask(
+        id: 'agg-1',
+        feature: 'mentor',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+        tokensUsed: 300,
+        isAggregatedParent: true,
+      );
+      final restored = LlmTask.fromJson(original.toJson());
+      expect(restored.isAggregatedParent, isTrue);
+
+      final plain = LlmTask(
+        id: 'plain-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+      );
+      expect(plain.isAggregatedParent, isFalse);
+      expect(
+        LlmTask.fromJson(plain.toJson()).isAggregatedParent,
+        isFalse,
+      );
+      // Legacy JSON without the key defaults to false.
+      final legacy = LlmTask.fromJson(<String, dynamic>{
+        'id': 'legacy-1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'tokensUsed': 10,
+      });
+      expect(legacy.isAggregatedParent, isFalse);
+    });
+
     test('copyWith can set sessionId', () {
       final task = LlmTask(
         id: 'task_1',

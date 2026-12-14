@@ -118,12 +118,33 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         required String subjectId,
         String? topicId,
       }) async {
-        final sid = studentIdService.getStudentId().data ?? '';
-        await masteryService.init();
+        // Surface every failure (#891): substituting empty results turned
+        // mastery/repository errors into a false "no weak areas" success.
+        final sidResult = studentIdService.getStudentId();
+        if (sidResult.isFailure) {
+          return Result.failure(
+            sidResult.error ?? 'Failed to determine student ID',
+          );
+        }
+        final sid = sidResult.data ?? '';
+        if (sid.isEmpty) {
+          return Result.failure('Failed to determine student ID');
+        }
+        final initResult = await masteryService.init();
+        if (initResult.isFailure) {
+          return Result.failure(
+            initResult.error ?? 'Failed to initialise mastery service',
+          );
+        }
         final weakResult = await masteryService.getWeakTopics(
           sid,
           subjectId: subjectId,
         );
+        if (weakResult.isFailure) {
+          return Result.failure(
+            weakResult.error ?? 'Failed to load weak topics',
+          );
+        }
         final weakTopics = weakResult.data ?? [];
 
         if (weakTopics.isEmpty) {
@@ -142,6 +163,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             (selected.isNotEmpty ? selected : weakTopics).first;
 
         final questionsResult = await questionRepo.getBySubject(subjectId);
+        if (questionsResult.isFailure) {
+          return Result.failure(
+            questionsResult.error ?? 'Failed to load practice questions',
+          );
+        }
         final topicQuestions = (questionsResult.data ?? [])
             .where((q) => q.topicId == target.topicId)
             .toList();

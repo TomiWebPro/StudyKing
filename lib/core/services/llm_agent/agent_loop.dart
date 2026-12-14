@@ -191,7 +191,9 @@ class AgentLoop {
 
       // Aggregate tokens from LLM-service per-call tasks created during this
       // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency).
+      // (vision next-term §4.2 token transparency). The parent is flagged
+      // as aggregated (#889) so portal totals count the children once
+      // instead of parent + children.
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
@@ -202,7 +204,7 @@ class AgentLoop {
         }
       }
 
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
@@ -444,7 +446,8 @@ class AgentLoop {
 
       // Aggregate tokens from LLM-service per-call tasks created during this
       // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency).
+      // (vision next-term §4.2 token transparency). Flagged as aggregated
+      // (#889) so portal totals count the children once.
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
@@ -455,7 +458,7 @@ class AgentLoop {
         }
       }
 
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
