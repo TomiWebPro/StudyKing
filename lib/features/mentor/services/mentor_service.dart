@@ -390,22 +390,21 @@ class MentorService {
   Future<void> _storeMentorSessionSummary(String responseContent) async {
     final ltm = _longTermMemory;
     if (ltm == null) return;
-    try {
-      final sessionId = 'mentor_${DateTime.now().millisecondsSinceEpoch}';
-      final messages = ConversationMemory.fromConversationMessages(
-        _memory.getHistory(),
-      );
-      if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
-        llmService: _llmService,
-        modelId: _modelId,
-        studentId: _studentId,
-        sessionId: sessionId,
-        conversationMessages: messages,
-        topicTitle: 'Mentor Session',
-      );
-    } catch (e) {
-      _logger.w('Failed to store mentor session summary', e);
+    final sessionId = 'mentor_${DateTime.now().millisecondsSinceEpoch}';
+    final messages = ConversationMemory.fromConversationMessages(
+      _memory.getHistory(),
+    );
+    if (messages.length < 2) return;
+    final summaryResult = await ltm.generateAndStoreSummary(
+      llmService: _llmService,
+      modelId: _modelId,
+      studentId: _studentId,
+      sessionId: sessionId,
+      conversationMessages: messages,
+      topicTitle: 'Mentor Session',
+    );
+    if (summaryResult.isFailure) {
+      _logger.w('Failed to store mentor session summary', summaryResult.error);
     }
   }
 

@@ -336,7 +336,7 @@ class _FakeTutorService extends TutorService {
   List<LessonBlock>? get currentLessonBlocks => lessonBlocks;
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
@@ -346,7 +346,7 @@ class _FakeTutorService extends TutorService {
     String localeName = 'en',
   }) async {
     if (startDelay != null) await Future<void>.delayed(startDelay!);
-    if (shouldFail) throw Exception('LLM connection failed');
+    if (shouldFail) return Result.failure('LLM connection failed');
     final manager = ConversationManager(
       llmService: llm,
       modelId: 'test-model',
@@ -360,14 +360,14 @@ class _FakeTutorService extends TutorService {
     );
     await manager.initialize();
     lastManager = manager;
-    return manager;
+    return Result.success(manager);
   }
 
   @override
   Future<void> endLesson() async {}
 }
 
-/// TutorService whose `startLesson` throws on the first call (the
+/// TutorService whose `startLesson` fails on the first call (the
 /// initial init) and succeeds afterwards, so the Retry button's
 /// second `_initializeTutor()` run can be observed recovering.
 class _FailOnceTutorService extends _FakeTutorService {
@@ -376,7 +376,7 @@ class _FailOnceTutorService extends _FakeTutorService {
   int _startLessonCalls = 0;
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
@@ -386,7 +386,7 @@ class _FailOnceTutorService extends _FakeTutorService {
     String localeName = 'en',
   }) async {
     _startLessonCalls++;
-    if (_startLessonCalls == 1) throw Exception('LLM connection failed');
+    if (_startLessonCalls == 1) return Result.failure('LLM connection failed');
     return super.startLesson(
       studentId: studentId,
       subjectId: subjectId,
@@ -446,7 +446,7 @@ class _GatedPersistTutorService extends _FakeTutorService {
   final Completer<void> _persistStarted;
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
@@ -462,7 +462,7 @@ class _GatedPersistTutorService extends _FakeTutorService {
     );
     await manager.initialize();
     lastManager = manager;
-    return manager;
+    return Result.success(manager);
   }
 }
 

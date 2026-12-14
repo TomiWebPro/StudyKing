@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -338,7 +339,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -363,7 +364,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -387,7 +388,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => throw Exception('gen failed')),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('gen failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -414,7 +415,7 @@ void main() {
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           agentCalled = true;
-          return null;
+          return Result.failure('generation failed');
         }),
       );
 
@@ -445,7 +446,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -470,7 +471,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -493,7 +494,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService(
-          (s, t, tt, l, f) async => throw Exception('gen failed'),
+          (s, t, tt, l, f) async => Result.failure('gen failed'),
         ),
       );
       final result = await svcWithAgent.scheduleLesson(
@@ -535,7 +536,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           generationCalls++;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -573,7 +574,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           recordedFeature = f;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -602,7 +603,7 @@ void main() {
         sessionRepo: repo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
         idleExecutor: executor,
       );
 
@@ -632,7 +633,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           called = true;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -655,7 +656,7 @@ void main() {
         sessionRepo: repo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => buildLesson()),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(buildLesson())),
         idleExecutor: executor,
       );
 
@@ -681,7 +682,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           recordedFeature = f;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
       );
 

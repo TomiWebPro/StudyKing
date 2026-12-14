@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -314,6 +315,71 @@ void main() {
       expect(context, contains('LONG-TERM MEMORY CONTEXT'));
     });
   });
+
+  group('LongTermMemory - generateAndStoreSummary Result contract', () {
+    test('returns success and persists summary on LLM success', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.success('Session covered algebra basics'),
+      );
+      final result = await ltm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hello'},
+          {'role': 'assistant', 'content': 'Hi there'},
+        ],
+        topicTitle: 'Algebra',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals('Session covered algebra basics'));
+      // Behavioral: summary is retrievable from the store.
+      expect(ltm.getSessionSummary('student1', 's1'),
+          equals('Session covered algebra basics'));
+    });
+
+    test('returns failure instead of empty string on LLM failure', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.failure('LLM unavailable'),
+      );
+      final result = await ltm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's-fail',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hello'},
+          {'role': 'assistant', 'content': 'Hi'},
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('LLM unavailable'));
+      // No empty-string sentinel is persisted.
+      expect(ltm.getSessionSummary('student1', 's-fail'), isNull);
+    });
+
+    test('returns failure when store throws', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.success('Summary text'),
+      );
+      final throwingLtm = LongTermMemory(
+        store: _ThrowingSummaryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final result = await throwingLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's-throw',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hi'},
+          {'role': 'assistant', 'content': 'Hello'},
+        ],
+      );
+      expect(result.isFailure, isTrue);
+    });
+  });
 }
 
 class _FailingCreatePendingActionRepository extends PendingActionRepository {
@@ -339,4 +405,64 @@ class _FailingPendingActionRepository extends PendingActionRepository {
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
     return Result.failure('pending fetch failed');
   }
+}
+
+class _FakeSummaryLlmService extends LlmService {
+  final Result<String> stubResult;
+
+  _FakeSummaryLlmService({required Result<String> result})
+      : stubResult = result,
+        super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async => stubResult;
+}
+
+class _ThrowingSummaryStore extends AgentMemoryStore {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> rememberFact(
+      String studentId, String key, String value) async {}
+
+  @override
+  String? recallFact(String studentId, String key) => null;
+
+  @override
+  Future<void> storeSessionSummary(
+      String studentId, String sessionId, String summary) async {
+    throw Exception('store failed');
+  }
+
+  @override
+  String? getSessionSummary(String studentId, String sessionId) => null;
+
+  @override
+  List<String> getSessionIds(String studentId) => const [];
+
+  @override
+  Future<void> storeStudentProfile(
+      String studentId, Map<String, dynamic> profile) async {}
+
+  @override
+  Map<String, dynamic>? getStudentProfile(String studentId) => null;
+
+  @override
+  Future<void> clearStudentMemory(String studentId) async {}
 }

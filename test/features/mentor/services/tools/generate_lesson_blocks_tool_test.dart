@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -10,7 +11,7 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'test_helpers.dart';
 
 class FakeLessonAgentService extends LessonAgentService {
-  Future<Lesson?> Function({
+  Future<Result<Lesson>> Function({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -41,7 +42,7 @@ class FakeLessonAgentService extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -58,7 +59,7 @@ class FakeLessonAgentService extends LessonAgentService {
         feature: feature,
       );
     }
-    return null;
+    return Result.failure('no lesson');
   }
 }
 
@@ -101,7 +102,7 @@ void main() {
         String localeName = 'en',
         String feature = 'lesson_agent',
       }) async {
-        return Lesson(
+        return Result.success(Lesson(
           id: 'lesson-123',
           subjectId: subjectId,
           title: topicTitle,
@@ -118,7 +119,7 @@ void main() {
           ],
           generatedBy: GeneratedBy.ai,
           createdAt: DateTime.now(),
-        );
+        ));
       };
 
       final result = await tool.execute({
@@ -135,17 +136,34 @@ void main() {
       });
     });
 
-    test('execute returns failure message when lesson generation returns null', () async {
+    test('execute returns failure message when lesson generation fails', () async {
+      fakeService.onGenerateLesson = ({
+        required String subjectId,
+        required String topicId,
+        required String topicTitle,
+        String localeName = 'en',
+        String feature = 'lesson_agent',
+      }) async {
+        return Result<Lesson>.failure('generation failed');
+      };
       final result = await tool.execute({
         'subjectId': 'subj-1',
         'topicId': 'topic-1',
         'topicTitle': 'Algebra Basics',
       });
 
-      expect(result, {
-        'success': false,
-        'message': 'Failed to generate lesson blocks',
+      expect(result['success'], isFalse);
+    });
+
+    test('execute returns failure when service reports failure', () async {
+      final result = await tool.execute({
+        'subjectId': 'subj-1',
+        'topicId': 'topic-1',
+        'topicTitle': 'Algebra Basics',
       });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], isNotNull);
     });
 
     test('execute passes default locale when localeName is omitted', () async {
@@ -158,7 +176,7 @@ void main() {
         String feature = 'lesson_agent',
       }) async {
         capturedLocale = localeName;
-        return null;
+        return Result<Lesson>.failure('no lesson');
       };
 
       await tool.execute({
@@ -180,7 +198,7 @@ void main() {
         String feature = 'lesson_agent',
       }) async {
         capturedLocale = localeName;
-        return null;
+        return Result<Lesson>.failure('no lesson');
       };
 
       await tool.execute({

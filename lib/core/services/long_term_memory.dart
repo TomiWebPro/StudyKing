@@ -56,7 +56,7 @@ class LongTermMemory {
     return _store.getSessionSummary(studentId, sessionId);
   }
 
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -84,12 +84,17 @@ class LongTermMemory {
 
     if (result.isFailure) {
       _logger.w('Failed to generate session summary', result.error);
-      return '';
+      return Result.failure(result.error);
     }
 
     final summary = result.data!;
-    await storeSessionSummary(studentId, sessionId, summary);
-    return summary;
+    try {
+      await storeSessionSummary(studentId, sessionId, summary);
+    } catch (e) {
+      _logger.w('Failed to store session summary', e);
+      return Result.failure(e.toString());
+    }
+    return Result.success(summary);
   }
 
   String _buildSummaryPrompt({

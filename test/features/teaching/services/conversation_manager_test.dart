@@ -597,13 +597,14 @@ void main() {
         await controllable.controller.close();
       });
 
-      test('throws when LLM stream fails during sendMessage', () async {
+      test('completes gracefully without throwing when LLM stream fails',
+          () async {
         llmService.shouldThrowStream = true;
 
-        expect(
-          () => manager.sendMessage('Hello').toList(),
-          throwsA(isA<Exception>()),
-        );
+        final chunks = await manager.sendMessage('Hello').toList();
+        // No rethrow: the turn ends gracefully, partial content (if any) is
+        // preserved and the stream closes normally.
+        expect(chunks, isEmpty);
       });
 
       test('handles exercise evaluator throw gracefully with fallback result', () async {
@@ -1454,13 +1455,12 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
-      test('throws when LLM stream fails during processImage', () async {
+      test('completes gracefully without throwing when image stream fails',
+          () async {
         llmService.shouldThrowStream = true;
 
-        expect(
-          () => manager.processImage('fakeBase64Data').toList(),
-          throwsA(isA<Exception>()),
-        );
+        final chunks = await manager.processImage('fakeBase64Data').toList();
+        expect(chunks, isEmpty);
       });
 
       test('attributes image-analysis tokens under the tutor task type', () async {

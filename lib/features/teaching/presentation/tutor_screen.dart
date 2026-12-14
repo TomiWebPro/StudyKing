@@ -155,21 +155,31 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _startLesson() async {
-    try {
-      final studentId = ref.read(studentIdValueProvider);
-      final l10n = AppLocalizations.of(context)!;
-      final manager = await _tutorService.startLesson(
-        studentId: studentId,
-        subjectId: widget.subjectId,
-        topicId: widget.topicId,
-        topicTitle: widget.topicTitle,
-        durationMinutes: widget.durationMinutes,
-        scheduledSessionId: widget.scheduledSessionId,
-        localeName: l10n.localeName,
-      );
+    final studentId = ref.read(studentIdValueProvider);
+    final l10n = AppLocalizations.of(context)!;
+    final startResult = await _tutorService.startLesson(
+      studentId: studentId,
+      subjectId: widget.subjectId,
+      topicId: widget.topicId,
+      topicTitle: widget.topicTitle,
+      durationMinutes: widget.durationMinutes,
+      scheduledSessionId: widget.scheduledSessionId,
+      localeName: l10n.localeName,
+    );
+    if (startResult.isFailure || startResult.data == null) {
+      _logger.w(
+          'Failed to initialize tutor conversation', startResult.error);
+      if (mounted) {
+        setState(() {
+          _initError = true;
+        });
+      }
+      return;
+    }
+    final manager = startResult.data!;
 
-      if (!mounted) return;
-      _lessonPlan = manager.lessonPlan;
+    if (!mounted) return;
+    _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -195,14 +205,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
         _sendInitialGreeting();
       }
-    } catch (e) {
-      _logger.w('Failed to initialize tutor conversation', e);
-      if (mounted) {
-        setState(() {
-          _initError = true;
-        });
-      }
-    }
   }
 
   Future<void> _sendInitialGreeting() async {

@@ -481,7 +481,8 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
-      rethrow;
+      _logger.w('Tutor turn failed; partial content preserved', e);
+      return;
     } finally {
       _cancelActiveTurn = null;
       // If the consumer cancelled this generator (e.g. the lesson route was
@@ -580,7 +581,8 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
-      rethrow;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      return;
     }
 
     final stopped = _stopRequested;

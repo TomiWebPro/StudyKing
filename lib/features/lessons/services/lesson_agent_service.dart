@@ -7,6 +7,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -33,7 +34,7 @@ class LessonAgentService {
         _lessonRepository = lessonRepository,
         _taskManager = taskManager;
 
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -75,8 +76,10 @@ class LessonAgentService {
 
       final createResult = await _lessonRepository.create(lesson);
       if (createResult.isFailure) {
-        _taskManager?.failTask(taskId, createResult.error!);
-        return null;
+        final failure = createResult.error ?? 'Failed to persist lesson';
+        _taskManager?.failTask(taskId, failure);
+        _logger.w('Failed to persist generated lesson', failure);
+        return Result.failure(failure);
       }
 
       // Aggregate tokens from the LLM-service task created during this run.
@@ -94,11 +97,11 @@ class LessonAgentService {
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
       );
-      return lesson;
+      return Result.success(lesson);
     } catch (e) {
       _logger.w('Failed to generate lesson', e);
       _taskManager?.failTask(taskId, e.toString());
-      return null;
+      return Result.failure(e.toString());
     }
   }
 
@@ -336,7 +339,7 @@ class LessonAgentService {
     return '${lookupAppLocalizations(Locale(localeName)).lessonSystemPrompt(localeName)}\n$studyVisualGuide';
   }
 
-  Future<Lesson?> generateLessonFromSource({
+  Future<Result<Lesson>> generateLessonFromSource({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -345,36 +348,49 @@ class LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    final prompt = lookupAppLocalizations(Locale(localeName)).lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
+    return Result.capture(() async {
+      final prompt = lookupAppLocalizations(Locale(localeName)).lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
 
-    final result = await _llmService.chat(
-      message: prompt,
-      modelId: _modelId,
-      systemPrompt: _lessonSystemPrompt(localeName),
-      feature: feature,
-      taskType: taskType,
-    );
+      final result = await _llmService.chat(
+        message: prompt,
+        modelId: _modelId,
+        systemPrompt: _lessonSystemPrompt(localeName),
+        feature: feature,
+        taskType: taskType,
+      );
 
-    if (result.isFailure || result.data == null) return null;
+      if (result.isFailure || result.data == null) {
+        final failure = result.error ?? 'LLM lesson generation failed';
+        _logger.w('Source-grounded lesson generation failed', failure);
+        throw StateError(failure);
+      }
 
-    final blocks = _parseBlocks(result.data!, subjectId);
-    if (blocks.isEmpty) return null;
+      final blocks = _parseBlocks(result.data!, subjectId);
+      if (blocks.isEmpty) {
+        _logger.w('Source-grounded lesson produced no blocks');
+        throw StateError('Lesson generation produced no blocks');
+      }
 
-    final lesson = Lesson(
-      id: const Uuid().v4(),
-      subjectId: subjectId,
-      title: topicTitle,
-      topicId: topicId,
-      blocks: blocks,
-      generatedBy: GeneratedBy.ai,
-      createdAt: DateTime.now(),
-      // Source-grounded lessons are AI-generated and unreviewed until
-      // validated (vision_next_term.md §4.3).
-      validationStatus: ValidationStatus.pending,
-    );
+      final lesson = Lesson(
+        id: const Uuid().v4(),
+        subjectId: subjectId,
+        title: topicTitle,
+        topicId: topicId,
+        blocks: blocks,
+        generatedBy: GeneratedBy.ai,
+        createdAt: DateTime.now(),
+        // Source-grounded lessons are AI-generated and unreviewed until
+        // validated (vision_next_term.md §4.3).
+        validationStatus: ValidationStatus.pending,
+      );
 
-    final createResult = await _lessonRepository.create(lesson);
-    if (createResult.isFailure) return null;
-    return lesson;
+      final createResult = await _lessonRepository.create(lesson);
+      if (createResult.isFailure) {
+        final failure = createResult.error ?? 'Failed to persist lesson';
+        _logger.w('Failed to persist source-grounded lesson', failure);
+        throw StateError(failure);
+      }
+      return lesson;
+    }, context: 'LessonAgentService.generateLessonFromSource');
   }
 }

@@ -231,7 +231,7 @@ class TutorService {
     }
   }
 
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
@@ -407,17 +407,19 @@ class TutorService {
       }
     } catch (e) {
       await _rollbackFailedLessonStart(session, scheduledSessionId, e);
-      rethrow;
+      _logger.w('Failed to start lesson', e);
+      return Result.failure(e.toString());
     }
     if (lessonPlanError != null) {
       // No plan could be built or the lesson could not be
-      // persisted; roll the session back and propagate the
-      // failure to the caller.
+      // persisted; roll the session back and report the
+      // failure to the caller as Result instead of throwing.
       final error = StateError(lessonPlanError);
       await _rollbackFailedLessonStart(session, scheduledSessionId, error);
-      return Future.error(error);
+      _logger.w('Failed to start lesson: lesson plan error', lessonPlanError);
+      return Result.failure(lessonPlanError);
     }
-    return manager;
+    return Result.success(manager);
   }
 
   Future<void> _injectMasteryContext(
@@ -1013,24 +1015,23 @@ class TutorService {
     final ltm = _longTermMemory;
     final manager = _currentManager;
     if (ltm == null || manager == null) return;
-    try {
-      final messages = ConversationMemory.fromConversationMessages(
-        manager.messages,
-      );
-      if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
-        llmService: _llmService,
-        modelId: _modelId,
-        studentId: session.studentId,
-        sessionId: session.id,
-        conversationMessages: messages,
-        topicTitle: session.topicTitle,
-        exerciseCount: session.questionsAsked,
-        correctCount: session.questionsCorrect,
-        confidenceRating: session.confidenceRating / 5.0,
-      );
-    } catch (e) {
-      _logger.w('Failed to generate session summary', e);
+    final messages = ConversationMemory.fromConversationMessages(
+      manager.messages,
+    );
+    if (messages.length < 2) return;
+    final summaryResult = await ltm.generateAndStoreSummary(
+      llmService: _llmService,
+      modelId: _modelId,
+      studentId: session.studentId,
+      sessionId: session.id,
+      conversationMessages: messages,
+      topicTitle: session.topicTitle,
+      exerciseCount: session.questionsAsked,
+      correctCount: session.questionsCorrect,
+      confidenceRating: session.confidenceRating / 5.0,
+    );
+    if (summaryResult.isFailure) {
+      _logger.w('Failed to generate session summary', summaryResult.error);
     }
   }
 
