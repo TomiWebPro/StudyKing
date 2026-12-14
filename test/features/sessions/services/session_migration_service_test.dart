@@ -88,6 +88,62 @@ void main() {
       },
     );
 
+    test(
+      'restored legacy sessions migrate after flag reset despite surviving flag (#978)',
+      () async {
+        await Hive.openBox<String>(HiveBoxNames.sessions);
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+        // First run (e.g. at an earlier startup) sets the one-shot flag.
+        expect(
+          (await SessionMigrationService.migrateIfNeeded()).isSuccess,
+          isTrue,
+        );
+        expect(
+          Hive.box<int>(HiveBoxNames.dbVersion).get(
+            SessionMigrationService.flag,
+          ),
+          1,
+        );
+
+        // Simulate a v1 backup restore: db_version is device state, so
+        // the flag survives while legacy rows land in the source boxes.
+        await Hive.box<String>(HiveBoxNames.sessions).put(
+          'restored-1',
+          jsonEncode(createFocusSessionJson(id: 'restored-1')),
+        );
+        await Hive.box<String>(HiveBoxNames.focusSessions).put(
+          'restored-2',
+          jsonEncode(createFocusSessionJson(id: 'restored-2')),
+        );
+
+        // The plain one-shot path still refuses to run...
+        await SessionMigrationService.migrateIfNeeded();
+        expect(Hive.box<Session>(HiveBoxNames.sessionsTyped).isEmpty, isTrue);
+
+        // ...but the post-restore path resets the flag and migrates.
+        final result =
+            await SessionMigrationService.migrateRestoredLegacySessions();
+        expect(result.isSuccess, isTrue);
+        final typed = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+        expect(typed.containsKey('restored-1'), isTrue);
+        expect(typed.containsKey('restored-2'), isTrue);
+        expect(
+          Hive.box<int>(HiveBoxNames.dbVersion).get(
+            SessionMigrationService.flag,
+          ),
+          1,
+        );
+
+        // Re-running stays collision-safe (no duplicates).
+        final again =
+            await SessionMigrationService.migrateRestoredLegacySessions();
+        expect(again.isSuccess, isTrue);
+        expect(typed.length, 2);
+      },
+    );
+
     test('full migration lifecycle', () async {
       await Hive.openBox<String>(HiveBoxNames.focusSessions);
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);

@@ -72,4 +72,89 @@ void main() {
       await expectLater(HiveInitializer.initialize(), completes);
     });
   });
+
+  group('openIsolatedlyAndMigrate (#976)', () {
+    test('one throwing box open still runs migrations for healthy boxes', () async {
+      final opened = <String>[];
+      Set<String>? failedSeenByMigration;
+      final opens = <String, Future<dynamic> Function()>{
+        'healthy_box': () async => opened.add('healthy_box'),
+        'broken_box': () async => throw StateError('cannot open broken_box'),
+        'other_healthy': () async => opened.add('other_healthy'),
+      };
+
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (failed) async => failedSeenByMigration = failed,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('broken_box'),
+          ),
+        ),
+      );
+      expect(opened, containsAll(<String>['healthy_box', 'other_healthy']));
+      expect(failedSeenByMigration, {'broken_box'});
+    });
+
+    test('all failures are collected, not just the first', () async {
+      final opens = <String, Future<dynamic> Function()>{
+        'bad_one': () async => throw StateError('bad_one failed'),
+        'bad_two': () async => throw StateError('bad_two failed'),
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(opens, migrate: (_) async {}),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('bad_one'), contains('bad_two')),
+          ),
+        ),
+      );
+    });
+
+    test('completes when every box opens and migrations succeed', () async {
+      Set<String>? failedSeenByMigration;
+      var migrated = false;
+      final opens = <String, Future<dynamic> Function()>{
+        'box_a': () async => 'a',
+        'box_b': () async => 'b',
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (failed) async {
+            failedSeenByMigration = failed;
+            migrated = true;
+          },
+        ),
+        completes,
+      );
+      expect(migrated, isTrue);
+      expect(failedSeenByMigration, isEmpty);
+    });
+
+    test('a throwing migration is surfaced as initialization failure', () async {
+      final opens = <String, Future<dynamic> Function()>{
+        'box_a': () async => 'a',
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (_) async => throw StateError('migration blew up'),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('migrations failed'),
+          ),
+        ),
+      );
+    });
+  });
 }

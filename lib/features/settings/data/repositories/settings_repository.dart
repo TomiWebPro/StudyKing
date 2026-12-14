@@ -86,6 +86,19 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
+      // Startup reads the provider from the settings record's
+      // llmProviderName; persist there as the source of truth and keep
+      // the legacy 'llmProvider' key in sync for getProvider().
+      final currentResult = await getSettings();
+      if (currentResult.isFailure) {
+        return Result.failure(currentResult.error);
+      }
+      await box.put(
+        _settingsKey,
+        currentResult.data!
+            .copyWith(llmProviderName: provider.name)
+            .toJson(),
+      );
       await box.put('llmProvider', provider.name);
       return Result.success(null);
     } catch (e) {
@@ -99,9 +112,12 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
+      final stored = box.get('llmProvider');
+      final name = stored is String && stored.isNotEmpty
+          ? stored
+          : (await getSettings()).data?.llmProviderName;
       final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
+        (p) => p.name == name,
         orElse: () => LlmProvider.openRouter,
       );
       return Result.success(provider);
@@ -196,6 +212,9 @@ class SettingsRepository {
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
         firstFocusVisit: box.get('firstFocusVisit', defaultValue: true),
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
+        // Older builds saved the provider only under 'llmProvider';
+        // migrate it into the settings record startup reads.
+        llmProviderName: box.get('llmProviderName', defaultValue: box.get('llmProvider', defaultValue: 'openRouter')).toString(),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
       );
       await box.put(_settingsKey, legacy.toJson());
@@ -254,6 +273,11 @@ class SettingsRepository {
       );
 
       await box.put(_settingsKey, updated.toJson());
+      if (update.llmProviderName != null) {
+        // Keep the legacy provider key in sync so getProvider() and the
+        // settings record startup reads always agree.
+        await box.put('llmProvider', updated.llmProviderName);
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to update settings', e);

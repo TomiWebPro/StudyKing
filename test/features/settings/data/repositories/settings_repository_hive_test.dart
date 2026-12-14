@@ -249,6 +249,36 @@ void main() {
         final result = await repository.getProvider();
         expect(result.data, LlmProvider.openRouter);
       });
+
+      test('saveProvider persists into the settings record startup reads (#977)', () async {
+        await repository.saveProvider(LlmProvider.ollama);
+
+        // Startup initializes llmProviderProvider from
+        // settings.llmProviderName, so that record must carry the choice.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals('ollama'));
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+      });
+
+      test('updateSettings llmProviderName stays in sync with getProvider (#977)', () async {
+        await repository.updateSettings(
+          const SettingsUpdate(llmProviderName: 'openAI'),
+        );
+        expect((await repository.getProvider()).data, LlmProvider.openAI);
+        expect(
+          (await repository.getSettings()).data!.llmProviderName,
+          equals('openAI'),
+        );
+      });
+
+      test('legacy llmProvider key migrates into the settings record (#977)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('settings');
+        await box.put('llmProvider', 'ollama');
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals('ollama'));
+      });
     });
 
     group('getSettings', () {

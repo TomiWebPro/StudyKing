@@ -72,6 +72,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -1523,6 +1524,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ));
         }
         return;
+      }
+      // A v1 backup restores legacy session boxes, but db_version (and
+      // its one-shot migration flag) is device state that a restore
+      // neither backs up nor resets, so the restored rows would never
+      // reach sessions_typed. Clear the flag and re-run the migration.
+      final restoredLegacySessions =
+          (filteredData[HiveBoxNames.sessions]?.isNotEmpty ?? false) ||
+          (filteredData[HiveBoxNames.focusSessions]?.isNotEmpty ?? false);
+      if (restoredLegacySessions) {
+        final migration =
+            await SessionMigrationService.migrateRestoredLegacySessions();
+        if (migration.isFailure) {
+          _logger.w(
+            'Failed to migrate restored legacy sessions: ${migration.error}',
+          );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(l10n.importFailedWithError(
+                migration.error ?? l10n.somethingWentWrong,
+              )),
+            ));
+          }
+          return;
+        }
       }
       if (mounted) {
         ref.invalidate(settingsProvider);

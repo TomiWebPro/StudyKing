@@ -179,7 +179,7 @@ void main() async {
   runApp(ProviderScope(child: StudyKingApp()));
 }
 
-Future<void> _runAppInitialization(StudyKingApp appEntry) async {
+Future<bool> _runAppInitialization(StudyKingApp appEntry) async {
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
@@ -342,9 +342,11 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
     _runAutoBackupCheck();
 
     _appInitNotifier.value = true;
+    return true;
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    _appInitNotifier.value = true;
+    // Initialization failed: do not report it as complete.
+    return false;
   }
 }
 
@@ -420,8 +422,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _runAppInitialization(const StudyKingApp()).then((_) {
-        if (mounted) {
+      _runAppInitialization(const StudyKingApp()).then((initialized) {
+        if (initialized && mounted) {
           setState(() => _initialized = true);
           _startAutoBackupTimer();
         }

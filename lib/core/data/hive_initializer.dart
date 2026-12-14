@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
@@ -277,22 +277,95 @@ class HiveInitializer {
   static Future<void> initialize() =>
       _starting ??= _initialize().whenComplete(() => _starting = null);
 
+  /// Opens every box in [opens] independently so one unopenable box cannot
+  /// abort the remaining opens, then runs [migrate] with the set of boxes
+  /// that failed (so it can run only the migrations whose boxes are
+  /// healthy). Throws a combined [StateError] afterwards if any open or
+  /// the migration itself failed.
+  @visibleForTesting
+  static Future<void> openIsolatedlyAndMigrate(
+    Map<String, Future<dynamic> Function()> opens, {
+    required Future<void> Function(Set<String> failedBoxes) migrate,
+  }) async {
+    final failed = <String>{};
+    await Future.wait(opens.entries.map((entry) async {
+      try {
+        await entry.value();
+      } catch (error, stack) {
+        failed.add(entry.key);
+        _logger.w('Failed to open box "${entry.key}"', error, stack);
+      }
+    }));
+    var migrationFailed = false;
+    try {
+      await migrate(failed);
+    } catch (error, stack) {
+      migrationFailed = true;
+      _logger.w('Database migration failed', error, stack);
+    }
+    if (failed.isNotEmpty || migrationFailed) {
+      throw StateError(
+        'Hive initialization incomplete: failed boxes '
+        '[${failed.join(', ')}]'
+        '${migrationFailed ? '; migrations failed' : ''}',
+      );
+    }
+  }
+
   static Future<void> _initialize() async {
     registerAdapters();
-    final opens = <Future<Box<dynamic>>>[];
-    visitBoxes(<T>(String name) => opens.add(box<T>(name)));
-    await Future.wait(opens);
-    if (kIsWeb) await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
-    await DatabaseMigration.runMigrations();
-    final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
-    final versions = Hive.box<int>(HiveBoxNames.dbVersion);
-    if (versions.get('recaps45') != 1) {
-      if (recaps.isNotEmpty) {
-        await recaps.putAll(recaps.toMap());
-        await recaps.compact();
+    final opens = <String, Future<dynamic> Function()>{};
+    visitBoxes(<T>(String name) {
+      opens[name] = () => box<T>(name);
+    });
+    await openIsolatedlyAndMigrate(opens, migrate: (failed) async {
+      bool healthy(String name) =>
+          !failed.contains(name) && Hive.isBoxOpen(name);
+      if (kIsWeb && healthy(HiveBoxNames.llmResponseCache)) {
+        await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
       }
-      await versions.put('recaps45', 1);
-    }
+      final sessionBoxes = [
+        HiveBoxNames.dbVersion,
+        HiveBoxNames.sessions,
+        HiveBoxNames.focusSessions,
+        HiveBoxNames.sessionsTyped,
+      ];
+      Object? migrationError;
+      StackTrace? migrationStack;
+      if (sessionBoxes.every(healthy)) {
+        try {
+          await DatabaseMigration.runMigrations();
+        } catch (error, stack) {
+          migrationError = error;
+          migrationStack = stack;
+        }
+      } else {
+        _logger.w(
+          'Skipping database migrations; unavailable box(es): '
+          '${sessionBoxes.where((name) => !healthy(name)).join(', ')}',
+        );
+      }
+      if (healthy(HiveBoxNames.lessonRecaps) &&
+          healthy(HiveBoxNames.dbVersion)) {
+        final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
+        final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+        if (versions.get('recaps45') != 1) {
+          if (recaps.isNotEmpty) {
+            await recaps.putAll(recaps.toMap());
+            await recaps.compact();
+          }
+          await versions.put('recaps45', 1);
+        }
+      } else {
+        _logger.w(
+          'Skipping recaps45 rewrite; unavailable box(es): '
+          '${[HiveBoxNames.lessonRecaps, HiveBoxNames.dbVersion].where((name) => !healthy(name)).join(', ')}',
+        );
+      }
+      if (migrationError != null) {
+        Error.throwWithStackTrace(migrationError, migrationStack!);
+      }
+    });
     _logger.i('Hive initialized successfully with migrations');
   }
 
