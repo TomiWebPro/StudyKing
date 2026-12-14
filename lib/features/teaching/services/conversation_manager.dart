@@ -22,6 +22,7 @@ import '../data/models/evaluated_exercise_model.dart';
 import '../data/models/lesson_plan_model.dart';
 import 'conversation_phase.dart';
 import 'exercise_evaluator.dart';
+import 'handwriting_grading_service.dart';
 import 'prompts/prompts.dart';
 import 'syllabus_switch_parser.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -33,6 +34,7 @@ class ConversationManager {
   final String sessionId;
   final ConversationRepository? _persistenceRepo;
   final ExerciseEvaluator _exerciseEvaluator;
+  final HandwritingGradingService? handwritingGradingService;
   final ConversationPromptSet _prompts;
   final Clock _clock;
   final VoiceService? _voiceService;
@@ -217,6 +219,7 @@ class ConversationManager {
     VoiceService? voiceService,
     this.learningPreferences,
     AgentLoop? agentLoop,
+    this.handwritingGradingService,
   })  : _llmService = llmService,
         _modelId = modelId,
         _persistenceRepo = persistenceRepo,
@@ -971,6 +974,165 @@ class ConversationManager {
   void transitionToTeaching() {
     _logTransition(phase, ConversationPhase.teaching, 'explicit transitionToTeaching()');
     phase = ConversationPhase.teaching;
+  }
+
+  /// Whether the lesson is currently waiting for an exercise answer.
+  ///
+  /// The tutor UI uses this to offer a "Solve on canvas" entry that routes
+  /// handwriting strokes through the live [processImage] path instead of
+  /// leaving canvas as a standalone question-type widget.
+  bool get isExercisePhase => phase == ConversationPhase.exercise;
+
+  /// Grades a canvas image for the current exercise step without streaming.
+  ///
+  /// Returns a [HandwritingGradingOutcome] that is never silently correct:
+  /// unevaluatable input (or a missing grading service) yields
+  /// `needsManualReview: true` with `isCorrect: false`. Never throws.
+  Future<Result<HandwritingGradingOutcome>> gradeHandwritingSubmission(
+    String base64Image, {
+    String? expectedAnswer,
+  }) async {
+    final service = handwritingGradingService;
+    final questionText = _lastExerciseQuestion.isNotEmpty
+        ? _lastExerciseQuestion
+        : topicTitle;
+    if (service == null) {
+      _logger.w('No handwriting grading service wired; flagging manual review');
+      return Result.success(
+        const HandwritingGradingOutcome(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'No automated evaluation available; flagged for manual review.',
+          stepFeedback:
+              'I could not grade this canvas yet, so I did not mark it correct. '
+              'Next: re-check that each step is legible, then show the step '
+              'where your working first diverges.',
+          needsManualReview: true,
+        ),
+      );
+    }
+    try {
+      return await service.gradeCanvasSubmission(
+        base64Image: base64Image,
+        questionText: questionText,
+        expectedAnswer: expectedAnswer,
+      );
+    } catch (e) {
+      _logger.w('Handwriting grading threw unexpectedly', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Submits a canvas solution as inline lesson input for the current step.
+  ///
+  /// Stroke capture is rendered to [base64Image] by the canvas widget, then:
+  /// 1. graded via [gradeHandwritingSubmission] for step feedback,
+  /// 2. recorded as an evaluated exercise (so lesson end persists it through
+  ///    `MasteryRecorder` like any text answer),
+  /// 3. interpreted through the existing [processImage] path for corrective
+  ///    tutor feedback streamed to the caller.
+  ///
+  /// When the image cannot be evaluated, the attempt is still recorded as
+  /// incorrect with a manual-review note — never as silently correct.
+  Stream<String> submitHandwritingSolution(
+    String base64Image, {
+    String? recognizedText,
+    String? expectedAnswer,
+  }) async* {
+    final gradeResult = await gradeHandwritingSubmission(
+      base64Image,
+      expectedAnswer: expectedAnswer,
+    );
+    if (gradeResult.isFailure) {
+      _logger.w(
+        'Handwriting grading failed: ${gradeResult.error}',
+      );
+    }
+    final outcome = gradeResult.data ??
+        const HandwritingGradingOutcome(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Handwriting could not be evaluated; flagged for manual review.',
+          stepFeedback:
+              'I could not read every step, so I did not mark this correct.',
+          needsManualReview: true,
+        );
+
+    // Record the handwriting step as an evaluated exercise so it counts in
+    // exercise/correct totals and is persisted at lesson end. The stored
+    // answer keeps the recognized text when available; otherwise a marker so
+    // the attempt history shows this was handwriting, not typed text.
+    final studentAnswer = (recognizedText != null && recognizedText.trim().isNotEmpty)
+        ? '[Handwriting] ${recognizedText.trim()}'
+        : '[Handwriting image]';
+    final questionText = _lastExerciseQuestion.isNotEmpty
+        ? _lastExerciseQuestion
+        : topicTitle;
+    // Keep the originating exercise question when the tutor already asked
+    // one; otherwise fall back to the submitted question text so the
+    // recorded exercise is never stored with an empty prompt.
+    if (_lastExerciseQuestion.isEmpty && questionText.isNotEmpty) {
+      _lastExerciseQuestion = questionText;
+    }
+    _recordHandwritingExercise(
+      studentAnswer: studentAnswer,
+      outcome: outcome,
+    );
+
+    // Surface the step feedback as a system note so the tutor's
+    // interpretation turn can reference the graded steps.
+    final stepNote = outcome.needsManualReview
+        ? '[Handwriting needs manual review] ${outcome.stepFeedback}'
+        : '[Handwriting grade score=${outcome.score}] ${outcome.stepFeedback}';
+    final memResult = await _memory.addSystemMessage(stepNote);
+    if (memResult.isFailure) {
+      _logger.w('Failed to persist handwriting step note: ${memResult.error}');
+    }
+
+    yield* processImage(base64Image);
+  }
+
+  /// Records a graded handwriting step with the same counters as a typed
+  /// exercise answer, so mastery, pacing, and lesson-end persistence treat
+  /// canvas input exactly like inline text input.
+  void _recordHandwritingExercise({
+    required String studentAnswer,
+    required HandwritingGradingOutcome outcome,
+  }) {
+    exerciseCount++;
+    final result = EvaluationResult(
+      score: outcome.score,
+      explanation: outcome.needsManualReview
+          ? '${outcome.feedback} (${outcome.stepFeedback}) [needs manual review]'
+          : '${outcome.feedback} ${outcome.stepFeedback}',
+    );
+    lastEvaluationResult = result;
+    _recordEvaluatedExercise(studentAnswer, result);
+
+    if (outcome.isCorrect && !outcome.needsManualReview) {
+      correctCount++;
+      _consecutiveIncorrect = 0;
+      _consecutiveConfusionSignals = 0;
+      adaptivePace = min(adaptivePace + _paceIncrement, _maxPace);
+    } else if (outcome.score <= _struggleThreshold) {
+      _consecutiveIncorrect++;
+      adaptivePace = max(adaptivePace - _paceIncrement, _minPace);
+    } else {
+      _consecutiveIncorrect = 0;
+      _consecutiveConfusionSignals = 0;
+    }
+
+    if (outcome.score >= _masteryThreshold &&
+        phase == ConversationPhase.adaptiveReview) {
+      _logTransition(
+        phase,
+        ConversationPhase.teaching,
+        'correct handwriting in adaptive review',
+      );
+      phase = ConversationPhase.teaching;
+    } else if (phase == ConversationPhase.exercise) {
+      phase = ConversationPhase.feedback;
+    }
   }
 
   void transitionToExercise() {

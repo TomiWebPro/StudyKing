@@ -517,7 +517,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
       } else if (result.imageData != null) {
         final base64Drawing = base64Encode(result.imageData!);
-        await for (final chunk in _manager!.processImage(base64Drawing)) {
+        // Live handwriting input: stroke image is graded with step feedback
+        // and recorded as an evaluated exercise (MasteryRecorder at lesson
+        // end) before the tutor interpretation streams back.
+        await for (final chunk in _manager!.submitHandwritingSolution(
+          base64Drawing,
+          recognizedText: result.text,
+        )) {
           if (!mounted) return;
           buffer.write(chunk);
           _updateStreamingMessage(buffer);
@@ -993,6 +999,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                       ),
                     ),
                   ),
+                if (!_showSlides) _buildSolveOnCanvasEntry(l10n),
                 if (!_showSlides)
                   ConversationInput(
                     controller: _textController,
@@ -1120,6 +1127,27 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         setState(() => _initError = false);
         _initializeTutor();
       },
+    );
+  }
+
+  Widget _buildSolveOnCanvasEntry(AppLocalizations l10n) {
+    if (!_isInitialized || _manager == null || _showSlides || _isSending) {
+      return const SizedBox.shrink();
+    }
+    // Inline "solve on canvas" entry for the lesson flow: handwriting strokes
+    // are rendered to an image and routed through the live processImage path
+    // with step feedback and MasteryRecorder grading, instead of leaving
+    // canvas as a standalone question-type widget.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: _openDrawingCanvas,
+          icon: const Icon(Icons.draw_outlined, size: AppIconSize.inline),
+          label: Text(l10n.openDrawingCanvas),
+        ),
+      ),
     );
   }
 

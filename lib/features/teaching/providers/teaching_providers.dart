@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart' show databaseProvider, localeProvider, notificationServiceProvider, planOrchestratorProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider, masteryRecorderProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider, masteryRecorderProvider, llmAnswerEvaluatorProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show longTermMemoryProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider, llmTaskManagerProvider, llmUsageMeterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
@@ -10,6 +10,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
+import 'package:studyking/features/teaching/services/handwriting_grading_service.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/teaching/services/lesson_recap_service.dart';
@@ -40,6 +41,19 @@ final exerciseEvaluatorProvider = Provider<ExerciseEvaluator>((ref) {
     llmService: ref.watch(llmServiceProvider),
     modelId: ref.watch(evaluationModelIdProvider),
     localeName: locale.languageCode,
+  );
+});
+
+/// Grades live canvas strokes as inline lesson input (processImage path).
+///
+/// Wraps the shared [LlmAnswerEvaluator] so handwriting submitted during a
+/// lesson receives step feedback and a mastery-recorded grade instead of a
+/// generic vision interpretation. Always available: when the evaluator
+/// cannot grade, the service flags `needsManualReview` rather than failing.
+final handwritingGradingServiceProvider =
+    Provider<HandwritingGradingService>((ref) {
+  return HandwritingGradingService(
+    evaluator: ref.watch(llmAnswerEvaluatorProvider),
   );
 });
 
@@ -82,6 +96,7 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     masteryRecorder: ref.watch(masteryRecorderProvider),
     learningAnalytics: ref.watch(learningMethodAnalyticsServiceProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
+    handwritingGradingService: ref.watch(handwritingGradingServiceProvider),
   );
 });
 

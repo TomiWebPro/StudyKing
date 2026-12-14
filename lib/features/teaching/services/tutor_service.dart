@@ -43,6 +43,7 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'conversation_manager.dart';
 import 'exercise_evaluator.dart';
 import 'feedback_analyzer.dart';
+import 'handwriting_grading_service.dart';
 import 'lesson_plan_context_builder.dart';
 import 'mastery_context_builder.dart';
 
@@ -77,6 +78,12 @@ class TutorService {
   /// attempt pipeline.
   final MasteryRecorder? _masteryRecorder;
 
+  /// Grades live canvas strokes as inline lesson input (processImage path).
+  /// Null keeps the legacy path where canvas submissions only receive a
+  /// vision interpretation; the manager then flags them for manual review
+  /// instead of silently marking them correct.
+  final HandwritingGradingService? _handwritingGradingService;
+
   /// Records which learning method (visual slides vs text) produced a lesson's
   /// exercise outcome, and supplies the persisted preference to the tutor
   /// prompt so teaching style adapts across lessons
@@ -110,6 +117,7 @@ class TutorService {
     MasteryRecorder? masteryRecorder,
     LearningMethodAnalyticsService? learningAnalytics,
     TopicRepository? topicRepository,
+    HandwritingGradingService? handwritingGradingService,
     Clock? clock,
   })  : _database = database,
         _llmService = llmService,
@@ -135,6 +143,7 @@ class TutorService {
         _masteryRecorder = masteryRecorder,
         _learningAnalytics = learningAnalytics,
         _topicRepository = topicRepository ?? TopicRepository(),
+        _handwritingGradingService = handwritingGradingService,
         _clock = clock ?? SystemClock() {
     _attachLlmAgent(llmAgent);
     _feedbackAnalyzer = FeedbackAnalyzer(_feedbackRepository);
@@ -312,6 +321,7 @@ class TutorService {
       // null (no API key) keeps teaching working offline via direct chat.
       agentLoop: _llmAgent?.loop,
       learningPreferences: learningPreferences,
+      handwritingGradingService: _handwritingGradingService,
     );
 
     String? lessonPlanError;
@@ -1322,6 +1332,58 @@ class TutorService {
       return Result.failure(result.error);
     }
     return Result.success(result.data ?? {});
+  }
+
+  /// Grades a live handwriting (canvas) image as inline lesson input.
+  ///
+  /// This is the service-level entry for "solve on canvas": strokes are
+  /// rendered to [base64Image], graded with step feedback, and — when a
+  /// lesson is active — recorded through the current [ConversationManager]
+  /// so lesson end persists the attempt via `MasteryRecorder` like any
+  /// other exercise answer.
+  ///
+  /// Unevaluatable input is never silently graded as correct: a missing
+  /// grading service or unreadable image yields `needsManualReview: true`
+  /// with `isCorrect: false`.
+  Future<Result<HandwritingGradingOutcome>> gradeLiveHandwriting({
+    required String base64Image,
+    String? recognizedText,
+    String? expectedAnswer,
+  }) async {
+    final manager = _currentManager;
+    final service = _handwritingGradingService;
+    final questionText = (manager != null &&
+            manager.capturedExerciseQuestion.isNotEmpty)
+        ? manager.capturedExerciseQuestion
+        : null;
+    if (service == null) {
+      _logger.w('No handwriting grading service wired; flagging manual review');
+      return Result.success(
+        const HandwritingGradingOutcome(
+          isCorrect: false,
+          score: 0.0,
+          feedback:
+              'No automated evaluation available; flagged for manual review.',
+          stepFeedback:
+              'I could not grade this canvas yet, so I did not mark it correct.',
+          needsManualReview: true,
+        ),
+      );
+    }
+    try {
+      final result = await service.gradeCanvasSubmission(
+        base64Image: base64Image,
+        questionText: questionText ?? recognizedText,
+        expectedAnswer: expectedAnswer,
+      );
+      if (result.isFailure) {
+        _logger.w('Live handwriting grading failed', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Unexpected error during live handwriting grading', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<void>> saveMessage(ConversationMessage message) async {
