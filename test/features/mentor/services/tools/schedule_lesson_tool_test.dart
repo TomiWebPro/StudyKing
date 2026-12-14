@@ -1,8 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';
+
+class _AdvancingClock implements Clock {
+  DateTime _now;
+
+  _AdvancingClock(this._now);
+
+  void advance(Duration duration) {
+    _now = _now.add(duration);
+  }
+
+  @override
+  DateTime now() => _now;
+}
 
 void main() {
   group('ScheduleLessonTool', () {
@@ -105,6 +119,77 @@ void main() {
         1,
         reason: 'replaying a consumed token must not double-book',
       );
+    });
+
+    test('an expired token never schedules and returns a fresh proposal',
+        () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 1, 9));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+      final scheduledTime = DateTime(2026, 1, 2, 10);
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      // Move past the 15-minute proposal TTL before confirming. No new
+      // proposal was created in between, so pruning-on-insert never runs:
+      // the expiry must be enforced at confirmation time.
+      clock.advance(const Duration(minutes: 16));
+
+      final result = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isTrue);
+      expect(result['confirmationToken'], isNot(equals(token)));
+      expect(result['message'] as String, contains('expired'));
+      expect(
+        planner.scheduleLessonCallCount,
+        0,
+        reason: 'an expired token must never book a lesson',
+      );
+
+      // The expired token was removed, so replaying it cannot book either.
+      await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('a token confirmed within the TTL still books exactly once',
+        () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 1, 9));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+      final scheduledTime = DateTime(2026, 1, 2, 10);
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      // Exactly at the TTL the proposal has not yet exceeded it (mirrors
+      // `ConfirmationGate.consume`, which expires only when age > TTL).
+      clock.advance(const Duration(minutes: 15));
+
+      final result = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+
+      expect(result['success'], isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
+      expect(planner.lastScheduledTime, scheduledTime);
     });
 
     test(
