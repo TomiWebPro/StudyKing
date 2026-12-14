@@ -16,6 +16,7 @@ import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
 import '../services/planner_service.dart';
 import 'plan_providers.dart' show planProgressProvider;
+import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
 export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider;
 export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScope, RoadmapListData, syllabusProgressProvider, syllabusProgressForCardsProvider, roadmapListProvider;
 export 'adherence_providers.dart' show AdherenceSummaryData, TodayAdherenceData, adherenceSummaryProvider, todayAdherenceProvider;
@@ -165,6 +166,8 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       await loadExistingPlan();
       _ref?.invalidate(planProgressProvider);
       _ref?.invalidate(plansProvider);
+      _ref?.invalidate(syllabusProgressProvider(_service.studentId));
+      _ref?.invalidate(syllabusProgressForCardsProvider(_service.studentId));
     } catch (e) {
       _logger.w('Failed to switch active plan', e);
     }
