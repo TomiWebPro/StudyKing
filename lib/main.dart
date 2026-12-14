@@ -14,7 +14,7 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
-import 'core/services/llm/llm_chat_service.dart';
+import 'core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/secure_api_key_service.dart';
@@ -37,16 +37,10 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'core/routes/app_router.dart';
 import 'core/routes/tab_navigator.dart';
 import 'core/services/engagement_scheduler.dart';
-import 'core/services/study_progress_tracker.dart';
-import 'core/services/mastery_graph_service.dart';
-import 'core/services/plan_adherence_orchestrator.dart';
-import 'core/data/repositories/engagement_nudge_repository.dart';
-import 'core/data/repositories/plan_adherence_repository.dart';
 import 'features/planner/services/planner_service.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
-import 'features/mentor/services/mentor_service.dart';
 import 'features/settings/data/models/settings_box.dart';
 import 'features/dashboard/presentation/dashboard_screen.dart';
 import 'features/focus_mode/presentation/focus_timer_screen.dart';
@@ -56,7 +50,6 @@ import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
 
-EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
 final _appInitNotifier = ValueNotifier<bool>(false);
@@ -65,8 +58,6 @@ final _appInitNotifier = ValueNotifier<bool>(false);
 /// Widgets can listen to this to switch from splash to main screen.
 bool get isAppInitialized => _appInitNotifier.value;
 ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
-
-EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
 
 Future<void> _runAutoBackupCheck() async {
   try {
@@ -103,47 +94,6 @@ Future<void> _runAutoBackupCheck() async {
   } catch (e) {
     _mainLogger.w('Auto-backup check failed', e);
   }
-}
-
-/// Builds an [LlmConfiguration] from persisted [SettingsBox] values for
-/// constructing the [MentorService] used by the [EngagementScheduler].
-LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
-  final apiKey = _effectiveApiKey;
-  final providerName = settings.llmProviderName.isNotEmpty
-      ? settings.llmProviderName
-      : 'openRouter';
-  final provider = LlmProvider.values.firstWhere(
-    (p) => p.name == providerName,
-    orElse: () => LlmProvider.openRouter,
-  );
-  if (apiKey.isEmpty && provider != LlmProvider.ollama) return null;
-  final modelId = settings.selectedModel;
-  LlmProvider? backupProvider;
-  ApiCredential? backupApiKey;
-  String? backupBaseUrl;
-  String? backupModel;
-  if (settings.backupLlmProviderName.isNotEmpty) {
-    backupProvider = LlmProvider.values.firstWhere(
-      (p) => p.name == settings.backupLlmProviderName,
-      orElse: () => LlmProvider.openRouter,
-    );
-    backupApiKey = _effectiveBackupApiKey;
-    backupBaseUrl = settings.backupBaseUrl;
-    backupModel = settings.backupModel;
-  }
-  return LlmConfiguration(
-    provider: provider,
-    credential: apiKey,
-    baseUrl: settings.apiBaseUrl,
-    model: modelId,
-    requestTimeout: Duration(
-      seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt(),
-    ),
-    backupProvider: backupProvider,
-    backupCredential: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
-    backupBaseUrl: backupBaseUrl?.isNotEmpty == true ? backupBaseUrl : null,
-    backupModel: backupModel?.isNotEmpty == true ? backupModel : null,
-  );
 }
 
 void main() async {
@@ -249,79 +199,6 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
 
-    try {
-      final masteryService = MasteryGraphService();
-      _mainLogger.w(
-        'Using English locale fallback for EngagementScheduler during startup',
-      );
-      final defaultL10n = lookupAppLocalizations(const Locale('en'));
-
-      // Build LLM config + MentorService so proactive wellbeing nudges can fire
-      // from the daily check timer (Vision: mentor off-period engagement).
-      final config = settings != null
-          ? _buildLlmConfigFromSettings(settings)
-          : null;
-      // Both the proactive MentorService and the EngagementScheduler must
-      // address the persisted student; falling back to the scheduler's
-      // `'default'` id silently attributes every nudge to a student that
-      // never exists.
-      final schedulerStudentId =
-          studentIdService.getStudentId().data ??
-          EngagementSchedulerConfig.fallbackStudentId;
-      MentorService? mentorService;
-      if (config != null) {
-        final provider = config.provider;
-        final modelId = config.model.isNotEmpty
-            ? config.model
-            : defaultModelForProvider(provider);
-        final llmService = LlmService(config: config);
-        mentorService = MentorService(
-          database: mainDb,
-          llmService: llmService,
-          masteryService: masteryService,
-          progressTracker: StudyProgressTracker(
-            attemptRepo: mainDb.attemptRepository,
-            masteryService: masteryService,
-            sessionRepo: mainDb.sessionRepository,
-            questionRepo: mainDb.questionRepository,
-            l10n: defaultL10n,
-          ),
-          modelId: modelId,
-          studentId: schedulerStudentId,
-          plannerService: PlannerService(l10n: defaultL10n),
-          nudgeRepo: EngagementNudgeRepository(),
-          sessionRepository: mainDb.sessionRepository,
-          localeName: 'en',
-        );
-      }
-
-      final schedulerRef = EngagementScheduler(
-        tracker: StudyProgressTracker(
-          attemptRepo: mainDb.attemptRepository,
-          masteryService: masteryService,
-          sessionRepo: mainDb.sessionRepository,
-          questionRepo: mainDb.questionRepository,
-          l10n: defaultL10n,
-        ),
-        masteryService: masteryService,
-        nudgeRepository: EngagementNudgeRepository(),
-        adherenceRepository: PlanAdherenceRepository(),
-        planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
-        sessionRepository: mainDb.sessionRepository,
-        plannerService: PlannerService(l10n: defaultL10n),
-        mentorService: mentorService,
-        config: EngagementSchedulerConfig(studentId: schedulerStudentId),
-        l10n: defaultL10n,
-      );
-      await schedulerRef.init();
-      _engagementScheduler = schedulerRef;
-      if (settings != null) {
-        schedulerRef.updateSettings(settings);
-      }
-    } catch (e) {
-      _mainLogger.w('Failed to init EngagementScheduler: $e');
-    }
-
     // Run auto-backup check
     _runAutoBackupCheck();
 
@@ -398,6 +275,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _providersInited = false;
   bool _initialized = false;
   Timer? _autoBackupTimer;
+  // The single EngagementScheduler owned by engagementSchedulerProvider.
+  // Tracked so init runs once per instance (including after a provider
+  // invalidation) and so dispose does not construct a scheduler just to
+  // tear it down.
+  EngagementScheduler? _scheduler;
 
   @override
   void initState() {
@@ -423,6 +305,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   @override
   void dispose() {
     _autoBackupTimer?.cancel();
+    final scheduler = _scheduler;
+    _scheduler = null;
+    if (scheduler != null) {
+      scheduler.dispose();
+    }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -444,8 +331,22 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     }
 
     final settings = ref.watch(settingsProvider);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // engagementSchedulerProvider owns the single EngagementScheduler:
+      // init it once per instance, then push the latest settings so the
+      // "Check nudges now" path honors the user's toggles.
+      final scheduler = ref.read(engagementSchedulerProvider);
+      if (!identical(_scheduler, scheduler)) {
+        final initResult = await scheduler.init();
+        if (initResult.isFailure) {
+          _mainLogger.w(
+            'Failed to init EngagementScheduler: ${initResult.error}',
+          );
+        } else {
+          _scheduler = scheduler;
+        }
+      }
+      await scheduler.updateSettings(settings);
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
@@ -791,7 +692,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         MediaQuery.disableAnimationsOf(context);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateLocalization(l10n);
+      ref.read(engagementSchedulerProvider).updateLocalization(l10n);
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
