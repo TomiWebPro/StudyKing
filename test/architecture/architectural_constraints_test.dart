@@ -150,6 +150,12 @@ void main() {
       // register them (adapters, providers, Hive boxes).
       final allowlist = <String>[
         'lib/core/data/hive_initializer.dart',
+        // Accepted bootstrap wiring (see #156): adapter registration must
+        // reference every feature adapter to register Hive type IDs, and the
+        // migration runner must invoke the feature-owned session migration.
+        // Same category as hive_initializer.dart above.
+        'lib/core/data/hive_type_ids.dart',
+        'lib/core/data/database_migration.dart',
         'lib/core/providers/app_providers.dart',
         'lib/core/providers/llm_agent_providers.dart',
         'lib/core/providers/study_progress_provider.dart',
