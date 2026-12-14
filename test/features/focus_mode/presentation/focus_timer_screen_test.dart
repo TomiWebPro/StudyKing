@@ -29,7 +29,9 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart' show MasteryState;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../helpers/fakes.dart' show FakeStudentIdService;
 import '../../../helpers/navigator_observer_helper.dart';
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, studentIdValueProvider;
 
 final _today = DateTime.now();
 
@@ -411,6 +413,11 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
       planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      // Async callbacks resolve the real id via studentIdProvider.future
+      // when the synchronous value is empty (#765); the fake service
+      // resolves immediately so timer flows never touch real Hive.
+      studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+      studentIdValueProvider.overrideWithValue('test-student'),
     ],
     child: MediaQuery(
       data: const MediaQueryData(size: Size(800, 2000)),
@@ -441,6 +448,8 @@ Widget _buildTestApp(
       settingsRepositoryProvider.overrideWithValue(settingsRepo ?? _FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => masteryOverride ?? _FakeMasteryGraphService()),
       planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+      studentIdValueProvider.overrideWithValue('test-student'),
     ],
     child: MediaQuery(
       data: const MediaQueryData(size: Size(800, 2000)),
