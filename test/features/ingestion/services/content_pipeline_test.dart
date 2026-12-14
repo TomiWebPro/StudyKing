@@ -31,6 +31,14 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 
@@ -477,6 +485,118 @@ class CountingQuestionRepository extends FakeQuestionRepository {
   }
 }
 
+/// SubjectRepository that records topic links instead of touching Hive,
+/// so syllabus extraction can succeed in unit tests (#935).
+class RecordingSubjectRepository extends SubjectRepository {
+  final List<String> linkedTopicIds = [];
+
+  RecordingSubjectRepository() : super();
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async {
+    linkedTopicIds.add(topicId);
+    return Result.success(null);
+  }
+}
+
+/// Chunked processor returning a valid question, a malformed item (non-string
+/// `type`, which throws on cast), another valid question, and a duplicate of
+/// the first (#936).
+class MalformedItemChunkedProcessor extends FakeChunkedContentProcessor {
+  MalformedItemChunkedProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  Map<String, dynamic> _valid(String text) => {
+        'text': text,
+        'type': 'singleChoice',
+        'correctAnswer': 'a',
+        'options': ['a', 'b'],
+        'explanation': 'why $text',
+      };
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      ChunkQuestionResult(questionData: _valid('Good question one'), chunkIndex: 0),
+      ChunkQuestionResult(
+        questionData: {
+          'text': 'Broken question',
+          'type': 42,
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 'broken',
+        },
+        chunkIndex: 0,
+      ),
+      ChunkQuestionResult(questionData: _valid('Good question two'), chunkIndex: 1),
+      ChunkQuestionResult(questionData: _valid('Good question one'), chunkIndex: 1),
+    ];
+  }
+}
+
+/// Chunked processor whose question generation throws outright, exercising
+/// the single-call fallback merge path (#936).
+class ThrowingQuestionsChunkedProcessor extends FakeChunkedContentProcessor {
+  ThrowingQuestionsChunkedProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    throw StateError('simulated chunk processor failure');
+  }
+}
+
+/// LessonAgentService that captures the source content handed to the lesson
+/// stage so the per-call prompt ceiling can be asserted (#939).
+class CapturingLessonAgentService extends LessonAgentService {
+  String? capturedSourceContent;
+
+  CapturingLessonAgentService()
+      : super(
+          llmService: FakeLlmService(),
+          modelId: 'm',
+          lessonRepository: LessonRepository(),
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+        );
+
+  @override
+  Future<Lesson?> generateLessonFromSource({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    String feature = 'lesson_agent',
+    String? taskType,
+  }) async {
+    capturedSourceContent = sourceContent;
+    return null;
+  }
+}
+
 class FakeWebScraper extends WebScraper {
   final Result<ScrapedPage> pageResult;
   FakeWebScraper(this.pageResult) : super();
@@ -494,12 +614,15 @@ ContentPipeline buildPipeline({
   required FakeSourceRepository sourceRepo,
   required FakeTopicRepository topicRepo,
   required FakeWebScraper webScraper,
+  LlmService? llmService,
+  LessonAgentService? lessonAgentService,
   QuestionRepository? questionRepository,
   SubjectRepository? subjectRepository,
   String localeName = 'en',
 }) {
   return ContentPipeline(
-    llmService: FakeLlmService(),
+    llmService: llmService ?? FakeLlmService(),
+    lessonAgentService: lessonAgentService,
     sourceRepository: sourceRepo,
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
@@ -1949,6 +2072,235 @@ void main() {
       expect(subjectAfterSecond.data, isNotNull);
       expect(subjectAfterSecond.data!.topicIds, hasLength(2));
       expect(second.data!.topicId, first.data!.topicId);
+    });
+  });
+
+  // --- syllabus precedence (#935) ---
+  // A syllabus upload into a subject that already has topics must still run
+  // structured topic extraction; the classification branch must not win just
+  // because possibleTopics is non-empty.
+  group('ContentPipeline syllabus precedence (#935)', () {
+    test('second syllabus upload into subject with topics still extracts '
+        'topics', () async {
+      final topicRepo = StoringTopicRepository();
+      topicRepo.stored.add(Topic(
+        id: 'existing-algebra',
+        subjectId: 'sub1',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      ));
+      final subjectRepo = RecordingSubjectRepository();
+      final chunked = FakeChunkedContentProcessor(
+        ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+      );
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('["Algebra", "Geometry"]'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: subjectRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text v2',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: chunked,
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'second syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        // UploadScreen passes the subject's existing topics here.
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Classification must not have run; syllabus extraction took precedence.
+      expect(chunked.classifyCalled, isFalse);
+      // Geometry was newly extracted from the syllabus despite the subject
+      // already having a topic.
+      expect(topicRepo.stored.map((t) => t.title), contains('Geometry'));
+      expect(topicRepo.stored, hasLength(2));
+      final geometry = topicRepo.stored.singleWhere((t) => t.title == 'Geometry');
+      expect(subjectRepo.linkedTopicIds, contains(geometry.id));
+      // The existing Algebra topic is reused, not duplicated.
+      expect(
+        topicRepo.stored.where((t) => t.title == 'Algebra'),
+        hasLength(1),
+      );
+      expect(result.data!.topicId, 'existing-algebra');
+    });
+  });
+
+  // --- malformed chunked items (#936) ---
+  // One malformed generated question mid-stream must be skipped without
+  // discarding the ids of questions already persisted, and the fallback for
+  // a throwing chunk processor must merge rather than replace.
+  group('ContentPipeline malformed chunked items (#936)', () {
+    List<SourceChunk> twoChunks() => [
+          SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+          SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+        ];
+
+    test('malformed item mid-stream neither orphans nor duplicates earlier '
+        'questions', () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: MalformedItemChunkedProcessor(),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Only the two well-formed, unique questions are persisted; the
+      // malformed item and the duplicate are skipped.
+      expect(
+        questionRepo.createdQuestions.map((q) => q.text),
+        ['Good question one', 'Good question two'],
+      );
+      // The source links exactly the persisted ids — none orphaned.
+      expect(
+        result.data!.generatedQuestionIds,
+        questionRepo.createdQuestions.map((q) => q.id).toList(),
+      );
+    });
+
+    test('throwing chunk processor falls back and links fallback ids',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = buildPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: ThrowingQuestionsChunkedProcessor(),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createdQuestions, hasLength(2));
+      expect(
+        result.data!.generatedQuestionIds,
+        questionRepo.createdQuestions.map((q) => q.id).toList(),
+      );
+    });
+  });
+
+  // --- bounded lesson prompt (#939) ---
+  group('ContentPipeline bounded lesson input (#939)', () {
+    test('lesson stage receives at most the per-call ceiling of source text',
+        () async {
+      final lessonService = CapturingLessonAgentService();
+      final hugeText = 'x' * 20000;
+      final pipeline = buildPipeline(
+        llmService: FakeLlmService('Biology'),
+        lessonAgentService: lessonService,
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: hugeText,
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          Topic(
+            id: 'topic-bio',
+            subjectId: 'sub1',
+            title: 'Biology',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateLessons: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(lessonService.capturedSourceContent, isNotNull);
+      expect(
+        lessonService.capturedSourceContent!.length,
+        LessonAgentService.maxSourceCharsPerLessonPrompt,
+      );
+      expect(
+        lessonService.capturedSourceContent!.length,
+        lessThan(hugeText.length),
+      );
     });
   });
 

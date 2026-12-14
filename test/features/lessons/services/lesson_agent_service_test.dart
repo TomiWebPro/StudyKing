@@ -24,6 +24,9 @@ class _FakeLlmService extends LlmService {
   /// Captures the most recent `feature` value passed to [chat].
   String lastFeature = 'general';
 
+  /// Captures the most recent `message` passed to [chat] (#939 prompt bound).
+  String lastMessage = '';
+
   /// All feature values received across calls, for multi-call assertions.
   final List<String> featureHistory = [];
 
@@ -47,6 +50,7 @@ class _FakeLlmService extends LlmService {
     String? sessionId,
   }) async {
     lastFeature = feature;
+    lastMessage = message;
     featureHistory.add(feature);
     if (shouldThrow) {
       throw Exception('LLM API error');
@@ -337,6 +341,33 @@ void main() {
         );
 
         expect(lesson, isNull);
+      });
+
+      test('bounds oversized source content to the per-call ceiling (#939)',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'slide', 'content': 'Bounded slide', 'order': 0},
+        ])));
+
+        final lesson = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Huge Source',
+          sourceContent: 'x' * 250000,
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        // The prompt must contain at most the ceiling's worth of source
+        // text, never the full 250k-char document.
+        expect(
+          fakeLlm.lastMessage,
+          contains('x' * LessonAgentService.maxSourceCharsPerLessonPrompt),
+        );
+        expect(
+          fakeLlm.lastMessage,
+          isNot(contains('x' * (LessonAgentService.maxSourceCharsPerLessonPrompt + 1))),
+        );
       });
 
       test('returns null when repository creation fails', () async {

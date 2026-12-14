@@ -327,7 +327,29 @@ class ContentPipeline {
       _chunkedProcessor.reset();
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (possibleTopics.isNotEmpty) {
+      // Syllabus extraction takes precedence over single-topic classification
+      // (#935): UploadScreen always passes the subject's existing topic titles
+      // as possibleTopics, so checking classification first made the syllabus
+      // branch unreachable for every subject that already had topics.
+      final isSyllabusExtraction =
+          subjectId.isNotEmpty && type == SourceType.syllabus;
+      if (isSyllabusExtraction) {
+        onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
+        updated = _updateStatus(updated, ProcessingStatus.classifying);
+        final extractedTopicIds = await _extractTopicsFromSyllabus(
+          textToClassify,
+          subjectId,
+          classificationModelId,
+        );
+        if (extractedTopicIds.isNotEmpty) {
+          updated = updated.copyWith(topicId: extractedTopicIds.first);
+          final syllabusSave = await _saveSource(updated);
+          if (syllabusSave.isFailure) {
+            return Result.failure(syllabusSave.error);
+          }
+          _logger.d('Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus');
+        }
+      } else if (possibleTopics.isNotEmpty) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
@@ -368,22 +390,6 @@ class ContentPipeline {
           }
         }
         _logger.d('Stage 2 complete: topic classified');
-      } else if (subjectId.isNotEmpty && type == SourceType.syllabus) {
-        onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
-        updated = _updateStatus(updated, ProcessingStatus.classifying);
-        final extractedTopicIds = await _extractTopicsFromSyllabus(
-          textToClassify,
-          subjectId,
-          classificationModelId,
-        );
-        if (extractedTopicIds.isNotEmpty) {
-          updated = updated.copyWith(topicId: extractedTopicIds.first);
-          final syllabusSave = await _saveSource(updated);
-          if (syllabusSave.isFailure) {
-            return Result.failure(syllabusSave.error);
-          }
-          _logger.d('Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus');
-        }
       }
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
@@ -518,7 +524,20 @@ class ContentPipeline {
       if (_cancelled) return Result.failure('Pipeline cancelled');
       if (generateLessons && _lessonAgentService != null && updated.topicId.isNotEmpty) {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
-        final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+        final rawTextForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+        // Bound the lesson prompt like the sibling generators (#939): the
+        // full extracted text can be up to 250k chars, which overflows
+        // small-context models in a single call.
+        final textForLesson =
+            rawTextForLesson.length > LessonAgentService.maxSourceCharsPerLessonPrompt
+                ? rawTextForLesson.substring(0, LessonAgentService.maxSourceCharsPerLessonPrompt)
+                : rawTextForLesson;
+        if (textForLesson.length != rawTextForLesson.length) {
+          _logger.w(
+            'Truncating lesson source for source ${updated.id} from '
+            '${rawTextForLesson.length} to ${textForLesson.length} chars',
+          );
+        }
         await _lessonAgentService.generateLessonFromSource(
           subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
           topicId: updated.topicId,
@@ -875,73 +894,93 @@ class ContentPipeline {
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
+    final seenTexts = <String>{};
     try {
-        final chunkResults = await _chunkedProcessor.generateQuestionsFromChunks(
-          chunks: chunks,
-          modelId: generationModelId,
-          questionParser: QuestionParser(),
-        );
+      final chunkResults = await _chunkedProcessor.generateQuestionsFromChunks(
+        chunks: chunks,
+        modelId: generationModelId,
+        questionParser: QuestionParser(),
+      );
 
-      final seenTexts = <String>{};
       for (final chunkResult in chunkResults) {
         final qData = chunkResult.questionData;
-        final text = qData['text'] as String? ?? '';
+        try {
+          final text = qData['text'] as String? ?? '';
 
-        final normalizedText = text.normalized;
-        if (seenTexts.contains(normalizedText)) {
-          _logger.d('Skipping duplicate question: $text');
+          final normalizedText = text.normalized;
+          if (seenTexts.contains(normalizedText)) {
+            _logger.d('Skipping duplicate question: $text');
+            continue;
+          }
+          seenTexts.add(normalizedText);
+
+          if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
+            _logger.w('Skipping invalid question: $text');
+            continue;
+          }
+
+          final qId = IdGenerator.generate('q');
+          final typeStr = qData['type'] as String? ?? 'singleChoice';
+          final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
+          final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+          final correctAnswer = qData['correctAnswer'] as String? ?? '';
+          final acceptableAnswers = qData['acceptableAnswers'] != null
+              ? List<String>.from(qData['acceptableAnswers'] as List)
+              : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
+
+          final question = Question(
+            id: qId,
+            text: text,
+            type: questionType,
+            subjectId: subjectId,
+            topicId: topicId,
+            sourceIds: [sourceId],
+            options: options,
+            // Truthful provenance so the Question Bank can distinguish
+            // AI-generated content from student-authored questions
+            // (agent_must_read.md §9; vision_next_term.md §4.3).
+            model: generationModelId.isEmpty ? null : generationModelId,
+            tags: ['chunk_${chunkResult.chunkIndex}'],
+            markscheme: Markscheme(
+              questionId: qId,
+              correctAnswer: correctAnswer,
+              explanation: qData['explanation'] as String?,
+              acceptableAnswers: acceptableAnswers,
+            ),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+            // AI-generated artefacts must be marked as unvalidated until a
+            // human/validator reviews them (vision_next_term.md §4.3;
+            // agent_must_read.md §9: content must not be blindly trusted).
+            validationStatus: ValidationStatus.pending,
+          );
+          final result = await _questionRepository.create(question);
+          if (result.isSuccess) {
+            questionIds.add(qId);
+          } else {
+            _logger.w(
+              'Failed to save generated question "$text"',
+              result.error,
+            );
+          }
+        } catch (e) {
+          // Per-item guard (#936): one malformed LLM item (e.g. a non-string
+          // `type` or `options`) must not discard the ids of questions
+          // already persisted from earlier items.
+          _logger.w(
+            'Skipping malformed generated question from chunk '
+            '${chunkResult.chunkIndex}',
+            e,
+          );
           continue;
-        }
-        seenTexts.add(normalizedText);
-
-        if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
-          _logger.w('Skipping invalid question: $text');
-          continue;
-        }
-
-        final qId = IdGenerator.generate('q');
-        final typeStr = qData['type'] as String? ?? 'singleChoice';
-        final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
-        final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
-        final acceptableAnswers = qData['acceptableAnswers'] != null
-            ? List<String>.from(qData['acceptableAnswers'] as List)
-            : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
-
-        final question = Question(
-          id: qId,
-          text: text,
-          type: questionType,
-          subjectId: subjectId,
-          topicId: topicId,
-          sourceIds: [sourceId],
-          options: options,
-          // Truthful provenance so the Question Bank can distinguish
-          // AI-generated content from student-authored questions
-          // (agent_must_read.md §9; vision_next_term.md §4.3).
-          model: generationModelId.isEmpty ? null : generationModelId,
-          tags: ['chunk_${chunkResult.chunkIndex}'],
-          markscheme: Markscheme(
-            questionId: qId,
-            correctAnswer: correctAnswer,
-            explanation: qData['explanation'] as String?,
-            acceptableAnswers: acceptableAnswers,
-          ),
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
-          // AI-generated artefacts must be marked as unvalidated until a
-          // human/validator reviews them (vision_next_term.md §4.3;
-          // agent_must_read.md §9: content must not be blindly trusted).
-          validationStatus: ValidationStatus.pending,
-        );
-        final result = await _questionRepository.create(question);
-        if (result.isSuccess) {
-          questionIds.add(qId);
         }
       }
     } catch (e) {
       _logger.w('Chunked question generation failed, falling back to single-call', e);
-      return _generateQuestions(
+      // Merge instead of replace (#936): ids already persisted stay linked
+      // to the source, and the fallback dedupes against their texts so it
+      // cannot recreate them.
+      final fallbackIds = await _generateQuestions(
         chunks.map((c) => c.text).join('\n\n'),
         subjectId,
         topicId,
@@ -950,7 +989,9 @@ class ContentPipeline {
         generationModelId,
         validator: validator,
         allowedTypes: allowedTypes,
+        existingNormalizedTexts: seenTexts,
       );
+      return <String>{...questionIds, ...fallbackIds}.toList();
     }
     return questionIds;
   }
@@ -1172,6 +1213,7 @@ class ContentPipeline {
     String generationModelId, {
     QuestionValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
+    Set<String>? existingNormalizedTexts,
   }) async {
     final questionIds = <String>[];
     try {
@@ -1200,48 +1242,71 @@ class ContentPipeline {
           'for follow-up prep',
         );
       }
+      // Dedupe against texts the chunked path already persisted (#936) and
+      // within this response, so a fallback cannot recreate saved questions.
+      final seenTexts = <String>{...?existingNormalizedTexts};
       for (final qData in clamped) {
-        if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
-          _logger.w('Skipping invalid question: ${qData['text']}');
-          continue;
-        }
-        final qId = IdGenerator.generate('q');
-        final typeStr = qData['type'] as String? ?? 'singleChoice';
-        final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
-        final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
-        final acceptableAnswers = qData['acceptableAnswers'] != null
-            ? List<String>.from(qData['acceptableAnswers'] as List)
-            : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
+        try {
+          final text = qData['text'] as String? ?? '';
+          final normalizedText = text.normalized;
+          if (seenTexts.contains(normalizedText)) {
+            _logger.d('Skipping duplicate question: $text');
+            continue;
+          }
+          seenTexts.add(normalizedText);
 
-        final question = Question(
-          id: qId,
-          text: qData['text'] as String? ?? '',
-          type: questionType,
-          subjectId: subjectId,
-          topicId: topicId,
-          sourceIds: [sourceId],
-          options: options,
-          // Truthful provenance so the Question Bank can distinguish
-          // AI-generated content from student-authored questions
-          // (agent_must_read.md §9; vision_next_term.md §4.3).
-          model: generationModelId.isEmpty ? null : generationModelId,
-          markscheme: Markscheme(
-            questionId: qId,
-            correctAnswer: correctAnswer,
-            explanation: qData['explanation'] as String?,
-            acceptableAnswers: acceptableAnswers,
-          ),
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
-          // AI-generated artefacts must be marked as unvalidated until a
-          // human/validator reviews them (vision_next_term.md §4.3;
-          // agent_must_read.md §9: content must not be blindly trusted).
-          validationStatus: ValidationStatus.pending,
-        );
-        final result = await _questionRepository.create(question);
-        if (result.isSuccess) {
-          questionIds.add(qId);
+          if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
+            _logger.w('Skipping invalid question: $text');
+            continue;
+          }
+          final qId = IdGenerator.generate('q');
+          final typeStr = qData['type'] as String? ?? 'singleChoice';
+          final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
+          final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+          final correctAnswer = qData['correctAnswer'] as String? ?? '';
+          final acceptableAnswers = qData['acceptableAnswers'] != null
+              ? List<String>.from(qData['acceptableAnswers'] as List)
+              : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
+
+          final question = Question(
+            id: qId,
+            text: text,
+            type: questionType,
+            subjectId: subjectId,
+            topicId: topicId,
+            sourceIds: [sourceId],
+            options: options,
+            // Truthful provenance so the Question Bank can distinguish
+            // AI-generated content from student-authored questions
+            // (agent_must_read.md §9; vision_next_term.md §4.3).
+            model: generationModelId.isEmpty ? null : generationModelId,
+            markscheme: Markscheme(
+              questionId: qId,
+              correctAnswer: correctAnswer,
+              explanation: qData['explanation'] as String?,
+              acceptableAnswers: acceptableAnswers,
+            ),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+            // AI-generated artefacts must be marked as unvalidated until a
+            // human/validator reviews them (vision_next_term.md §4.3;
+            // agent_must_read.md §9: content must not be blindly trusted).
+            validationStatus: ValidationStatus.pending,
+          );
+          final result = await _questionRepository.create(question);
+          if (result.isSuccess) {
+            questionIds.add(qId);
+          } else {
+            _logger.w(
+              'Failed to save generated question "$text"',
+              result.error,
+            );
+          }
+        } catch (e) {
+          // Per-item guard (#936): a malformed item is logged and skipped
+          // instead of aborting the whole generation run.
+          _logger.w('Skipping malformed generated question', e);
+          continue;
         }
       }
     } catch (e) {
