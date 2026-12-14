@@ -802,7 +802,15 @@ void main() {
     });
 
     tearDown(() async {
-      await repository.box.close();
+      try {
+        await repository.box.close();
+      } catch (_) {
+        // Box may be open with a different type (type-mismatch test);
+        // close it through the dynamic handle instead.
+        if (Hive.isBoxOpen(HiveBoxNames.topics)) {
+          await Hive.box<dynamic>(HiveBoxNames.topics).close();
+        }
+      }
       await Hive.deleteBoxFromDisk('topics');
     });
 
@@ -821,7 +829,7 @@ void main() {
       expect((await repository.get('t1')).data, isNotNull);
     });
 
-    test('init logs a warning when the box was opened with a different type', () async {
+    test('init logs a warning and fails when the box was opened with a different type', () async {
       final logs = <String>[];
       final original = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) {
@@ -829,12 +837,13 @@ void main() {
       };
       addTearDown(() => debugPrint = original);
 
-      // Reopen the box as dynamic to force the type-mismatch recovery path.
+      // Reopen the box as dynamic to force the type-mismatch path:
+      // strict policy — init fails and the existing handle is kept.
       await repository.box.close();
       await Hive.openBox(HiveBoxNames.topics);
       final result = await repository.init();
 
-      expect(result.isSuccess, isTrue);
+      expect(result.isSuccess, isFalse);
       expect(
         logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
         isNotEmpty,
