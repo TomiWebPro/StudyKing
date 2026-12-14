@@ -62,6 +62,7 @@ class DocumentExtractor {
   final OcrExtractor _ocrExtractor;
   final TranscriptionExtractor _transcriptionExtractor;
   final TranscriptionPipeline? _transcriptionPipeline;
+  final AsrEngine? _asrEngine;
   final String modelId;
 
   DocumentExtractor({
@@ -84,7 +85,8 @@ class DocumentExtractor {
             ),
         _transcriptionExtractor = transcriptionExtractor ??
             TranscriptionExtractor(llmService: llmService, modelId: modelId, localeName: localeName, asrEngine: asrEngine),
-        _transcriptionPipeline = transcriptionPipeline;
+        _transcriptionPipeline = transcriptionPipeline,
+        _asrEngine = asrEngine;
 
   Future<ExtractionResult> extractText({
     required String rawContent,
@@ -572,12 +574,31 @@ class DocumentExtractor {
     }
     final effectiveUrl = sourceUrl ?? rawContent;
     if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+      if (result.extractionMethod == 'youtube_invalid_url') {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'youtube_invalid_url',
+          errorMessage: 'Invalid YouTube URL. Paste a valid '
+              'youtube.com/watch?v=... or youtu.be/... link.',
+          durationSeconds: null,
+        );
+      }
+      // Only claim no ASR engine is configured when that is actually true
+      // (#1101): the pipeline returns `youtube_captions_required` as an
+      // error result for a configured-but-unable ASR path, so reaching
+      // here means a non-error empty result.
+      final asrAvailable = _asrEngine?.isAvailable ?? false;
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',
-        errorMessage: 'No YouTube transcript was available and no offline ASR '
-            'engine is configured. Add an ASR key, upload captions, or paste '
-            'the transcript.',
+        errorMessage: asrAvailable
+            ? 'No YouTube transcript was available. An ASR engine is '
+                'configured, but the video audio stream could not be '
+                'obtained for ASR transcription. Upload captions, a '
+                'transcript, or the audio file.'
+            : 'No YouTube transcript was available and no offline ASR '
+                'engine is configured. Add an ASR key, upload captions, or paste '
+                'the transcript.',
         durationSeconds: null,
       );
     }

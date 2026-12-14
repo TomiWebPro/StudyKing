@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
@@ -83,6 +84,7 @@ class FakeTranscriptionExtractor extends TranscriptionExtractor {
   Future<TranscriptionResult> transcribeAudio({
     required String rawContent,
     required String? sourceUrl,
+    bool skipAsrEngine = false,
   }) async =>
       const TranscriptionResult(text: '', extractionMethod: 'fake_transcription');
 }
@@ -114,13 +116,31 @@ class ConfigurableTranscriptionExtractor extends TranscriptionExtractor {
   Future<TranscriptionResult> transcribeAudio({
     required String rawContent,
     required String? sourceUrl,
+    bool skipAsrEngine = false,
   }) async =>
       resultToReturn;
 }
 
+class FakeAsrEngine implements AsrEngine {
+  final bool available;
+
+  FakeAsrEngine({required this.available});
+
+  @override
+  bool get isAvailable => available;
+
+  @override
+  Future<TranscriptionResult> transcribeFile({
+    required String filePath,
+    String? language,
+  }) async =>
+      const TranscriptionResult(text: '', extractionMethod: 'fake_asr');
+}
+
 DocumentExtractor buildExtractorWithTranscription(
-  TranscriptionResult transcriptionResult,
-) {
+  TranscriptionResult transcriptionResult, {
+  AsrEngine? asrEngine,
+}) {
   return DocumentExtractor(
     modelId: 'm',
     localeName: 'en',
@@ -129,6 +149,7 @@ DocumentExtractor buildExtractorWithTranscription(
     ),
     pdfExtractor: FakePdfExtractor(),
     transcriptionExtractor: ConfigurableTranscriptionExtractor(transcriptionResult),
+    asrEngine: asrEngine,
   );
 }
 
@@ -650,6 +671,46 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'youtube_transcript_missing');
       expect(result.errorMessage, isNotNull);
+    });
+
+    test('invalid YouTube URL reports invalid URL, not missing ASR (#1101)',
+        () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_invalid_url',
+        ),
+        asrEngine: FakeAsrEngine(available: true),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://youtube.com/',
+        sourceType: SourceType.video,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'youtube_invalid_url');
+      expect(result.errorMessage, contains('Invalid YouTube URL'));
+      expect(result.errorMessage, isNot(contains('no offline ASR')));
+    });
+
+    test('YouTube missing transcript does not claim ASR is missing when '
+        'ASR is configured (#1101)', () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(text: '', extractionMethod: 'fake_transcription'),
+        asrEngine: FakeAsrEngine(available: true),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        sourceType: SourceType.video,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'youtube_transcript_missing');
+      expect(result.errorMessage, contains('ASR engine is configured'));
+      expect(result.errorMessage, isNot(contains('no offline ASR')));
     });
 
     test('returns error for non-YouTube video URL', () async {

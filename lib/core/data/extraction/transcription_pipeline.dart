@@ -1,4 +1,6 @@
 import 'dart:io' show Directory, File;
+import 'dart:math' show min;
+import 'dart:typed_data' show Uint8List;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -7,15 +9,29 @@ import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
+/// Fetches a YouTube video's audio stream to a local file and returns its
+/// path, or `null` when no audio stream can be obtained. The returned file
+/// is a temporary file owned by the caller: [TranscriptionPipeline] deletes
+/// it after ASR transcription. No production fetcher is wired yet (there is
+/// no stream-extraction dependency in the app), so caption-less YouTube
+/// falls back to the distinct `youtube_captions_required` error instead of
+/// silently skipping a configured ASR engine (#1101).
+typedef YouTubeAudioFetcher = Future<String?> Function(String youtubeUrl);
+
 class TranscriptionPipeline {
   final TranscriptionExtractor _extractor;
   final AsrEngine? _asrEngine;
   final LlmService? _llmService;
   final http.Client _httpClient;
+  final YouTubeAudioFetcher? _youtubeAudioFetcher;
   static final Logger _logger = const Logger('TranscriptionPipeline');
 
   static const _chunkDurationSeconds = 30;
   static const _maxAsrFileSizeBytesDefault = 25 * 1024 * 1024;
+
+  /// Bounded header prefix sniffed to detect an unsupported container before
+  /// an oversized file is read into memory (#934).
+  static const _sniffPrefixBytes = 64 * 1024;
 
   /// File size (bytes) above which ASR is chunk-decoded rather than sent whole.
   /// Configurable so the chunked path can be exercised in tests without
@@ -28,10 +44,12 @@ class TranscriptionPipeline {
     LlmService? llmService,
     http.Client? httpClient,
     int? maxFileSizeBytes,
+    YouTubeAudioFetcher? youtubeAudioFetcher,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
         _httpClient = httpClient ?? http.Client(),
+        _youtubeAudioFetcher = youtubeAudioFetcher,
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault;
 
   Future<TranscriptionResult> transcribe({
@@ -66,18 +84,112 @@ class TranscriptionPipeline {
       return transcriptResult;
     }
 
-    // The extractor's YouTube path already handles caption-less videos
-    // (`youtube_no_transcript`), and an LLM cannot transcribe a video
-    // from a URL alone — so there is no LLM fallback to apply here.
-    // Re-calling the extractor with identical arguments would only
-    // duplicate the failed network round trip.
+    // An invalid URL is its own distinct failure: never try ASR on it and
+    // never claim ASR is missing when it may be configured (#1101).
+    if (transcriptResult.extractionMethod == 'youtube_invalid_url') {
+      return transcriptResult;
+    }
+
+    final asrAvailable = _asrEngine != null && _asrEngine.isAvailable;
+
+    // Caption-less video + configured ASR: fetch the audio stream and run
+    // ASR on it exactly once (#1101). Re-calling the extractor with
+    // identical arguments would only duplicate the failed caption round
+    // trip, and an LLM cannot transcribe a video from a URL alone.
+    if (asrAvailable && _youtubeAudioFetcher != null) {
+      final youtubeAsrResult = await _transcribeYouTubeViaAsr(url);
+      if (youtubeAsrResult.text.isNotEmpty) {
+        return youtubeAsrResult;
+      }
+      final detail = youtubeAsrResult.errorMessage;
+      return TranscriptionResult(
+        text: '',
+        extractionMethod: 'youtube_captions_required',
+        errorMessage:
+            'YouTube video has no available captions, and ASR transcription '
+            'of its audio stream produced no transcript.'
+            '${detail != null && detail.isNotEmpty ? ' ($detail)' : ''} '
+            'Upload captions, a transcript, or the audio file.',
+      );
+    }
+
     if (_llmService != null) {
       _logger.d(
         'Pipeline: YouTube transcript unavailable; LLM cannot transcribe video from URL alone',
       );
     }
 
-    return transcriptResult;
+    // Distinct captions-required error. Only claim no ASR engine is
+    // configured when that is actually true (#1101).
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'youtube_captions_required',
+      errorMessage: asrAvailable
+          ? 'YouTube video has no available captions, and its audio stream '
+              'could not be obtained for ASR transcription (an ASR engine '
+              'is configured). Upload captions, a transcript, or the '
+              'audio file.'
+          : 'YouTube video has no available captions and no ASR engine is '
+              'configured. Add an ASR key in Settings, or upload '
+              'captions/a transcript.',
+    );
+  }
+
+  /// Fetches YouTube audio via [_youtubeAudioFetcher] and runs the
+  /// configured ASR engine on the resulting local file exactly once.
+  /// The fetched temporary file is deleted afterwards. Returns an empty
+  /// result (with an explanatory [TranscriptionResult.errorMessage]) when
+  /// no audio file is obtained or ASR yields no transcript.
+  Future<TranscriptionResult> _transcribeYouTubeViaAsr(String url) async {
+    String? audioPath;
+    try {
+      audioPath = await _youtubeAudioFetcher!(url);
+      if (audioPath == null || !File(audioPath).existsSync()) {
+        _logger.w(
+          'Pipeline: YouTube audio fetcher returned no local file for $url',
+        );
+        return const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_asr_no_audio',
+          errorMessage: 'no audio stream could be obtained',
+        );
+      }
+      final audioFile = File(audioPath);
+      final audioSizeBytes = await audioFile.length();
+      if (audioSizeBytes > maxFileSizeBytes) {
+        return await _transcribeFileChunked(audioPath, audioSizeBytes);
+      }
+      final asrResult =
+          await _asrEngine!.transcribeFile(filePath: audioPath);
+      if (asrResult.text.isNotEmpty) {
+        _logger.d('Pipeline: ASR transcription successful for YouTube audio');
+      } else {
+        _logger.w('Pipeline: ASR returned empty for YouTube audio from $url');
+      }
+      return asrResult;
+    } catch (e, st) {
+      _logger.w('Pipeline: YouTube ASR fallback failed for $url', e, st);
+      return TranscriptionResult(
+        text: '',
+        extractionMethod: 'youtube_asr_failed',
+        errorMessage: 'YouTube ASR fallback failed: $e',
+      );
+    } finally {
+      if (audioPath != null) {
+        final fetched = File(audioPath);
+        if (fetched.existsSync()) {
+          try {
+            await fetched.delete();
+          } catch (e, st) {
+            _logger.w(
+              'Pipeline: failed to delete fetched YouTube audio $audioPath',
+              e,
+              st,
+            );
+          }
+        }
+      }
+    }
   }
 
   Future<TranscriptionResult> _transcribeFile(String filePath) async {
@@ -92,6 +204,11 @@ class TranscriptionPipeline {
       );
     }
     final fileSizeBytes = await file.length();
+
+    // Tracks whether this exact file was already sent to ASR by this
+    // pipeline, so the extractor fallback does not send it a second time
+    // when both objects share the same ASR engine instance (#823).
+    var asrAlreadyTried = false;
 
     if (_asrEngine != null && _asrEngine.isAvailable) {
       if (fileSizeBytes > maxFileSizeBytes) {
@@ -117,6 +234,7 @@ class TranscriptionPipeline {
       }
 
       final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+      asrAlreadyTried = true;
       if (asrResult.text.isNotEmpty) {
         _logger.d('Pipeline: ASR transcription successful for $filePath');
         return asrResult;
@@ -124,7 +242,8 @@ class TranscriptionPipeline {
       _logger.w(
         'Pipeline: ASR returned empty for $filePath, falling back to LLM',
       );
-      // Small file: fall through to the extractor LLM path below.
+      // Small file: fall through to the extractor LLM path below, skipping
+      // its ASR stage so the same file is not uploaded twice (#823).
     } else if (fileSizeBytes > maxFileSizeBytes) {
       // No ASR configured and the recording is too large to safely send to an
       // LLM (base64 inflates it ~33%). Fail loud with guidance.
@@ -134,6 +253,7 @@ class TranscriptionPipeline {
     return _extractor.transcribeAudio(
       rawContent: 'file://$filePath',
       sourceUrl: null,
+      skipAsrEngine: asrAlreadyTried,
     );
   }
 
@@ -169,6 +289,47 @@ class TranscriptionPipeline {
   String _mb(int bytes) =>
       '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
 
+  /// Detects the audio container from a bounded prefix of [file] (plus, for
+  /// an ID3v2-tagged MP3 whose tag pushes the first frame beyond the prefix,
+  /// a second bounded slice at the first-frame offset derived from the
+  /// header) without reading the whole file (#934).
+  Future<AudioContainer> _sniffContainer(File file, int fileSizeBytes) async {
+    final raf = await file.open();
+    try {
+      final prefixLength = min(fileSizeBytes, _sniffPrefixBytes);
+      final prefix = Uint8List.fromList(await raf.read(prefixLength));
+
+      // ID3v2: 10-byte header + synchsafe tag size, then the first frame.
+      // If the tag extends beyond the sniffed prefix, seek to the frame
+      // offset from the header and sniff a bounded slice there instead of
+      // falsely rejecting a large-tagged MP3 as unsupported.
+      if (prefix.length >= 10 &&
+          prefix[0] == 0x49 && // 'I'
+          prefix[1] == 0x44 && // 'D'
+          prefix[2] == 0x33) {
+        // '3'
+        var tagSize = 0;
+        for (var i = 0; i < 4; i++) {
+          tagSize = (tagSize << 7) | (prefix[6 + i] & 0x7F);
+        }
+        final frameOffset = 10 + tagSize;
+        if (frameOffset >= prefix.length && frameOffset < fileSizeBytes) {
+          await raf.setPosition(frameOffset);
+          final sliceLength =
+              min(fileSizeBytes - frameOffset, _sniffPrefixBytes);
+          final slice = Uint8List.fromList(await raf.read(sliceLength));
+          return AudioChunker.detectContainer(slice);
+        }
+      }
+      return AudioChunker.detectContainer(prefix);
+    } catch (e, st) {
+      _logger.w('Pipeline: failed to sniff audio header for ${file.path}', e, st);
+      return AudioContainer.unknown;
+    } finally {
+      await raf.close();
+    }
+  }
+
   Future<TranscriptionResult> _transcribeFileChunked(
     String filePath,
     int fileSizeBytes,
@@ -178,6 +339,25 @@ class TranscriptionPipeline {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'chunked_file_not_found',
+      );
+    }
+
+    // Fail fast on an unsupported container from a bounded header prefix
+    // (#934): an oversized file (already known to exceed
+    // [maxFileSizeBytes]) must not be read fully into memory — allocating
+    // the whole recording plus per-chunk copies — just to be rejected as
+    // `asr_unsupported_format`, as an unsupported MP4 previously was.
+    final container = await _sniffContainer(file, fileSizeBytes);
+    if (container == AudioContainer.unknown) {
+      _logger.w(
+        'Pipeline: rejecting unsupported oversized audio from header '
+        'without reading the whole ${_mb(fileSizeBytes)} file: $filePath',
+      );
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'asr_unsupported_format',
+        errorMessage: 'Unsupported audio format for chunked transcription; '
+            'convert to MP3 or WAV, or split the recording into shorter segments.',
       );
     }
 

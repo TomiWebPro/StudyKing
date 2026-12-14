@@ -974,6 +974,46 @@ void main() {
         }
       });
 
+      test('skipAsrEngine goes straight to LLM without calling ASR (#823)',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('asr_skip_test_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        final asrEngine = _FakeAsrEngine(
+          isAvailable: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: '',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        );
+        final llm = _FakeLlmService(
+          onChat: () async => Result.success('llm only text'),
+        );
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: asrEngine,
+        );
+        addTearDown(extractor.dispose);
+
+        final result = await extractor.transcribeAudio(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+          skipAsrEngine: true,
+        );
+
+        expect(asrCalls, 0);
+        expect(result.text, 'llm only text');
+        expect(result.extractionMethod, 'transcribed_llm');
+      });
+
       test('skips ASR engine when not available', () async {
         final asrEngine = _FakeAsrEngine(
           isAvailable: false,
