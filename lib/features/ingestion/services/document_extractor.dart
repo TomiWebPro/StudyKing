@@ -31,6 +31,12 @@ class DocumentExtractor {
   /// safe limits for downstream classification/summarization/generation.
   static const int maxCharsPerSource = 250000;
 
+  /// Per-chunk ceiling mirroring [ChunkedContentProcessor.maxCharsPerChunk].
+  /// Extraction chunks are pre-split to this size so the pipeline never
+  /// builds a single giant prompt from one oversized chunk, and the capped
+  /// chunk list (not just the text) fits the per-source ceiling above.
+  static const int maxCharsPerChunk = 3000;
+
   static final _headingPatterns = [
     RegExp(r'^#{1,6}\s+(.+)$', multiLine: true),
     RegExp(r'^(.+)\n={3,}$', multiLine: true),
@@ -126,28 +132,57 @@ class DocumentExtractor {
 
   /// Enforces the per-source character ceiling. If the extracted text exceeds
   /// [maxCharsPerSource], it is truncated and a user-visible note is attached
-  /// so the student understands content was cut off. Error results are never
-  /// truncated — the error must be surfaced as-is.
+  /// so the student understands content was cut off. The chunk stream is
+  /// capped to the same budget (trimming the boundary chunk, dropping the
+  /// rest) so the full payload can neither reach the LLM nor be persisted
+  /// via `chunksToJson()`. Error results are never truncated — the error
+  /// must be surfaced as-is.
   ExtractionResult _truncateIfExceeds(ExtractionResult result) {
     if (result.isError) return result;
     if (result.truncated || result.text.length <= maxCharsPerSource) return result;
 
     final truncatedText = result.text.substring(0, maxCharsPerSource);
+    final cappedChunks = _capChunks(result.chunks, maxCharsPerSource);
     return ExtractionResult(
       text: truncatedText,
       extractionMethod: result.extractionMethod,
-      pageCount: result.pageCount,
+      pageCount: cappedChunks.isNotEmpty ? cappedChunks.length : result.pageCount,
       ocrConfidence: result.ocrConfidence,
       transcriptionConfidence: result.transcriptionConfidence,
       durationSeconds: result.durationSeconds,
       mimeType: result.mimeType,
       errorMessage: result.errorMessage,
-      chunks: result.chunks,
+      chunks: cappedChunks,
       figures: result.figures,
       truncated: true,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
+  }
+
+  /// Trims [chunks] so their combined text fits within [budget] characters,
+  /// preserving order. The chunk straddling the boundary is trimmed and later
+  /// chunks are dropped; surviving indices are re-sequenced from zero.
+  static List<SourceChunk> _capChunks(List<SourceChunk> chunks, int budget) {
+    if (chunks.isEmpty) return chunks;
+    final capped = <SourceChunk>[];
+    var used = 0;
+    for (final chunk in chunks) {
+      if (used >= budget) break;
+      final remaining = budget - used;
+      final text = chunk.text.length <= remaining
+          ? chunk.text
+          : chunk.text.substring(0, remaining);
+      capped.add(SourceChunk(
+        chunkIndex: capped.length,
+        pageStart: chunk.pageStart,
+        pageEnd: chunk.pageEnd,
+        text: text,
+        heading: chunk.heading,
+      ));
+      used += text.length;
+    }
+    return capped;
   }
 
   /// True when [value] is a bare, scannable URL (no surrounding prose).
@@ -360,31 +395,87 @@ class DocumentExtractor {
       }
     }
 
-    final chunks = _chunkContent(rawContent);
+    final split = _splitFallbackText(rawContent);
     final heading = _detectHeading(rawContent);
     final extractionMethod = rawContent.startsWith('file://')
         ? 'pdf_file_fallback'
         : 'pdf_text_direct';
-    if (chunks.isNotEmpty) {
+    if (split.isNotEmpty) {
+      // Preserve the historical single-chunk shape (page range + heading)
+      // when the content fits in one chunk.
+      final chunks = split.length == 1
+          ? <SourceChunk>[
+              SourceChunk(
+                chunkIndex: 0,
+                pageStart: 1,
+                pageEnd: 1,
+                text: split.first.text,
+                heading: heading,
+              ),
+            ]
+          : split;
       return ExtractionResult(
         text: rawContent,
         extractionMethod: extractionMethod,
         pageCount: chunks.length > 1 ? chunks.length : null,
-        chunks: <SourceChunk>[
-          SourceChunk(
-            chunkIndex: 0,
-            pageStart: 1,
-            pageEnd: chunks.length,
-            text: rawContent,
-            heading: heading,
-          ),
-        ],
+        chunks: chunks,
       );
     }
     return ExtractionResult(
       text: rawContent,
       extractionMethod: extractionMethod,
     );
+  }
+
+  /// Splits pasted/plain-document text into chunks of at most
+  /// [maxCharsPerChunk] characters. Paragraphs are packed greedily (a blank
+  /// line separates paragraphs); a single paragraph larger than the ceiling
+  /// is hard-sliced. Previously this path returned one [SourceChunk] holding
+  /// the entire raw content, bypassing the per-chunk ceiling downstream.
+  List<SourceChunk> _splitFallbackText(String rawContent) {
+    final paragraphs = rawContent
+        .split(RegExp(r'\n\s*\n'))
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (paragraphs.isEmpty) return [];
+    final chunks = <SourceChunk>[];
+    final buffer = StringBuffer();
+    void flush() {
+      final text = buffer.toString().trim();
+      buffer.clear();
+      if (text.isEmpty) return;
+      chunks.add(SourceChunk(
+        chunkIndex: chunks.length,
+        text: text,
+        heading: _detectHeading(text),
+      ));
+    }
+
+    for (final paragraph in paragraphs) {
+      if (paragraph.length > maxCharsPerChunk) {
+        flush();
+        var start = 0;
+        while (start < paragraph.length) {
+          final end = (start + maxCharsPerChunk).clamp(0, paragraph.length);
+          chunks.add(SourceChunk(
+            chunkIndex: chunks.length,
+            text: paragraph.substring(start, end),
+            heading: start == 0 ? _detectHeading(paragraph) : null,
+          ));
+          start = end;
+        }
+        continue;
+      }
+      if (buffer.isNotEmpty &&
+          buffer.length + paragraph.length + 2 > maxCharsPerChunk) {
+        flush();
+      }
+      if (buffer.isNotEmpty) buffer.write('\n\n');
+      buffer.write(paragraph);
+    }
+    flush();
+    return chunks;
   }
 
   ExtractionResult _extractWebPage(String rawContent, String? sourceUrl) {
@@ -1502,6 +1593,7 @@ class DocumentExtractor {
   }
 
   void dispose() {
+    _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
     _transcriptionPipeline?.dispose();
   }
