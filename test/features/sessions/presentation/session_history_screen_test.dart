@@ -36,9 +36,11 @@ import '../../../helpers/navigator_observer_helper.dart';
 /// export flow fully synchronous-friendly and deterministic.
 class _FakeSharePlatform extends SharePlatform {
   bool fail = false;
+  int shareCount = 0;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
+    shareCount++;
     if (fail) throw Exception('share unavailable');
     return const ShareResult('ok', ShareResultStatus.success);
   }
@@ -796,6 +798,41 @@ void main() {
       expect(find.text('No sessions yet'), findsAtLeastNWidgets(1));
     });
 
+    // #1122: session-list formats stay gated on an empty list.
+    testWidgets('export PDF with no sessions is gated and shares nothing', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export PDF'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore));
+      expect(find.text('Session history exported to PDF'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('export JSON with no sessions is gated and shares nothing', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('JSON'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore));
+      expect(find.text('Session history exported to JSON'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('comprehensive export options show in menu', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
@@ -1327,6 +1364,62 @@ void main() {
 
       expect(find.text('Comprehensive progress report exported'), findsNothing);
       expect(find.text('Export failed: Something went wrong'), findsAtLeastNWidgets(1));
+    });
+
+    // #1122 regression: comprehensive formats never read the filtered
+    // session list, so they must work with zero sessions.
+    testWidgets('comprehensive CSV export works with zero sessions', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress CSV'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore + 1));
+      expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
+      expect(find.text('Export failed: Something went wrong'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('comprehensive PDF export works with zero sessions', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress PDF'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore + 1));
+      expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
+      expect(find.text('Export failed: Something went wrong'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('comprehensive JSON export works with zero sessions', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress JSON'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore + 1));
+      expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
+      expect(find.text('Export failed: Something went wrong'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('successful comprehensive CSV export shows success snackbar', (tester) async {
