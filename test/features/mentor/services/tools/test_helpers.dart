@@ -158,6 +158,7 @@ class FakeAttemptRepository extends AttemptRepository {
 
 class FakeStudyProgressTracker extends StudyProgressTracker {
   Map<String, dynamic> overallStats;
+  String? overallStatsError;
 
   FakeStudyProgressTracker(AppLocalizations l10n,
       [this.overallStats = const {}])
@@ -166,8 +167,12 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(
     String studentId,
-  ) async =>
-      Result.success(overallStats);
+  ) async {
+    if (overallStatsError != null) {
+      return Result.failure(overallStatsError);
+    }
+    return Result.success(overallStats);
+  }
 }
 
 class FakeLessonRepository extends LessonRepository {
@@ -282,8 +287,17 @@ class FakePlannerService extends PlannerService {
 
   @override
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay,
-          {bool recalculateDuration = false}) async =>
-      Result.success(null);
+      {bool recalculateDuration = false}) async {
+    // Mirror the real service: a successful pace change persists the new
+    // target on the plan, so tools can echo the persisted value back.
+    final current = plan;
+    if (current != null) {
+      plan = current.copyWith(
+        targetMinutesPerDay: newTargetMinutesPerDay,
+      );
+    }
+    return Result.success(null);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>

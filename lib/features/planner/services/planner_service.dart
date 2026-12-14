@@ -418,7 +418,11 @@ class PlannerService {
         return Result.success(preservedNewPlan);
       }
 
-      return Result.success(result.data);
+      // Regeneration produced no plan: report a failure instead of a
+      // success(null) that callers would mistake for "subject added".
+      return Result.failure(
+        result.error ?? 'Plan could not be generated; nothing was saved',
+      );
     } catch (e) {
       _logger.w('addSubjectToPlan failed', e);
       return Result.failure(e.toString());
@@ -1085,10 +1089,18 @@ class PlannerService {
       await planRepo.init();
       final result = await planRepo.loadPlan(studentId);
       final plan = result.data;
-      if (plan == null) return Result.success(null);
+      if (plan == null) {
+        return Result.failure(
+          'No study plan found for student; pace was not adjusted',
+        );
+      }
 
       final oldTarget = plan.targetMinutesPerDay;
-      if (oldTarget <= 0) return Result.success(null);
+      if (oldTarget <= 0) {
+        return Result.failure(
+          'Current daily target is invalid; pace was not adjusted',
+        );
+      }
 
       final ratio = newTargetMinutesPerDay / oldTarget;
 

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -259,6 +260,44 @@ void main() {
       expect(result['error'], contains('addSubjectToPlan failed'));
       // The goal reached the callback (addSubjectToPlan) before it failed.
       expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('reports failure when the planner returns success(null)', () async {
+      final tool = AddSubjectToPlanTool(
+        onAddSubject: ({required SyllabusGoal newGoal}) async =>
+            Result<PersonalLearningPlan?>.success(null),
+      );
+
+      final proposal = await tool.execute({'subjectId': 'biology'});
+      expect(proposal['requiresConfirmation'], isTrue);
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('nothing was saved'));
+      expect(result.containsKey('planId'), isFalse);
+    });
+
+    test('reports failure when the planner returns a plan without an id',
+        () async {
+      final idless = sampleLearningPlan(studentId: 'add-student')
+          .copyWith(planId: '');
+      final tool = AddSubjectToPlanTool(
+        onAddSubject: ({required SyllabusGoal newGoal}) async =>
+            Result<PersonalLearningPlan?>.success(idless),
+      );
+
+      final proposal = await tool.execute({'subjectId': 'biology'});
+      expect(proposal['requiresConfirmation'], isTrue);
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('nothing was saved'));
     });
   });
 }

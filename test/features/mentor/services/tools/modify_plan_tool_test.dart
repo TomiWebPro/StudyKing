@@ -329,6 +329,147 @@ void main() {
       expect(result['success'], isFalse);
     });
 
+    test('adjust_pace reports failure when no plan exists', () async {
+      final tool = ModifyPlanTool(
+        plannerService: FakePlannerService(null),
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], isA<String>());
+    });
+
+    test('change_targets reports failure when no plan exists', () async {
+      final tool = ModifyPlanTool(
+        plannerService: FakePlannerService(null),
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'change_targets',
+        'newDailyMinutes': 45,
+      });
+
+      expect(result['success'], isFalse);
+    });
+
+    test('redistribute reports failure when no plan exists', () async {
+      final tool = ModifyPlanTool(
+        plannerService: FakePlannerService(null),
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'redistribute',
+        'missedMinutes': 120,
+      });
+
+      expect(result['success'], isFalse);
+    });
+
+    test('redistribute names the modified plan', () async {
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'redistribute',
+        'missedMinutes': 120,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['planId'], equals('student-1'));
+    });
+
+    test('proposal names the active plan when planId is omitted', () async {
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['planId'], equals('student-1'));
+    });
+
+    test('an explicitly matching planId is accepted', () async {
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 3,
+        'planId': 'student-1',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['planId'], equals('student-1'));
+    });
+
+    test('a mismatched planId is rejected before anything is proposed',
+        () async {
+      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(
+        plannerService: tripwire,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+        'planId': 'some-other-plan',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(true));
+      expect(result['message'], contains('some-other-plan'));
+      expect(result['message'], contains('student-1'));
+      expect(tripwire.mutatingCalls, 0);
+    });
+
+    test('a plan swapped after proposing cannot be modified on confirm',
+        () async {
+      final swappingPlanner = FakePlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(
+        plannerService: swappingPlanner,
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+        'planId': 'student-1',
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+
+      // The active plan changed between proposal and confirmation.
+      swappingPlanner.plan = sampleLearningPlan().copyWith(
+        planId: 'plan-swapped',
+      );
+
+      final result = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+        'planId': 'student-1',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('plan-swapped'));
+    });
+
     test('logs warning and preserves user-facing message on exception', () async {
       final throwingPlanner = _ThrowingPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(

@@ -459,8 +459,9 @@ void main() {
       await service.adjustPace(45.0);
     });
 
-    test('completes when no plan exists', () async {
-      await service.adjustPace(30.0);
+    test('reports failure when no plan exists', () async {
+      final result = await service.adjustPace(30.0);
+      expect(result.isFailure, isTrue);
     });
 
     test('returns failure when planRepo throws', () async {
@@ -556,7 +557,7 @@ void main() {
       expect(compressed[1].date.isSameDay(DateTime(2026, 3, 8)), isTrue);
     });
 
-    test('returns null when oldTarget is zero', () async {
+    test('reports failure when oldTarget is zero', () async {
       final now = DateTime.now();
       final plan = PersonalLearningPlan(
         studentId: 'test-student',
@@ -569,7 +570,7 @@ void main() {
       await planRepo.savePlan(plan);
 
       final result = await service.adjustPace(45.0);
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
     });
   });
 
