@@ -178,7 +178,7 @@ class ScheduledLessonsSection extends ConsumerWidget {
         initialDuration: lesson.plannedDurationMinutes ?? 30,
         excludeSessionId: lesson.id,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref
+          return ref
               .read(plannerProvider.notifier)
               .rescheduleLesson(
                 sessionId: lesson.id,
