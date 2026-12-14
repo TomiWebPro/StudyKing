@@ -5432,6 +5432,12 @@ abstract class AppLocalizations {
   /// **'Regenerate Plan'**
   String get regeneratePlan;
 
+  /// Confirmation message before regenerating (overwriting) the current study plan
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.'**
+  String get regeneratePlanConfirm;
+
   /// Button to view all scheduled lessons
   ///
   /// In en, this message translates to:
@@ -6379,6 +6385,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Redistribute'**
   String get redistribute;
+
+  /// Confirmation message before redistributing missed workload over the upcoming schedule
+  ///
+  /// In en, this message translates to:
+  /// **'Redistribute your missed workload? This will change your upcoming schedule.'**
+  String get redistributeConfirm;
 
   /// Pluralized topic count
   ///
