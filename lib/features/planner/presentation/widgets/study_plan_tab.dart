@@ -286,6 +286,23 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               onScheduleLesson: _openLessonBooking,
             ),
           ),
+          // Remaining-lessons / auto-proposal card: mounted after the daily
+          // plans (not in the header) so it never pushes the create-plan
+          // form or daily-plan actions down, and only when a plan exists
+          // for it to adapt. Suppressed while the adherence banner is
+          // shown, which already surfaces regenerate/redistribute actions
+          // for that state (mounting both duplicates those actions).
+          if (state.plan != null &&
+              !(state.adherenceDeviation?.requiresRegeneration ?? false))
+            SliverPadding(
+              padding: padding.copyWith(top: 0),
+              sliver: SliverToBoxAdapter(
+                child: PlanAutoAdaptationCard(
+                  studentId: widget.fixedStudentId ??
+                      ref.watch(plannerServiceProvider).studentId,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -316,11 +333,6 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           const AdherenceBanner(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        PlanAutoAdaptationCard(
-          studentId: widget.fixedStudentId ??
-              ref.watch(plannerServiceProvider).studentId,
-        ),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         if (state.plan != null) ...[
           _PlanProgressSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),

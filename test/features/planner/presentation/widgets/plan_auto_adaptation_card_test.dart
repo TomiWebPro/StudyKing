@@ -10,6 +10,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/presentation/widgets/plan_auto_adaptation_card.dart';
 import 'package:studyking/features/planner/providers/plan_auto_adaptation_providers.dart';
+import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/plan_auto_adaptation_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
@@ -69,6 +71,37 @@ class _AlwaysProposeService extends PlanAutoAdaptationService {
       strategy: 'days:3',
       reasonCode: 'missedWorkload',
     ));
+  }
+}
+
+/// Records redistribute calls instead of touching Hive-backed plan storage.
+class _RecordingPlannerNotifier extends PlannerNotifier {
+  int redistributeCalls = 0;
+  int? lastMissedMinutes;
+  String? lastStrategy;
+
+  _RecordingPlannerNotifier()
+      : super(PlannerService(fixedStudentId: 'student-1'));
+
+  @override
+  Future<void> redistributeWorkload(
+    int missedMinutes,
+    AppLocalizations l10n, {
+    String strategy = 'days:3',
+  }) async {
+    redistributeCalls++;
+    lastMissedMinutes = missedMinutes;
+    lastStrategy = strategy;
+  }
+}
+
+class _RejectingConfirmService extends _AlwaysProposeService {
+  @override
+  Future<Result<bool>> confirmProposal(
+    String token,
+    PlanAutoProposal proposal,
+  ) async {
+    return Result.success(false);
   }
 }
 
@@ -158,6 +191,71 @@ void main() {
       expect(find.text('How would you like to catch up?'), findsOneWidget);
       expect(find.text('Confirm'), findsOneWidget);
       expect(find.text('Dismiss'), findsOneWidget);
+    });
+
+    testWidgets('dismiss hides the staged proposal without committing',
+        (tester) async {
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_AlwaysProposeService()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm'), findsOneWidget);
+
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+
+      // Behavioral: dismissal hides the proposal section (never commits).
+      expect(find.text('Confirm'), findsNothing);
+      expect(find.text('Dismiss'), findsNothing);
+      expect(find.text('Lessons to Mastery'), findsOneWidget);
+    });
+
+    testWidgets('confirm consumes the proposal and hides it', (tester) async {
+      final notifier = _RecordingPlannerNotifier();
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_AlwaysProposeService()),
+          plannerProvider.overrideWith((ref) => notifier),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm'), findsOneWidget);
+
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      // Behavioral: confirming runs the redistribute primitive exactly once
+      // with the staged arguments, then dismisses the proposal for this
+      // session instead of leaving it actionable.
+      expect(notifier.redistributeCalls, 1);
+      expect(notifier.lastMissedMinutes, 60);
+      expect(notifier.lastStrategy, 'days:3');
+      expect(find.text('Confirm'), findsNothing);
+    });
+
+    testWidgets('rejected confirmation shows an error snackbar', (tester) async {
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_RejectingConfirmService()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+
+      expect(find.byType(SnackBar), findsOneWidget);
     });
 
     testWidgets('shows extend label for absence proposals', (tester) async {
