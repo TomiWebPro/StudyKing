@@ -1342,4 +1342,275 @@ void main() {
       expect('Alpha'.allMatches(text).length, 1, reason: text);
     });
   });
+
+  // --- #937: figure budget (count / per-figure / total bytes / dedupe) ---
+  group('DocumentExtractor figure budget (#937)', () {
+    PdfPageImage pdfImage(int i, Uint8List bytes) => PdfPageImage(
+          pageNumber: i + 1,
+          bytes: bytes,
+          name: 'fig$i',
+        );
+
+    test('caps figure count per source', () {
+      final images = [
+        for (var i = 0; i < DocumentExtractor.maxFiguresPerSource + 5; i++)
+          pdfImage(i, Uint8List.fromList([i + 1])),
+      ];
+
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+
+      expect(figures.length, DocumentExtractor.maxFiguresPerSource);
+    });
+
+    test('skips a figure over the per-figure byte cap', () {
+      final images = [
+        pdfImage(0, Uint8List(DocumentExtractor.maxBytesPerFigure + 1)),
+      ];
+
+      expect(DocumentExtractor.figuresFromPdfImages(images), isEmpty);
+    });
+
+    test('caps total figure bytes per source', () {
+      const oneMiB = 1024 * 1024;
+      final images = [
+        for (var i = 0; i < 9; i++)
+          pdfImage(i, Uint8List(oneMiB)..fillRange(0, oneMiB, i + 1)),
+      ];
+
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+
+      final total =
+          figures.fold<int>(0, (sum, f) => sum + f.bytes.length);
+      expect(total,
+          lessThanOrEqualTo(DocumentExtractor.maxTotalFigureBytes));
+      expect(figures.length,
+          DocumentExtractor.maxTotalFigureBytes ~/ oneMiB);
+    });
+
+    test('dedupes byte-identical figures', () {
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final images = [pdfImage(0, bytes), pdfImage(1, bytes)];
+
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+
+      expect(figures.length, 1);
+    });
+
+    test('figureFromArchiveAsset rejects declared-oversize entry', () {
+      final archive = Archive();
+      archive.addFile(ArchiveFile(
+        'media/big.png',
+        DocumentExtractor.maxBytesPerFigure + 1,
+        Uint8List.fromList([1, 2, 3]),
+      ));
+
+      expect(
+        DocumentExtractor.figureFromArchiveAsset(archive, 'media/big.png'),
+        isNull,
+      );
+    });
+
+    test('DOCX adds the same image once per source, not once per reference',
+        () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      const documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r><w:r><w:t>First</w:t></w:r></w:p>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r><w:r><w:t>Second</w:t></w:r></w:p>'
+          '</w:body></w:document>';
+      const relsXml = '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          utf8.encode(documentXml).length,
+          utf8.encode(documentXml),
+        ))
+        ..addFile(ArchiveFile(
+          'word/_rels/document.xml.rels',
+          utf8.encode(relsXml).length,
+          utf8.encode(relsXml),
+        ))
+        ..addFile(ArchiveFile('word/media/image1.png', pngBytes.length, pngBytes));
+
+      final dir = await Directory.systemTemp.createTemp('sk_docx_dedupe_937');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/test.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.figures.length, 1);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  // --- #941: declared-size ceiling before inflation ---
+  group('DocumentExtractor archive declared-size ceiling (#941)', () {
+    test('within-budget archive has no size error', () {
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/document.xml', 4, utf8.encode('<x/>')));
+
+      expect(DocumentExtractor.archiveDeclaredSizeError(archive), isNull);
+    });
+
+    test('entry declaring over the per-entry ceiling is rejected', () {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          DocumentExtractor.maxArchiveEntryBytes + 1,
+          utf8.encode('<x/>'),
+        ));
+
+      final error = DocumentExtractor.archiveDeclaredSizeError(archive);
+
+      expect(error, isNotNull);
+      expect(error, contains('too large'));
+    });
+
+    test('entries whose declared total exceeds the ceiling are rejected',
+        () {
+      final archive = Archive();
+      for (var i = 0; i < 5; i++) {
+        archive.addFile(ArchiveFile(
+          'entry$i.bin',
+          DocumentExtractor.maxArchiveEntryBytes,
+          Uint8List.fromList([1]),
+        ));
+      }
+
+      final error = DocumentExtractor.archiveDeclaredSizeError(archive);
+
+      expect(error, isNotNull);
+      expect(error, contains('total'));
+    });
+
+    test('crafted zip-bomb DOCX is rejected before inflation with a '
+        'student-readable error', () async {
+      const documentXml = '<w:document xmlns:w="w"><w:body>'
+          '<w:p><w:r><w:t>Bomb</w:t></w:r></w:p>'
+          '</w:body></w:document>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          // Declared size lies: tiny actual content, huge header size.
+          DocumentExtractor.maxArchiveEntryBytes + 1,
+          utf8.encode(documentXml),
+        ));
+
+      final dir = await Directory.systemTemp.createTemp('sk_zipbomb_941');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/bomb.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('too large'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  // --- #954: EPUB embedded images ---
+  group('DocumentExtractor EPUB figures (#954)', () {
+    test('EPUB with embedded images yields figures like the equivalent DOCX',
+        () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 1]);
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 2]);
+      const containerXml =
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+          '<rootfiles><rootfile full-path="OEBPS/content.opf"/>'
+          '</rootfiles></container>';
+      const opfXml = '<package xmlns="http://www.idpf.org/2007/opf">'
+          '<manifest>'
+          '<item id="ch1" href="Text/ch1.xhtml" '
+          'media-type="application/xhtml+xml"/>'
+          '<item id="img1" href="Images/pic1.png" media-type="image/png"/>'
+          '<item id="img2" href="Images/pic2.jpg" media-type="image/jpeg"/>'
+          '<item id="img1dup" href="Images/pic1.png" media-type="image/png"/>'
+          '</manifest>'
+          '<spine><itemref idref="ch1"/></spine>'
+          '</package>';
+      const chapterXml =
+          '<html><body><p>Chapter one text about cells and diagrams.</p>'
+          '</body></html>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'META-INF/container.xml',
+          utf8.encode(containerXml).length,
+          utf8.encode(containerXml),
+        ))
+        ..addFile(ArchiveFile(
+          'OEBPS/content.opf',
+          utf8.encode(opfXml).length,
+          utf8.encode(opfXml),
+        ))
+        ..addFile(ArchiveFile(
+          'OEBPS/Text/ch1.xhtml',
+          utf8.encode(chapterXml).length,
+          utf8.encode(chapterXml),
+        ))
+        ..addFile(
+            ArchiveFile('OEBPS/Images/pic1.png', pngBytes.length, pngBytes))
+        ..addFile(
+            ArchiveFile('OEBPS/Images/pic2.jpg', jpegBytes.length, jpegBytes));
+
+      final dir = await Directory.systemTemp.createTemp('sk_epub_954');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, contains('Chapter one text'));
+        // pic1 appears twice in the manifest (img1 + img1dup) but is
+        // collected once; pic2 is the only other image.
+        expect(result.figures.length, 2);
+        expect(result.figures[0].bytes, pngBytes);
+        expect(result.figures[0].mimeType, 'image/png');
+        expect(result.figures[0].source, 'epub');
+        expect(result.figures[1].bytes, jpegBytes);
+        expect(result.figures[1].mimeType, 'image/jpeg');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
 }
