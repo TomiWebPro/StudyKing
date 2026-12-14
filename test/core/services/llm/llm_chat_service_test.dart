@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -840,6 +841,240 @@ void main() {
         expect(capturedInput, 15);
         expect(capturedOutput, 25);
         expect(capturedModel, 'claude-3');
+      });
+    });
+
+    group('token usage listener registry (#888)', () {
+      LlmService serviceWithUsageClient(_FakeHttpClient client) {
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'OK'}},
+            ],
+            'usage': {'prompt_tokens': 10, 'completion_tokens': 20},
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+        return LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+        );
+      }
+
+      test(
+        'session-scoped listeners each count only their own calls; '
+        'unscoped listeners count every call',
+        () async {
+          final service = serviceWithUsageClient(_FakeHttpClient());
+          var aTotal = 0;
+          var bTotal = 0;
+          var unscopedTotal = 0;
+          service.addTokenUsageListener(
+            (input, output, model) => aTotal += input + output,
+            sessionId: 'session-a',
+          );
+          service.addTokenUsageListener(
+            (input, output, model) => bTotal += input + output,
+            sessionId: 'session-b',
+          );
+          service.addTokenUsageListener(
+            (input, output, model) => unscopedTotal += input + output,
+          );
+
+          await service.chat(
+            message: 'Hi',
+            modelId: 'm',
+            sessionId: 'session-a',
+          );
+          await service.chat(
+            message: 'Hi',
+            modelId: 'm',
+            sessionId: 'session-b',
+          );
+          // A background call with no session attributes to neither
+          // session-scoped listener (previously the last-registered
+          // ConversationManager absorbed it).
+          await service.chat(message: 'Hi', modelId: 'm');
+
+          expect(aTotal, 30);
+          expect(bTotal, 30);
+          expect(unscopedTotal, 90);
+        },
+      );
+
+      test('removed listeners no longer receive callbacks', () async {
+        final service = serviceWithUsageClient(_FakeHttpClient());
+        var total = 0;
+        void listener(int input, int output, String model) {
+          total += input + output;
+        }
+
+        final remove = service.addTokenUsageListener(
+          listener,
+          sessionId: 'session-a',
+        );
+        remove();
+        service.addTokenUsageListener(listener, sessionId: 'session-a');
+        service.removeTokenUsageListener(listener);
+
+        await service.chat(
+          message: 'Hi',
+          modelId: 'm',
+          sessionId: 'session-a',
+        );
+        expect(total, 0);
+      });
+
+      test('dispose clears listeners so nothing is notified afterwards',
+          () async {
+        final service = serviceWithUsageClient(_FakeHttpClient());
+        var total = 0;
+        service.addTokenUsageListener(
+          (input, output, model) => total += input + output,
+        );
+        service.dispose();
+
+        service.dispatchTokenUsage(10, 20, 'm', sessionId: 'session-a');
+        service.addTokenUsageListener(
+          (input, output, model) => total += input + output,
+        );
+        service.dispatchTokenUsage(10, 20, 'm', sessionId: 'session-a');
+        expect(total, 0);
+      });
+    });
+
+    group('usage-only SSE chunk (#1031)', () {
+      test('streamDeltaContent returns null for empty/missing choices', () {
+        // The documented final chunk when include_usage is on: no throw.
+        expect(
+          LlmService.streamDeltaContent({
+            'choices': <dynamic>[],
+            'usage': {'prompt_tokens': 11, 'completion_tokens': 7},
+          }),
+          isNull,
+        );
+        expect(
+          LlmService.streamDeltaContent({'usage': <String, dynamic>{}}),
+          isNull,
+        );
+        expect(
+          LlmService.streamDeltaContent({
+            'choices': [
+              {
+                'delta': {'content': 'Hello'},
+              },
+            ],
+          }),
+          'Hello',
+        );
+        // Genuinely malformed shapes still throw so callers log a warning.
+        expect(
+          () => LlmService.streamDeltaContent({'choices': 'nope'}),
+          throwsA(isA<TypeError>()),
+        );
+      });
+
+      // Captures every debugPrint line (Logger output) for the body.
+      Future<List<String>> captureLogs(Future<void> Function() body) async {
+        final lines = <String>[];
+        final previous = debugPrint;
+        debugPrint = (message, {wrapWidth}) {
+          if (message != null) lines.add(message);
+        };
+        try {
+          await body();
+        } finally {
+          debugPrint = previous;
+        }
+        return lines;
+      }
+
+      for (final provider in [LlmProvider.openRouter, LlmProvider.openAI]) {
+        test(
+          'usage-only final chunk streams content with no parse warning '
+          '(${provider.name})',
+          () async {
+            final client = _FakeHttpClient();
+            client.handler = (_) async => http.Response(
+              'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+              'data: ${jsonEncode({"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 7}})}\n'
+              'data: [DONE]\n'
+              '\n',
+              200,
+            );
+            int? capturedInput;
+            int? capturedOutput;
+            final service = LlmService(
+              config: LlmConfiguration(
+                provider: provider,
+                apiKey: 'key',
+                onTokenUsage: (input, output, model) {
+                  capturedInput = input;
+                  capturedOutput = output;
+                },
+              ),
+              httpClient: client,
+            );
+
+            final chunks = <String>[];
+            final logs = await captureLogs(() async {
+              await for (final chunk in service.chatStream(
+                message: 'Hi',
+                modelId: 'm',
+              )) {
+                chunks.add(chunk);
+              }
+            });
+
+            expect(chunks, ['Hello']);
+            // Usage is read from the usage-only chunk...
+            expect(capturedInput, 11);
+            expect(capturedOutput, 7);
+            // ...without a false RangeError parse warning (#1031).
+            expect(
+              logs.where((l) => l.contains('Failed to parse SSE response')),
+              isEmpty,
+            );
+          },
+        );
+      }
+
+      test('genuinely malformed SSE events still log a warning', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          'data: {broken json}\n'
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+          'data: [DONE]\n'
+          '\n',
+          200,
+        );
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openAI,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+        );
+
+        final chunks = <String>[];
+        final logs = await captureLogs(() async {
+          await for (final chunk in service.chatStream(
+            message: 'Hi',
+            modelId: 'm',
+          )) {
+            chunks.add(chunk);
+          }
+        });
+
+        expect(chunks, ['Hello']);
+        expect(
+          logs.where((l) => l.contains('Failed to parse SSE response')),
+          isNotEmpty,
+        );
       });
     });
 
@@ -1741,16 +1976,79 @@ void main() {
           message: 'Hi',
           modelId: 'primary-model',
         );
+        // #1140: the failover notice is signalled out of band, never
+        // yielded as answer content.
         await expectLater(
           stream,
           emitsInOrder([
-            '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
             'Backup stream',
             emitsDone,
           ]),
         );
         expect(callCount, 2);
       });
+
+      test(
+        'signals failover out of band and never streams the notice (#1140)',
+        () async {
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (request) async {
+            callCount++;
+            if (callCount == 1) {
+              return http.Response('Server Error', 500);
+            }
+            return http.Response(
+              'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Backup stream"},
+                  },
+                ],
+              })}\n'
+              'data: [DONE]\n'
+              '\n',
+              200,
+            );
+          };
+
+          final config = LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'primary-key',
+            backupProvider: LlmProvider.openRouter,
+            backupApiKey: 'backup-key',
+            backupModel: 'backup-model',
+          );
+          final service = LlmService(
+            config: config,
+            httpClient: client,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+          final failoverSessions = <String?>[];
+          final otherSessionFailovers = <String?>[];
+          service.addProviderFailoverListener(
+            (sessionId) => failoverSessions.add(sessionId),
+            sessionId: 'session-a',
+          );
+          service.addProviderFailoverListener(
+            (sessionId) => otherSessionFailovers.add(sessionId),
+            sessionId: 'session-b',
+          );
+
+          final chunks = await service
+              .chatStream(
+                message: 'Hi',
+                modelId: 'primary-model',
+                sessionId: 'session-a',
+              )
+              .toList();
+
+          expect(chunks, ['Backup stream']);
+          expect(chunks.join(), isNot(contains('Primary provider failed')));
+          expect(failoverSessions, ['session-a']);
+          expect(otherSessionFailovers, isEmpty);
+        },
+      );
 
       test(
         'does not cache the backup stream under the primary model',
@@ -1794,19 +2092,16 @@ void main() {
           await expectLater(
             service.chatStream(message: 'Hello', modelId: 'primary-model'),
             emitsInOrder([
-              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
               'Backup stream',
               emitsDone,
             ]),
           );
           // A repeat must reach the providers again instead of being
           // served from the primary model's cache entry, which would
-          // attribute the backup's answer to the primary model and
-          // bake the failover notice into the cached content.
+          // attribute the backup's answer to the primary model.
           await expectLater(
             service.chatStream(message: 'Hello', modelId: 'primary-model'),
             emitsInOrder([
-              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
               'Backup stream',
               emitsDone,
             ]),

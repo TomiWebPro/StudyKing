@@ -176,6 +176,25 @@ class _LlmTaskCancelled implements Exception {
   String toString() => 'LLM task cancelled by user: $taskId';
 }
 
+/// Legacy in-stream failover marker (#1140).
+///
+/// Failover is now signalled out of band via
+/// [LlmService.addProviderFailoverListener] and is no longer yielded as
+/// answer content. This constant remains only so consumers that might still
+/// receive the old marker (e.g. hand-written fakes or streams persisted
+/// before this change) can recognise and strip it instead of persisting
+/// English control text into conversation history.
+const String llmProviderFailoverMarker =
+    '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
+
+/// Receives actual (or estimated) token counts for one completed LLM call.
+typedef TokenUsageCallback =
+    void Function(int inputTokens, int outputTokens, String model);
+
+/// Notified when a call fails over to the backup provider (#1140). The
+/// [sessionId] is the session the failing call was attributed to, if any.
+typedef ProviderFailoverCallback = void Function(String? sessionId);
+
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
   static String defaultSystemPromptForLocale(String localeName) {
@@ -189,19 +208,111 @@ class LlmService {
   final LlmResponseCache? _cache;
   final LlmRetryConfig _retryConfig;
 
-  /// Mutable, post-construction hook for consumers (e.g. ConversationManager)
-  /// to receive actual API-returned input + output token counts on every LLM
-  /// call — including streaming turns where the provider returns usage data in
-  /// the final SSE chunk. Replaces the previous `chars/4` heuristic that
-  /// `ConversationManager` used for its per-session `totalTokensUsed`.
+  /// Per-consumer token-usage listeners (#888).
+  ///
+  /// The shared app-wide service previously exposed a single mutable
+  /// `onTokenUsage` slot, so whichever ConversationManager was constructed
+  /// last received attribution for *every* call (including other
+  /// consumers' calls) and stayed wired after its session ended. Consumers
+  /// now register with [addTokenUsageListener], optionally scoped to their
+  /// `sessionId`: a scoped listener only fires for calls recorded with the
+  /// same session id, an unscoped listener fires for every call. The
+  /// returned remover (or [removeTokenUsageListener], or
+  /// [ConversationManager.dispose] on the consumer side) unregisters.
   ///
   /// Invoked from [_recordCompletion], which every provider path
-  /// (streaming + non-streaming) converges on, so the callback fires exactly
-  /// once per completed LLM call. When the provider does not return usage
-  /// data, the estimated counts from [_estimateInputTokens] /
-  /// `content.length ~/ 4` are passed instead — still more accurate than the
-  /// previous approach of always using `chars/4` on the assembled response.
-  void Function(int inputTokens, int outputTokens, String model)? onTokenUsage;
+  /// (streaming + non-streaming) converges on, so each listener fires
+  /// exactly once per completed LLM call. When the provider does not return
+  /// usage data, the estimated counts from [_estimateInputTokens] /
+  /// `content.length ~/ 4` are passed instead.
+  final List<({TokenUsageCallback callback, String? sessionId})>
+      _tokenUsageListeners = [];
+
+  /// Session-scoped listeners notified (out of band, never as answer
+  /// content) when a call fails over to the backup provider (#1140).
+  final List<({ProviderFailoverCallback callback, String? sessionId})>
+      _providerFailoverListeners = [];
+
+  /// Registers [callback] for token-usage notifications, optionally scoped
+  /// to [sessionId]. Returns an idempotent remover.
+  void Function() addTokenUsageListener(
+    TokenUsageCallback callback, {
+    String? sessionId,
+  }) {
+    if (_disposed) {
+      _logger.w(
+        'Ignoring token-usage listener registered on disposed LlmService',
+      );
+      return () {};
+    }
+    final entry = (callback: callback, sessionId: sessionId);
+    _tokenUsageListeners.add(entry);
+    return () => _tokenUsageListeners.remove(entry);
+  }
+
+  /// Removes every registration of [callback] (any session scope).
+  void removeTokenUsageListener(TokenUsageCallback callback) {
+    _tokenUsageListeners
+        .removeWhere((entry) => identical(entry.callback, callback));
+  }
+
+  /// Registers [callback] for out-of-band backup-provider failover
+  /// notifications (#1140), optionally scoped to [sessionId]. Returns an
+  /// idempotent remover.
+  void Function() addProviderFailoverListener(
+    ProviderFailoverCallback callback, {
+    String? sessionId,
+  }) {
+    if (_disposed) {
+      _logger.w(
+        'Ignoring failover listener registered on disposed LlmService',
+      );
+      return () {};
+    }
+    final entry = (callback: callback, sessionId: sessionId);
+    _providerFailoverListeners.add(entry);
+    return () => _providerFailoverListeners.remove(entry);
+  }
+
+  /// Removes every failover registration of [callback] (any session scope).
+  void removeProviderFailoverListener(ProviderFailoverCallback callback) {
+    _providerFailoverListeners
+        .removeWhere((entry) => identical(entry.callback, callback));
+  }
+
+  /// Dispatches one completed call's token counts to every registered
+  /// listener whose scope matches [sessionId] (unscoped listeners always
+  /// match). Subclasses/fakes that bypass [_recordCompletion] should call
+  /// this with the session id they were invoked with so attribution stays
+  /// per-session.
+  void dispatchTokenUsage(
+    int inputTokens,
+    int outputTokens,
+    String model, {
+    String? sessionId,
+  }) {
+    for (final entry in List.of(_tokenUsageListeners)) {
+      if (entry.sessionId == null || entry.sessionId == sessionId) {
+        entry.callback(inputTokens, outputTokens, model);
+      }
+    }
+  }
+
+  void _dispatchProviderFailover(String? sessionId) {
+    for (final entry in List.of(_providerFailoverListeners)) {
+      if (entry.sessionId == null || entry.sessionId == sessionId) {
+        entry.callback(sessionId);
+      }
+    }
+  }
+
+  /// Copies this service's listener registries into a backup-provider
+  /// service so fallback calls attribute token usage (and further
+  /// failover notices) to the same consumers as primary calls.
+  void _inheritListenersForBackup(LlmService other) {
+    other._tokenUsageListeners.addAll(_tokenUsageListeners);
+    other._providerFailoverListeners.addAll(_providerFailoverListeners);
+  }
 
   /// Client-side throttling: minimum 500ms between calls (B3)
   final Stopwatch _callClock = Stopwatch()..start();
@@ -282,6 +393,9 @@ class LlmService {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    // A disposed service must never notify stale consumers (#888).
+    _tokenUsageListeners.clear();
+    _providerFailoverListeners.clear();
     _httpClient.close();
   }
 
@@ -327,6 +441,26 @@ class LlmService {
         ? (streamError['message']?.toString() ?? streamError.toString())
         : streamError.toString();
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
+  }
+
+  /// Extracts the delta content of one OpenAI/OpenRouter SSE event (#1031).
+  ///
+  /// Both streaming requests send `stream_options: {include_usage: true}`,
+  /// so the final event is the documented usage-only shape
+  /// `{"choices": [], "usage": {...}}` with no content. Indexing
+  /// `data['choices']?[0]` on that empty list throws a `RangeError` that
+  /// the per-line catch logged as a false parse warning on every streamed
+  /// call. This helper returns `null` for a missing/empty `choices` list
+  /// (nothing to yield) while deliberately letting genuinely malformed
+  /// shapes (non-list `choices`, non-map choice, non-map `delta`,
+  /// non-string content) throw so the caller's catch still logs a warning.
+  @visibleForTesting
+  static String? streamDeltaContent(Map<String, dynamic> data) {
+    final choices = data['choices'] as List?;
+    if (choices == null || choices.isEmpty) return null;
+    final choice = choices.first as Map<String, dynamic>;
+    final delta = choice['delta'] as Map<String, dynamic>?;
+    return delta?['content'] as String?;
   }
 
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
@@ -461,7 +595,11 @@ class LlmService {
           );
           if (config.hasBackup) {
             onFallback?.call();
-            yield '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
+            // Failover is signalled out of band (#1140), never yielded as
+            // answer content: the notice must not be persisted into
+            // conversation history or re-sent to the model. Presentation
+            // layers render a localized banner from this callback.
+            _dispatchProviderFailover(sessionId);
             yield* _streamBackup(
               message: message,
               modelId: config.backupModel ?? modelId,
@@ -515,9 +653,9 @@ class LlmService {
       cache: _cache,
       retryConfig: _retryConfig,
     );
-    // Propagate the per-session token-usage callback so fallback calls are
-    // also reflected in ConversationManager.totalTokensUsed.
-    backupService.onTokenUsage = onTokenUsage;
+    // Propagate the listener registries so fallback calls are attributed
+    // to the same per-session consumers as primary calls (#888/#1140).
+    _inheritListenersForBackup(backupService);
     backupService.setStudentId(_studentId);
     yield* backupService.chatStream(
       message: message,
@@ -611,6 +749,9 @@ class LlmService {
         );
         if (config.hasBackup) {
           onFallback?.call();
+          // Out-of-band failover signal (#1140): non-streaming callers get
+          // only the backup's Result — no notice text is merged into it.
+          _dispatchProviderFailover(sessionId);
           final backupConfig = LlmConfiguration(
             provider: config.backupProvider!,
             apiKey: config.backupApiKey ?? '',
@@ -627,8 +768,8 @@ class LlmService {
             cache: _cache,
             retryConfig: _retryConfig,
           );
-          // Propagate the per-session token-usage callback for the fallback call.
-          backupService.onTokenUsage = onTokenUsage;
+          // Propagate the listener registries for the fallback call.
+          _inheritListenersForBackup(backupService);
           backupService.setStudentId(_studentId);
           if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
             return await backupService.chatWithImage(
@@ -1185,8 +1326,17 @@ class LlmService {
     // that ConversationManager previously used for its per-session
     // totalTokensUsed counter.
     // (Vision Next-Term thesis §0: students must see where tokens go.)
+    // Session-scoped listeners only receive calls recorded under their own
+    // session id (#888): two live ConversationManagers on this shared
+    // service each count only their own calls, and other consumers'
+    // calls (mentor, quick guide, background) attribute to neither.
     config.onTokenUsage?.call(inputTokens, outputTokens, modelId);
-    onTokenUsage?.call(inputTokens, outputTokens, modelId);
+    dispatchTokenUsage(
+      inputTokens,
+      outputTokens,
+      modelId,
+      sessionId: sessionId,
+    );
   }
 
   void _failTask(String taskId, String error) {
@@ -1402,14 +1552,13 @@ class LlmService {
               if (usage != null) {
                 lastUsage = usage;
               }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield content;
-                }
+              // Usage-only final chunk has `"choices": []` (#1031):
+              // streamDeltaContent returns null instead of throwing a
+              // RangeError that the catch below logged as a parse warning.
+              final content = streamDeltaContent(data);
+              if (content != null && content.isNotEmpty) {
+                fullContent += content;
+                yield content;
               }
             } catch (e) {
               // Provider mid-stream failures (data: {"error": ...}) must fail
@@ -1911,14 +2060,13 @@ class LlmService {
               if (usage != null) {
                 lastUsage = usage;
               }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield content;
-                }
+              // Usage-only final chunk has `"choices": []` (#1031):
+              // streamDeltaContent returns null instead of throwing a
+              // RangeError that the catch below logged as a parse warning.
+              final content = streamDeltaContent(data);
+              if (content != null && content.isNotEmpty) {
+                fullContent += content;
+                yield content;
               }
             } catch (e) {
               // Provider mid-stream failures (data: {"error": ...}) must fail
@@ -2012,9 +2160,9 @@ class LlmService {
     if (usage != null) {
       final inputTokens = usage['prompt_tokens'] as int? ?? 0;
       final outputTokens = usage['completion_tokens'] as int? ?? 0;
-      // _recordCompletion now invokes onTokenUsage internally, so we no
-      // longer call config.onTokenUsage here — that would double-count on the
-      // non-streaming OpenRouter/OpenAI paths.
+      // _recordCompletion notifies token-usage listeners internally, so
+      // we no longer call config.onTokenUsage here — that would
+      // double-count on the non-streaming OpenRouter/OpenAI paths.
       _recordCompletion(
         taskId: taskId,
         feature: feature,
