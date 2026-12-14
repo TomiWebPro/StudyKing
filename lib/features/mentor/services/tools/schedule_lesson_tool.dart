@@ -17,12 +17,13 @@ import 'package:uuid/uuid.dart';
 /// 1. First call validates the request, stores it in memory, and returns
 ///    `requiresConfirmation: true` plus a one-time `confirmationToken`.
 /// 2. The model must show the proposal to the student and ask them to confirm.
-/// 3. Only after the student explicitly agrees does the model call the tool
-///    again with the same arguments plus that token; only then is
-///    [PlannerService.scheduleLesson] invoked.
+/// 3. The student taps Confirm in the app UI, which calls [confirmProposal].
+/// 4. Only then may the tool be called again with the same arguments plus
+///    that token; only then is [PlannerService.scheduleLesson] invoked.
 ///
-/// The token is single-use and bound to the exact topic/time/duration, so a
-/// stale or edited proposal can never be booked with an earlier token.
+/// The token is single-use, bound to the exact topic/time/duration, and
+/// unusable until the student confirms it in the UI — a token echoed back by
+/// the model in the same agent turn commits nothing.
 class ScheduleLessonTool extends AgentTool {
   static final Logger _logger = const Logger('ScheduleLessonTool');
 
@@ -34,6 +35,10 @@ class ScheduleLessonTool extends AgentTool {
   final PlannerService _plannerService;
   final String _localeName;
   final Map<String, _ScheduleProposal> _pendingProposals = {};
+
+  /// Tokens the student explicitly confirmed through the app UI (see
+  /// [confirmProposal]). Model tool calls must never add to this set.
+  final Set<String> _userConfirmed = {};
 
   ScheduleLessonTool({
     required PlannerService plannerService,
@@ -50,8 +55,10 @@ class ScheduleLessonTool extends AgentTool {
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT book '
       'anything. Show the proposed topic, time and duration to the student and '
-      'ask them to explicitly confirm. Only after the student agrees, call this '
-      'tool again with the SAME arguments plus the returned confirmationToken. '
+      'ask them to explicitly confirm in the app UI. A token you echo back '
+      'yourself never books anything: the student must tap Confirm first, and '
+      'only then may this tool be called again with the SAME arguments plus '
+      'the returned confirmationToken. '
       'Never claim a lesson is scheduled before the confirmation call succeeds.';
 
   @override
@@ -74,12 +81,29 @@ class ScheduleLessonTool extends AgentTool {
         'type': 'string',
         'description':
             'The confirmationToken returned by the first (proposal) call. '
-            'Provide it only after the student has explicitly confirmed the '
-            'exact proposal. Omit it to create a proposal.',
+            'It becomes usable only after the student taps Confirm in the '
+            'app UI. Never pass a token the student has not confirmed; '
+            'omit it to create a proposal.',
       },
     },
     'required': ['topicId', 'topicTitle', 'subjectId', 'scheduledTime'],
   };
+
+  /// Records an explicit student confirmation performed OUTSIDE the agent
+  /// loop (a UI tap on the proposal card). Returns `true` when [token] names
+  /// a live pending proposal. Model tool calls must never invoke this; only
+  /// the presentation layer calls it in response to a real user gesture.
+  bool confirmProposal(String token) {
+    final trimmed = token.trim();
+    if (!_pendingProposals.containsKey(trimmed)) {
+      _logger.w(
+        'schedule_lesson confirmation attempt for unknown or expired token',
+      );
+      return false;
+    }
+    _userConfirmed.add(trimmed);
+    return true;
+  }
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
@@ -131,6 +155,11 @@ class ScheduleLessonTool extends AgentTool {
         _logger.w(
           'schedule_lesson received unknown or expired confirmationToken',
         );
+      } else if (!_userConfirmed.contains(token)) {
+        _logger.w(
+          'schedule_lesson token was never confirmed by the student in the '
+          'UI; refusing to book the model-echoed proposal',
+        );
       } else if (!pending.matches(
         topicId: topicId,
         subjectId: subjectId,
@@ -142,9 +171,11 @@ class ScheduleLessonTool extends AgentTool {
           'proposal; refusing to book the edited request',
         );
         _pendingProposals.remove(token);
+        _userConfirmed.remove(token);
       } else {
         // Single-use: consume before scheduling so a retry cannot double-book.
         _pendingProposals.remove(token);
+        _userConfirmed.remove(token);
         final successResult = await _plannerService.scheduleLesson(
           topicId: topicId,
           topicTitle: topicTitle,
@@ -188,9 +219,10 @@ class ScheduleLessonTool extends AgentTool {
       'message':
           'No lesson has been booked. Present this proposal to the '
           'student ("$topicTitle" on ${scheduledTime.toIso8601String()} for '
-          '$durationMinutes minutes) and ask them to explicitly confirm. Only '
-          'after they agree, call schedule_lesson again with the same '
-          'arguments plus confirmationToken "$newToken".',
+          '$durationMinutes minutes) and ask them to explicitly confirm in '
+          'the app UI. A token you echo back yourself never books anything; '
+          'only after the student taps Confirm may you call schedule_lesson '
+          'again with the same arguments plus confirmationToken "$newToken".',
     };
   }
 
@@ -199,8 +231,11 @@ class ScheduleLessonTool extends AgentTool {
     _pendingProposals.removeWhere(
       (_, proposal) => now.difference(proposal.createdAt) > _proposalTtl,
     );
+    _userConfirmed.removeWhere((token) => !_pendingProposals.containsKey(token));
     while (_pendingProposals.length > _maxPendingProposals) {
-      _pendingProposals.remove(_pendingProposals.keys.first);
+      final evicted = _pendingProposals.keys.first;
+      _pendingProposals.remove(evicted);
+      _userConfirmed.remove(evicted);
     }
   }
 }

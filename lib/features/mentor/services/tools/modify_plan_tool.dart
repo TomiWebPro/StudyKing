@@ -18,10 +18,13 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// 1. The first call validates the request and returns `requiresConfirmation`
 ///    plus a one-time `confirmationToken`. Nothing is persisted.
 /// 2. The model presents the proposed change and asks the student to confirm.
-/// 3. Only a second call with the same arguments plus that token applies it.
+/// 3. The student taps Confirm in the app UI, which calls [confirmProposal].
+/// 4. Only then may the tool be called again with the same arguments plus
+///    that token; only then is the change applied.
 ///
-/// The token is single-use and bound to the exact arguments, so a stale or
-/// edited proposal can never be applied with an earlier token.
+/// The token is single-use, bound to the exact arguments, and unusable until
+/// the student confirms it in the UI — a token echoed back by the model in
+/// the same agent turn commits nothing.
 class ModifyPlanTool extends AgentTool {
   static final Logger _logger = const Logger('ModifyPlanTool');
 
@@ -53,8 +56,10 @@ class ModifyPlanTool extends AgentTool {
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT change '
       'anything. Present the proposed change to the student and ask them to '
-      'explicitly confirm. Only after the student agrees, call this tool again '
-      'with the SAME arguments plus the returned confirmationToken. Never claim '
+      'explicitly confirm in the app UI. A token you echo back yourself never '
+      'changes anything: the student must tap Confirm first, and only then may '
+      'this tool be called again with the SAME arguments plus the returned '
+      'confirmationToken. Never claim '
       'the plan was changed before the confirmation call succeeds.';
 
   @override
@@ -101,12 +106,19 @@ class ModifyPlanTool extends AgentTool {
             'type': 'string',
             'description':
                 'The confirmationToken returned by the first (proposal) call. '
-                'Provide it only after the student has explicitly confirmed the '
-                'exact proposal. Omit it to create a proposal.',
+                'It becomes usable only after the student taps Confirm in the '
+                'app UI. Never pass a token the student has not confirmed; '
+                'omit it to create a proposal.',
           },
         },
         'required': ['action'],
       };
+
+  /// Records an explicit student confirmation performed OUTSIDE the agent
+  /// loop (a UI tap on the proposal card). Returns `true` when [token] names
+  /// a live pending proposal. Model tool calls must never invoke this; only
+  /// the presentation layer calls it in response to a real user gesture.
+  bool confirmProposal(String token) => _gate.confirm(token.trim());
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
@@ -138,11 +150,12 @@ class ModifyPlanTool extends AgentTool {
         // stay in `en`); the model paraphrases this for the student.
         'message':
             'No plan change has been applied. Present this proposed change to '
-            'the student and ask them to explicitly confirm. Only after they '
-            'agree, call modify_plan again with the same arguments plus '
-            'confirmationToken "$newToken". In agent mode no automatic '
-            'confirmation dialog appears, so the chat message itself must ask '
-            'for confirmation.',
+            'the student and ask them to explicitly confirm in the app UI. A '
+            'token you echo back yourself never changes anything; only after '
+            'the student taps Confirm may you call modify_plan again with the '
+            'same arguments plus confirmationToken "$newToken". In agent mode '
+            'no automatic confirmation dialog appears, so the chat message '
+            'itself must ask for confirmation.',
       };
     }
 
@@ -151,10 +164,11 @@ class ModifyPlanTool extends AgentTool {
         'success': false,
         'requiresConfirmation': true,
         'message':
-            'The confirmation token is unknown, expired, already used, or does '
-            'not match these arguments. Nothing was changed. Present the '
-            'proposal again (call modify_plan without a token) and ask the '
-            'student to confirm.',
+            'The confirmation token is unknown, expired, already used, does '
+            'not match these arguments, or was never confirmed by the student '
+            'in the app UI. Nothing was changed. Present the proposal again '
+            '(call modify_plan without a token) and ask the student to '
+            'confirm in the app UI.',
       };
     }
 

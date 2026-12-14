@@ -40,6 +40,24 @@ void main() {
       );
     }
 
+    /// Drives the enforced flow: propose, record the student tapping Confirm
+    /// in the app UI, then confirm with the confirmed one-time token.
+    Future<Map<String, dynamic>> proposeAndConfirm(
+      SwitchSyllabusFocusTool tool,
+      Map<String, dynamic> args,
+    ) async {
+      final proposal = await tool.execute(args);
+      expect(proposal['requiresConfirmation'], isTrue,
+          reason: 'the first call must always ask the student to confirm');
+      expect(proposal['success'], isFalse,
+          reason: 'the first call must not report the focus as changed');
+      final token = proposal['confirmationToken'];
+      expect(token, isA<String>());
+      expect(tool.confirmProposal(token as String), isTrue,
+          reason: 'a live proposal must be confirmable in the UI');
+      return tool.execute({...args, 'confirmationToken': token});
+    }
+
     test('tool name is switch_syllabus_focus', () {
       final tool = buildTool();
       expect(tool.name, 'switch_syllabus_focus');
@@ -51,22 +69,84 @@ void main() {
       expect(tool.description, contains('switch'));
     });
 
-    test('parameters include subjectId (required) and optional title/days', () {
+    test('parameters include subjectId, optional title/days, and confirmationToken', () {
       final tool = buildTool();
       final params = tool.parameters;
       expect(params['type'], 'object');
       expect(params['properties'], containsPair('subjectId', isA<Map>()));
       expect(params['properties'], containsPair('subjectTitle', isA<Map>()));
       expect(params['properties'], containsPair('days', isA<Map>()));
+      expect(params['properties'], containsPair('confirmationToken', isA<Map>()));
       expect(params['required'], contains('subjectId'));
       expect(params['required'], isNot(contains('subjectTitle')));
       expect(params['required'], isNot(contains('days')));
+      expect(params['required'], isNot(contains('confirmationToken')));
+    });
+
+    test('first call only proposes — the focus is unchanged until confirmed',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'math-hl',
+        'subjectTitle': 'Math AA HL',
+        'days': 14,
+      });
+
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['confirmationToken'], isA<String>());
+      expect(proposal['proposal'], isA<Map<String, dynamic>>());
+      expect(receivedCalls, isEmpty,
+          reason: 'no focus change may happen before explicit confirmation');
+    });
+
+    test('a model-echoed token without UI confirmation changes nothing',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'math-hl',
+        'subjectTitle': 'Math AA HL',
+        'days': 14,
+      });
+      final token = proposal['confirmationToken'] as String;
+
+      // Same-turn self-confirmation: the model echoes the token back without
+      // any student tap in the UI. Nothing may be stored.
+      final echoed = await tool.execute({
+        'subjectId': 'math-hl',
+        'subjectTitle': 'Math AA HL',
+        'days': 14,
+        'confirmationToken': token,
+      });
+
+      expect(echoed['success'], isFalse);
+      expect(echoed['requiresConfirmation'], isTrue);
+      expect(receivedCalls, isEmpty);
+
+      // The refused proposal survives, so a later real UI confirmation plus
+      // retry still stores exactly once.
+      expect(tool.confirmProposal(token), isTrue);
+      final confirmed = await tool.execute({
+        'subjectId': 'math-hl',
+        'subjectTitle': 'Math AA HL',
+        'days': 14,
+        'confirmationToken': token,
+      });
+      expect(confirmed['success'], isTrue);
+      expect(receivedCalls, hasLength(1));
+    });
+
+    test('confirmProposal returns false for an unknown token', () async {
+      final tool = buildTool();
+      expect(tool.confirmProposal('not-a-real-token'), isFalse);
     });
 
     test('calls onFocusChanged with subjectId and title on valid input', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'math-hl',
         'subjectTitle': 'Math AA HL',
         'days': 14,
@@ -86,7 +166,7 @@ void main() {
     test('accepts integer days value', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'physics',
         'subjectTitle': 'Physics',
         'days': 21,
@@ -100,7 +180,7 @@ void main() {
     test('tolerates string-encoded integer days from the LLM', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'chemistry',
         'subjectTitle': 'Chemistry',
         'days': '30',
@@ -114,7 +194,7 @@ void main() {
     test('omits days when not provided (indefinite focus)', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'biology',
       });
 
@@ -127,7 +207,7 @@ void main() {
     test('tolerates whitespace and case in subjectId via .normalized', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': '  MATH-HL  ',
         'subjectTitle': 'Math AA HL',
       });
@@ -189,7 +269,7 @@ void main() {
     test('reports failure when onFocusChanged callback fails', () async {
       final tool = buildTool(shouldSucceed: false);
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'subjectId': 'math-hl',
       });
 
@@ -226,7 +306,7 @@ void main() {
       );
     });
 
-    test('sets active syllabus via tool callback', () {
+    test('sets active syllabus via tool callback', () async {
       final tool = SwitchSyllabusFocusTool(
         onFocusChanged: ({
           required String subjectId,
@@ -238,10 +318,16 @@ void main() {
         },
       );
 
-      expectLater(tool.execute({'subjectId': 'subj2'}), completes);
+      // Full enforced flow: propose, record the UI tap, then commit.
+      final proposal = await tool.execute({'subjectId': 'subj2'});
+      expect(proposal['requiresConfirmation'], isTrue);
+      final token = proposal['confirmationToken'] as String;
+      expect(tool.confirmProposal(token), isTrue);
+      final result = await tool.execute(
+          {'subjectId': 'subj2', 'confirmationToken': token});
+      expect(result['success'], isTrue);
       // Verify the callback wiring: the tool delegates to the focus service.
-      // (The actual callback execution is verified by the tool unit tests above;
-      // here we confirm the wiring pattern used in production.)
+      expect(focusService.subjectId, 'subj2');
     });
 
     test('explicit focus overrides implicit upcoming-lesson resolution', () {

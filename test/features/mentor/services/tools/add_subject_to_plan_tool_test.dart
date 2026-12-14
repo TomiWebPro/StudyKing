@@ -69,6 +69,8 @@ void main() {
       expect(proposal['success'], isFalse);
       final token = proposal['confirmationToken'];
       expect(token, isA<String>());
+      expect(tool.confirmProposal(token as String), isTrue,
+          reason: 'a live proposal must be confirmable in the UI');
       return tool.execute({...args, 'confirmationToken': token});
     }
 
@@ -119,6 +121,46 @@ void main() {
           reason: 'no subject may be merged before explicit confirmation');
     });
 
+    test('a model-echoed token without UI confirmation changes nothing',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+      final token = proposal['confirmationToken'];
+
+      // Same-turn self-confirmation: the model echoes the token back without
+      // any student tap in the UI. Nothing may be merged.
+      final echoed = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+        'confirmationToken': token,
+      });
+
+      expect(echoed['success'], isFalse);
+      expect(echoed['requiresConfirmation'], isTrue);
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+
+      // The refused proposal survives, so a later real UI confirmation plus
+      // retry still merges exactly once.
+      expect(tool.confirmProposal(token as String), isTrue);
+      final confirmed = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+        'confirmationToken': token,
+      });
+      expect(confirmed['success'], isTrue);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('confirmProposal returns false for an unknown token', () async {
+      final tool = buildTool();
+
+      expect(tool.confirmProposal('not-a-real-token'), isFalse);
+    });
+
     test('refuses a confirmation token when the proposal changed', () async {
       final tool = buildTool();
 
@@ -144,6 +186,7 @@ void main() {
         'targetDays': 90,
       });
       final token = proposal['confirmationToken'];
+      expect(tool.confirmProposal(token as String), isTrue);
 
       final first = await tool.execute({
         'subjectId': 'biology',

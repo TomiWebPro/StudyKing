@@ -17,9 +17,15 @@ import 'package:studyking/core/utils/logger.dart';
 ///
 /// 1. [propose] records the exact request and returns a one-time token.
 /// 2. The model shows the proposal to the student and asks them to confirm.
-/// 3. [consume] is called with the student-confirmed arguments and the token;
-///    it returns `true` only when the token is known, unexpired, unused and
-///    bound to the same arguments.
+/// 3. The student taps Confirm in the app UI, which calls [confirm].
+/// 4. [consume] is called with the student-confirmed arguments and the token;
+///    it returns `true` only when the token is known, unexpired, unused,
+///    bound to the same arguments AND previously confirmed via [confirm].
+///
+/// Step 3 is the enforcement point: a token echoed back by the model in the
+/// same agent turn was never confirmed by the student, so [consume] refuses
+/// it and nothing is committed. Model tool calls must never invoke [confirm];
+/// only the presentation layer calls it in response to a real user gesture.
 ///
 /// Tokens are bounded and short-lived so a chatty model cannot grow the store
 /// without limit. This mirrors the flow implemented by `ScheduleLessonTool`.
@@ -35,6 +41,11 @@ class ConfirmationGate {
   final Clock _clock;
   final Uuid _uuid;
   final Map<String, _PendingConfirmation> _pending = {};
+
+  /// Tokens the student explicitly confirmed through the app UI (see
+  /// [confirm]). A token echoed by the model alone is never in this set, so
+  /// the same-turn self-confirmation bypass cannot commit anything.
+  final Set<String> _userConfirmed = {};
 
   ConfirmationGate({
     this.ttl = const Duration(minutes: 15),
@@ -56,16 +67,37 @@ class ConfirmationGate {
     return token;
   }
 
-  /// Consumes [token] if it matches [args] exactly, has not expired and has not
-  /// been used before. A token is single-use; a mismatched token is discarded
-  /// so an edited proposal can never be applied with an earlier token.
+  /// Records an explicit student confirmation performed OUTSIDE the agent
+  /// loop (a UI tap on the proposal card). Returns `true` when [token] names
+  /// a live pending proposal and marks it as student-confirmed. Model tool
+  /// calls must never invoke this; only the presentation layer calls it in
+  /// response to a real user gesture.
+  bool confirm(String token) {
+    if (!_pending.containsKey(token)) {
+      _logger.w('Confirmation attempt for unknown or expired token');
+      return false;
+    }
+    _userConfirmed.add(token);
+    return true;
+  }
+
+  /// Whether [token] has been confirmed by the student through the UI.
+  bool isUserConfirmed(String token) => _userConfirmed.contains(token);
+
+  /// Consumes [token] if it matches [args] exactly, has not expired, has not
+  /// been used before AND was confirmed by the student via [confirm]. A token
+  /// is single-use; a mismatched token is discarded so an edited proposal can
+  /// never be applied with an earlier token. An unconfirmed token is kept so
+  /// a later UI confirmation plus retry can still proceed.
   bool consume(String token, Map<String, dynamic> args) {
-    final pending = _pending.remove(token);
+    final pending = _pending[token];
     if (pending == null) {
       _logger.w('Confirmation token is unknown or already used');
       return false;
     }
     if (_clock.now().difference(pending.createdAt) > ttl) {
+      _pending.remove(token);
+      _userConfirmed.remove(token);
       _logger.w('Confirmation token expired');
       return false;
     }
@@ -74,8 +106,19 @@ class ConfirmationGate {
         'Confirmation token does not match the proposed arguments; '
         'refusing to apply the edited request',
       );
+      _pending.remove(token);
+      _userConfirmed.remove(token);
       return false;
     }
+    if (!_userConfirmed.contains(token)) {
+      _logger.w(
+        'Confirmation token was never confirmed by the student in the UI; '
+        'refusing to apply the model-echoed token',
+      );
+      return false;
+    }
+    _pending.remove(token);
+    _userConfirmed.remove(token);
     return true;
   }
 
@@ -113,8 +156,11 @@ class ConfirmationGate {
     _pending.removeWhere(
       (_, pending) => now.difference(pending.createdAt) > ttl,
     );
+    _userConfirmed.removeWhere((token) => !_pending.containsKey(token));
     while (_pending.length > maxPending) {
-      _pending.remove(_pending.keys.first);
+      final evicted = _pending.keys.first;
+      _pending.remove(evicted);
+      _userConfirmed.remove(evicted);
     }
   }
 }

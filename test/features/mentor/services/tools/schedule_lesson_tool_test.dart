@@ -32,6 +32,18 @@ void main() {
       };
     }
 
+    /// Records the student tapping Confirm in the app UI, then replays the
+    /// tool call with the confirmed token.
+    Future<Map<String, dynamic>> confirmAndExecute(
+      ScheduleLessonTool tool,
+      Map<String, dynamic> Function(String token) buildRequest,
+      String token,
+    ) async {
+      expect(tool.confirmProposal(token), isTrue,
+          reason: 'a live proposal must be confirmable in the UI');
+      return tool.execute(buildRequest(token));
+    }
+
     test('first call proposes and never schedules', () async {
       planner.scheduleResult = true;
       final tool = ScheduleLessonTool(
@@ -65,8 +77,10 @@ void main() {
         );
         final token = proposal['confirmationToken'] as String;
 
-        final result = await tool.execute(
-          request(scheduledTime: scheduledTime, confirmationToken: token),
+        final result = await confirmAndExecute(
+          tool,
+          (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
+          token,
         );
 
         expect(result['success'], isTrue);
@@ -75,6 +89,52 @@ void main() {
         expect(planner.lastScheduledTime, scheduledTime);
       },
     );
+
+    test(
+      'a model-echoed token without UI confirmation books nothing',
+      () async {
+        planner.scheduleResult = true;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        // Same-turn self-confirmation: the model echoes the token back
+        // without any student tap in the UI. Nothing may be booked.
+        final echoed = await tool.execute(
+          request(scheduledTime: scheduledTime, confirmationToken: token),
+        );
+
+        expect(echoed['success'], isFalse);
+        expect(echoed['requiresConfirmation'], isTrue);
+        expect(planner.scheduleLessonCallCount, 0);
+
+        // The refused proposal survives, so a later real UI confirmation
+        // plus retry still books exactly once.
+        final confirmed = await confirmAndExecute(
+          tool,
+          (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
+          token,
+        );
+        expect(confirmed['success'], isTrue);
+        expect(planner.scheduleLessonCallCount, 1);
+      },
+    );
+
+    test('confirmProposal returns false for an unknown token', () async {
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      expect(tool.confirmProposal('not-a-real-token'), isFalse);
+    });
 
     test('a confirmation token is single-use', () async {
       planner.scheduleResult = true;
@@ -89,8 +149,10 @@ void main() {
       );
       final token = proposal['confirmationToken'] as String;
 
-      final first = await tool.execute(
-        request(scheduledTime: scheduledTime, confirmationToken: token),
+      final first = await confirmAndExecute(
+        tool,
+        (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
+        token,
       );
       expect(first['success'], isTrue);
       expect(planner.scheduleLessonCallCount, 1);
@@ -152,11 +214,13 @@ void main() {
 
       // The stale token is gone; the edited proposal now needs its own token.
       final editedToken = edited['confirmationToken'] as String;
-      final confirmed = await tool.execute(
-        request(
+      final confirmed = await confirmAndExecute(
+        tool,
+        (t) => request(
           scheduledTime: proposedTime.add(const Duration(hours: 1)),
-          confirmationToken: editedToken,
+          confirmationToken: t,
         ),
+        editedToken,
       );
       expect(confirmed['success'], isTrue);
       expect(planner.scheduleLessonCallCount, 1);
@@ -177,8 +241,10 @@ void main() {
         );
         final token = proposal['confirmationToken'] as String;
 
-        final result = await tool.execute(
-          request(scheduledTime: scheduledTime, confirmationToken: token),
+        final result = await confirmAndExecute(
+          tool,
+          (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
+          token,
         );
 
         expect(result['success'], isFalse);
@@ -200,12 +266,14 @@ void main() {
       );
       final token = proposal['confirmationToken'] as String;
 
-      final result = await tool.execute(
-        request(
+      final result = await confirmAndExecute(
+        tool,
+        (t) => request(
           scheduledTime: scheduledTime,
           durationMinutes: '45',
-          confirmationToken: token,
+          confirmationToken: t,
         ),
+        token,
       );
 
       // The LLM emitted "45" as a string; the parsed value

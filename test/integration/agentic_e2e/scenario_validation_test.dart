@@ -503,6 +503,9 @@ void main() {
       expect(plannerService.markRestDayCallCount, 0);
 
       final token = proposal['confirmationToken'] as String;
+      // The student taps Confirm in the app UI between the two turns; without
+      // this the echoed token alone commits nothing.
+      expect(tool.confirmProposal(token), isTrue);
       final confirmLlm = FakeAgentLlmService([
         'TOOL_CALL: schedule_rest_day\n'
         'ARGUMENTS: {"date": "2026-03-01T08:00:00Z", '
@@ -532,14 +535,14 @@ void main() {
         () async {
       // Reproduces the trace from dry-run-test/scenario_overworked_student.md
       // Step 4: the student asks the mentor to set a wellbeing reminder.
-      // The real WellbeingAdjustScheduleTool validates the reminder type and
-      // delegates to the onAdjust callback. This proves the tool is reachable
-      // from a realistic student utterance with argument validation.
+      // Vision §Mentor: the first call only proposes — nothing is persisted
+      // until the student taps Confirm in the app UI and the confirmed token
+      // is replayed.
       final fakeLlm = FakeAgentLlmService([
         'TOOL_CALL: wellbeing_adjust_schedule\n'
         r'ARGUMENTS: {"reminderType": "break", "time": "15:00"}',
-        'I set a break reminder for 15:00 each day. This helps prevent study '
-        'fatigue and maintains consistent focus.',
+        'I propose a break reminder for 15:00 each day. Tap Confirm and I '
+        'will apply it.',
       ]);
 
       Map<String, dynamic>? receivedArgs;
@@ -579,14 +582,29 @@ void main() {
       expect(response.toolCalls.first.toolName, 'wellbeing_adjust_schedule');
       expect(response.toolCalls.first.arguments['reminderType'], 'break');
       expect(response.toolCalls.first.arguments['time'], '15:00');
+
+      // First call is a proposal: nothing persisted.
+      final proposal = jsonDecode(response.toolCalls.first.result!)
+          as Map<String, dynamic>;
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['confirmationToken'], isA<String>());
+      expect(receivedArgs, isNull);
+
+      // The student taps Confirm in the app UI; replaying the confirmed
+      // token persists the reminder exactly once.
+      final token = proposal['confirmationToken'] as String;
+      expect(tool.confirmProposal(token), isTrue);
+      final result = await tool.execute({
+        'reminderType': 'break',
+        'time': '15:00',
+        'confirmationToken': token,
+      });
+      expect(result['success'], isTrue);
+      expect(result['reminderType'], 'break');
       expect(receivedArgs, isNotNull);
       expect(receivedArgs!['reminderType'], 'break');
       expect(receivedArgs!['time'], '15:00');
-
-      final result = jsonDecode(response.toolCalls.first.result!);
-      final resultMap = result as Map<String, dynamic>;
-      expect(resultMap['success'], isTrue);
-      expect(resultMap['reminderType'], 'break');
     });
 
     test('Step 2: streak-at-risk context IS now injected into mentor prompt', () {

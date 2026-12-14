@@ -34,6 +34,24 @@ void main() {
       );
     }
 
+    /// Drives the enforced flow: propose, record the student tapping Confirm
+    /// in the app UI, then confirm with the confirmed one-time token.
+    Future<Map<String, dynamic>> proposeAndConfirm(
+      SwitchProviderTool tool,
+      Map<String, dynamic> args,
+    ) async {
+      final proposal = await tool.execute(args);
+      expect(proposal['requiresConfirmation'], isTrue,
+          reason: 'the first call must always ask the student to confirm');
+      expect(proposal['success'], isFalse,
+          reason: 'the first call must not report the switch as done');
+      final token = proposal['confirmationToken'];
+      expect(token, isA<String>());
+      expect(tool.confirmProposal(token as String), isTrue,
+          reason: 'a live proposal must be confirmable in the UI');
+      return tool.execute({...args, 'confirmationToken': token});
+    }
+
     test('tool name is switch_provider', () {
       final tool = buildTool();
       expect(tool.name, 'switch_provider');
@@ -45,7 +63,7 @@ void main() {
       expect(tool.description, contains('switch'));
     });
 
-    test('parameters include provider (required) and optional apiKey/baseUrl/model', () {
+    test('parameters include provider, apiKey, baseUrl, model, confirmationToken', () {
       final tool = buildTool();
       final params = tool.parameters;
       expect(params['type'], 'object');
@@ -53,16 +71,73 @@ void main() {
       expect(params['properties'], containsPair('apiKey', isA<Map>()));
       expect(params['properties'], containsPair('baseUrl', isA<Map>()));
       expect(params['properties'], containsPair('model', isA<Map>()));
+      expect(params['properties'], containsPair('confirmationToken', isA<Map>()));
       expect(params['required'], contains('provider'));
       expect(params['required'], isNot(contains('apiKey')));
       expect(params['required'], isNot(contains('baseUrl')));
       expect(params['required'], isNot(contains('model')));
+      expect(params['required'], isNot(contains('confirmationToken')));
     });
 
-    test('calls onSwitch with ollama provider and model', () async {
+    test('first call only proposes — the configuration is untouched', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final proposal = await tool.execute({
+        'provider': 'ollama',
+        'model': 'llama3',
+      });
+
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['confirmationToken'], isA<String>());
+      expect(proposal['proposal'], isA<Map<String, dynamic>>());
+      expect(receivedCalls, isEmpty,
+          reason: 'no provider switch may happen before explicit confirmation');
+    });
+
+    test('a model-echoed token without UI confirmation switches nothing',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'provider': 'ollama',
+        'model': 'llama3',
+      });
+      final token = proposal['confirmationToken'] as String;
+
+      // Same-turn self-confirmation: the model echoes the token back without
+      // any student tap in the UI. Nothing may be switched.
+      final echoed = await tool.execute({
+        'provider': 'ollama',
+        'model': 'llama3',
+        'confirmationToken': token,
+      });
+
+      expect(echoed['success'], isFalse);
+      expect(echoed['requiresConfirmation'], isTrue);
+      expect(receivedCalls, isEmpty);
+
+      // The refused proposal survives, so a later real UI confirmation plus
+      // retry still switches exactly once.
+      expect(tool.confirmProposal(token), isTrue);
+      final confirmed = await tool.execute({
+        'provider': 'ollama',
+        'model': 'llama3',
+        'confirmationToken': token,
+      });
+      expect(confirmed['success'], isTrue);
+      expect(receivedCalls, hasLength(1));
+    });
+
+    test('confirmProposal returns false for an unknown token', () async {
+      final tool = buildTool();
+      expect(tool.confirmProposal('not-a-real-token'), isFalse);
+    });
+
+    test('calls onSwitch with ollama provider and model after confirmation', () async {
+      final tool = buildTool();
+
+      final result = await proposeAndConfirm(tool, {
         'provider': 'ollama',
         'model': 'llama3',
       });
@@ -80,7 +155,7 @@ void main() {
     test('ollama does not require API key', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'provider': 'ollama',
       });
 
@@ -92,7 +167,7 @@ void main() {
     test('openRouter requires API key', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'provider': 'openRouter',
         'apiKey': 'sk-test-123',
         'model': 'gemini-2.0-flash',
@@ -119,7 +194,7 @@ void main() {
     test('custom provider requires API key', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'provider': 'custom',
         'baseUrl': 'http://localhost:8080',
         'apiKey': 'sk-custom',
@@ -149,7 +224,7 @@ void main() {
 
       // The LLM might emit "OpenRouter" or "OPENROUTER" — parseProvider
       // normalizes using .normalized (trim + lowercase).
-      final result1 = await tool.execute({
+      final result1 = await proposeAndConfirm(tool, {
         'provider': 'OpenRouter',
         'apiKey': 'sk-test',
       });
@@ -159,7 +234,7 @@ void main() {
     test('reports failure when onSwitch callback fails', () async {
       final tool = buildTool(shouldSucceed: false);
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'provider': 'ollama',
       });
 
@@ -171,7 +246,7 @@ void main() {
     test('uses default model when none provided', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'provider': 'ollama',
       });
 

@@ -331,18 +331,22 @@ class MentorService {
       'AGENT SCHEDULING RULE: schedule_lesson never books a lesson on its first '
       'call. It returns requiresConfirmation=true and a confirmationToken. '
       'Present the proposed topic/time/duration to the student and ask them to '
-      'explicitly confirm. Do NOT say the lesson is booked yet. Only after the '
-      'student agrees, call schedule_lesson again with the same arguments plus '
+      'explicitly confirm in the app UI. A token you echo back yourself never '
+      'books anything: only after the student taps Confirm may you call '
+      'schedule_lesson again with the same arguments plus '
       'the confirmationToken. In agent mode no automatic confirmation dialog '
       'appears, so the chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: modify_plan and add_subject_to_plan never '
-      'change the plan on their first call either. They return '
+      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan, add_subject_to_plan, '
+      'schedule_rest_day, wellbeing_adjust_schedule, switch_provider and '
+      'switch_syllabus_focus never change anything on their first call either. '
+      'They return '
       'requiresConfirmation=true and a confirmationToken. Present the proposed '
       'pace/duration/subject change to the student and ask them to explicitly '
-      'confirm. Do NOT say the plan was changed yet. Only after the student '
-      'agrees, call the same tool again with the same arguments plus the '
+      'confirm in the app UI. A token you echo back yourself never applies '
+      'anything: only after the student taps Confirm may you call the same '
+      'tool again with the same arguments plus the '
       'confirmationToken.';
 
   String _mentorSystemPrompt() {

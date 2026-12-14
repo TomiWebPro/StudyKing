@@ -44,8 +44,8 @@ class _NoMutationPlannerService extends FakePlannerService {
   }
 }
 
-/// Drives the two-step confirmation flow: propose, then confirm with the
-/// returned one-time token.
+/// Drives the enforced confirmation flow: propose, record the student tapping
+/// Confirm in the app UI, then confirm with the confirmed one-time token.
 Future<Map<String, dynamic>> _proposeAndConfirm(
   ModifyPlanTool tool,
   Map<String, dynamic> args,
@@ -57,6 +57,8 @@ Future<Map<String, dynamic>> _proposeAndConfirm(
       reason: 'the first call must not report the change as done');
   final token = proposal['confirmationToken'];
   expect(token, isA<String>());
+  expect(tool.confirmProposal(token as String), isTrue,
+      reason: 'a live proposal must be confirmable in the UI');
   return tool.execute({...args, 'confirmationToken': token});
 }
 
@@ -164,6 +166,53 @@ void main() {
           reason: 'no plan mutation may happen before explicit confirmation');
     });
 
+    test('a model-echoed token without UI confirmation changes nothing',
+        () async {
+      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(
+        plannerService: tripwire,
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+      });
+      final token = proposal['confirmationToken'];
+
+      // Same-turn self-confirmation: the model echoes the token back without
+      // any student tap in the UI. Nothing may be applied.
+      final echoed = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+        'confirmationToken': token,
+      });
+
+      expect(echoed['success'], isFalse);
+      expect(echoed['requiresConfirmation'], isTrue);
+      expect(tripwire.mutatingCalls, 0);
+
+      // The refused proposal survives, so a later real UI confirmation plus
+      // retry still applies exactly once.
+      expect(tool.confirmProposal(token as String), isTrue);
+      final confirmed = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+        'confirmationToken': token,
+      });
+      expect(confirmed['success'], isTrue);
+      expect(tripwire.mutatingCalls, 1);
+    });
+
+    test('confirmProposal returns false for an unknown token', () async {
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      expect(tool.confirmProposal('not-a-real-token'), isFalse);
+    });
+
     test('refuses a token when the proposal arguments changed', () async {
       final tripwire = _NoMutationPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(
@@ -200,6 +249,7 @@ void main() {
         'extendDays': 3,
       });
       final token = proposal['confirmationToken'];
+      expect(tool.confirmProposal(token as String), isTrue);
 
       final first = await tool.execute({
         'action': 'extend',
@@ -344,6 +394,8 @@ void main() {
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
       });
+      expect(tool.confirmProposal(proposal['confirmationToken'] as String),
+          isTrue);
       final result = await tool.execute({
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,

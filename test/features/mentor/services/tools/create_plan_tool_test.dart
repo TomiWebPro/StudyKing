@@ -12,7 +12,99 @@ void main() {
       l10n = await AppLocalizations.delegate.load(const Locale('en'));
     });
 
-    test('returns success with plan metadata when a plan is generated',
+    /// Drives the enforced flow: propose, record the student tapping Confirm
+    /// in the app UI, then confirm with the confirmed one-time token.
+    Future<Map<String, dynamic>> proposeAndConfirm(
+      CreatePlanTool tool,
+      Map<String, dynamic> args,
+    ) async {
+      final proposal = await tool.execute(args);
+      expect(proposal['requiresConfirmation'], isTrue,
+          reason: 'the first call must always ask the student to confirm');
+      expect(proposal['success'], isFalse,
+          reason: 'the first call must not report the plan as created');
+      final token = proposal['confirmationToken'];
+      expect(token, isA<String>());
+      expect(tool.confirmProposal(token as String), isTrue,
+          reason: 'a live proposal must be confirmable in the UI');
+      return tool.execute({...args, 'confirmationToken': token});
+    }
+
+    test('first call only proposes — no plan is persisted', () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-1');
+      final planner = FakePlannerService(plan);
+      final tool = CreatePlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'course': 'Mathematics',
+        'daysValue': 7,
+        'hoursValue': 2,
+      });
+
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['confirmationToken'], isA<String>());
+      expect(proposal['proposal'], isA<Map<String, dynamic>>());
+      // The planner must not have been asked to generate anything.
+      expect(planner.lastGenerateDaysValue, isNull);
+      expect(planner.lastGenerateHoursValue, isNull);
+    });
+
+    test('a model-echoed token without UI confirmation creates nothing',
+        () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-1');
+      final planner = FakePlannerService(plan);
+      final tool = CreatePlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'course': 'Mathematics',
+        'daysValue': 7,
+        'hoursValue': 2,
+      });
+      final token = proposal['confirmationToken'] as String;
+
+      // Same-turn self-confirmation: the model echoes the token back without
+      // any student tap in the UI. Nothing may be created.
+      final echoed = await tool.execute({
+        'course': 'Mathematics',
+        'daysValue': 7,
+        'hoursValue': 2,
+        'confirmationToken': token,
+      });
+
+      expect(echoed['success'], isFalse);
+      expect(echoed['requiresConfirmation'], isTrue);
+      expect(planner.lastGenerateDaysValue, isNull);
+
+      // The refused proposal survives, so a later real UI confirmation plus
+      // retry commits exactly once.
+      expect(tool.confirmProposal(token), isTrue);
+      final confirmed = await tool.execute({
+        'course': 'Mathematics',
+        'daysValue': 7,
+        'hoursValue': 2,
+        'confirmationToken': token,
+      });
+      expect(confirmed['success'], isTrue);
+      expect(planner.lastGenerateDaysValue, equals(7));
+    });
+
+    test('confirmProposal returns false for an unknown token', () async {
+      final tool = CreatePlanTool(
+        plannerService: FakePlannerService(sampleLearningPlan()),
+        localeName: 'en',
+      );
+
+      expect(tool.confirmProposal('not-a-real-token'), isFalse);
+    });
+
+    test('returns success with plan metadata after user confirmation',
         () async {
       // Persisted plans get a fresh UUID planId distinct from studentId
       // (PlannerService._persistGeneratedPlan), so the tool must report
@@ -24,7 +116,7 @@ void main() {
         localeName: 'en',
       );
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'course': 'Mathematics',
         'daysValue': 7,
         'hoursValue': 2,
@@ -45,7 +137,7 @@ void main() {
         localeName: 'en',
       );
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'course': 'Mathematics',
         'daysValue': 7,
         'hoursValue': 2,
@@ -65,7 +157,7 @@ void main() {
         localeName: 'en',
       );
 
-      final result = await tool.execute({
+      final result = await proposeAndConfirm(tool, {
         'course': 'Mathematics',
         'daysValue': '7',
         'hoursValue': '3',

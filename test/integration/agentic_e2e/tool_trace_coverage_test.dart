@@ -1011,7 +1011,8 @@ void main() {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: switch_syllabus_focus\n'
           'ARGUMENTS: {"subjectId": "math-hl", "subjectTitle": "Math AA HL", "days": 14}',
-          'Focus switched to Math AA HL for 14 days. Subsequent scheduling and practice will default to Math.',
+          'I propose focusing on Math AA HL for 14 days. Tap Confirm and I '
+              'will apply it.',
         ]);
 
         // Recording callback so we can verify the tool invoked the focus service.
@@ -1051,6 +1052,27 @@ void main() {
         expect(response.toolCalls.first.arguments['subjectId'], 'math-hl');
         expect(response.toolCalls.first.arguments['subjectTitle'], 'Math AA HL');
         expect(response.toolCalls.first.arguments['days'], 14);
+
+        // Vision §Mentor: the first call only proposes — nothing is stored
+        // until the student taps Confirm in the app UI.
+        final proposal = jsonDecode(response.toolCalls.first.result!);
+        final proposalMap = proposal as Map<String, dynamic>;
+        expect(proposalMap['success'], isFalse);
+        expect(proposalMap['requiresConfirmation'], isTrue);
+        expect(proposalMap['confirmationToken'], isA<String>());
+        expect(receivedArgs, isNull);
+
+        // The student taps Confirm in the app UI; replaying the confirmed
+        // token stores the focus exactly once.
+        final token = proposalMap['confirmationToken'] as String;
+        expect(tool.confirmProposal(token), isTrue);
+        final result = await tool.execute({
+          'subjectId': 'math-hl',
+          'subjectTitle': 'Math AA HL',
+          'days': 14,
+          'confirmationToken': token,
+        });
+        expect(result['success'], isTrue);
 
         // The callback received the focus change request.
         expect(receivedArgs, isNotNull);
@@ -1125,8 +1147,8 @@ void main() {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: switch_provider\n'
           r'ARGUMENTS: {"provider": "ollama", "model": "llama3"}',
-          'Switched to Ollama with model llama3. You can update your default '
-          'model in Settings.',
+          'Switched to Ollama with model llama3. Tap Confirm and I will '
+          'apply the switch.',
         ]);
 
         // Recording callback so we can verify the tool invoked the provider switch.
@@ -1168,6 +1190,26 @@ void main() {
         expect(response.toolCalls.first.arguments['provider'], 'ollama');
         expect(response.toolCalls.first.arguments['model'], 'llama3');
 
+        // Vision §Mentor: the first call only proposes — nothing is switched
+        // until the student taps Confirm in the app UI.
+        final proposal = jsonDecode(response.toolCalls.first.result!);
+        final proposalMap = proposal as Map<String, dynamic>;
+        expect(proposalMap['success'], isFalse);
+        expect(proposalMap['requiresConfirmation'], isTrue);
+        expect(proposalMap['confirmationToken'], isA<String>());
+        expect(receivedArgs, isNull);
+
+        // The student taps Confirm in the app UI; replaying the confirmed
+        // token switches the provider exactly once.
+        final token = proposalMap['confirmationToken'] as String;
+        expect(tool.confirmProposal(token), isTrue);
+        final switchResult = await tool.execute({
+          'provider': 'ollama',
+          'model': 'llama3',
+          'confirmationToken': token,
+        });
+        expect(switchResult['success'], isTrue);
+
         // The callback received the provider switch request.
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!['provider'], LlmProvider.ollama);
@@ -1176,10 +1218,10 @@ void main() {
         expect(receivedArgs!['apiKey'], isNull);
       });
 
-      test('ollama switch succeeds without API key', () async {
+      test('ollama switch succeeds without API key after UI confirmation', () async {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: switch_provider\nARGUMENTS: {"provider": "ollama"}',
-          'Switched to Ollama (local, no API key required).',
+          'I propose switching to Ollama. Tap Confirm and I will apply it.',
         ]);
 
         String? receivedProvider;
@@ -1211,6 +1253,20 @@ void main() {
 
         expect(response.toolCalls, hasLength(1));
         expect(response.toolCalls.first.toolName, 'switch_provider');
+
+        final ollamaProposal = jsonDecode(response.toolCalls.first.result!)
+            as Map<String, dynamic>;
+        expect(ollamaProposal['success'], isFalse);
+        expect(ollamaProposal['requiresConfirmation'], isTrue);
+        expect(receivedProvider, isNull);
+
+        final ollamaToken = ollamaProposal['confirmationToken'] as String;
+        expect(tool.confirmProposal(ollamaToken), isTrue);
+        final ollamaResult = await tool.execute({
+          'provider': 'ollama',
+          'confirmationToken': ollamaToken,
+        });
+        expect(ollamaResult['success'], isTrue);
         expect(receivedProvider, 'ollama');
         expect(response.error, isNull);
       });
@@ -1976,9 +2032,12 @@ void main() {
         expect(resultMap['confirmationToken'], isA<String>());
         expect(plannerService.markRestDayCallCount, 0);
 
-        // Step 2: the student explicitly confirms; echoing the one-time token
-        // is the only path that reaches PlannerService.markRestDay.
+        // Step 2: the student explicitly confirms in the app UI; the UI tap
+        // (confirmProposal) plus echoing the one-time token is the only path
+        // that reaches PlannerService.markRestDay.
         final token = resultMap['confirmationToken'] as String;
+        expect(tool.confirmProposal(token), isTrue,
+            reason: 'simulates the student tapping Confirm in the app UI');
         final confirmLlm = FakeAgentLlmService([
           'TOOL_CALL: schedule_rest_day\n'
           'ARGUMENTS: {"date": "2026-02-20T10:00:00Z", '
@@ -2049,12 +2108,15 @@ void main() {
       test('reachable through AgentLoop from "set a bedtime reminder for 22:00"',
           () async {
         // Feeds a realistic student utterance through the real
-        // WellbeingAdjustScheduleTool → callback pattern.
+        // WellbeingAdjustScheduleTool → callback pattern. Vision §Mentor:
+        // the first call only proposes; the reminder is persisted only after
+        // the student taps Confirm in the app UI and the confirmed token is
+        // replayed.
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: wellbeing_adjust_schedule\n'
           r'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00"}',
-          'I set a bedtime reminder for 22:00 to help you wind down earlier. '
-          'This will trigger 10 minutes before bedtime.',
+          'I propose a bedtime reminder for 22:00. Tap Confirm and I will '
+          'set it.',
         ]);
 
         // Recording callback so we can verify the tool invoked onAdjust
@@ -2095,17 +2157,33 @@ void main() {
         expect(response.toolCalls, hasLength(1));
         expect(response.toolCalls.first.toolName, 'wellbeing_adjust_schedule');
 
+        // The first call is a proposal: the callback has not run yet.
+        final proposal = jsonDecode(response.toolCalls.first.result!);
+        final proposalMap = proposal as Map<String, dynamic>;
+        expect(proposalMap['success'], isFalse);
+        expect(proposalMap['requiresConfirmation'], isTrue);
+        expect(proposalMap['confirmationToken'], isA<String>());
+        expect(receivedArgs, isNull);
+
+        // The student taps Confirm in the app UI; replaying the confirmed
+        // token persists the reminder exactly once.
+        final token = proposalMap['confirmationToken'] as String;
+        expect(tool.confirmProposal(token), isTrue);
+        final result = await tool.execute({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'confirmationToken': token,
+        });
+
         // The tool validated and forwarded the parsed arguments to onAdjust.
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!['reminderType'], 'bedtime');
         expect(receivedArgs!['time'], '22:00');
         expect(receivedArgs!['enabled'], isTrue);
 
-        final result = jsonDecode(response.toolCalls.first.result!);
-        final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['success'], isTrue);
-        expect(resultMap['reminderType'], 'bedtime');
-        expect(resultMap['time'], '22:00');
+        expect(result['success'], isTrue);
+        expect(result['reminderType'], 'bedtime');
+        expect(result['time'], '22:00');
       });
 
       test('invalid reminderType returns failure without invoking onAdjust',
