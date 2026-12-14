@@ -30,6 +30,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeFlashcardRepository extends FlashcardRepository {
   final Map<String, Flashcard> _storage = {};
+  final List<String> deletedIds = [];
   bool failAllSaves = false;
   int? failAtIndex;
   int _saveCount = 0;
@@ -60,6 +61,13 @@ class _FakeFlashcardRepository extends FlashcardRepository {
     }
     _saveCount++;
     _storage[flashcard.id] = flashcard;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    deletedIds.add(key);
+    _storage.remove(key);
     return Result.success(null);
   }
 }
@@ -309,8 +317,26 @@ void main() {
       expect(result.error, contains('Hive write failed'));
 
       final persisted = await repo.getAll();
-      expect(persisted.data?.length, 1,
-          reason: 'only the card saved before the failure is persisted');
+      expect(persisted.data, isEmpty,
+          reason:
+              'the card saved before the failure must be rolled back, not '
+              'left as an orphan');
+      expect(repo.deletedIds, hasLength(1),
+          reason: 'rollback must delete the already-saved card');
+
+      // A retry after the failure must not duplicate the deck.
+      repo.failAtIndex = null;
+      final retry = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+      expect(retry.isSuccess, isTrue);
+      final afterRetry = await repo.getAll();
+      expect(afterRetry.data?.length, 3,
+          reason: 'retry saves the deck exactly once, with no orphan');
     });
   });
 }

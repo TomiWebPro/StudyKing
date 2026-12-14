@@ -100,6 +100,10 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       return;
     }
 
+    // The dashboard's FutureProvider caches the due count for the life of
+    // the process; refresh it so the badge reflects this review now.
+    ref.invalidate(flashcardDueCountProvider);
+
     setState(() {
       _isSaving = false;
       _reviewedCount++;
