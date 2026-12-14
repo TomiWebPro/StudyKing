@@ -81,6 +81,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   bool _statsError = false;
 
   int _lastMidSessionCapCheckMs = 0;
+  bool _starting = false;
+  bool _capDialogOpen = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -267,46 +269,52 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _checkMidSessionCap() async {
-    if (!_service.hasActiveSession) return;
+    if (!_service.hasActiveSession || _capDialogOpen) return;
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
       final exceeded = exceededResult.data ?? false;
-      if (exceeded && mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        await showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(l10n.dailyLimitReached),
-            content: Text(l10n.dailyLimitReachedBody),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(l10n.continueAnyway),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  final endResult = await _service.completeSession();
-                  if (!mounted) return;
-                  if (endResult.isFailure) {
-                    final errorL10n = AppLocalizations.of(context)!;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content: Text(errorL10n
-                              .failedToSaveSession(endResult.error ?? ''))),
-                    );
-                    return;
-                  }
-                  setState(() {});
-                },
-                child: Text(l10n.endSession),
-              ),
-            ],
-          ),
-        );
+      if (exceeded && mounted && !_capDialogOpen) {
+        _capDialogOpen = true;
+        try {
+          final l10n = AppLocalizations.of(context)!;
+          await showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.dailyLimitReached),
+              content: Text(l10n.dailyLimitReachedBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(l10n.continueAnyway),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    final endResult = await _service.completeSession();
+                    if (!mounted) return;
+                    if (endResult.isFailure) {
+                      final errorL10n = AppLocalizations.of(context)!;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                            content: Text(errorL10n
+                                .failedToSaveSession(endResult.error ?? ''))),
+                      );
+                      return;
+                    }
+                    setState(() {});
+                  },
+                  child: Text(l10n.endSession),
+                ),
+              ],
+            ),
+          );
+        } finally {
+          _capDialogOpen = false;
+        }
       }
     } catch (e) {
       _logger.w('Failed to complete session', e);
+      _capDialogOpen = false;
     }
   }
 
@@ -364,6 +372,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _startFocus() async {
+    if (_starting) return;
+    _starting = true;
+    if (mounted) setState(() {});
     try {
       final capResult = await _service.getDailyCapMinutes();
       final capMinutes = capResult.data ?? 0;
@@ -426,6 +437,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           SnackBar(content: Text(l10n.errorStartingSession(''))),
         );
       }
+    } finally {
+      _starting = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -1430,7 +1444,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               width: double.infinity,
               height: 56,
               child: FilledButton.icon(
-                onPressed: _startFocus,
+                onPressed: _starting ? null : _startFocus,
                 icon: const Icon(Icons.play_arrow),
                 label: Text(
                   l10n.focusForMinutes(_selectedMinutes),
