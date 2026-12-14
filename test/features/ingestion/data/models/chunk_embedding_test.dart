@@ -61,6 +61,36 @@ void main() {
       );
     });
 
+    test('tryFromJson returns null instead of throwing on wrong-typed fields',
+        () {
+      // Wrong-typed values throw on cast inside the try block; the catch
+      // logs and returns null so a corrupted row never blocks search.
+      expect(
+        ChunkEmbedding.tryFromJson({
+          'sourceId': 42,
+          'chunkIndex': 0,
+          'embedding': [1.0],
+        }),
+        isNull,
+      );
+      expect(
+        ChunkEmbedding.tryFromJson({
+          'sourceId': 's',
+          'chunkIndex': 'zero',
+          'embedding': [1.0],
+        }),
+        isNull,
+      );
+      expect(
+        ChunkEmbedding.tryFromJson({
+          'sourceId': 's',
+          'chunkIndex': 0,
+          'embedding': ['x'],
+        }),
+        isNull,
+      );
+    });
+
     test('tryFromJson defaults missing modelId to empty string', () {
       final parsed = ChunkEmbedding.tryFromJson({
         'sourceId': 's',

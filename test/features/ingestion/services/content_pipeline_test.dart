@@ -25,6 +25,7 @@ import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -488,6 +489,27 @@ class FakeWebScraper extends WebScraper {
   void dispose() {}
 }
 
+/// Stub semantic index whose ingest-time indexing can fail or throw, to
+/// prove pipeline indexing is best-effort (never fails the upload).
+class StubSemanticChunkIndex extends SemanticChunkIndex {
+  final Result<int>? stubResult;
+  final Object? stubError;
+  int calls = 0;
+
+  StubSemanticChunkIndex({this.stubResult, this.stubError});
+
+  @override
+  Future<Result<int>> indexSourceChunks(
+    Source source, {
+    String? embeddingModelId,
+  }) async {
+    calls++;
+    final error = stubError;
+    if (error != null) throw error;
+    return stubResult ?? Result.success(0);
+  }
+}
+
 ContentPipeline buildPipeline({
   required DocumentExtractor docExtractor,
   required FakeChunkedContentProcessor chunked,
@@ -496,6 +518,7 @@ ContentPipeline buildPipeline({
   required FakeWebScraper webScraper,
   QuestionRepository? questionRepository,
   SubjectRepository? subjectRepository,
+  SemanticChunkIndex? semanticIndex,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -509,6 +532,38 @@ ContentPipeline buildPipeline({
     chunkedProcessor: chunked,
     transcriptionModelId: 'm',
     localeName: localeName,
+    semanticIndex: semanticIndex,
+  );
+}
+
+/// Full-pipeline harness proven by the routes-extraction test, with a stub
+/// semantic index wired for best-effort ingest-time indexing assertions.
+ContentPipeline _fullPipelineWithStubIndex(StubSemanticChunkIndex stub) {
+  final topic = Topic(
+    id: 'topic-1',
+    subjectId: '',
+    title: 'Biology',
+    description: '',
+    syllabusText: '',
+  );
+  return buildPipeline(
+    docExtractor: FakeDocumentExtractor(ExtractionResult(
+      text: 'extracted text',
+      extractionMethod: 'pdf_text_direct',
+      chunks: [SourceChunk(chunkIndex: 0, text: 'chunk one text')],
+    )),
+    chunked: FakeChunkedContentProcessor(
+      ClassificationResult(topicId: 'Biology', confidence: 1.0),
+    ),
+    sourceRepo: FakeSourceRepository(),
+    topicRepo: FakeTopicRepository([topic]),
+    webScraper: FakeWebScraper(
+      Result.success(ScrapedPage(
+        content: '',
+        metadata: const PageMetadata(),
+      )),
+    ),
+    semanticIndex: stub,
   );
 }
 
@@ -543,6 +598,49 @@ void main() {
       final src = result.data!;
       expect(src.id, isNotEmpty);
       expect(sourceRepo.getStored(src.id), isNotNull);
+    });
+
+    test('best-effort chunk indexing failure does not fail the pipeline',
+        () async {
+      final stub = StubSemanticChunkIndex(
+        stubResult: Result.failure('embed unavailable'),
+      );
+      final pipeline = _fullPipelineWithStubIndex(stub);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(stub.calls, 1);
+    });
+
+    test('throwing chunk indexing does not fail the pipeline', () async {
+      final stub = StubSemanticChunkIndex(
+        stubError: StateError('index exploded'),
+      );
+      final pipeline = _fullPipelineWithStubIndex(stub);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(stub.calls, 1);
     });
 
     test('returns failure when source creation fails', () async {

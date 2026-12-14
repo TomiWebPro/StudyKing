@@ -60,6 +60,13 @@ class TestSourceRepository extends SourceRepository {
       Result.success(_store.values.toList());
 }
 
+class ThrowingSourceRepository extends TestSourceRepository {
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    throw StateError('sandbox exploded');
+  }
+}
+
 String _chunksJson(List<Map<String, dynamic>> chunks) =>
     jsonEncode(chunks);
 
@@ -226,6 +233,14 @@ void main() {
       expect(tasks.tasks.any((t) => t.feature == 'embeddings'), isTrue);
       expect(meter.getTotalTokensPerTaskType()['embeddings'] ?? 0,
           greaterThan(0));
+    });
+
+    test('searchChunks returns failure when loading sources throws',
+        () async {
+      final repo = ThrowingSourceRepository();
+      final result = await repo.searchChunks('aldol', 'stu-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('sandbox exploded'));
     });
 
     test('indexChunkEmbeddings fails when no semantic index is wired',

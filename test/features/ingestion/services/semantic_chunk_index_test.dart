@@ -1,6 +1,13 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
@@ -12,11 +19,14 @@ import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart'
 class FakeEmbeddingService extends EmbeddingService {
   final Map<String, List<double>> vectorsByText;
   final bool alwaysFail;
+  final bool alwaysThrow;
   int calls = 0;
+  String? lastModelId;
 
   FakeEmbeddingService({
     this.vectorsByText = const {},
     this.alwaysFail = false,
+    this.alwaysThrow = false,
   }) : super(apiKey: 'test-key');
 
   @override
@@ -25,6 +35,8 @@ class FakeEmbeddingService extends EmbeddingService {
     required String modelId,
   }) async {
     calls++;
+    lastModelId = modelId;
+    if (alwaysThrow) throw StateError('simulated embed throw');
     if (alwaysFail) return Result.failure('simulated embed failure');
     final vector = vectorsByText[text];
     if (vector != null) return Result.success(vector);
@@ -72,6 +84,29 @@ void main() {
     test('empty and zero-norm vectors score 0', () {
       expect(SemanticChunkIndex.cosineSimilarity([], [1.0]), 0.0);
       expect(SemanticChunkIndex.cosineSimilarity([0.0, 0.0], [1.0, 0.0]), 0.0);
+    });
+  });
+
+  group('diagnostic getters', () {
+    test('embeddingModelId, canSearchSemantically and embeddingCount', () {
+      final bare = SemanticChunkIndex(embeddingModelId: 'emb-model');
+      expect(bare.embeddingModelId, 'emb-model');
+      expect(bare.canSearchSemantically, isFalse);
+      expect(bare.embeddingCount, 0);
+      expect(bare.hasEmbeddings, isFalse);
+
+      final wired = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(),
+        initialEmbeddings: {
+          's:0': [1.0],
+        },
+      );
+      expect(wired.canSearchSemantically, isTrue);
+      expect(wired.embeddingCount, 1);
+      expect(
+        SemanticChunkIndex().embeddingModelId,
+        SemanticChunkIndex.defaultEmbeddingModelId,
+      );
     });
   });
 
@@ -175,6 +210,46 @@ void main() {
       expect(task.estimatedCost, greaterThan(0));
     });
 
+    test('passes an explicit embedding model id through to the service',
+        () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'alpha text': [1.0, 0.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      final source = _source('src-1', [
+        {'chunkIndex': 0, 'text': 'alpha text'},
+      ]);
+      final result = await index.indexSourceChunks(
+        source,
+        embeddingModelId: 'custom-emb',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(service.lastModelId, 'custom-emb');
+
+      // Empty override falls back to the configured default model.
+      await index.indexSourceChunks(source, embeddingModelId: '');
+      expect(
+        service.lastModelId,
+        SemanticChunkIndex.defaultEmbeddingModelId,
+      );
+    });
+
+    test('logs and fails when storing a chunk vector is rejected', () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'alpha text': [1.0, 0.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      // Empty source id: putEmbedding rejects it, so the chunk cannot be
+      // stored and indexing reports failure instead of silent success.
+      final source = _source('', [
+        {'chunkIndex': 0, 'text': 'alpha text'},
+      ]);
+      final result = await index.indexSourceChunks(source);
+      expect(result.isFailure, isTrue);
+      expect(service.calls, 1);
+      expect(index.hasEmbeddings, isFalse);
+    });
+
     test('returns failure when no embedding service is wired', () async {
       final index = SemanticChunkIndex();
       final source = _source('src-1', [
@@ -240,6 +315,64 @@ void main() {
       expect(meter.getTotalTokensPerTaskType()['embeddings'] ?? 0,
           greaterThan(0));
     });
+
+    test('passes an explicit embedding model id through to the service',
+        () async {
+      final service = FakeEmbeddingService();
+      final index = SemanticChunkIndex(embeddingService: service);
+      final result = await index.embedQuery(
+        'hello',
+        embeddingModelId: 'query-emb',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(service.lastModelId, 'query-emb');
+    });
+
+    test('failing embed marks the metering task failed', () async {
+      final tasks = LlmTaskManager();
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(alwaysFail: true),
+        taskManager: tasks,
+      );
+      final result = await index.embedQuery('hello');
+      expect(result.isFailure, isTrue);
+      final task =
+          tasks.tasks.singleWhere((t) => t.feature == 'embeddings');
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, contains('simulated embed failure'));
+    });
+
+    test('empty embedding vector fails the task and the query', () async {
+      final tasks = LlmTaskManager();
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(vectorsByText: {
+          'hello': [],
+        }),
+        taskManager: tasks,
+      );
+      final result = await index.embedQuery('hello');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('empty'));
+      final task =
+          tasks.tasks.singleWhere((t) => t.feature == 'embeddings');
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, contains('empty'));
+    });
+
+    test('throwing embed service fails the task instead of propagating',
+        () async {
+      final tasks = LlmTaskManager();
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(alwaysThrow: true),
+        taskManager: tasks,
+      );
+      final result = await index.embedQuery('hello');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated embed throw'));
+      final task =
+          tasks.tasks.singleWhere((t) => t.feature == 'embeddings');
+      expect(task.status, LlmTaskStatus.failed);
+    });
   });
 
   group('removeForSource', () {
@@ -258,6 +391,88 @@ void main() {
       final result = await index.removeForSource('');
       expect(result.isFailure, isTrue);
       expect(result.error, isNotEmpty);
+    });
+  });
+
+  group('Hive-backed persistence', () {
+    late Directory hiveDir;
+
+    setUp(() async {
+      hiveDir = await Directory.systemTemp.createTemp('semantic_index_test_');
+      Hive.init(hiveDir.path);
+      FlutterSecureStorage.setMockInitialValues({});
+    });
+
+    tearDown(() async {
+      await HiveInitializer.closeAll();
+      if (hiveDir.existsSync()) {
+        await hiveDir.delete(recursive: true);
+      }
+    });
+
+    test('init loads persisted vectors and skips malformed rows', () async {
+      final box = await HiveInitializer.box<dynamic>(
+        HiveBoxNames.chunkEmbeddings,
+      );
+      await box.put('s1:0', {
+        'sourceId': 's1',
+        'chunkIndex': 0,
+        'embedding': [1.0, 0.0],
+        'modelId': 'm1',
+      });
+      await box.put('bad:0', {'oops': true});
+      await box.put('junk', 'not-a-map');
+
+      final index = SemanticChunkIndex();
+      final result = await index.init();
+      expect(result.isSuccess, isTrue);
+      expect(index.embeddingFor('s1', 0), [1.0, 0.0]);
+      expect(index.embeddingCount, 1);
+    });
+
+    test('putEmbedding persists to the box and removeForSource deletes it',
+        () async {
+      final index = SemanticChunkIndex();
+      expect((await index.init()).isSuccess, isTrue);
+
+      await index.putEmbedding('s9', 3, const [0.25, 0.75]);
+      final box = Hive.box<dynamic>(HiveBoxNames.chunkEmbeddings);
+      expect(box.get('s9:3'), isNotNull);
+
+      final removed = await index.removeForSource('s9');
+      expect(removed.isSuccess, isTrue);
+      expect(index.embeddingFor('s9', 3), isNull);
+      expect(box.get('s9:3'), isNull);
+    });
+
+    test('init returns failure when the vault key no longer matches',
+        () async {
+      // Provision an encrypted box with the generated key (same pattern as
+      // hive_encryption_test), close everything, then swap the stored key:
+      // reopening the encrypted box must fail instead of truncating it.
+      final box = await HiveInitializer.box<dynamic>(
+        HiveBoxNames.chunkEmbeddings,
+      );
+      await box.put('probe', 'value');
+      await HiveInitializer.closeAll();
+
+      const storage = FlutterSecureStorage();
+      const name = 'studyking_data_key_v1';
+      final original = await storage.read(key: name);
+      expect(original, isNotNull);
+      await storage.write(
+        key: name,
+        value: base64Encode(Hive.generateSecureKey()),
+      );
+
+      final index = SemanticChunkIndex();
+      final result = await index.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
+
+      if (original != null) {
+        await storage.write(key: name, value: original);
+      }
     });
   });
 }
