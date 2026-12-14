@@ -274,7 +274,8 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         final modelId = config.model.isNotEmpty
             ? config.model
             : defaultModelForProvider(provider);
-        final llmService = LlmService(config: config);
+        final llmService = LlmService(config: config)
+          ..setStudentId(schedulerStudentId);
         mentorService = MentorService(
           database: mainDb,
           llmService: llmService,
