@@ -163,6 +163,22 @@ class _ProviderHttpError implements Exception {
   String toString() => message;
 }
 
+/// Outcome of one cancellable line read from a provider SSE stream.
+class _StreamLineRead {
+  /// The next line, or null when the source stream ended.
+  final String? line;
+
+  /// True when the task's cancel signal won the race. The caller must stop
+  /// reading and tear the stream down.
+  final bool cancelled;
+
+  const _StreamLineRead.line(String line) : this._(line, false);
+  const _StreamLineRead.done() : this._(null, false);
+  const _StreamLineRead.cancelled() : this._(null, true);
+
+  const _StreamLineRead._(this.line, this.cancelled);
+}
+
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
   static String defaultSystemPromptForLocale(String localeName) {
@@ -297,6 +313,44 @@ class LlmService {
       ms = (ms * _retryConfig.multiplier).round();
     }
     return Duration(milliseconds: ms);
+  }
+
+  /// Reads the next line from [iterator], waking early when [cancelSignal]
+  /// completes so a portal Cancel aborts the HTTP stream instead of letting
+  /// it run to completion.
+  ///
+  /// Source-stream errors are rethrown (matching `await for` semantics);
+  /// cancellation only takes effect while the read itself is still pending.
+  static Future<_StreamLineRead> _nextLineOrCancel(
+    StreamIterator<String> iterator,
+    Future<void>? cancelSignal,
+  ) async {
+    var readDone = false;
+    bool? moved;
+    Object? moveError;
+    StackTrace? moveStack;
+    await Future.any<void>([
+      iterator.moveNext().then<void>(
+        (value) {
+          readDone = true;
+          moved = value;
+        },
+        onError: (Object error, StackTrace stack) {
+          readDone = true;
+          moveError = error;
+          moveStack = stack;
+        },
+      ),
+      if (cancelSignal != null) cancelSignal.then<void>((_) {}),
+    ]);
+    if (moveError != null) {
+      Error.throwWithStackTrace(moveError!, moveStack ?? StackTrace.current);
+    }
+    if (readDone) {
+      if (moved == true) return _StreamLineRead.line(iterator.current);
+      return const _StreamLineRead.done();
+    }
+    return const _StreamLineRead.cancelled();
   }
 
   /// Attempt streaming with a backup provider if primary fails (B4)
@@ -985,6 +1039,11 @@ class LlmService {
 
   /// Finalizes a task and records usage, computing the estimated cost from the
   /// model's pricing so the LLM task-manager portal shows accurate totals.
+  ///
+  /// [_completeTask] is a no-op when the row already reached a terminal
+  /// status (e.g. the portal cancelled it mid-request), so a late provider
+  /// response can never flip a `cancelled` row back to `done` — while the
+  /// usage below is still metered exactly once per call site.
   void _recordCompletion({
     required String taskId,
     required String feature,
@@ -1001,6 +1060,30 @@ class LlmService {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
     );
+    _recordUsageOnly(
+      taskId: taskId,
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+  }
+
+  /// Meters token usage and notifies listeners without touching the task row.
+  /// Used when a stream is abandoned after emitting content (the consumer
+  /// cancelled mid-stream) so the spent tokens are still recorded exactly
+  /// once while the row keeps the status set by the parallel cancel.
+  void _recordUsageOnly({
+    required String taskId,
+    required String feature,
+    required String modelId,
+    required int inputTokens,
+    required int outputTokens,
+    String? taskType,
+    String? sessionId,
+  }) {
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
@@ -1112,6 +1195,12 @@ class LlmService {
         ) ??
         '';
     _initTask(taskId);
+    // Portal Cancel resolves this future via LlmTaskManager.cancelTask. The
+    // line loop below races it against the HTTP stream so cancellation
+    // aborts the request instead of letting it run to completion.
+    final cancelSignal = taskId.isEmpty
+        ? null
+        : _taskManager?.registerCancelCompleter(taskId)?.future;
     await _throttle();
     final url = _openRouterUrl;
     final messages = _buildMessages(
@@ -1134,6 +1223,11 @@ class LlmService {
       'stream_options': {'include_usage': true},
     });
 
+    StreamIterator<String>? lineIterator;
+    var recorded = false;
+    var failed = false;
+    String fullContent = '';
+    Map<String, dynamic>? lastUsage;
     try {
       final streamedResponse = await _httpClient
           .send(request)
@@ -1151,9 +1245,23 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      String fullContent = '';
-      Map<String, dynamic>? lastUsage;
-      await for (final line in lines) {
+      lineIterator = StreamIterator<String>(lines);
+      final iterator = lineIterator;
+      while (true) {
+        final read = await _nextLineOrCancel(iterator, cancelSignal);
+        if (read.cancelled) {
+          // Portal Cancel won: abort the HTTP stream promptly. The usage
+          // below is still recorded (the row itself is already `cancelled`,
+          // so completing it is a no-op thanks to the terminal-status guard).
+          try {
+            await iterator.cancel();
+          } catch (e) {
+            _logger.w('Failed to cancel OpenRouter stream after task cancel', e);
+          }
+          break;
+        }
+        final line = read.line;
+        if (line == null) break;
         if (line.startsWith('data: ')) {
           final dataStr = line.substring(6);
           if (dataStr == '[DONE]') break;
@@ -1195,10 +1303,34 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      recorded = true;
     } catch (e) {
+      failed = true;
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      if (lineIterator != null) {
+        try {
+          await lineIterator.cancel();
+        } catch (e) {
+          _logger.w('Failed to tear down OpenRouter stream subscription', e);
+        }
+      }
+      if (!recorded && !failed && fullContent.isNotEmpty) {
+        // The consumer abandoned the stream after emitting content (e.g. the
+        // agent loop broke on a complete tool call), so the completion record
+        // above never ran. Meter the spent tokens here while leaving the row
+        // for the cancelTask call below.
+        _recordUsageOnly(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          inputTokens: _estimateInputTokens(message, systemPrompt),
+          outputTokens: fullContent.length ~/ 4,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
@@ -1304,6 +1436,12 @@ class LlmService {
         ) ??
         '';
     _initTask(taskId);
+    // Portal Cancel resolves this future via LlmTaskManager.cancelTask. The
+    // line loop below races it against the HTTP stream so cancellation
+    // aborts the request instead of letting it run to completion.
+    final cancelSignal = taskId.isEmpty
+        ? null
+        : _taskManager?.registerCancelCompleter(taskId)?.future;
     await _throttle();
     final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
     final ollamaMessages = <Map<String, String>>[
@@ -1326,6 +1464,13 @@ class LlmService {
       'stream': true,
     });
 
+    StreamIterator<String>? lineIterator;
+    var recorded = false;
+    var failed = false;
+    String fullContent = '';
+    Map<String, dynamic>? lastUsage;
+    int? promptEvalCount;
+    int? evalCount;
     try {
       final streamedResponse = await _httpClient
           .send(request)
@@ -1343,11 +1488,23 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      String fullContent = '';
-      Map<String, dynamic>? lastUsage;
-      int? promptEvalCount;
-      int? evalCount;
-      await for (final line in lines) {
+      lineIterator = StreamIterator<String>(lines);
+      final iterator = lineIterator;
+      while (true) {
+        final read = await _nextLineOrCancel(iterator, cancelSignal);
+        if (read.cancelled) {
+          // Portal Cancel won: abort the HTTP stream promptly. The usage
+          // below is still recorded (the row itself is already `cancelled`,
+          // so completing it is a no-op thanks to the terminal-status guard).
+          try {
+            await iterator.cancel();
+          } catch (e) {
+            _logger.w('Failed to cancel Ollama stream after task cancel', e);
+          }
+          break;
+        }
+        final line = read.line;
+        if (line == null) break;
         if (line.trim().isEmpty) continue;
         try {
           final data = jsonDecode(line) as Map<String, dynamic>;
@@ -1389,10 +1546,34 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      recorded = true;
     } catch (e) {
+      failed = true;
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      if (lineIterator != null) {
+        try {
+          await lineIterator.cancel();
+        } catch (e) {
+          _logger.w('Failed to tear down Ollama stream subscription', e);
+        }
+      }
+      if (!recorded && !failed && fullContent.isNotEmpty) {
+        // The consumer abandoned the stream after emitting content (e.g. the
+        // agent loop broke on a complete tool call), so the completion record
+        // above never ran. Meter the spent tokens here while leaving the row
+        // for the cancelTask call below.
+        _recordUsageOnly(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          inputTokens: _estimateInputTokens(message, systemPrompt),
+          outputTokens: fullContent.length ~/ 4,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
@@ -1480,6 +1661,12 @@ class LlmService {
         ) ??
         '';
     _initTask(taskId);
+    // Portal Cancel resolves this future via LlmTaskManager.cancelTask. The
+    // line loop below races it against the HTTP stream so cancellation
+    // aborts the request instead of letting it run to completion.
+    final cancelSignal = taskId.isEmpty
+        ? null
+        : _taskManager?.registerCancelCompleter(taskId)?.future;
     await _throttle();
     final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
     final messages = _buildMessages(
@@ -1504,6 +1691,11 @@ class LlmService {
       'stream_options': {'include_usage': true},
     });
 
+    StreamIterator<String>? lineIterator;
+    var recorded = false;
+    var failed = false;
+    String fullContent = '';
+    Map<String, dynamic>? lastUsage;
     try {
       final streamedResponse = await _httpClient
           .send(request)
@@ -1521,9 +1713,23 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      String fullContent = '';
-      Map<String, dynamic>? lastUsage;
-      await for (final line in lines) {
+      lineIterator = StreamIterator<String>(lines);
+      final iterator = lineIterator;
+      while (true) {
+        final read = await _nextLineOrCancel(iterator, cancelSignal);
+        if (read.cancelled) {
+          // Portal Cancel won: abort the HTTP stream promptly. The usage
+          // below is still recorded (the row itself is already `cancelled`,
+          // so completing it is a no-op thanks to the terminal-status guard).
+          try {
+            await iterator.cancel();
+          } catch (e) {
+            _logger.w('Failed to cancel OpenAI stream after task cancel', e);
+          }
+          break;
+        }
+        final line = read.line;
+        if (line == null) break;
         if (line.startsWith('data: ')) {
           final dataStr = line.substring(6);
           if (dataStr == '[DONE]') break;
@@ -1565,10 +1771,34 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      recorded = true;
     } catch (e) {
+      failed = true;
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      if (lineIterator != null) {
+        try {
+          await lineIterator.cancel();
+        } catch (e) {
+          _logger.w('Failed to tear down OpenAI stream subscription', e);
+        }
+      }
+      if (!recorded && !failed && fullContent.isNotEmpty) {
+        // The consumer abandoned the stream after emitting content (e.g. the
+        // agent loop broke on a complete tool call), so the completion record
+        // above never ran. Meter the spent tokens here while leaving the row
+        // for the cancelTask call below.
+        _recordUsageOnly(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          inputTokens: _estimateInputTokens(message, systemPrompt),
+          outputTokens: fullContent.length ~/ 4,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -57,6 +58,38 @@ class _FakeHttpClient extends http.BaseClient {
       statusCode,
     );
   }
+}
+
+/// Fake HTTP client whose streamed response stays open until the test writes
+/// to [controller], so task cancellation can be observed mid-stream.
+class _HangingStreamClient extends http.BaseClient {
+  final StreamController<List<int>> controller =
+      StreamController<List<int>>();
+  int sendCount = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    sendCount++;
+    return http.StreamedResponse(controller.stream, 200);
+  }
+}
+
+/// Waits for the service under test to register its LLM task.
+Future<String> _waitForTaskId(LlmTaskManager taskManager) async {
+  for (var i = 0; i < 200; i++) {
+    if (taskManager.tasks.isNotEmpty) return taskManager.tasks.first.id;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  throw StateError('Timed out waiting for the LLM task to be created');
+}
+
+/// Waits for [condition] to hold, failing the test with [message] on timeout.
+Future<void> _waitForCondition(bool Function() condition, String message) async {
+  for (var i = 0; i < 200; i++) {
+    if (condition()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  throw StateError('Timed out: $message');
 }
 
 void main() {
@@ -2016,6 +2049,240 @@ void main() {
         final service = LlmService(config: config, httpClient: client);
         final stream = service.chatStream(message: 'Current', modelId: 'm', memory: memory);
         await expectLater(stream, emitsInOrder(['Reply', emitsDone]));
+      });
+    });
+
+    group('stream cancellation', () {
+      test('cancelling a hanging stream resolves it and keeps the task cancelled', () async {
+        final client = _HangingStreamClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final chunks = <String>[];
+        final streamDone = Completer<void>();
+        final subscription = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'cancel-hang')
+            .listen(chunks.add, onDone: streamDone.complete);
+
+        final taskId = await _waitForTaskId(taskManager);
+        expect(taskManager.tasks.first.status, LlmTaskStatus.running);
+
+        taskManager.cancelTask(taskId);
+
+        await streamDone.future.timeout(const Duration(seconds: 5));
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+        expect(chunks, isEmpty);
+        await subscription.cancel();
+      });
+
+      test('portal cancel after chunks records exactly one estimated usage record', () async {
+        final client = _HangingStreamClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        var callbackCount = 0;
+        int? callbackInput;
+        int? callbackOutput;
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+        service.onTokenUsage = (input, output, model) {
+          callbackCount++;
+          callbackInput = input;
+          callbackOutput = output;
+        };
+
+        final chunks = <String>[];
+        final streamDone = Completer<void>();
+        final subscription = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'cancel-partial')
+            .listen(chunks.add, onDone: streamDone.complete);
+
+        final taskId = await _waitForTaskId(taskManager);
+        const emitted = 'HelloChunk';
+        client.controller.add(
+          utf8.encode(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": emitted}}]})}\n',
+          ),
+        );
+        await _waitForCondition(() => chunks.isNotEmpty, 'chunk to arrive');
+        expect(chunks, [emitted]);
+
+        taskManager.cancelTask(taskId);
+
+        await streamDone.future.timeout(const Duration(seconds: 5));
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+
+        expect(usageMeter.getRecords().length, 1);
+        final record = usageMeter.getRecords().first;
+        expect(record.inputTokens, greaterThan(0));
+        expect(record.outputTokens, emitted.length ~/ 4);
+        expect(callbackCount, 1);
+        expect(callbackInput, record.inputTokens);
+        expect(callbackOutput, emitted.length ~/ 4);
+        await subscription.cancel();
+      });
+
+      test('consumer stop after two chunks records one estimated usage record', () async {
+        // Mirrors the agent loop breaking out of the stream on a complete
+        // tool call: the consumer stops listening mid-stream, so the
+        // completion record after the read loop never runs and the
+        // generator's teardown must meter the spent tokens instead.
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "ChunkOne"}}]})}\n'
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "ChunkTwo"}}]})}\n'
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "ChunkThree"}}]})}\n'
+            'data: [DONE]\n'
+            '\n',
+            200,
+          );
+        };
+
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = await service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'cancel-take')
+            .take(2)
+            .toList();
+
+        expect(chunks, ['ChunkOne', 'ChunkTwo']);
+        await _waitForCondition(
+          () =>
+              usageMeter.getRecords().length == 1 &&
+              taskManager.tasks.first.status == LlmTaskStatus.cancelled,
+          'cancelled usage record',
+        );
+        const emittedLength = 'ChunkOneChunkTwo'.length;
+        expect(
+          usageMeter.getRecords().first.outputTokens,
+          emittedLength ~/ 4,
+        );
+      });
+
+      test('consumer stop on a hanging stream records one estimated usage record', () async {
+        final client = _HangingStreamClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        late final StreamSubscription<String> subscription;
+        subscription = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'cancel-consumer')
+            .listen((chunk) {
+          chunks.add(chunk);
+          // Stop from inside the delivery while the provider generator is
+          // still parked at its yield, so teardown starts immediately.
+          // (Cancelling later, while it is parked on an open stream with no
+          // forthcoming event, defers teardown in any await-based
+          // implementation — including the pre-fix await-for loop.)
+          if (chunks.length == 1) {
+            unawaited(subscription.cancel());
+          }
+        });
+
+        await _waitForTaskId(taskManager);
+        const emitted = 'PartialData';
+        client.controller.add(
+          utf8.encode(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": emitted}}]})}\n',
+          ),
+        );
+
+        await _waitForCondition(() => chunks.isNotEmpty, 'chunk to arrive');
+
+        await _waitForCondition(
+          () =>
+              usageMeter.getRecords().length == 1 &&
+              taskManager.tasks.first.status == LlmTaskStatus.cancelled,
+          'cancelled usage record',
+        );
+        expect(usageMeter.getRecords().first.outputTokens, emitted.length ~/ 4);
+      });
+
+      test('late completion after cancel leaves a non-streaming task cancelled', () async {
+        final gate = Completer<void>();
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          await gate.future;
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Late'}}
+              ],
+              'usage': {'prompt_tokens': 4, 'completion_tokens': 6},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final pending = service.chat(message: 'Hi', modelId: 'm');
+        final taskId = await _waitForTaskId(taskManager);
+        taskManager.cancelTask(taskId);
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+
+        gate.complete();
+        final result = await pending;
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 'Late');
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
       });
     });
   });

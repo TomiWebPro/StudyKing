@@ -215,9 +215,19 @@ class LlmTaskManager {
     _notify();
   }
 
+  /// Terminal states are sticky: once a task reaches done/failed/cancelled, a
+  /// late completion, failure, or cancel must not rewrite the row. In
+  /// particular a portal Cancel followed by the still-running provider
+  /// response must leave the row `cancelled`.
+  static bool _isTerminal(LlmTaskStatus status) =>
+      status == LlmTaskStatus.done ||
+      status == LlmTaskStatus.failed ||
+      status == LlmTaskStatus.cancelled;
+
   void completeTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
+    if (_isTerminal(_tasks[idx].status)) return;
     _tasks[idx] = _tasks[idx].copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
@@ -231,6 +241,7 @@ class LlmTaskManager {
   void failTask(String taskId, String error) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
+    if (_isTerminal(_tasks[idx].status)) return;
     _tasks[idx] = _tasks[idx].copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),
@@ -246,7 +257,10 @@ class LlmTaskManager {
     if (idx == -1) return;
     final task = _tasks[idx];
     if (task.status == LlmTaskStatus.running || task.status == LlmTaskStatus.queued) {
-      task.cancelCompleter?.complete();
+      final cancelCompleter = task.cancelCompleter;
+      if (cancelCompleter != null && !cancelCompleter.isCompleted) {
+        cancelCompleter.complete();
+      }
       _tasks[idx] = task.copyWith(
         status: LlmTaskStatus.cancelled,
         endTime: DateTime.now(),

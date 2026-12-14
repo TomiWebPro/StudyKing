@@ -546,4 +546,100 @@ void main() {
       }
     });
   });
+
+  group('terminal status guards', () {
+    late LlmTaskManager guardManager;
+
+    setUp(() async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      guardManager = LlmTaskManager();
+      await guardManager.init();
+    });
+
+    test('completeTask on a cancelled task keeps it cancelled', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.cancelTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 500, estimatedCost: 0.01);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.tokensUsed, 0);
+      expect(task.endTime, isNotNull);
+    });
+
+    test('failTask on a cancelled task keeps it cancelled with no error', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.cancelTask(taskId);
+      guardManager.failTask(taskId, 'late failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.error, isNull);
+    });
+
+    test('completeTask on a done task is a no-op', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 100);
+
+      guardManager.completeTask(taskId, tokensUsed: 999);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.tokensUsed, 100);
+    });
+
+    test('failTask on a done task keeps the task done', () {
+      var failedCallbackCount = 0;
+      guardManager.onTaskFailed = (_, _) {
+        failedCallbackCount++;
+      };
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 100);
+
+      guardManager.failTask(taskId, 'late failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.error, isNull);
+      expect(failedCallbackCount, 0);
+    });
+
+    test('failTask on a failed task keeps the original error', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.failTask(taskId, 'first failure');
+
+      guardManager.failTask(taskId, 'second failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'first failure');
+    });
+
+    test('cancelTask on a failed task keeps it failed', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.failTask(taskId, 'boom');
+
+      guardManager.cancelTask(taskId);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+    });
+
+    test('cancelTask with an already-completed completer still cancels', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      final completer = guardManager.registerCancelCompleter(taskId)!;
+      completer.complete();
+
+      expect(() => guardManager.cancelTask(taskId), returnsNormally);
+      expect(guardManager.tasks.first.status, LlmTaskStatus.cancelled);
+    });
+  });
 }
