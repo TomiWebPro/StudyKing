@@ -146,7 +146,7 @@ class DocumentExtractor {
     return ExtractionResult(
       text: truncatedText,
       extractionMethod: result.extractionMethod,
-      pageCount: cappedChunks.isNotEmpty ? cappedChunks.length : result.pageCount,
+      pageCount: result.pageCount,
       ocrConfidence: result.ocrConfidence,
       transcriptionConfidence: result.transcriptionConfidence,
       durationSeconds: result.durationSeconds,
@@ -951,14 +951,7 @@ class DocumentExtractor {
 
     final body = document.findAllElements('w:body').firstOrNull;
     if (body != null) {
-      for (final child in body.childElements) {
-        final localName = child.name.local;
-        if (localName == 'p') {
-          _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
-        } else if (localName == 'tbl') {
-          buffer.writeln(_extractDocxTable(child));
-        }
-      }
+      _walkDocxBody(body, archive, buffer, footnoteBuffer, figures);
     }
 
     final footnotes = _extractDocxFootnotes(archive);
@@ -970,6 +963,78 @@ class DocumentExtractor {
     }
 
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
+  }
+
+  /// DOCX body wrappers whose content is still body content: content
+  /// controls (`sdt`/`sdtContent`), tracked insertions (`ins`), and
+  /// `smartTag`/`customXml` ranges. Paragraphs and tables nested inside
+  /// them must be extracted in document order instead of being skipped.
+  static const _docxBodyWrappers = {
+    'sdt',
+    'sdtContent',
+    'ins',
+    'smartTag',
+    'customXml',
+  };
+
+  void _walkDocxBody(
+    XmlElement parent,
+    Archive archive,
+    StringBuffer buffer,
+    StringBuffer footnoteBuffer,
+    List<SourceFigure> figures,
+  ) {
+    for (final child in parent.childElements) {
+      final localName = child.name.local;
+      if (localName == 'p') {
+        _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
+      } else if (localName == 'tbl') {
+        // Table-cell paragraphs are rendered by _extractDocxTable only,
+        // so they are not visited again here (no duplication).
+        buffer.writeln(_extractDocxTable(child));
+      } else if (_docxBodyWrappers.contains(localName)) {
+        _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+      }
+    }
+  }
+
+  /// Walks a DOCX paragraph in document order: `w:t` text verbatim,
+  /// `w:tab` -> tab, `w:br`/`w:cr` -> newline, `w:noBreakHyphen` -> `-`.
+  /// Tracked deletions (`w:del`/`w:delText`) are skipped; insertions are
+  /// kept because their runs are ordinary children of the walk.
+  static String _docxParagraphText(XmlElement paragraph) {
+    final buffer = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 't':
+          buffer.write(node.innerText);
+          return;
+        case 'tab':
+          buffer.write('\t');
+          return;
+        case 'br':
+        case 'cr':
+          buffer.write('\n');
+          return;
+        case 'noBreakHyphen':
+          buffer.write('-');
+          return;
+        case 'del':
+        case 'delText':
+          return;
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final node in paragraph.nodes) {
+      writeNode(node);
+    }
+    return buffer.toString();
   }
 
   void _extractDocxParagraph(
@@ -984,9 +1049,7 @@ class DocumentExtractor {
         paragraph.findAllElements('wp:inline').isNotEmpty ||
         paragraph.findAllElements('wp:anchor').isNotEmpty;
 
-    for (final text in paragraph.findAllElements('w:t')) {
-      buffer.write(text.innerText);
-    }
+    buffer.write(_docxParagraphText(paragraph));
 
     if (hasFootnoteRef) {
       for (final ref in paragraph.findAllElements('w:footnoteReference')) {
@@ -1024,9 +1087,7 @@ class DocumentExtractor {
       for (final cell in row.findAllElements('w:tc')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('w:p')) {
-          for (final text in paragraph.findAllElements('w:t')) {
-            cellText.write(text.innerText);
-          }
+          cellText.write(_docxParagraphText(paragraph));
         }
         cells.add(cellText.toString());
       }
@@ -1094,8 +1155,13 @@ class DocumentExtractor {
         if (id == null || id < 1) continue;
 
         final text = StringBuffer();
-        for (final t in fn.findAllElements('w:t')) {
-          text.write(t.innerText);
+        for (final paragraph in fn.findAllElements('w:p')) {
+          text.write(_docxParagraphText(paragraph));
+        }
+        if (text.isEmpty) {
+          for (final t in fn.findAllElements('w:t')) {
+            text.write(t.innerText);
+          }
         }
         if (text.isNotEmpty) {
           footnotes[id] = text.toString();

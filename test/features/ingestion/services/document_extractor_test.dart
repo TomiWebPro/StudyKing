@@ -994,6 +994,124 @@ void main() {
     });
   });
 
+  group('DocumentExtractor DOCX walker/tab-br/truncation (#689, #690, #691)',
+      () {
+    Future<String> extractDocx(String bodyXml) async {
+      final documentXml = '<w:document xmlns:w="w" xmlns:r="r">'
+          '<w:body>$bodyXml</w:body></w:document>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          utf8.encode(documentXml).length,
+          utf8.encode(documentXml),
+        ));
+      final dir = await Directory.systemTemp.createTemp('sk_docx_689');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/test.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts paragraph inside w:sdt/w:sdtContent (#689)', () async {
+      final text = await extractDocx(
+        '<w:sdt><w:sdtContent>'
+        '<w:p><w:r><w:t>ControlText</w:t></w:r></w:p>'
+        '</w:sdtContent></w:sdt>',
+      );
+
+      expect(text, contains('ControlText'));
+      expect('ControlText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('extracts paragraphs inside w:ins and w:smartTag (#689)', () async {
+      final text = await extractDocx(
+        '<w:ins><w:p><w:r><w:t>InsertedText</w:t></w:r></w:p></w:ins>'
+        '<w:smartTag><w:p><w:r><w:t>TaggedText</w:t></w:r></w:p></w:smartTag>',
+      );
+
+      expect(text, contains('InsertedText'));
+      expect(text, contains('TaggedText'));
+    });
+
+    test('does not duplicate table-cell paragraphs (#689)', () async {
+      final text = await extractDocx(
+        '<w:tbl><w:tr><w:tc>'
+        '<w:p><w:r><w:t>CellText</w:t></w:r></w:p>'
+        '</w:tc></w:tr></w:tbl>',
+      );
+
+      expect('CellText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('preserves w:tab between runs (#690)', () async {
+      final text = await extractDocx(
+        '<w:p><w:r><w:t>Name</w:t><w:tab/><w:t>Age</w:t></w:r></w:p>',
+      );
+
+      expect(text, contains('Name\tAge'));
+    });
+
+    test('preserves w:br/w:cr and w:noBreakHyphen (#690)', () async {
+      final text = await extractDocx(
+        '<w:p><w:r><w:t>Line1</w:t><w:br/><w:t>Line2</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>First</w:t><w:cr/><w:t>Second</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>well</w:t><w:noBreakHyphen/><w:t>known</w:t></w:r></w:p>',
+      );
+
+      expect(text, contains('Line1\nLine2'));
+      expect(text, contains('First\nSecond'));
+      expect(text, contains('well-known'));
+    });
+
+    test('truncated PDF keeps original page count (#691)', () async {
+      final pdfResult = PdfExtractionResult(
+        text: 'a' * (DocumentExtractor.maxCharsPerSource + 100),
+        extractionMethod: 'pdf_parsed',
+        pageCount: 42,
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(pdfResult),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_691');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      try {
+        final result = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isFalse);
+        expect(result.truncated, isTrue);
+        expect(result.pageCount, 42);
+        expect(result.pageCount, isNot(result.chunks.length));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   group('DocumentExtractor office figure extraction', () {
     test('extracts DOCX embedded image as figure and strips [img:] placeholders', () async {
       final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
