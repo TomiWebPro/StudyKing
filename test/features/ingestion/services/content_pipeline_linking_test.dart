@@ -196,6 +196,19 @@ class _FakeSubjectRepository extends SubjectRepository {
   }
 }
 
+/// Subject repository whose topic links always fail, to verify the
+/// multi-topic resolver does not report topics that were created but
+/// never linked to the subject (#340 integrity carried over on merge).
+class _FailingLinkSubjectRepository extends _FakeSubjectRepository {
+  _FailingLinkSubjectRepository(super.subjects);
+
+  @override
+  Future<Result<void>> addTopicToSubject(String subjectId, String topicId) async {
+    linkedPairs.add('$subjectId:$topicId');
+    return Result.failure('simulated subject link failure');
+  }
+}
+
 class _FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<void>> create(covariant dynamic question) async => Result.success(null);
@@ -605,6 +618,111 @@ void main() {
       // Behavioral: the pipeline stamps the originating source id on the lesson.
       expect(lessons.capturedSourceId, result.data!.id);
       expect(lessons.capturedSourceId, isNotEmpty);
+    });
+
+    test('resolveClassifiedTopics excludes topics whose subject link fails', () async {
+      final topics = _FakeTopicRepository([]);
+      final subjects = _FailingLinkSubjectRepository([Subject(id: 's1', name: 'Maths')]);
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService(['x']),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: subjects,
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+      );
+
+      final ids = await pipeline.resolveClassifiedTopics(
+        topicNames: const ['Algebra'],
+        possibleTopics: const ['Algebra'],
+        subjectId: 's1',
+      );
+
+      // The topic row was created but the subject link failed, so its id
+      // must not be reported as classified for the subject (#340).
+      expect(topics.created, hasLength(1));
+      expect(subjects.linkedPairs, hasLength(1));
+      expect(ids, isEmpty);
+    });
+
+    test('multi-chunk fallback leaves topicId empty when the subject link fails', () async {
+      final topics = _FakeTopicRepository([]);
+      final subjects = _FailingLinkSubjectRepository([Subject(id: 's1', name: 'Maths')]);
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService(['x']),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: subjects,
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        extraction: ExtractionResult(
+          text: 'algebra content',
+          extractionMethod: 'x',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'a'),
+            SourceChunk(chunkIndex: 1, text: 'b'),
+          ],
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'algebra content',
+        type: SourceType.pdf,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 's1',
+        possibleTopics: const ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The fallback created the topic but linking it to the subject
+      // failed, so no dangling topic id may land on the source (#340).
+      expect(topics.created, hasLength(1));
+      expect(result.data!.topicId, isEmpty);
+      expect(result.data!.topicIds, isEmpty);
+    });
+
+    test('syllabus reuse leaves topicId empty when relinking an existing topic fails', () async {
+      final topics = _FakeTopicRepository([
+        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: '', syllabusText: ''),
+      ]);
+      final subjects = _FailingLinkSubjectRepository([Subject(id: 's1', name: 'Maths')]);
+      final pipeline = _buildPipeline(
+        llm: _ScriptLlmService([jsonEncode(['Algebra'])]),
+        sources: _FakeSourceRepository(),
+        topics: topics,
+        subjects: subjects,
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        extraction: ExtractionResult(text: 'syllabus content', extractionMethod: 'x'),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus',
+        content: 'syllabus content',
+        type: SourceType.syllabus,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 's1',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The existing topic was found but relinking it to the subject
+      // failed, so it must not be reported as a syllabus topic (#340).
+      expect(topics.created, isEmpty);
+      expect(result.data!.topicId, isEmpty);
+      expect(result.data!.syllabusTopicIds, isEmpty);
     });
   });
 }

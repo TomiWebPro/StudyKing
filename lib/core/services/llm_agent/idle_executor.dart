@@ -62,6 +62,11 @@ PrepDeferralReason? _parseDeferralReason(Object? name) {
 class IdleTask {
   static final Logger _logger = const Logger('IdleTask');
 
+  /// Error prefix marking a prep result the tool asked to defer (e.g. a
+  /// budget or subject gate hit inside the tool). [runPrep] encodes it;
+  /// [IdleExecutor] decodes it to keep the task queued instead of failing it.
+  static const String deferrableMarker = 'deferrable:';
+
   /// Fresh and restored prep tasks share the same success and failure contract.
   static Future<Result<void>> runPrep(
     Future<Map<String, dynamic>> Function() task,
@@ -70,6 +75,9 @@ class IdleTask {
       final result = await task();
       if (result['success'] == true) return Result.success(null);
       final error = result['error'] ?? result['message'] ?? 'Prep tool returned failure';
+      if (result['deferrable'] == true) {
+        return Result.failure('$deferrableMarker $error');
+      }
       return Result.failure(error.toString());
     } catch (e, stackTrace) {
       _logger.w('Prep tool execution failed', e, stackTrace);
@@ -114,6 +122,11 @@ class IdleTask {
   bool isCompleted;
   String? error;
 
+  /// How many times this task has started execution. Incremented on every
+  /// attempt and persisted, so a failure history survives restarts and a
+  /// poisoned task can be diagnosed (and is never retried forever).
+  int attempts;
+
   /// Reason this task is currently waiting, or `null` when no gate is
   /// deferring it (e.g. it is about to run, or it already ran).
   ///
@@ -147,6 +160,7 @@ class IdleTask {
     this.isCompleted = false,
     this.error,
     this.deferredReason,
+    this.attempts = 0,
     this.estimatedInputTokens = 0,
     this.estimatedOutputTokens = 0,
   });
@@ -168,6 +182,7 @@ class IdleTask {
         'isCompleted': isCompleted,
         'error': error,
         'deferredReason': deferredReason?.name,
+        'attempts': attempts,
         'estimatedInputTokens': estimatedInputTokens,
         'estimatedOutputTokens': estimatedOutputTokens,
       };
@@ -190,6 +205,7 @@ class IdleTask {
         // A persisted deferral reason is only informational; the executor
         // re-evaluates every gate on the next poll and overwrites it then.
         deferredReason: _parseDeferralReason(json['deferredReason']),
+        attempts: (json['attempts'] as num?)?.toInt() ?? 0,
         estimatedInputTokens: (json['estimatedInputTokens'] as num?)?.toInt() ?? 0,
         estimatedOutputTokens: (json['estimatedOutputTokens'] as num?)?.toInt() ?? 0,
       );
@@ -628,6 +644,7 @@ class IdleExecutor {
 
     _isExecuting = true;
     next.isRunning = true;
+    next.attempts += 1;
     // Every gate passed: the task is no longer deferred, so the portal must
     // stop showing a pause reason for it (Vision Next-Term §4.2).
     next.deferredReason = null;
@@ -659,9 +676,28 @@ class IdleExecutor {
       final result = await next.taskFn!();
       if (result.isFailure) {
         final reason = result.error ?? 'Idle task failed';
+        if (reason.startsWith(IdleTask.deferrableMarker)) {
+          // The tool asked to be deferred (e.g. a budget/subject gate hit
+          // inside the tool): keep the task queued for a later poll and do
+          // NOT record a failed LlmTask — a deferral is not a failure.
+          _logger.d(
+            'Deferring idle task "${next.description}" (deferrable result)',
+          );
+          next.error = null;
+          if (taskId.isNotEmpty) {
+            manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
+          }
+          _persist();
+          return;
+        }
         next.error = reason;
+        // Terminal: a hard failure must never be re-selected on the next
+        // poll (previously the task stayed queued with isCompleted=false and
+        // every 30s poll re-ran it, re-spending tokens on a fresh LlmTask).
+        next.isCompleted = true;
         if (taskId.isNotEmpty) manager?.failTask(taskId, reason);
         _logger.w('Idle task failed: ${next.description}', reason);
+        _persist();
         return;
       }
       next.error = null;
@@ -723,6 +759,9 @@ class IdleExecutor {
       _persist();
     } catch (e) {
       next.error = e.toString();
+      // Terminal, like the Result.failure path above: an exception must not
+      // leave the task queued for an endless 30s retry loop.
+      next.isCompleted = true;
       if (taskId.isNotEmpty) manager?.failTask(taskId, e.toString());
       _logger.w('Idle task failed: ${next.description}', e);
       _persist();

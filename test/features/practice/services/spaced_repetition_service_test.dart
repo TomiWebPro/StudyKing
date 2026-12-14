@@ -275,6 +275,97 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data!.map((q) => q.id), ['due']);
     });
+
+    test('includes never-practiced questions (null nextReview)', () async {
+      questionRepo._storage['new'] = _makeQuestion('new');
+      questionRepo._storage['future'] =
+          _makeQuestion('future', nextReview: DateTime(2099, 1, 1));
+
+      final result = await service.getQuestionsDueForReview(
+          asOf: DateTime(2026, 1, 1));
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((q) => q.id), contains('new'));
+      expect(result.data!.map((q) => q.id), isNot(contains('future')));
+    });
+
+    test('sorts by nextReview ascending with a fixed timestamp', () async {
+      questionRepo._storage['later'] =
+          _makeQuestion('later', nextReview: DateTime(2020, 2, 1));
+      questionRepo._storage['earlier'] =
+          _makeQuestion('earlier', nextReview: DateTime(2020, 1, 1));
+
+      final first = await service.getQuestionsDueForReview(
+          asOf: DateTime(2026, 1, 1));
+      final second = await service.getQuestionsDueForReview(
+          asOf: DateTime(2026, 1, 1));
+
+      expect(first.data!.map((q) => q.id), ['earlier', 'later']);
+      expect(second.data!.map((q) => q.id), ['earlier', 'later']);
+    });
+  });
+
+  group('SpacedRepetitionService due agreement', () {
+    late FakeQuestionRepository questionRepo;
+    late SpacedRepetitionService service;
+
+    setUp(() {
+      questionRepo = FakeQuestionRepository();
+      service = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: FakeAttemptRepository(),
+      );
+    });
+
+    test('badge count equals due-list length at the same instant', () async {
+      questionRepo._storage['old'] =
+          _makeQuestion('old', nextReview: DateTime(2020, 1, 1));
+      questionRepo._storage['new'] = _makeQuestion('new');
+      questionRepo._storage['future'] =
+          _makeQuestion('future', nextReview: DateTime(2099, 1, 1));
+      questionRepo._storage['other'] = _makeQuestion(
+        'other',
+        nextReview: DateTime(2020, 1, 1),
+        subjectId: 'physics',
+      );
+
+      final dueResult =
+          await service.getQuestionsDueForReview(asOf: DateTime.now());
+      final badgeResult = await service.getSubjectDueCount('math');
+
+      final dueIds = dueResult.data!
+          .where((q) => q.subjectId == 'math')
+          .map((q) => q.id)
+          .toList();
+      expect(badgeResult.isSuccess, isTrue);
+      expect(badgeResult.data, dueIds.length);
+      expect(dueIds, containsAll(['old', 'new']));
+      expect(dueIds, isNot(contains('future')));
+    });
+
+    test('isQuestionDueForReview treats null nextReview as due', () async {
+      final result = await service.isQuestionDueForReview(
+        _makeQuestion('new'),
+        asOf: DateTime(2026, 1, 1),
+      );
+      expect(result.data, isTrue);
+    });
+
+    test('isQuestionDueForReview agrees with the due list', () async {
+      questionRepo._storage['due'] =
+          _makeQuestion('due', nextReview: DateTime(2020, 1, 1));
+      questionRepo._storage['future'] =
+          _makeQuestion('future', nextReview: DateTime(2099, 1, 1));
+      final asOf = DateTime(2026, 1, 1);
+
+      final dueResult = await service.getQuestionsDueForReview(asOf: asOf);
+      final dueIds = dueResult.data!.map((q) => q.id).toSet();
+      for (final entry in questionRepo._storage.values) {
+        final check =
+            await service.isQuestionDueForReview(entry, asOf: asOf);
+        expect(check.data, dueIds.contains(entry.id),
+            reason: 'queue and single check disagree on ${entry.id}');
+      }
+    });
   });
 
   group('SpacedRepetitionService.removeDueQuestions', () {

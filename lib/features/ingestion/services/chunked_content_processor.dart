@@ -14,7 +14,7 @@ class ChunkedContentProcessor {
   final String _feature;
   static final Logger _logger = const Logger('ChunkedContentProcessor');
 
-  static const int _maxCharsPerChunk = 3000;
+  static const int maxCharsPerChunk = 3000;
   static const int _parallelBatchSize = 3;
   static const Duration _delayBetweenBatches = Duration(milliseconds: 500);
 
@@ -54,7 +54,7 @@ class ChunkedContentProcessor {
 
   List<SourceChunk> splitIntoChunks(String text) {
     if (text.isEmpty) return [];
-    if (text.length <= _maxCharsPerChunk) {
+    if (text.length <= maxCharsPerChunk) {
       return [
         SourceChunk(chunkIndex: 0, text: text),
       ];
@@ -68,7 +68,7 @@ class ChunkedContentProcessor {
 
       for (var i = 0; i < sections.length; i++) {
         final section = sections[i];
-        if (currentBuffer.length + section.length > _maxCharsPerChunk &&
+        if (currentBuffer.length + section.length > maxCharsPerChunk &&
             currentBuffer.isNotEmpty) {
           chunks.add(SourceChunk(
             chunkIndex: chunks.length,
@@ -90,10 +90,10 @@ class ChunkedContentProcessor {
     } else {
       var start = 0;
       while (start < text.length) {
-        var end = start + _maxCharsPerChunk;
+        var end = start + maxCharsPerChunk;
         if (end < text.length) {
           final lastNewline = text.lastIndexOf('\n', end);
-          if (lastNewline > start + _maxCharsPerChunk ~/ 2) {
+          if (lastNewline > start + maxCharsPerChunk ~/ 2) {
             end = lastNewline + 1;
           }
         } else {

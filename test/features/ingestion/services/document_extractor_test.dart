@@ -11,6 +11,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 
@@ -272,6 +273,83 @@ void main() {
 
       expect(result.isError, isTrue);
       expect(result.truncated, isFalse);
+    });
+  });
+
+  group('DocumentExtractor size ceiling (chunks)', () {
+    test('caps chunks to maxCharsPerSource for oversized single-paragraph pdf text',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      // No blank lines: previously this path wrapped everything in one
+      // giant SourceChunk holding the entire raw content.
+      final longText = 'a' * (DocumentExtractor.maxCharsPerSource + 5000);
+
+      final result = await extractor.extractText(
+        rawContent: longText,
+        sourceType: SourceType.pdf,
+      );
+
+      expect(result.truncated, isTrue);
+      expect(result.text.length, DocumentExtractor.maxCharsPerSource);
+      expect(result.chunks.length, greaterThan(1));
+      for (final chunk in result.chunks) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk));
+      }
+      final total =
+          result.chunks.fold<int>(0, (sum, c) => sum + c.text.length);
+      expect(total,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      // The persisted JSON payload respects the same ceiling.
+      final persisted = SourceChunk.parse(result.chunksToJson());
+      expect(
+          persisted.fold<int>(0, (sum, c) => sum + c.text.length),
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+    });
+
+    test('packs oversized multi-paragraph pdf text into per-chunk pieces',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final paragraph = 'w' * 2000;
+      final longText = List.filled(150, paragraph).join('\n\n');
+
+      final result = await extractor.extractText(
+        rawContent: longText,
+        sourceType: SourceType.pdf,
+      );
+
+      expect(result.truncated, isTrue);
+      expect(result.text.length, DocumentExtractor.maxCharsPerSource);
+      expect(result.chunks.length, greaterThan(1));
+      for (final chunk in result.chunks) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk));
+      }
+      final total =
+          result.chunks.fold<int>(0, (sum, c) => sum + c.text.length);
+      expect(total,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+    });
+
+    test('keeps the single-chunk shape for short pdf text', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'Plain pdf text content here.',
+        sourceType: SourceType.pdf,
+      );
+
+      expect(result.truncated, isFalse);
+      expect(result.chunks.length, 1);
+      expect(result.chunks.single.text, 'Plain pdf text content here.');
     });
   });
 
