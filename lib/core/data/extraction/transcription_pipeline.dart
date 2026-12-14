@@ -1,4 +1,4 @@
-import 'dart:io' show Directory, File;
+import 'dart:io' show Directory, File, InternetAddress;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -7,12 +7,20 @@ import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
+/// Resolves a hostname to its addresses. Injectable so SSRF tests can
+/// script public/private DNS answers without touching the network.
+typedef AudioHostResolver = Future<List<InternetAddress>> Function(String host);
+
 class TranscriptionPipeline {
   final TranscriptionExtractor _extractor;
   final AsrEngine? _asrEngine;
   final LlmService? _llmService;
   final http.Client _httpClient;
+  final AudioHostResolver _hostResolver;
   static final Logger _logger = const Logger('TranscriptionPipeline');
+
+  static const _maxRedirects = 5;
+  static const _dnsTimeout = Duration(seconds: 5);
 
   static const _chunkDurationSeconds = 30;
   static const _maxAsrFileSizeBytesDefault = 25 * 1024 * 1024;
@@ -27,18 +35,25 @@ class TranscriptionPipeline {
     AsrEngine? asrEngine,
     LlmService? llmService,
     http.Client? httpClient,
+    AudioHostResolver? hostResolver,
     int? maxFileSizeBytes,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
         _httpClient = httpClient ?? http.Client(),
+        _hostResolver = hostResolver ?? InternetAddress.lookup,
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault;
 
   Future<TranscriptionResult> transcribe({
     required String rawContent,
     String? sourceUrl,
   }) async {
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl (upload screen submits '' when URL input is off)
+    // must not shadow a file:// rawContent: treat '' as absent, exactly
+    // like null (#1082).
+    final effectiveSourceUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : null;
+    final effectiveUrl = effectiveSourceUrl ?? rawContent;
 
     if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
       return _transcribeYouTube(effectiveUrl);
@@ -52,7 +67,10 @@ class TranscriptionPipeline {
       return _transcribeUrl(effectiveUrl);
     }
 
-    return _extractor.transcribeAudio(rawContent: rawContent, sourceUrl: sourceUrl);
+    return _extractor.transcribeAudio(
+      rawContent: rawContent,
+      sourceUrl: effectiveSourceUrl,
+    );
   }
 
   Future<TranscriptionResult> _transcribeYouTube(String url) async {
@@ -372,53 +390,88 @@ class TranscriptionPipeline {
   /// `WebScraper.fetchPageContent`.
   Future<String?> _downloadToTempFile(String url) async {
     File? file;
+    var currentUrl = url;
     try {
-      final request = http.Request('GET', Uri.parse(url));
-      final response = await _httpClient.send(request);
-      if (response.statusCode != 200) {
-        await response.stream.listen(null).cancel();
-        _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
-        return null;
-      }
-      if ((response.contentLength ?? 0) > maxFileSizeBytes) {
-        await response.stream.listen(null).cancel();
-        _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
-            'ceiling (content-length); aborting before buffering $url');
-        return null;
-      }
+      // SSRF guard (#1084): automatic redirects are disabled and every
+      // hop (including the first URL) is re-validated before any request
+      // to it is sent, so a public URL cannot bounce us to a private host.
+      for (var hop = 0; hop <= _maxRedirects; hop++) {
+        final uri = Uri.tryParse(currentUrl);
+        if (uri == null || !await _isAllowedAudioUrl(uri)) {
+          _logger.w('Pipeline: blocked audio URL with disallowed host '
+              '${uri?.host ?? '(unparsable)'}');
+          return null;
+        }
 
-      final contentType = response.headers['content-type'] ?? '';
-      final ext = _extensionFromContentType(contentType, url);
+        final request = http.Request('GET', uri)
+          ..followRedirects = false
+          ..maxRedirects = 0;
+        final response = await _httpClient.send(request);
 
-      final tempDir = Directory.systemTemp;
-      final fileName =
-          'downloaded_audio_${DateTime.now().millisecondsSinceEpoch}$ext';
-      final filePath = '${tempDir.path}/$fileName';
-      file = File(filePath);
-      final sink = file.openWrite();
-      try {
-        var total = 0;
-        await for (final chunk in response.stream) {
-          total += chunk.length;
-          if (total > maxFileSizeBytes) {
-            _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
-                'ceiling while streaming; aborting $url');
-            await sink.close();
-            file = null;
-            await File(filePath).delete();
+        if (_isRedirectStatus(response.statusCode)) {
+          final location = response.headers['location'];
+          await _discardStream(response);
+          if (location == null || location.isEmpty || hop == _maxRedirects) {
+            _logger.w('Pipeline: rejected audio URL redirect '
+                '(too many hops or missing location) from ${uri.host}');
             return null;
           }
-          sink.add(chunk);
+          currentUrl = uri.resolve(location).toString();
+          continue;
         }
-        await sink.close();
-      } catch (e) {
-        await sink.close();
-        rethrow;
-      }
 
-      _logger.d('Pipeline: downloaded URL to $filePath');
-      file = null;
-      return filePath;
+        if (response.statusCode != 200) {
+          await _discardStream(response);
+          _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
+          return null;
+        }
+        if ((response.contentLength ?? 0) > maxFileSizeBytes) {
+          await _discardStream(response);
+          _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
+              'ceiling (content-length); aborting before buffering $currentUrl');
+          return null;
+        }
+
+        final contentType = response.headers['content-type'] ?? '';
+        if (!_isMediaContentType(contentType, uri)) {
+          await _discardStream(response);
+          _logger.w('Pipeline: rejected non-media content-type '
+              '"${contentType.split(';').first.trim()}" from ${uri.host}');
+          return null;
+        }
+        final ext = _extensionFromContentType(contentType, currentUrl);
+
+        final tempDir = Directory.systemTemp;
+        final fileName =
+            'downloaded_audio_${DateTime.now().millisecondsSinceEpoch}$ext';
+        final filePath = '${tempDir.path}/$fileName';
+        file = File(filePath);
+        final sink = file.openWrite();
+        try {
+          var total = 0;
+          await for (final chunk in response.stream) {
+            total += chunk.length;
+            if (total > maxFileSizeBytes) {
+              _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
+                  'ceiling while streaming; aborting $currentUrl');
+              await sink.close();
+              file = null;
+              await File(filePath).delete();
+              return null;
+            }
+            sink.add(chunk);
+          }
+          await sink.close();
+        } catch (e) {
+          await sink.close();
+          rethrow;
+        }
+
+        _logger.d('Pipeline: downloaded URL to $filePath');
+        file = null;
+        return filePath;
+      }
+      return null;
     } catch (e) {
       _logger.w('Pipeline: failed to download URL', e);
       if (file != null && file.existsSync()) {
@@ -426,6 +479,150 @@ class TranscriptionPipeline {
       }
       return null;
     }
+  }
+
+  /// SSRF guard for audio URL downloads (#1084). Only public HTTPS URLs
+  /// are fetched: plaintext, userinfo, loopback/private/link-local/
+  /// reserved hosts (literal or resolved) are rejected before any
+  /// request is sent. Stricter than `isAllowedEndpoint`, which permits
+  /// any HTTPS host (including `https://127.0.0.1`) because LLM
+  /// endpoints are operator-configured, whereas audio URLs are
+  /// user-supplied content whose bytes are uploaded to an ASR provider.
+  Future<bool> _isAllowedAudioUrl(Uri uri) async {
+    if (uri.scheme != 'https' ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    final bareHost =
+        host.endsWith('.') ? host.substring(0, host.length - 1) : host;
+    if (_isBlockedHostLiteral(bareHost)) return false;
+    // IP literals were fully validated above; hostnames still need DNS.
+    if (_parseIpv4(bareHost) != null || bareHost.contains(':')) return true;
+    try {
+      final addresses = await _hostResolver(bareHost).timeout(_dnsTimeout);
+      if (addresses.isEmpty) return false;
+      // Validate every resolved address: one private answer poisons
+      // the whole hostname (DNS rebinding / round-robin guard).
+      return !addresses.any(_isBlockedAddress);
+    } catch (e, st) {
+      _logger.w(
+        'Pipeline: DNS resolution failed for audio URL host $bareHost',
+        e,
+        st,
+      );
+      return false;
+    }
+  }
+
+  bool _isBlockedHostLiteral(String host) {
+    if (host.isEmpty ||
+        host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')) {
+      return true;
+    }
+    if (host.contains(':')) {
+      final address = InternetAddress.tryParse(host);
+      return address == null || _isBlockedAddress(address);
+    }
+    final ipv4 = _parseIpv4(host);
+    if (ipv4 != null) return _isBlockedIpv4(ipv4);
+    // Non-canonical numeric IPv4 forms (127.1, 2130706433, 0x7f000001,
+    // 0177.0.0.1) must never reach a resolver that might reinterpret
+    // them as a loopback/private address.
+    if (RegExp(r'^[0-9.]+$').hasMatch(host) ||
+        RegExp(r'^0x[0-9a-f]+$').hasMatch(host) ||
+        host.split('.').any((part) => part.startsWith('0x'))) {
+      return true;
+    }
+    // Single-label names (intranet hosts) are internal by definition.
+    return !host.contains('.');
+  }
+
+  /// Strict canonical dotted-quad parse; leading zeros are rejected so
+  /// octal reinterpretations cannot slip through.
+  List<int>? _parseIpv4(String host) {
+    final parts = host.split('.');
+    if (parts.length != 4) return null;
+    final octets = <int>[];
+    for (final part in parts) {
+      if (!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(part)) return null;
+      final value = int.parse(part);
+      if (value > 255) return null;
+      octets.add(value);
+    }
+    return octets;
+  }
+
+  bool _isBlockedIpv4(List<int> b) {
+    final a = b[0];
+    final second = b[1];
+    return a == 0 || // 0.0.0.0/8 "this host on this network"
+        a == 10 || // private
+        a == 127 || // loopback
+        (a == 172 && second >= 16 && second <= 31) || // private
+        (a == 192 && second == 168) || // private
+        (a == 192 && second == 0 && b[2] == 0) || // 192.0.0.0/24
+        (a == 192 && second == 0 && b[2] == 2) || // TEST-NET-1
+        (a == 198 && second == 51 && b[2] == 100) || // TEST-NET-2
+        (a == 203 && second == 0 && b[2] == 113) || // TEST-NET-3
+        (a == 198 && (second == 18 || second == 19)) || // benchmarking
+        (a == 169 && second == 254) || // link-local (cloud metadata)
+        (a == 100 && second >= 64 && second <= 127) || // CGNAT shared
+        a >= 224; // multicast + reserved + broadcast
+  }
+
+  bool _isBlockedAddress(InternetAddress address) {
+    if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
+      return true;
+    }
+    final raw = address.rawAddress;
+    if (raw.length == 4) return _isBlockedIpv4(raw);
+    if (raw.length != 16) return true;
+    if (raw.every((byte) => byte == 0)) return true; // :: unspecified
+    final first12Zero = raw.take(12).every((byte) => byte == 0);
+    final mapped = raw.take(10).every((byte) => byte == 0) &&
+        raw[10] == 0xff &&
+        raw[11] == 0xff;
+    // ::ffff:a.b.c.d and ::a.b.c.d embed an IPv4 address to re-check.
+    if (mapped || first12Zero) {
+      return _isBlockedIpv4(raw.sublist(12));
+    }
+    return (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) || // fe80::/10
+        (raw[0] & 0xfe) == 0xfc || // fc00::/7 unique-local
+        raw[0] == 0xff || // multicast
+        (raw[0] == 0x20 &&
+            raw[1] == 0x01 &&
+            raw[2] == 0x0d &&
+            raw[3] == 0xb8); // 2001:db8::/32 documentation
+  }
+
+  bool _isRedirectStatus(int statusCode) =>
+      statusCode == 301 ||
+      statusCode == 302 ||
+      statusCode == 303 ||
+      statusCode == 307 ||
+      statusCode == 308;
+
+  bool _isMediaContentType(String contentType, Uri uri) {
+    final mediaType = contentType.split(';').first.trim().toLowerCase();
+    if (mediaType.isEmpty) {
+      final ext = p.extension(uri.path).toLowerCase();
+      return ['.mp3', '.wav', '.ogg', '.m4a', '.webm', '.mp4', '.flac', '.aac', '.opus']
+          .contains(ext);
+    }
+    return mediaType.startsWith('audio/') ||
+        mediaType.startsWith('video/') ||
+        mediaType == 'application/octet-stream' ||
+        mediaType == 'binary/octet-stream';
+  }
+
+  Future<void> _discardStream(http.StreamedResponse response) async {
+    await response.stream.listen(null).cancel();
   }
 
   String _extensionFromContentType(String contentType, String url) {
