@@ -5655,6 +5655,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Las secciones seleccionadas serán completamente sobrescritas.';
 
   @override
+  String get restoreKeepsLocalApiEndpoint =>
+      'Se mantendrá su proveedor y endpoint de IA actuales: una copia de seguridad no puede reemplazar el proveedor vinculado a su clave API almacenada.';
+
+  @override
   String get autoBackup => 'Copia de seguridad automática';
 
   @override

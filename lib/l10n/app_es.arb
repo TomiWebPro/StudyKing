@@ -7320,6 +7320,10 @@
   "@selectedBoxesWillBeOverwritten": {
     "description": "Warning about selected sections being overwritten"
   },
+  "restoreKeepsLocalApiEndpoint": "Se mantendrá su proveedor y endpoint de IA actuales: una copia de seguridad no puede reemplazar el proveedor vinculado a su clave API almacenada.",
+  "@restoreKeepsLocalApiEndpoint": {
+    "description": "Warning shown when restoring the settings section: the local AI provider/endpoints paired with the stored API key are kept instead of the backup's"
+  },
   "autoBackup": "Copia de seguridad automática",
   "@autoBackup": {
     "description": "Title for automatic backup settings"

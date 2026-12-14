@@ -3,12 +3,18 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
+import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -484,6 +490,132 @@ void main() {
 
         expect(planContext.get('current-student'), 'plan-123');
         expect(planContext.get('old-student'), isNull);
+      });
+
+      test('cross-device restore remaps badge ids to the current student',
+          () async {
+        if (!Hive.isAdapterRegistered(8)) {
+          Hive.registerAdapter(BadgeModelAdapter());
+        }
+        final badges = await Hive.openBox<BadgeModel>(HiveBoxNames.badges);
+
+        const remap = (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        );
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.badges: [
+              {
+                '_backupKey': 'first_attempt_old-student',
+                'id': 'first_attempt_old-student',
+                'studentId': 'old-student',
+                'name': 'First Attempt',
+                'description': 'Answered your first question!',
+                'iconName': 'emoji_events',
+                'category': 'milestone',
+                'unlockedAt': '2026-01-01T00:00:00.000',
+              },
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => BadgeModel.fromJson(record),
+          studentIdRemap: remap,
+        );
+
+        expect(result.error, isNull);
+        final restored = badges.get('first_attempt_current-student');
+        expect(restored, isNotNull);
+        expect(restored!.id, 'first_attempt_current-student');
+        expect(restored.studentId, 'current-student');
+        expect(badges.get('first_attempt_old-student'), isNull);
+        expect(badges.length, 1);
+
+        // BadgeService dedupes on '<definition>_<studentId>' via
+        // getBadgeMap/hasBadge: the reconciled record must be found there
+        // so the badge is not awarded again after the restore (#831).
+        final repository = BadgeRepository()..attachBox(badges);
+        final badgeMap = await repository.getBadgeMap('current-student');
+        expect(badgeMap.isSuccess, isTrue);
+        expect(badgeMap.data!.keys, ['first_attempt_current-student']);
+        expect(
+          (await repository.hasBadge(
+            'current-student',
+            'first_attempt_current-student',
+          )).data,
+          isTrue,
+        );
+      });
+
+      test('settings restore keeps the local endpoint paired with the '
+          'stored API key', () async {
+        FlutterSecureStorage.setMockInitialValues({
+          'sk_api_key': 'local-secret-key',
+          'sk_backup_api_key': 'local-backup-secret',
+        });
+        final settingsBox =
+            await Hive.openBox<dynamic>(HiveBoxNames.settings);
+        await settingsBox.put(
+          'settings',
+          SettingsBox(
+            apiBaseUrl: 'https://local.example.com/api',
+            selectedModel: 'local-model',
+            llmProviderName: 'openRouter',
+            backupLlmProviderName: 'openAI',
+            backupBaseUrl: 'https://local-backup.example.com/api',
+            backupModel: 'local-backup-model',
+          ).toJson(),
+        );
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'settings',
+                ...SettingsBox(
+                  apiBaseUrl: 'https://backup.example.com/api',
+                  selectedModel: 'backup-model',
+                  llmProviderName: 'ollama',
+                  backupLlmProviderName: 'anthropic',
+                  backupBaseUrl: 'https://other-backup.example.com/api',
+                  backupModel: 'backup-backup-model',
+                  themeMode: 1,
+                  fontSize: 20,
+                ).toJson(),
+              },
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => SettingsBox.fromJson(record).toJson(),
+        );
+
+        expect(result.error, isNull);
+        final restored =
+            Map<String, dynamic>.from(settingsBox.get('settings') as Map);
+        // Credential-bound fields stay with the local configuration the
+        // stored keys belong to...
+        expect(restored['apiBaseUrl'], 'https://local.example.com/api');
+        expect(restored['llmProviderName'], 'openRouter');
+        expect(restored['selectedModel'], 'local-model');
+        expect(restored['backupLlmProviderName'], 'openAI');
+        expect(
+          restored['backupBaseUrl'],
+          'https://local-backup.example.com/api',
+        );
+        expect(restored['backupModel'], 'local-backup-model');
+        // ...while non-credential settings still come from the backup.
+        expect(restored['themeMode'], 1);
+        expect(restored['fontSize'], 20.0);
+        // The stored keys are untouched and still paired with the local
+        // endpoints, never sent to the backup's endpoints (#828).
+        expect(
+          (await SecureApiKeyService().getApiKey()).data,
+          'local-secret-key',
+        );
+        expect(
+          (await SecureApiKeyService().getBackupApiKey()).data,
+          'local-backup-secret',
+        );
       });
     });
 

@@ -1431,7 +1431,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.importConfirmTitle),
-          content: Text(l10n.selectedBoxesWillBeOverwritten),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.selectedBoxesWillBeOverwritten),
+              if (selectedBoxes.contains(HiveBoxNames.settings)) ...[
+                const SizedBox(height: 12),
+                Text(l10n.restoreKeepsLocalApiEndpoint),
+              ],
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),

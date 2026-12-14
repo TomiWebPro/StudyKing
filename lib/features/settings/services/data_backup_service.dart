@@ -27,6 +27,8 @@ import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
     show BadgeModel;
+import 'package:studyking/features/settings/data/models/settings_box.dart'
+    show SettingsBox;
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
@@ -74,6 +76,21 @@ class DataBackupService {
   static const _tagLength = 16;
   static const passwordRequired = 'Backup_password_required';
   static const decryptionFailed = 'Decryption_failed';
+
+  /// Settings fields bound to a stored API key. A backup never carries the
+  /// keys themselves (they live in secure storage), so restoring these from
+  /// a backup would pair the local key with another configuration's
+  /// endpoint/provider. A settings restore therefore keeps the local values
+  /// for these fields and only adopts the backup's non-credential settings
+  /// (#828).
+  static const _credentialBoundSettingsFields = [
+    'apiBaseUrl',
+    'selectedModel',
+    'llmProviderName',
+    'backupLlmProviderName',
+    'backupBaseUrl',
+    'backupModel',
+  ];
 
   /// Collects data from all open Hive boxes into a map of box name → records.
   Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
@@ -135,6 +152,13 @@ class DataBackupService {
   /// `agent_profile_<id>`). Without the remap those records would restore
   /// under the old key and become invisible to the current student.
   ///
+  /// Badge records (`<definition>_<studentId>` ids, stored under the same
+  /// key) are rewritten to the current student id under the remap, so
+  /// `BadgeService` dedupe finds them instead of re-awarding duplicates
+  /// (#831). Restored settings records keep the local values of the
+  /// credential-bound fields in [_credentialBoundSettingsFields] so a
+  /// stored API key is never re-paired with a backup's endpoint (#828).
+  ///
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
   /// rolled back to their snapshots before the failure is returned.
@@ -156,6 +180,12 @@ class DataBackupService {
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
           final storedKey = record.remove('_backupKey');
+          if (entry.key == HiveBoxNames.badges && studentIdRemap != null) {
+            _reconcileBadgeRecord(record, studentIdRemap);
+          }
+          if (entry.key == HiveBoxNames.settings) {
+            _reconcileSettingsRecord(record, target);
+          }
           Object? key = switch ((
             entry.key,
             record['studentId'],
@@ -225,7 +255,86 @@ class DataBackupService {
     if (boxName == HiveBoxNames.agentMemory && storedKey is String) {
       return _remapAgentMemoryKey(storedKey, previousId, currentId);
     }
+    if (boxName == HiveBoxNames.badges && storedKey is String) {
+      return _remapStudentSuffix(storedKey, previousId, currentId);
+    }
     return storedKey;
+  }
+
+  /// Rewrites `<prefix>_<previousId>` to `<prefix>_<currentId>`; values that
+  /// do not carry the previous student id as their suffix are unchanged.
+  static String _remapStudentSuffix(
+    String value,
+    String previousId,
+    String currentId,
+  ) {
+    if (previousId.isEmpty || previousId == currentId) return value;
+    if (!value.endsWith('_$previousId')) return value;
+    return '${value.substring(0, value.length - previousId.length - 1)}'
+        '_$currentId';
+  }
+
+  /// Rewrites a restored badge's `studentId` and composite `id`
+  /// (`<definition>_<studentId>`, the shape `BadgeService` dedupes on) from
+  /// the previous student id to the current one (#831).
+  static void _reconcileBadgeRecord(
+    Map<String, dynamic> record,
+    ({String previousId, String currentId}) remap,
+  ) {
+    final (:previousId, :currentId) = remap;
+    if (previousId.isEmpty || previousId == currentId) return;
+    if (record['studentId'] == previousId) {
+      record['studentId'] = currentId;
+    }
+    final id = record['id'];
+    if (id is String) {
+      record['id'] = _remapStudentSuffix(id, previousId, currentId);
+    }
+  }
+
+  /// Keeps the local credential-bound settings fields (endpoint, provider
+  /// and model for the primary and backup configurations) when a settings
+  /// record is restored, so the API key in secure storage stays paired
+  /// with the endpoint it was entered for (#828). Any credential material
+  /// a record might carry is dropped: keys only ever live in secure
+  /// storage, never in a backup.
+  static void _reconcileSettingsRecord(
+    Map<String, dynamic> record,
+    RestoreTarget target,
+  ) {
+    record.remove('apiKey');
+    record.remove('backupApiKey');
+    final local = _localSettingsFields(target);
+    if (local == null) return;
+    for (final field in _credentialBoundSettingsFields) {
+      if (local.containsKey(field)) record[field] = local[field];
+    }
+  }
+
+  /// Reads the credential-bound fields of the settings record currently in
+  /// [target] (the pre-restore state), or null when there is no local
+  /// settings record to preserve (e.g. a fresh install with nothing stored,
+  /// where no key can be re-paired). Legacy boxes that stored individual
+  /// keys instead of a single `settings` record are honoured too.
+  static Map<String, dynamic>? _localSettingsFields(RestoreTarget target) {
+    final all = target.readAll();
+    final stored = all['settings'];
+    final Map<String, dynamic> local;
+    if (stored is SettingsBox) {
+      local = stored.toJson();
+    } else if (stored is Map) {
+      local = Map<String, dynamic>.from(stored);
+    } else {
+      local = {
+        for (final field in _credentialBoundSettingsFields)
+          if (all[field] is String) field: all[field],
+      };
+    }
+    final fields = {
+      for (final field in _credentialBoundSettingsFields)
+        if (local[field] is String) field: local[field],
+    };
+    return fields.isEmpty ? null : fields;
   }
 
   /// Rewrites the student-id segment of an agent-memory storage key.
