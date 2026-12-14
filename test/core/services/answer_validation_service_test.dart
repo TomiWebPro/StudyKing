@@ -208,6 +208,36 @@ void main() {
       expect(result.isCorrect, isTrue);
     });
 
+    test('multi-select practice encoding grades fully correct selection', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'A,B');
+      final result = service.validateWithMarkscheme(
+        'A||B',
+        QuestionType.multiChoice,
+        markscheme,
+      );
+      expect(result.isCorrect, isTrue);
+    });
+
+    test('multi-select practice encoding grades partial selection incorrect', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'A,B');
+      final result = service.validateWithMarkscheme(
+        'A',
+        QuestionType.multiChoice,
+        markscheme,
+      );
+      expect(result.isCorrect, isFalse);
+    });
+
+    test('multi-select practice encoding is order insensitive', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'A,B');
+      final result = service.validateWithMarkscheme(
+        'B||A',
+        QuestionType.multiChoice,
+        markscheme,
+      );
+      expect(result.isCorrect, isTrue);
+    });
+
     test('returns incorrect for canvas drawing answer via validateAnswerForQuestion (string input is not valid canvas data)', () {
       final question = _question(
         id: 'q-canvas',

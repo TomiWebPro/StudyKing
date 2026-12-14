@@ -445,7 +445,10 @@ class QuestionAnswerValidator {
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
         );
       case QuestionType.multiChoice:
-        final userAnswers = userAnswer.split(',').map((a) => a.normalized).toList();
+        // Practice multi-select answers are joined with '||' (see
+        // PracticeSessionQuestionCard), while markschemes use ','. Accept
+        // both delimiters on the user side for backward compatibility.
+        final userAnswers = userAnswer.split(RegExp(r'\|\||,')).map((a) => a.normalized).toList();
         final correctAnswers = markscheme.correctAnswer.split(',').map((a) => a.normalized).toList();
         final isAllCorrect = userAnswers.every((a) => correctAnswers.contains(a)) &&
             correctAnswers.every((a) => userAnswers.contains(a));
