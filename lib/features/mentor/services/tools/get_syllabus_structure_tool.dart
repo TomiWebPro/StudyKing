@@ -309,16 +309,21 @@ class GetSyllabusStructureTool extends AgentTool {
       'description': topic.description,
     };
 
-    if (includePrerequisites && dependency != null) {
-      entry['prerequisites'] = dependency.prerequisites;
-      entry['downstreamTopics'] = dependency.downstreamTopics;
-      entry['estimatedMinutes'] = dependency.estimatedMinutes;
-      final isReady = dependency.isReady(completedTopicIds, null);
-      entry['isReady'] = isReady;
-      if (!isReady && dependency.prerequisites.isNotEmpty) {
-        entry['blockedBy'] = dependency.prerequisites
-            .where((p) => !completedTopicIds.contains(p))
-            .toList();
+    if (includePrerequisites) {
+      if (dependency != null) {
+        entry['prerequisites'] = dependency.prerequisites;
+        entry['downstreamTopics'] = dependency.downstreamTopics;
+        entry['estimatedMinutes'] = dependency.estimatedMinutes;
+        final isReady = dependency.isReady(completedTopicIds, null);
+        entry['isReady'] = isReady;
+        if (!isReady && dependency.prerequisites.isNotEmpty) {
+          entry['blockedBy'] = dependency.prerequisites
+              .where((p) => !completedTopicIds.contains(p))
+              .toList();
+        }
+      } else {
+        // No dependency record means no prerequisites: the topic is ready.
+        entry['isReady'] = true;
       }
     }
 
@@ -350,7 +355,8 @@ class GetSyllabusStructureTool extends AgentTool {
       }
 
       if (hasAnyPrerequisites) {
-        if (entry['isReady'] == true) {
+        // A missing isReady (no dependency record) means no prerequisites.
+        if ((entry['isReady'] as bool?) ?? true) {
           final explanation =
               'Ready to study — all prerequisites for $topicId are complete.';
           return {'topicId': topicId, 'explanation': explanation};
