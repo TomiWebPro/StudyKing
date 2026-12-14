@@ -138,7 +138,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         type: FileType.custom,
         allowedExtensions: [
           'pdf', 'txt', 'md', 'jpg', 'jpeg', 'png', 'docx', 'epub',
-          'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
+          'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm', 'csv', 'gift',
         ],
         withData: false,
         allowMultiple: true,
@@ -638,6 +638,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       case 'docx':
       case 'epub':
       case 'md':
+      case 'csv':
+      case 'gift':
         return SourceType.document;
       case 'jpg':
       case 'jpeg':

@@ -21,6 +21,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+import 'package:studyking/features/ingestion/services/question_bank_importer.dart';
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -278,6 +279,27 @@ class DocumentExtractor {
       if (file.existsSync()) {
         try {
           final bytes = file.readAsBytesSync();
+          // Structured question banks never fall through to generic
+          // file_read: CSV/GIFT files are returned with a bank method so
+          // ContentPipeline routes them to QuestionBankImporter.
+          final bankExtension = filePath.split('.').last.normalized;
+          if (bankExtension == 'csv' || bankExtension == 'gift') {
+            final bankText = utf8.decode(bytes, allowMalformed: true).trim();
+            if (bankText.isEmpty) {
+              return ExtractionResult(
+                text: '',
+                extractionMethod: '${bankExtension}_bank_empty',
+                errorMessage: 'Question bank file is empty.',
+              );
+            }
+            final chunks = _chunkContent(bankText);
+            return ExtractionResult(
+              text: bankText,
+              extractionMethod: '${bankExtension}_bank',
+              pageCount: chunks.isNotEmpty ? chunks.length : null,
+              chunks: chunks,
+            );
+          }
           final isZip = bytes.length >= 4 &&
               bytes[0] == 0x50 && bytes[1] == 0x4B &&
               bytes[2] == 0x03 && bytes[3] == 0x04;
@@ -358,6 +380,19 @@ class DocumentExtractor {
           _logger.w('Failed to read file: $e');
         }
       }
+    }
+
+    // Pasted/inline bank content (not a file:// path) is also routed to
+    // the structured path instead of generic pdf_text_direct.
+    final bankFormat = QuestionBankImporter.formatForContent(rawContent);
+    if (bankFormat != null) {
+      final chunks = _chunkContent(rawContent);
+      return ExtractionResult(
+        text: rawContent,
+        extractionMethod: '${bankFormat}_bank',
+        pageCount: chunks.isNotEmpty ? chunks.length : null,
+        chunks: chunks,
+      );
     }
 
     final chunks = _chunkContent(rawContent);

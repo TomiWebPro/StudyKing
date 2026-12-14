@@ -25,6 +25,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
+import 'package:studyking/features/ingestion/services/question_bank_importer.dart';
 
 typedef QuestionValidator = bool Function(Map<String, dynamic> questionData);
 typedef ProcessingProgressCallback = void Function(ProcessingStatus status, String stageDescription);
@@ -42,6 +43,7 @@ class ContentPipeline {
   final DocumentExtractor _documentExtractor;
   final WebScraper _webScraper;
   final ChunkedContentProcessor _chunkedProcessor;
+  final QuestionBankImporter _questionBankImporter;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -59,6 +61,7 @@ class ContentPipeline {
     DocumentExtractor? documentExtractor,
     WebScraper? webScraper,
     ChunkedContentProcessor? chunkedProcessor,
+    QuestionBankImporter? questionBankImporter,
     required String transcriptionModelId,
     required String localeName,
     AsrEngine? asrEngine,
@@ -75,6 +78,11 @@ class ContentPipeline {
         _webScraper = webScraper ?? WebScraper(),
         _chunkedProcessor = chunkedProcessor ??
             ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
+        _questionBankImporter = questionBankImporter ??
+            QuestionBankImporter(
+              questionRepository: questionRepository,
+              topicRepository: topicRepository,
+            ),
         _localeName = localeName,
         _feature = feature;
 
@@ -300,6 +308,75 @@ class ContentPipeline {
         return Result.failure(extractionSave.error);
       }
       _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
+
+      // Structured bank path: CSV/GIFT files never go through LLM
+      // classification/summarisation/generation. They are parsed into
+      // validated Questions linked to this source instead.
+      final bankFormat = ContentPipeline.bankFormatForRun(
+        extractionMethod: extractionResult.extractionMethod,
+        content: content,
+        extractedText: extractionResult.text,
+      );
+      if (bankFormat != null) {
+        onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
+        updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
+        if (oldQuestionIds.isNotEmpty) {
+          for (final oldId in oldQuestionIds) {
+            final deleteResult = await _questionRepository.delete(oldId);
+            if (deleteResult.isFailure) {
+              _logger.w(
+                'Failed to delete stale question $oldId',
+                deleteResult.error,
+              );
+              return Result.failure(deleteResult.error);
+            }
+          }
+        }
+        final bankText = extractionResult.text.isNotEmpty
+            ? extractionResult.text
+            : content;
+        final bankResult = await importBankQuestions(
+          rawContent: bankText,
+          format: bankFormat,
+          subjectId: subjectId,
+          topicId: topicId,
+          sourceId: sourceId,
+        );
+        if (bankResult.isFailure) {
+          final failed = updated.copyWith(
+            processingStatus: ProcessingStatus.failed.name,
+            errorMessage: bankResult.error ?? 'Bank import failed',
+          );
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            _logger.w(
+              'Failed to persist failed bank source ${source.id}',
+              failedSave.error,
+            );
+          }
+          _logger.w('Bank import failed for source ${source.id}', bankResult.error);
+          return Result.failure(bankResult.error);
+        }
+        final bankQuestions = bankResult.data ?? [];
+        final bankTopicId = bankQuestions.isNotEmpty ? bankQuestions.first.topicId : updated.topicId;
+        updated = updated.copyWith(
+          topicId: bankTopicId,
+          generatedQuestionIds: bankQuestions.map((q) => q.id).toList(),
+          summary: 'Imported ${bankQuestions.length} questions from $bankFormat bank.',
+        );
+        final bankSave = await _saveSource(updated);
+        if (bankSave.isFailure) {
+          return Result.failure(bankSave.error);
+        }
+        onProgress?.call(ProcessingStatus.completed, _l10n.pipelineStageComplete);
+        updated = _updateStatus(updated, ProcessingStatus.completed);
+        final completionSave = await _saveSource(updated);
+        if (completionSave.isFailure) {
+          return Result.failure(completionSave.error);
+        }
+        _logger.d('Bank import complete for source ${updated.id}: ${bankQuestions.length} questions');
+        return Result.success(updated);
+      }
 
       final textToClassify = extractionResult.text.isNotEmpty
           ? extractionResult.text
@@ -637,6 +714,55 @@ class ContentPipeline {
   Future<Result<String>> fetchAndScrapeUrl(String url) async {
     final result = await _webScraper.fetchPageContent(url);
     return result.map((page) => page.content);
+  }
+
+  /// Structured question-bank import (CSV / GIFT) producing validated
+  /// [Question] models linked to [sourceId] (and [subjectId]/[topicId]).
+  Future<Result<List<Question>>> importBankQuestions({
+    required String rawContent,
+    required String format,
+    required String subjectId,
+    required String topicId,
+    required String sourceId,
+  }) async {
+    try {
+      final result = await _questionBankImporter.importFromContent(
+        rawContent: rawContent,
+        format: format,
+        subjectId: subjectId,
+        topicId: topicId,
+        sourceId: sourceId,
+      );
+      if (result.isFailure) {
+        _logger.w('Bank import failed for source $sourceId', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Bank import failed for source $sourceId', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Bank format for a pipeline run: the extractor's bank method wins, then
+  /// the `file://` extension, then inline-content sniffing. Returns
+  /// `'csv'` / `'gift'` or `null` when this is not a bank run.
+  static String? bankFormatForRun({
+    required String extractionMethod,
+    required String content,
+    required String extractedText,
+  }) {
+    final method = extractionMethod.normalized;
+    if (method.startsWith('csv_bank') || method == 'csv_bank') return 'csv';
+    if (method.startsWith('gift_bank') || method == 'gift') return 'gift';
+    if (content.startsWith('file://')) {
+      final fileName = content.substring(7);
+      final fromName = QuestionBankImporter.formatForFileName(fileName);
+      if (fromName != null) return fromName;
+    }
+    final sniffed = QuestionBankImporter.formatForContent(
+      extractedText.isNotEmpty ? extractedText : content,
+    );
+    return sniffed;
   }
 
   Source _updateStatus(Source source, ProcessingStatus status) {
