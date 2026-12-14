@@ -198,7 +198,24 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 class _FakeSessionRepo extends SessionRepository {
 
   @override
+  Future<Result<List<Session>>> getAll() async => Result.success([]);
+
+  @override
   Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+}
+
+/// Session repo holding fixed sessions and running the REAL
+/// [SessionRepository.getTodayDurationMs] (interval-clipped to the fixed
+/// clock's day) over [getAll], used to regression-test that a still-running
+/// session counts toward the overwork total (#879).
+class _StoredSessionRepo extends SessionRepository {
+  final List<Session> _sessions;
+
+  _StoredSessionRepo(this._sessions, {required DateTime fixedNow})
+      : super(clock: _FixedClock(fixedNow));
+
+  @override
+  Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
 }
 
 /// Session repo stub whose today-duration read always fails, used to
@@ -705,6 +722,81 @@ void main() {
         // Reports today's 5 hours, not the 87.4h all-time cumulative.
         expect(result.data!.first.hoursStudied, 5.0);
         expect(result.data!.first.hoursStudied, isNot(87.4));
+      });
+
+      test('fires when a still-running session has already passed the threshold today', () async {
+        // Regression (#879): at the 21:00 evening check a session running
+        // since 16:00 is persisted with actualDurationMs == 0, so summing
+        // persisted durations contributed 0h and no nudge ever fired.
+        final runningScheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _StoredSessionRepo(
+            [
+              Session(
+                id: 'running-1',
+                studentId: 'test-student',
+                startTime: DateTime(2024, 6, 15, 16, 0),
+                endTime: null,
+                actualDurationMs: 0,
+                status: SessionStatus.inProgress,
+              ),
+            ],
+            fixedNow: DateTime(2024, 6, 15, 21, 0),
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await runningScheduler.getOverworkNudge('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, hasLength(1));
+        expect(result.data!.first.nudgeType, 'overwork');
+        expect(result.data!.first.hoursStudied, closeTo(5.0, 0.01));
+      });
+
+      test('does not fire for a planned lesson today that never started', () async {
+        final plannedScheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _StoredSessionRepo(
+            [
+              Session(
+                id: 'planned-1',
+                studentId: 'test-student',
+                startTime: DateTime(2024, 6, 15, 10, 0),
+                endTime: null,
+                actualDurationMs: 0,
+                status: SessionStatus.planned,
+              ),
+            ],
+            fixedNow: DateTime(2024, 6, 15, 21, 0),
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await plannedScheduler.getOverworkNudge('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, isEmpty);
       });
     });
 
