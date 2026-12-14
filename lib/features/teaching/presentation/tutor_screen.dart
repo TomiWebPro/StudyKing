@@ -29,6 +29,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
+import '../services/voice_input_service.dart';
 import '../data/models/lesson_plan_model.dart';
 import 'widgets/chat_bubble.dart';
 import 'widgets/lesson_progress_bar.dart';
@@ -101,6 +102,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   LessonPlan? _lessonPlan;
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
+  final VoiceInputService _voiceInputService = VoiceInputService();
 
   @override
   bool get wantKeepAlive => true;
@@ -544,7 +546,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _onTranscriptionSubmitted(String text) {
-    _textController.text = text;
+    final prepared = _voiceInputService.prepareTranscript(text);
+    if (prepared.isFailure) {
+      _logger.w('Ignored voice transcript: ${prepared.error}');
+      return;
+    }
+    _textController.text = prepared.data!;
     _sendMessage();
   }
 

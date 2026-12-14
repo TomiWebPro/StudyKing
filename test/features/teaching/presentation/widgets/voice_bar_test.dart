@@ -11,6 +11,10 @@ class FakeVoiceService extends VoiceService {
   bool _fakeIsAvailable = true;
   final StreamController<String> _transcriptionCtrl =
       StreamController<String>.broadcast();
+  final StreamController<bool> _listeningCtrl =
+      StreamController<bool>.broadcast();
+  final StreamController<String?> _errorCtrl =
+      StreamController<String?>.broadcast();
   bool requestPermissionCalled = false;
   String? lastLocaleName;
   bool _fakePermissionResult = true;
@@ -23,6 +27,12 @@ class FakeVoiceService extends VoiceService {
 
   @override
   Stream<String> get transcribedText => _transcriptionCtrl.stream;
+
+  @override
+  Stream<bool> get listeningState => _listeningCtrl.stream;
+
+  @override
+  Stream<String?> get lastError => _errorCtrl.stream;
 
   @override
   Future<Result<void>> startListening({String? localeName}) async {
@@ -46,6 +56,14 @@ class FakeVoiceService extends VoiceService {
     _transcriptionCtrl.add(text);
   }
 
+  void emitListening(bool listening) {
+    _listeningCtrl.add(listening);
+  }
+
+  void emitError(String message) {
+    _errorCtrl.add(message);
+  }
+
   void setAvailable(bool available) {
     _fakeIsAvailable = available;
   }
@@ -57,6 +75,8 @@ class FakeVoiceService extends VoiceService {
   @override
   void dispose() {
     _transcriptionCtrl.close();
+    _listeningCtrl.close();
+    _errorCtrl.close();
     super.dispose();
   }
 }
@@ -758,6 +778,64 @@ void main() {
         (w) => w is CustomPaint && w.size.width == 24 && w.size.height == 24,
       );
       expect(waveformPaint2, findsOneWidget);
+    });
+
+    testWidgets('engine auto-stop syncs mic icon without a second tap', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+
+      // Engine reports done on its own (pause timeout): the bar must
+      // mirror it so the icon never goes stale.
+      controller.emitListening(false);
+      await tester.pump();
+
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('engine error surfaces a user-visible message', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      controller.emitError('Speech recognition error');
+      await tester.pump();
+
+      expect(find.text('Speech recognition error'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('whitespace-only transcript is never submitted', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+          reduceMotion: true,
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      controller.addTranscription('   ');
+      await tester.pump();
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      expect(submitted, isEmpty);
     });
   });
 }
