@@ -246,9 +246,16 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
             ? baseUrl
             : defaultBaseUrlForProvider(provider);
+        // Custom has no safe default host: switching to it without an
+        // explicit base URL is rejected before any state changes, so the
+        // new key is never paired with another provider's endpoint (#985).
+        if (provider == LlmProvider.custom && effectiveBaseUrl.isEmpty) {
+          return Result.failure('Base URL required for custom provider');
+        }
         if (effectiveBaseUrl.isNotEmpty &&
             !isAllowedEndpoint(effectiveBaseUrl,
-                ollama: provider == LlmProvider.ollama)) {
+                ollama: provider == LlmProvider.ollama,
+                local: provider == LlmProvider.custom)) {
           return Result.failure('Insecure provider endpoint');
         }
         // All validation passed: apply the switch atomically so the new key
