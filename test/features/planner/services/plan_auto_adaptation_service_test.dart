@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/services/plan_auto_adaptation_service.dart';
@@ -9,6 +10,20 @@ class _FakeClock implements Clock {
 
   @override
   DateTime now() => nowValue;
+}
+
+class _ThrowingClock implements Clock {
+  @override
+  DateTime now() => throw Exception('clock exploded');
+}
+
+class _ThrowingGate extends ConfirmationGate {
+  @override
+  String propose(Map<String, dynamic> args) => throw Exception('gate exploded');
+
+  @override
+  bool consume(String token, Map<String, dynamic> args) =>
+      throw Exception('gate exploded');
 }
 
 void main() {
@@ -75,9 +90,44 @@ void main() {
       final result = await service.buildProposal(
         missedMinutes: -50,
         missedLessonsCount: -2,
+        daysSinceLastActivity: -3,
       );
       expect(result.isSuccess, isTrue);
       expect(result.data, isNull);
+    });
+
+    test('proposes redistribute-all for 3-6 day absence with missed work', () async {
+      final service = PlanAutoAdaptationService(
+        clock: _FakeClock(DateTime(2026, 12, 14)),
+      );
+      final result = await service.buildProposal(
+        deviation: const AbsenceDeviation(daysSinceLastActivity: 4),
+        missedMinutes: 60,
+        missedLessonsCount: 1,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.kind, PlanAutoProposalKind.redistribute);
+      expect(result.data!.strategy, 'all');
+      expect(result.data!.reasonCode, 'absence');
+      expect(result.data!.missedDays, 4);
+    });
+
+    test('proposes extend for 3-6 day absence without missed minutes', () async {
+      final service = PlanAutoAdaptationService(
+        clock: _FakeClock(DateTime(2026, 12, 14)),
+      );
+      final result = await service.buildProposal(
+        deviation: const AbsenceDeviation(daysSinceLastActivity: 5),
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.kind, PlanAutoProposalKind.extend);
+      expect(result.data!.strategy, 'extend:5');
+    });
+
+    test('returns failure (not throw) when the clock throws', () async {
+      final service = PlanAutoAdaptationService(clock: _ThrowingClock());
+      final result = await service.buildProposal(missedMinutes: 60);
+      expect(result.isFailure, isTrue);
     });
   });
 
@@ -146,6 +196,66 @@ void main() {
       final result = await service.confirmProposal(token, edited);
       expect(result.isSuccess, isTrue);
       expect(result.data, isFalse);
+    });
+
+    test('staging the same proposal twice reuses the token (idempotent)', () async {
+      final service = PlanAutoAdaptationService(
+        clock: _FakeClock(DateTime(2026, 12, 14)),
+      );
+      const proposal = PlanAutoProposal(
+        kind: PlanAutoProposalKind.redistribute,
+        missedMinutes: 60,
+        missedDays: 0,
+        strategy: 'days:3',
+        reasonCode: 'missedWorkload',
+      );
+      final first = (await service.stageProposal(proposal)).data!;
+      final second = (await service.stageProposal(proposal)).data!;
+      expect(second, first);
+    });
+
+    test('staged-token cache stays bounded past 32 entries', () async {
+      final service = PlanAutoAdaptationService(
+        clock: _FakeClock(DateTime(2026, 12, 14)),
+      );
+      String? firstToken;
+      for (var i = 0; i < 33; i++) {
+        final result = await service.stageProposal(PlanAutoProposal(
+          kind: PlanAutoProposalKind.redistribute,
+          missedMinutes: 60 + i,
+          missedDays: 0,
+          strategy: 'days:3',
+          reasonCode: 'missedWorkload',
+        ));
+        expect(result.isSuccess, isTrue);
+        firstToken ??= result.data;
+      }
+      // The oldest entry was evicted, so re-staging mints a fresh token.
+      final restaged = await service.stageProposal(const PlanAutoProposal(
+        kind: PlanAutoProposalKind.redistribute,
+        missedMinutes: 60,
+        missedDays: 0,
+        strategy: 'days:3',
+        reasonCode: 'missedWorkload',
+      ));
+      expect(restaged.isSuccess, isTrue);
+      expect(restaged.data, isNot(firstToken));
+    });
+
+    test('stage and confirm return failure (not throw) when gate throws', () async {
+      final service = PlanAutoAdaptationService(gate: _ThrowingGate());
+      const proposal = PlanAutoProposal(
+        kind: PlanAutoProposalKind.redistribute,
+        missedMinutes: 60,
+        missedDays: 0,
+        strategy: 'days:3',
+        reasonCode: 'missedWorkload',
+      );
+      final staged = await service.stageProposal(proposal);
+      expect(staged.isFailure, isTrue);
+
+      final confirmed = await service.confirmProposal('any-token', proposal);
+      expect(confirmed.isFailure, isTrue);
     });
   });
 }

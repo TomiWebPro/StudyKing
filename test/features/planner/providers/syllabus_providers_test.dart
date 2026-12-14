@@ -2,7 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -10,7 +13,10 @@ import 'package:studyking/features/planner/data/models/plan_adherence_model.dart
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart' show topicRepositoryProvider;
 
 class _FakePlannerService extends PlannerService {
@@ -90,6 +96,76 @@ class _FakeTopicRepoForCards extends TopicRepository {
     return Result.success(_topics);
   }
 }
+
+class _RemainingMasteryService extends MasteryGraphService {
+  final List<MasteryState> _states;
+  final bool _fail;
+  final bool _throwOnFetch;
+
+  _RemainingMasteryService({
+    List<MasteryState> states = const [],
+    bool fail = false,
+    bool throwOnFetch = false,
+  })  : _states = states,
+        _fail = fail,
+        _throwOnFetch = throwOnFetch,
+        super();
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async {
+    if (_throwOnFetch) throw Exception('mastery exploded');
+    if (_fail) return Result.failure('mastery fetch failed');
+    return Result.success(_states);
+  }
+}
+
+class _RemainingSrService extends SpacedRepetitionService {
+  final List<Question> _due;
+  final bool _fail;
+
+  _RemainingSrService({List<Question> due = const [], bool fail = false})
+      : _due = due,
+        _fail = fail,
+        super(questionRepo: QuestionRepository(), attemptRepo: AttemptRepository());
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({
+    DateTime? asOf,
+  }) async {
+    if (_fail) return Result.failure('sr fetch failed');
+    return Result.success(_due);
+  }
+}
+
+class _RemainingTopicRepo extends TopicRepository {
+  final List<Topic> _topics;
+  final bool _throwOnInit;
+
+  _RemainingTopicRepo({List<Topic> topics = const [], bool throwOnInit = false})
+      : _topics = topics,
+        _throwOnInit = throwOnInit;
+
+  @override
+  Future<Result<void>> init() async {
+    if (_throwOnInit) throw Exception('topic init exploded');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success(_topics);
+}
+
+Question _dueQuestion(String id, String topicId, DateTime now) => Question(
+      id: id,
+      text: 'q',
+      type: QuestionType.singleChoice,
+      subjectId: 'sub-1',
+      topicId: topicId,
+      createdAt: now,
+      updatedAt: now,
+    );
 
 void main() {
   group('syllabusProgressProvider', () {
@@ -395,6 +471,140 @@ void main() {
       final scope = result['math-101'];
       expect(scope!.masteryStates, isEmpty); // No topicIds known → all scoped out
       expect(scope.totalTopics, 0);
+    });
+  });
+
+  group('plannerRemainingLessonsProvider', () {
+    final now = DateTime(2026, 12, 14);
+
+    test('falls back to zero estimate when mastery fails', () async {
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider
+              .overrideWithValue(_RemainingMasteryService(fail: true)),
+          spacedRepetitionServiceProvider
+              .overrideWithValue(_RemainingSrService()),
+          topicRepositoryProvider.overrideWithValue(_RemainingTopicRepo()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final estimate = await container.read(
+        plannerRemainingLessonsProvider('student-1').future,
+      );
+      expect(estimate.lessonsRemaining, 0);
+      expect(estimate.masteryProgress, 0.0);
+    });
+
+    test('counts due questions and uncovered topics in success path', () async {
+      final state = MasteryState(
+        studentId: 'student-1',
+        topicId: 'topic-1',
+        accuracy: 0.8,
+        masteryLevel: MasteryLevel.developing,
+        lastAttempt: now,
+        lastUpdated: now,
+      );
+      final due = [
+        for (var i = 0; i < 5; i++) _dueQuestion('q$i', 'topic-1', now),
+      ];
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider
+              .overrideWithValue(_RemainingMasteryService(states: [state])),
+          spacedRepetitionServiceProvider
+              .overrideWithValue(_RemainingSrService(due: due)),
+          topicRepositoryProvider.overrideWithValue(_RemainingTopicRepo(topics: [
+            Topic(id: 'topic-1', subjectId: 'sub-1', title: 'T1', description: '', syllabusText: ''),
+            Topic(id: 'topic-2', subjectId: 'sub-1', title: 'T2', description: '', syllabusText: ''),
+          ])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final estimate = await container.read(
+        plannerRemainingLessonsProvider('student-1').future,
+      );
+      // developing topic: (4-2)*4 base + ceil(5/5) due = 9; one uncovered
+      // topic adds 4*4=16; progress (2+0.8)/5 averaged over 2 topics.
+      expect(estimate.lessonsRemaining, 25);
+      expect(estimate.masteryProgress, closeTo(0.28, 1e-9));
+    });
+
+    test('treats SR failure as no due questions', () async {
+      final state = MasteryState(
+        studentId: 'student-1',
+        topicId: 'topic-1',
+        accuracy: 1.0,
+        masteryLevel: MasteryLevel.expert,
+        lastAttempt: now,
+        lastUpdated: now,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider
+              .overrideWithValue(_RemainingMasteryService(states: [state])),
+          spacedRepetitionServiceProvider
+              .overrideWithValue(_RemainingSrService(fail: true)),
+          topicRepositoryProvider.overrideWithValue(_RemainingTopicRepo(topics: [
+            Topic(id: 'topic-1', subjectId: 'sub-1', title: 'T1', description: '', syllabusText: ''),
+          ])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final estimate = await container.read(
+        plannerRemainingLessonsProvider('student-1').future,
+      );
+      expect(estimate.lessonsRemaining, 0);
+      expect(estimate.masteryProgress, closeTo(1.0, 1e-9));
+    });
+
+    test('falls back to covered topics when topic init throws', () async {
+      final state = MasteryState(
+        studentId: 'student-1',
+        topicId: 'topic-1',
+        accuracy: 0.8,
+        masteryLevel: MasteryLevel.developing,
+        lastAttempt: now,
+        lastUpdated: now,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider
+              .overrideWithValue(_RemainingMasteryService(states: [state])),
+          spacedRepetitionServiceProvider
+              .overrideWithValue(_RemainingSrService()),
+          topicRepositoryProvider
+              .overrideWithValue(_RemainingTopicRepo(throwOnInit: true)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final estimate = await container.read(
+        plannerRemainingLessonsProvider('student-1').future,
+      );
+      expect(estimate.lessonsRemaining, 8);
+      expect(estimate.masteryProgress, closeTo(0.56, 1e-9));
+    });
+
+    test('returns zero estimate when mastery fetch throws', () async {
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider
+              .overrideWithValue(_RemainingMasteryService(throwOnFetch: true)),
+          spacedRepetitionServiceProvider
+              .overrideWithValue(_RemainingSrService()),
+          topicRepositoryProvider.overrideWithValue(_RemainingTopicRepo()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final estimate = await container.read(
+        plannerRemainingLessonsProvider('student-1').future,
+      );
+      expect(estimate.lessonsRemaining, 0);
+      expect(estimate.masteryProgress, 0.0);
     });
   });
 }

@@ -1,14 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/services/plan_auto_adaptation_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
-import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 final _logger = const Logger('PlanAutoAdaptationProviders');
 
@@ -83,63 +77,8 @@ final planAutoProposalProvider =
   );
 });
 
-/// Planner-scoped "lessons remaining to mastery" estimate.
-///
-/// Mirrors `dashboardMasteryRemainingLessonsProvider` so the planner surfaces
-/// the same `N lessons remaining to mastery` indicator next to adaptation
-/// proposals. Returns a zero estimate (never an error) when signals are
-/// unavailable, matching the dashboard fallback.
-final plannerRemainingLessonsProvider =
-    FutureProvider.family<RemainingLessonsEstimate, String>(
-        (ref, studentId) async {
-  try {
-    final masteryService = ref.watch(masteryGraphServiceProvider);
-    final srService = ref.watch(spacedRepetitionServiceProvider);
-    final topicRepo = ref.watch(topicRepositoryProvider);
-
-    final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final states =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
-
-    final dueResult = await srService.getQuestionsDueForReview();
-    final dueQuestions =
-        dueResult.isSuccess ? (dueResult.data ?? []) : <Question>[];
-    final duePerTopic = <String, int>{};
-    for (final question in dueQuestions) {
-      duePerTopic[question.topicId] =
-          (duePerTopic[question.topicId] ?? 0) + 1;
-    }
-
-    final inputs = states
-        .map((s) => RemainingLessonsTopicInput.fromMasteryState(
-              s,
-              dueQuestionCount: duePerTopic[s.topicId] ?? 0,
-            ))
-        .toList();
-
-    int totalTopics = 0;
-    try {
-      await topicRepo.init();
-      final allTopics = await topicRepo.getAll();
-      totalTopics = allTopics.data?.length ?? 0;
-    } catch (e) {
-      _logger.w('Failed to load topic count for planner coverage', e);
-    }
-
-    final estimateResult =
-        MasteryRemainingLessonsEstimator.estimateForSubject(
-      inputs,
-      syllabusTopicCount: totalTopics,
-    );
-    if (estimateResult.isFailure) {
-      _logger.w(
-        'Failed to estimate planner remaining lessons: ${estimateResult.error}',
-      );
-      return const RemainingLessonsEstimate(0, 0);
-    }
-    return estimateResult.data!;
-  } catch (e) {
-    _logger.w('Failed to compute planner remaining lessons', e);
-    return const RemainingLessonsEstimate(0, 0);
-  }
-});
+// NOTE: `plannerRemainingLessonsProvider` lives in `syllabus_providers.dart`
+// (re-exported by `planner_providers.dart`): that file is the planner's
+// allowlisted cross-feature wiring point for the practice/subjects
+// providers the estimate reads. Keeping the import here would violate the
+// feature→feature architecture constraint.

@@ -72,6 +72,26 @@ class _AlwaysProposeService extends PlanAutoAdaptationService {
   }
 }
 
+class _AlwaysExtendService extends PlanAutoAdaptationService {
+  _AlwaysExtendService() : super();
+
+  @override
+  Future<Result<PlanAutoProposal?>> buildProposal({
+    deviation,
+    int missedMinutes = 0,
+    int missedLessonsCount = 0,
+    int? daysSinceLastActivity,
+  }) async {
+    return Result.success(const PlanAutoProposal(
+      kind: PlanAutoProposalKind.extend,
+      missedMinutes: 0,
+      missedDays: 9,
+      strategy: 'extend:9',
+      reasonCode: 'absence',
+    ));
+  }
+}
+
 Widget _buildApp(Widget child, List<Override> overrides) {
   return ProviderScope(
     overrides: overrides,
@@ -138,6 +158,21 @@ void main() {
       expect(find.text('How would you like to catch up?'), findsOneWidget);
       expect(find.text('Confirm'), findsOneWidget);
       expect(find.text('Dismiss'), findsOneWidget);
+    });
+
+    testWidgets('shows extend label for absence proposals', (tester) async {
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_AlwaysExtendService()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Extend plan by 9 days'), findsOneWidget);
+      expect(find.text('Confirm'), findsOneWidget);
     });
   });
 }

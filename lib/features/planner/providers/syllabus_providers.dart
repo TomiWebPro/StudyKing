@@ -2,9 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
+import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart' show topicRepositoryProvider;
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 
@@ -155,5 +158,71 @@ final syllabusProgressForCardsProvider =
   } catch (e) {
     _logger.w('Failed to load syllabus progress for cards', e);
     return {};
+  }
+});
+
+/// Planner-scoped "lessons remaining to mastery" estimate.
+///
+/// Mirrors `dashboardMasteryRemainingLessonsProvider` so the planner surfaces
+/// the same `N lessons remaining to mastery` indicator next to adaptation
+/// proposals. Returns a zero estimate (never an error) when signals are
+/// unavailable, matching the dashboard fallback.
+///
+/// Lives here (not in `plan_auto_adaptation_providers.dart`) because this
+/// file is the planner's allowlisted cross-feature wiring point for the
+/// practice/subjects providers it reads; `planner_providers.dart` re-exports
+/// it for planner presentation consumers.
+final plannerRemainingLessonsProvider =
+    FutureProvider.family<RemainingLessonsEstimate, String>(
+        (ref, studentId) async {
+  try {
+    final masteryService = ref.watch(masteryGraphServiceProvider);
+    final srService = ref.watch(spacedRepetitionServiceProvider);
+    final topicRepo = ref.watch(topicRepositoryProvider);
+
+    final masteryResult = await masteryService.getAllTopicMastery(studentId);
+    final states =
+        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+
+    final dueResult = await srService.getQuestionsDueForReview();
+    final dueQuestions =
+        dueResult.isSuccess ? (dueResult.data ?? []) : <Question>[];
+    final duePerTopic = <String, int>{};
+    for (final question in dueQuestions) {
+      duePerTopic[question.topicId] =
+          (duePerTopic[question.topicId] ?? 0) + 1;
+    }
+
+    final inputs = states
+        .map((s) => RemainingLessonsTopicInput.fromMasteryState(
+              s,
+              dueQuestionCount: duePerTopic[s.topicId] ?? 0,
+            ))
+        .toList();
+
+    int totalTopics = 0;
+    try {
+      await topicRepo.init();
+      final allTopics = await topicRepo.getAll();
+      totalTopics = allTopics.data?.length ?? 0;
+    } catch (e) {
+      _logger.w('Failed to load topic count for planner coverage', e);
+    }
+
+    final estimateResult =
+        MasteryRemainingLessonsEstimator.estimateForSubject(
+      inputs,
+      syllabusTopicCount: totalTopics,
+    );
+    if (estimateResult.isFailure) {
+      _logger.w(
+        'Failed to estimate planner remaining lessons: ${estimateResult.error}',
+      );
+      return const RemainingLessonsEstimate(0, 0);
+    }
+    return estimateResult.data!;
+  } catch (e) {
+    _logger.w('Failed to compute planner remaining lessons', e);
+    return const RemainingLessonsEstimate(0, 0);
   }
 });
