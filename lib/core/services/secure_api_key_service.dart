@@ -1,80 +1,96 @@
-import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/utils/logger.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:studyking/core/errors/result.dart';
 
 class SecureApiKeyService {
-  static final Logger _logger = const Logger('SecureApiKeyService');
-  static const _apiKeyKey = 'sk_api_key';
-  static const _backupApiKeyKey = 'sk_backup_api_key';
-
+  static const _primary = 'sk_api_key';
+  static const _backup = 'sk_backup_api_key';
+  static const _prefix = 'sk_provider_';
+  static final _session = <String, String>{};
   final FlutterSecureStorage _storage;
 
   SecureApiKeyService({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
-  Future<Result<void>> saveApiKey(String key) async {
-    return Result.capture(() async {
-      if (key.isEmpty) {
-        await _storage.delete(key: _apiKeyKey);
+  Future<String?> _read(String name) async =>
+      kIsWeb ? _session[name] : await _storage.read(key: name);
+
+  Future<void> _write(String name, String value) async {
+    if (kIsWeb) {
+      if (value.isEmpty) {
+        _session.remove(name);
       } else {
-        await _storage.write(key: _apiKeyKey, value: key);
+        _session[name] = value;
       }
-    }, context: 'saveApiKey');
+    } else if (value.isEmpty) {
+      await _storage.delete(key: name);
+    } else {
+      await _storage.write(key: name, value: value);
+    }
   }
 
-  Future<Result<String>> getApiKey() async {
-    return Result.capture(() async {
-      final key = await _storage.read(key: _apiKeyKey);
-      return key ?? '';
-    }, context: 'getApiKey');
-  }
+  Future<Result<void>> saveApiKey(String key) =>
+      Result.capture(() => _write(_primary, key), context: 'saveApiKey');
+  Future<Result<String>> getApiKey() => Result.capture(
+    () async => await _read(_primary) ?? '',
+    context: 'getApiKey',
+  );
+  Future<Result<void>> saveBackupApiKey(String key) =>
+      Result.capture(() => _write(_backup, key), context: 'saveBackupApiKey');
+  Future<Result<String>> getBackupApiKey() => Result.capture(
+    () async => await _read(_backup) ?? '',
+    context: 'getBackupApiKey',
+  );
 
-  Future<Result<void>> saveBackupApiKey(String key) async {
-    return Result.capture(() async {
-      if (key.isEmpty) {
-        await _storage.delete(key: _backupApiKeyKey);
-      } else {
-        await _storage.write(key: _backupApiKeyKey, value: key);
-      }
-    }, context: 'saveBackupApiKey');
-  }
+  Future<Result<void>> saveForService(String service, String key) =>
+      Result.capture(() async {
+        if (service != 'default') await _write('$_prefix$service', key);
+        await _write(_primary, key);
+      }, context: 'saveForService');
 
-  Future<Result<String>> getBackupApiKey() async {
-    return Result.capture(() async {
-      final key = await _storage.read(key: _backupApiKeyKey);
-      return key ?? '';
-    }, context: 'getBackupApiKey');
-  }
+  Future<Result<String?>> getForService(String service) => Result.capture(
+    () async => service == 'default'
+        ? await _read(_primary) ?? ''
+        : await _read('$_prefix$service'),
+    context: 'getForService',
+  );
 
-  Future<Result<void>> clearAll() async {
-    return Result.capture(() async {
-      await _storage.delete(key: _apiKeyKey);
-      await _storage.delete(key: _backupApiKeyKey);
-    }, context: 'clearAll');
-  }
+  Future<Result<void>> clearAll() => Result.capture(() async {
+    await _write(_primary, '');
+    await _write(_backup, '');
+    final names = kIsWeb ? _session.keys : (await _storage.readAll()).keys;
+    for (final name in names.where((n) => n.startsWith(_prefix)).toList()) {
+      await _write(name, '');
+    }
+  }, context: 'clearApiKeys');
 
-  Future<Result<void>> migrateFromHive(String hiveKey, String hiveBackupKey) async {
-    return Result.capture(() async {
-      final existingResult = await getApiKey();
-      final existing = existingResult.data ?? '';
-      if (existing.isEmpty && hiveKey.isNotEmpty) {
-        final saveResult = await saveApiKey(hiveKey);
-        if (saveResult.isFailure) {
-          _logger.w('Failed to migrate API key from Hive: ${saveResult.error}');
-        } else {
-          _logger.i('Migrated API key from Hive to secure storage');
-        }
-      }
-      final existingBackupResult = await getBackupApiKey();
-      final existingBackup = existingBackupResult.data ?? '';
-      if (existingBackup.isEmpty && hiveBackupKey.isNotEmpty) {
-        final saveResult = await saveBackupApiKey(hiveBackupKey);
-        if (saveResult.isFailure) {
-          _logger.w('Failed to migrate backup API key from Hive: ${saveResult.error}');
-        } else {
-          _logger.i('Migrated backup API key from Hive to secure storage');
-        }
-      }
-    }, context: 'migrateFromHive');
-  }
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) => Result.capture(() async {
+    final keys = {
+      _primary: primary,
+      _backup: backup,
+      for (final e in services.entries) '$_prefix${e.key}': e.value,
+    };
+    for (final entry in keys.entries) {
+      if (entry.value.isEmpty || (await _read(entry.key) ?? '').isNotEmpty) {continue;}
+      await _write(entry.key, entry.value);
+      if (await _read(entry.key) != entry.value) {throw StateError('Secure storage verification failed');}
+    }
+  }, context: 'migrateApiKeys');
+}
+
+
+/// A redacted reference for synchronous request builders. Sharing this
+/// reference avoids copying a credential into provider and config snapshots.
+final class ApiCredential {
+  final String _secret;
+  const ApiCredential(this._secret);
+  String reveal()=>_secret;
+  bool get isEmpty=>_secret.isEmpty;
+  bool get isNotEmpty=>_secret.isNotEmpty;
+  @override
+  String toString()=>'ApiCredential(redacted)';
 }

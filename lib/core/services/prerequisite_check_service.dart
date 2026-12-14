@@ -94,21 +94,24 @@ class PrerequisiteCheckService {
     required List<Topic> unmetTopics,
     VoidCallback? onPracticePrerequisites,
   }) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = AppLocalizations.of(context);
     final topicNames = unmetTopics.map((t) => t.title).join(', ');
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(l10n.prerequisitesNotMet),
-        content: Text(l10n.prerequisiteMasteryRequired(topicNames)),
+        title: Text(l10n?.prerequisitesNotMet ?? 'Prerequisites Not Met'),
+        content: Text(
+          l10n?.prerequisiteMasteryRequired(topicNames) ??
+              'This topic requires mastery of: $topicNames. Would you like to practice those first?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.continueAnyway),
+            child: Text(l10n?.continueAnyway ?? 'Continue Anyway'),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.practicePrerequisites),
+            child: Text(l10n?.practicePrerequisites ?? 'Practice Prerequisites'),
           ),
         ],
       ),

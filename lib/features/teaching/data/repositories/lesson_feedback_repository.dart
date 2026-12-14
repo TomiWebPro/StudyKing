@@ -26,8 +26,7 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
       if (!isOpen) {
         return Result.failure('Lesson feedback box unavailable');
       }
-      await put(feedback.id, feedback);
-      return Result.success(null);
+      return await put(feedback.id, feedback);
     } catch (e) {
       _logger.w('Failed to save lesson feedback: $e', e);
       return Result.failure('Failed to save lesson feedback: $e');
@@ -66,11 +65,11 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
 
   Future<Result<List<LessonFeedbackModel>>> getByStudent(
       String studentId) async {
+    if (!isOpen) {
+      _logger.w('Lesson feedback box unavailable');
+      return Result.failure('Lesson feedback box unavailable');
+    }
     return Result.capture(() async {
-      if (!isOpen) {
-        _logger.w('lessonFeedback box not open for getByStudent');
-        return <LessonFeedbackModel>[];
-      }
       final all = filterBy((f) => f.studentId, studentId)
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return all;
@@ -79,8 +78,11 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
 
   Future<Result<List<LessonFeedbackModel>>> getByLesson(
       String lessonId) async {
+    if (!isOpen) {
+      _logger.w('Lesson feedback box unavailable');
+      return Result.failure('Lesson feedback box unavailable');
+    }
     return Result.capture(() async {
-      if (!isOpen) return <LessonFeedbackModel>[];
       final all = filterBy((f) => f.lessonId, lessonId)
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return all;
@@ -89,8 +91,11 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
 
   Future<Result<List<LessonFeedbackModel>>> getByMessage(
       String messageId) async {
+    if (!isOpen) {
+      _logger.w('Lesson feedback box unavailable');
+      return Result.failure('Lesson feedback box unavailable');
+    }
     return Result.capture(() async {
-      if (!isOpen) return <LessonFeedbackModel>[];
       final all = filterBy((f) => f.messageId, messageId)
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return all;
@@ -98,8 +103,11 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
   }
 
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
+    if (!isOpen) {
+      _logger.w('Lesson feedback box unavailable');
+      return Result.failure('Lesson feedback box unavailable');
+    }
     return Result.capture(() async {
-      if (!isOpen) return <LessonFeedbackModel>[];
       final all = box.values
           .where((f) => f.reportedIncorrect)
           .toList()
@@ -110,8 +118,11 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
 
   Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
       String studentId) async {
+    if (!isOpen) {
+      _logger.w('Lesson feedback box unavailable');
+      return Result.failure('Lesson feedback box unavailable');
+    }
     return Result.capture(() async {
-      if (!isOpen) return <LessonFeedbackModel>[];
       final all = box.values
           .where((f) => f.reportedIncorrect && f.studentId == studentId)
           .toList()
@@ -121,9 +132,7 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
   }
 
   Future<Result<void>> deleteFeedback(String id) async {
-    return Result.capture(() async {
-      if (!isOpen) return;
-      await delete(id);
-    }, context: 'deleteFeedback');
+    if (!isOpen) return Result.failure('Lesson feedback box unavailable');
+    return delete(id);
   }
 }

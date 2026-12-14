@@ -282,10 +282,10 @@ void main() {
   ]) {
     interactiveGoldens(
       'planner_populated_$state',
-      (locale) => buildPlannerGolden(
+      (locale, mode, scale) => buildPlannerGolden(
         locale,
-        ThemeMode.light,
-        1,
+        mode,
+        scale,
         'test-student',
         tab: tab,
         populated: true,
@@ -319,7 +319,15 @@ void main() {
         if (state == 'schedule') {
           expect(find.byKey(const ValueKey('daily_plan_1')), findsOneWidget);
         }
+        if (state == 'roadmaps') {
+          final goal = tester.widget<RoadmapCard>(target).roadmap.goal;
+          final title = tester.renderObject<RenderParagraph>(find.text(goal));
+          expect(title.didExceedMaxLines, isFalse);
+        }
       },
+      modes: const [ThemeMode.light, ThemeMode.dark],
+      scales: const [1, 2],
+      desktopModes: const [ThemeMode.light, ThemeMode.dark],
     );
   }
   visualMatrix(

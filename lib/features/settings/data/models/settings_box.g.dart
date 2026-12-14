@@ -17,7 +17,7 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     return SettingsBox(
-      apiKey: fields[0] as String,
+      apiKey: fields[0] as String? ?? '',
       apiBaseUrl: fields[1] as String,
       selectedModel: fields[2] as String,
       themeMode: fields[3] as int,
@@ -45,7 +45,7 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       lastConnectionTestMs: fields[24] as int,
       lastLlmError: fields[25] as String,
       backupLlmProviderName: fields[27] as String,
-      backupApiKey: fields[28] as String,
+      backupApiKey: fields[28] as String? ?? '',
       backupBaseUrl: fields[29] as String,
       backupModel: fields[30] as String,
       weeklyDigestEnabled: fields[31] as bool? ?? true,
@@ -55,9 +55,7 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
   @override
   void write(BinaryWriter writer, SettingsBox obj) {
     writer
-      ..writeByte(32)
-      ..writeByte(0)
-      ..write(obj.apiKey)
+      ..writeByte(30)
       ..writeByte(1)
       ..write(obj.apiBaseUrl)
       ..writeByte(2)
@@ -112,8 +110,6 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       ..write(obj.boldText)
       ..writeByte(27)
       ..write(obj.backupLlmProviderName)
-      ..writeByte(28)
-      ..write(obj.backupApiKey)
       ..writeByte(29)
       ..write(obj.backupBaseUrl)
       ..writeByte(30)

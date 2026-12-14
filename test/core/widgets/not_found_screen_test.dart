@@ -6,6 +6,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/navigator_observer_helper.dart';
 
 void main() {
+  testWidgets('missing routes can recover without app localizations', (tester) async {
+    var returned = false;
+    await tester.pumpWidget(MaterialApp(
+      home: NotFoundScreen(onGoToDashboard: () => returned = true),
+    ));
+    expect(find.text('Page not found'), findsOneWidget);
+    await tester.tap(find.text('Go to Dashboard'));
+    expect(returned, isTrue);
+  });
+
   testWidgets('NotFoundScreen displays page not found message', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

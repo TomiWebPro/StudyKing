@@ -15,6 +15,19 @@ Topic _topic(String id, String subjectId, String title) {
 }
 
 void main() {
+  testWidgets('dialog can be dismissed without app localizations', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    final decision = PrerequisiteCheckService.showPrerequisiteDialog(
+      tester.element(find.byType(Scaffold)),
+      unmetTopics: [_topic('t1', 's1', 'Algebra')],
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Algebra'), findsOneWidget);
+    await tester.tap(find.text('Continue Anyway'));
+    await tester.pumpAndSettle();
+    expect(await decision, isFalse);
+  });
+
   group('showPrerequisiteDialog', () {
     testWidgets('shows dialog with unmet topics', (tester) async {
       final topics = <Topic>[

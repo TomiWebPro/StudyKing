@@ -150,7 +150,6 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
 
     return Semantics(
       container: true,
-      label: isListening ? l10n.voiceListeningHint : l10n.voiceInput,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -158,7 +157,6 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
             Flexible(
               child: Semantics(
                 liveRegion: true,
-                label: _currentTranscription,
                 child: Padding(
                   padding: const EdgeInsetsDirectional.only(end: 8),
                   child: Text(
@@ -192,27 +190,22 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
                 ),
               ),
             ),
-          Semantics(
-            button: true,
-            label: isListening ? l10n.stopRecording : l10n.voiceInput,
-            child: IconButton(
-              icon: Icon(
-                isListening ? Icons.mic : Icons.mic_none,
-                color: isListening ? Theme.of(context).colorScheme.error : null,
-              ),
-              onPressed: widget.isEnabled ? _toggleListening : null,
-              tooltip: isListening ? l10n.stopRecording : l10n.voiceInput,
+          IconButton(
+            icon: Icon(
+              isListening ? Icons.mic : Icons.mic_none,
+              color: isListening ? Theme.of(context).colorScheme.error : null,
             ),
+            onPressed: widget.isEnabled ? _toggleListening : null,
+            tooltip: isListening ? l10n.stopRecording : l10n.voiceInput,
           ),
           if (_showReviewOverlay)
-            Semantics(
-              button: true,
-              label: l10n.cancel,
-              child: IconButton(
-                icon: Icon(Icons.close, color: Theme.of(context).colorScheme.error),
-                onPressed: _cancelReview,
-                tooltip: l10n.cancel,
+            IconButton(
+              icon: Icon(
+                Icons.close,
+                color: Theme.of(context).colorScheme.error,
               ),
+              onPressed: _cancelReview,
+              tooltip: l10n.cancel,
             ),
         ],
       ),

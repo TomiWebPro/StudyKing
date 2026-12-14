@@ -1555,7 +1555,7 @@ void main() {
     test('generatedQuestionsCount', () => expect(l10n.generatedQuestionsCount(3), isNotEmpty));
     test('graphTypeSetTo', () => expect(l10n.graphTypeSetTo('test'), isNotEmpty));
     test('graphVisualization', () => expect(l10n.graphVisualization('test'), isNotEmpty));
-    test('heatmapTooltip', () => expect(l10n.heatmapTooltip('test', 3, 3, 'test', 3), isNotEmpty));
+    test('heatmapTooltip', () => expect(l10n.heatmapTooltip('test', 3, '3%', 'test', 3), isNotEmpty));
     test('hoursAbbreviation', () => expect(l10n.hoursAbbreviation('test'), isNotEmpty));
     test('hoursPerDayAbbrev', () => expect(l10n.hoursPerDayAbbrev('test'), isNotEmpty));
     test('importFailedWithError', () => expect(l10n.importFailedWithError('test'), isNotEmpty));
@@ -3322,7 +3322,7 @@ void main() {
     test('generatedQuestionsCount', () => expect(l10n.generatedQuestionsCount(3), isNotEmpty));
     test('graphTypeSetTo', () => expect(l10n.graphTypeSetTo('test'), isNotEmpty));
     test('graphVisualization', () => expect(l10n.graphVisualization('test'), isNotEmpty));
-    test('heatmapTooltip', () => expect(l10n.heatmapTooltip('test', 3, 3, 'test', 3), isNotEmpty));
+    test('heatmapTooltip', () => expect(l10n.heatmapTooltip('test', 3, '3%', 'test', 3), isNotEmpty));
     test('hoursAbbreviation', () => expect(l10n.hoursAbbreviation('test'), isNotEmpty));
     test('hoursPerDayAbbrev', () => expect(l10n.hoursPerDayAbbrev('test'), isNotEmpty));
     test('importFailedWithError', () => expect(l10n.importFailedWithError('test'), isNotEmpty));

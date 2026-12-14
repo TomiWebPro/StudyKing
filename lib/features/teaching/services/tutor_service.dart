@@ -200,23 +200,9 @@ class TutorService {
 
       switch (kind) {
         case 'adherence_check':
-          return () async {
-            try {
-              await orchestrator.checkAdherence(sid);
-            } catch (e) {
-              _logger.w('Restored adherence check failed', e);
-              rethrow;
-            }
-          };
+          return () => orchestrator.checkAdherence(sid);
         case 'weak_topic_reanalysis':
-          return () async {
-            try {
-              await mastery.getWeakTopics(sid);
-            } catch (e) {
-              _logger.w('Restored weak topic reanalysis failed', e);
-              rethrow;
-            }
-          };
+          return () => mastery.getWeakTopics(sid);
         case 'next_topic_lesson_prep':
           final subjectId = task.subjectId;
           if (subjectId == null) return null;

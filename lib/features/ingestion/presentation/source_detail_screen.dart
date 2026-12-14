@@ -542,14 +542,14 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.error_outline, color: theme.colorScheme.error),
+                            Icon(Icons.error_outline, color: theme.colorScheme.onErrorContainer),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 source.errorMessage.isNotEmpty
                                     ? source.errorMessage
                                     : l10n.processingFailed,
-                                style: TextStyle(color: theme.colorScheme.error),
+                                style: TextStyle(color: theme.colorScheme.onErrorContainer),
                               ),
                             ),
                           ],
@@ -560,7 +560,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             child: Text(
                               l10n.processingFailed,
                               style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.error.withValues(alpha: 0.7),
+                                color: theme.colorScheme.onErrorContainer,
                               ),
                             ),
                           ),
@@ -568,6 +568,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                         Align(
                           alignment: AlignmentDirectional.centerEnd,
                           child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: theme.colorScheme.onErrorContainer,
+                            ),
                             icon: const Icon(Icons.refresh, size: 18),
                             label: Text(l10n.retry),
                             onPressed: _reprocess,

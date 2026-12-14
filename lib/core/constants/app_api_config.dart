@@ -28,22 +28,25 @@ class ApiSecrets {
     );
   }
 
-  factory ApiSecrets.fromEnvironment() {
-    // Runtime secrets: for production, inject via platform channels (keystore/native layer).
-    final openRouter = const String.fromEnvironment('OPENROUTER_API_KEY');
-    final google = const String.fromEnvironment('GOOGLE_API_KEY');
-    final whisper = const String.fromEnvironment('WHISPER_API_KEY');
+  // Distribution builds never embed provider credentials.
+  factory ApiSecrets.fromEnvironment() => const ApiSecrets(
+    openRouterApiKey:'', googleApiKey:null,whisperApiKey:null);
 
-    if (openRouter.isEmpty && BuildConfig.environment == AppEnvironment.production) {
-      throw AppException(message: 'Missing OPENROUTER_API_KEY in production.', type: ExceptionType.apiKeyMissing);
-    }
+  @override
+  String toString()=>'ApiSecrets(redacted)';
+}
 
-    return ApiSecrets.fromRuntime(
-      openRouterApiKey: openRouter,
-      googleApiKey: google.isEmpty ? null : google,
-      whisperApiKey: whisper.isEmpty ? null : whisper,
-    );
-  }
+bool isAllowedEndpoint(String value,{bool ollama=false}) {
+  final uri=Uri.tryParse(value);
+  if(uri==null || !uri.hasAuthority || uri.host.isEmpty || uri.userInfo.isNotEmpty ||
+     uri.hasQuery || uri.hasFragment || value.contains('\\') || RegExp(r'\s').hasMatch(value)) return false;
+  if(uri.scheme=='https') return true;
+  if(!ollama || uri.scheme!='http') return false;
+  if(uri.host=='localhost' || uri.host=='::1') return true;
+  final parts=uri.host.split('.');
+  if(parts.length!=4 || parts.any((s)=>!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(s)||int.parse(s)>255))return false;
+  final a=int.parse(parts[0]),b=int.parse(parts[1]);
+  return a==127 || a==10 || (a==192 && b==168) || (a==172 && b>=16 && b<=31);
 }
 
 class ApiConfig {

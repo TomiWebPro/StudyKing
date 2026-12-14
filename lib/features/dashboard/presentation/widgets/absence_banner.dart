@@ -25,12 +25,12 @@ class AbsenceBanner extends StatelessWidget {
       message = l10n.welcomeBackDays(daysSinceLastActivity);
       icon = Icons.warning_amber_rounded;
       bgColor = Theme.of(context).colorScheme.errorContainer;
-      fgColor = Theme.of(context).colorScheme.error;
+      fgColor = Theme.of(context).colorScheme.onErrorContainer;
     } else if (daysSinceLastActivity >= 7) {
       message = l10n.welcomeBackDays(daysSinceLastActivity);
       icon = Icons.warning_amber_rounded;
       bgColor = Theme.of(context).colorScheme.errorContainer;
-      fgColor = Theme.of(context).colorScheme.error;
+      fgColor = Theme.of(context).colorScheme.onErrorContainer;
     } else if (daysSinceLastActivity >= 3) {
       message = l10n.welcomeBackDays(daysSinceLastActivity);
       icon = Icons.info_outline;

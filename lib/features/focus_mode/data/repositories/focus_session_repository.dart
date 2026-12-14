@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:convert';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -11,7 +12,7 @@ class FocusSessionRepository {
 
   Future<Result<void>> init() async {
     return Result.capture(() async {
-      _box = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      _box = await HiveInitializer.box<String>(HiveBoxNames.focusSessions);
     }, context: 'FocusSessionRepository.init');
   }
 

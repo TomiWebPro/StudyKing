@@ -1,8 +1,10 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show PreparationGate;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
@@ -23,7 +25,9 @@ import 'package:studyking/core/utils/logger.dart';
 /// a `feature`/`jobId` it recognises. Returns `null` when the task cannot be
 /// resumed in this process (e.g. it belonged to a service that has no
 /// registered reconstructor).
-typedef TaskReconstructor = Future<void> Function()? Function(IdleTask task);
+typedef TaskReconstructor = IdleTaskAction? Function(IdleTask task);
+
+typedef IdleTaskAction = Future<Result<void>> Function();
 
 /// Why a queued [IdleTask] has not started yet.
 ///
@@ -56,12 +60,20 @@ PrepDeferralReason? _parseDeferralReason(Object? name) {
 }
 
 class IdleTask {
-  /// Adapt both fresh and restored jobs to the queue's `Future<void>` contract.
-  /// A failed tool result must reach the executor's retry/error handling.
-  static Future<void> runPrep(Future<Map<String, dynamic>> Function() task) async {
-    final result = await task();
-    if (result['success'] != true) {
-      throw Exception(result['error'] ?? result['message'] ?? 'Prep tool returned failure');
+  static final Logger _logger = const Logger('IdleTask');
+
+  /// Fresh and restored prep tasks share the same success and failure contract.
+  static Future<Result<void>> runPrep(
+    Future<Map<String, dynamic>> Function() task,
+  ) async {
+    try {
+      final result = await task();
+      if (result['success'] == true) return Result.success(null);
+      final error = result['error'] ?? result['message'] ?? 'Prep tool returned failure';
+      return Result.failure(error.toString());
+    } catch (e, stackTrace) {
+      _logger.w('Prep tool execution failed', e, stackTrace);
+      return Result.failure(e.toString());
     }
   }
 
@@ -73,7 +85,7 @@ class IdleTask {
   /// Hive. Restored tasks carry `null` here and are re-attached via the
   /// [IdleExecutor]'s [TaskReconstructor] at execution time. Mutable so the
   /// reconstructor can set it after construction.
-  Future<void> Function()? taskFn;
+  IdleTaskAction? taskFn;
 
   final bool requiresHeavy;
   final String? taskType;
@@ -308,7 +320,7 @@ class IdleExecutor {
 
   Future<void> _doInit() async {
     try {
-      _box = await Hive.openBox(HiveBoxNames.idleTasks);
+      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       _loadFromBox();
     } catch (e) {
       _logger.w(
@@ -449,7 +461,7 @@ class IdleExecutor {
       id: id,
       description: description,
       createdAt: DateTime.now(),
-      taskFn: task,
+      taskFn: () => Result.capture(task, context: description),
       requiresHeavy: requiresHeavy,
       jobId: jobId,
       payload: payload,
@@ -643,7 +655,16 @@ class IdleExecutor {
         : const <String>{};
 
     try {
-      await _executeTask(next);
+      _logger.d('Executing idle task: ${next.description}');
+      final result = await next.taskFn!();
+      if (result.isFailure) {
+        final reason = result.error ?? 'Idle task failed';
+        next.error = reason;
+        if (taskId.isNotEmpty) manager?.failTask(taskId, reason);
+        _logger.w('Idle task failed: ${next.description}', reason);
+        return;
+      }
+      next.error = null;
       next.isCompleted = true;
       // Aggregate tokens from per-call LLM tasks created during execution that
       // were not in the pre-snapshot, so the task-manager portal surfaces real
@@ -710,13 +731,6 @@ class IdleExecutor {
       _isExecuting = false;
       _notify();
       _persist();
-    }
-  }
-
-  Future<void> _executeTask(IdleTask task) async {
-    _logger.d('Executing idle task: ${task.description}');
-    if (task.taskFn != null) {
-      await task.taskFn!();
     }
   }
 

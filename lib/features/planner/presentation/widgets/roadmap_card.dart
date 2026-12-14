@@ -55,6 +55,14 @@ class RoadmapCard extends StatelessWidget {
       'completed' => l10n.completed,
       _ => l10n.notStarted,
     };
+    final stackStatus =
+        ResponsiveUtils.breakpointOf(context).isXs &&
+        MediaQuery.textScalerOf(context).scale(14) > 14;
+    final status = StatusBadge(
+      label: statusLabel,
+      foreground: theme.colorScheme.onSurface,
+      background: statusColor.withValues(alpha: 0.15),
+    );
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -65,22 +73,18 @@ class RoadmapCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Flexible(
-                  child: StatusBadge(
-                    label: statusLabel,
-                    foreground: theme.colorScheme.onSurface,
-                    background: statusColor.withValues(alpha: 0.15),
-                  ),
-                ),
-                const SizedBox(width: 8),
+                if (!stackStatus) ...[
+                  Flexible(child: status),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: Text(
                     roadmap.goal,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: AppWeight.title,
                     ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: stackStatus ? null : 3,
+                    overflow: stackStatus ? null : TextOverflow.ellipsis,
                   ),
                 ),
                 if (onEdit != null || onDelete != null)
@@ -124,6 +128,7 @@ class RoadmapCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (stackStatus) ...[const SizedBox(height: 8), status],
             const SizedBox(height: 12),
             ClipRRect(
               borderRadius: BorderRadius.circular(AppRadius.xs),
@@ -135,8 +140,10 @@ class RoadmapCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              spacing: 8,
+              overflowSpacing: 4,
               children: [
                 Text(
                   l10n.completionOfValue(

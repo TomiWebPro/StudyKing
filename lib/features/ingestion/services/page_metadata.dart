@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -162,7 +163,7 @@ class HiveScrapeCache implements ScrapeCache {
   Future<Box> _ensureBox() async {
     if (_unavailable) throw StateError('cache unavailable');
     if (_box != null && _box!.isOpen) return _box!;
-    _box = await Hive.openBox(boxName);
+    _box = await HiveInitializer.box<dynamic>(boxName);
     return _box!;
   }
 

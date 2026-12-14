@@ -1,3 +1,5 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -11,22 +13,25 @@ import '../models/user_profile_model.dart';
 /// Real implementation of settings repository using Hive storage
 class SettingsRepository {
   static final _logger = const Logger('SettingsRepository');
-  Box? _settingsBox;
-  Box? _profileBox;
+  final SecureApiKeyService _keys;
+  SettingsRepository({SecureApiKeyService? keys}):_keys=keys??SecureApiKeyService();
+
+  Box<dynamic>? _settingsBox;
+  Box<dynamic>? _profileBox;
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
-  Result<Box> _requireSettingsBox() {
+  Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
-    if (box == null) {
+    if (box == null || !box.isOpen) {
       return Result.failure('SettingsRepository._requireSettingsBox: not initialized');
     }
     return Result.success(box);
   }
 
-  Result<Box> _requireProfileBox() {
+  Result<Box<dynamic>> _requireProfileBox() {
     final box = _profileBox;
-    if (box == null) {
+    if (box == null || !box.isOpen) {
       return Result.failure('SettingsRepository._requireProfileBox: not initialized');
     }
     return Result.success(box);
@@ -34,48 +39,45 @@ class SettingsRepository {
 
   Future<Result<void>> init() async {
     try {
-      _settingsBox = await Hive.openBox(HiveBoxNames.settings);
-      _profileBox = await Hive.openBox(HiveBoxNames.profile);
-      return Result.success(null);
+      _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
+      return await _migrateCredentials(_settingsBox!);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
       return Result.failure('Failed to initialize settings repository: $e');
     }
   }
 
-  Future<Result<void>> saveApiKey({
-    required String service,
-    required String key,
-  }) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      await box.put('apiKey', key);
-      if (service != 'default') {
-        await box.put('apiKey_$service', key);
-      }
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save API key', e);
-      return Result.failure('Failed to save API key: $e');
-    }
+  Future<Result<void>> _migrateCredentials(Box<dynamic> box) async {
+    final stored=box.get(_settingsKey);
+    final map=stored is Map ? Map<String,dynamic>.from(stored) : <String,dynamic>{};
+    bool secret(dynamic key)=>key is String && (key=='apiKey'||key=='backupApiKey'||key.startsWith('apiKey_'));
+    final names=box.keys.where(secret).toList();
+    if(names.isEmpty && !map.keys.any(secret) && stored is! SettingsBox) return Result.success(null);
+    final values={for(final key in names)key:box.get(key),...map,
+      if(stored is SettingsBox)...{'apiKey':stored.apiKey,'backupApiKey':stored.backupApiKey}};
+    String read(String name) => values[name] is String && (values[name] as String).isNotEmpty
+      ? values[name] as String : box.get(name) as String? ?? '';
+    final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
+      services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
+    if(result.isFailure) return result;
+    if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
+    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
+    await box.deleteAll(names);
+    await box.compact();
+    return Result.success(null);
+  }
+
+  Future<Result<void>> saveApiKey({required String service,required String key}) async {
+    final ready=_requireSettingsBox();
+    if(ready.isFailure) return Result.failure(ready.error);
+    return _keys.saveForService(service,key);
   }
 
   Future<Result<String?>> getApiKey({required String service}) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      if (service == 'default') {
-        return Result.success(box.get('apiKey'));
-      } else {
-        return Result.success(box.get('apiKey_$service'));
-      }
-    } catch (e) {
-      _logger.w('Failed to get API key', e);
-      return Result.failure('Failed to get API key: $e');
-    }
+    final ready=_requireSettingsBox();
+    if(ready.isFailure) return Result.failure(ready.error);
+    return _keys.getForService(service);
   }
 
   Future<Result<void>> saveProvider(LlmProvider provider) async {
@@ -166,7 +168,6 @@ class SettingsRepository {
       }
 
       final legacy = SettingsBox(
-        apiKey: box.get('apiKey', defaultValue: ''),
         apiBaseUrl: box.get('apiBaseUrl', defaultValue: ApiConfig.openRouterBaseUrlString),
         selectedModel: box.get('selectedModel', defaultValue: ''),
         themeMode: box.get('themeMode', defaultValue: 0),
@@ -209,15 +210,21 @@ class SettingsRepository {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
+      if(update.apiKey!=null){
+        final saved=await _keys.saveApiKey(update.apiKey!);
+        if(saved.isFailure) return saved;
+      }
+      if(update.backupApiKey!=null){
+        final saved=await _keys.saveBackupApiKey(update.backupApiKey!);
+        if(saved.isFailure) return saved;
+      }
       final updated = currentResult.data!.copyWith(
-        apiKey: update.apiKey,
         apiBaseUrl: update.apiBaseUrl,
         selectedModel: update.selectedModel,
         llmProviderName: update.llmProviderName,
         lastConnectionTestMs: update.lastConnectionTestMs,
         lastLlmError: update.lastLlmError,
         backupLlmProviderName: update.backupLlmProviderName,
-        backupApiKey: update.backupApiKey,
         backupBaseUrl: update.backupBaseUrl,
         backupModel: update.backupModel,
         themeModeEnum: update.themeMode,
@@ -279,6 +286,8 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
+      final cleared=await _keys.clearAll();
+      if(cleared.isFailure) return cleared;
       await box.clear();
       return Result.success(null);
     } catch (e) {

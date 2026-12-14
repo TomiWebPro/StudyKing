@@ -13,11 +13,13 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakePlannerService extends PlannerService {
-  _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+  final PersonalLearningPlan? plan;
+  _FakePlannerService(this.plan)
+    : super(lessonAgentService: null, localeName: 'en');
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
-    return Result.success(null);
+    return Result.success(plan);
   }
 
   @override
@@ -51,15 +53,24 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget) {
+Widget buildApp(
+  Widget widget, {
+  PersonalLearningPlan? plan,
+  Locale locale = const Locale('en'),
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService(plan)),
+      syllabusProgressForCardsProvider('student').overrideWith(
+        (_) async => {
+          'math': SyllabusProgressScope(masteryStates: [], totalTopics: 1),
+        },
+      ),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       home: Scaffold(body: widget),
     ),
   );
@@ -72,6 +83,76 @@ void main() {
 
       expect(find.byType(SizedBox), findsOneWidget);
     });
+
+    for (final (language, days, expected) in [
+      ('en', 1, '1 day, 1 topic'),
+      ('es', 1, '1 día, 1 tema'),
+      ('en', 12345, '12,345 days, 1 topic'),
+      ('es', 12345, '12.345 días, 1 tema'),
+    ]) {
+      testWidgets('localizes $expected', (tester) async {
+        final goal = SyllabusGoal(
+          subjectId: 'math',
+          subjectTitle: 'Math',
+          targetDays: days,
+        );
+        final plan = PersonalLearningPlan(
+          studentId: 'student',
+          generatedAt: DateTime(2026),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 1,
+            totalMinutes: 10,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 1,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [goal.toJson()],
+            'subject_plans': {
+              'math': [
+                {
+                  'date': '2026-01-01',
+                  'dayNumber': 1,
+                  'priorityTopics': [
+                    {
+                      'topicId': 'one',
+                      'topicTitle': 'Algebra',
+                      'reason': 'New',
+                    },
+                  ],
+                  'targetQuestions': 1,
+                  'targetMinutes': 10,
+                },
+              ],
+            },
+          },
+        );
+        await tester.pumpWidget(
+          buildApp(
+            const SubjectProgressTabs(fixedStudentId: 'student'),
+            plan: plan,
+            locale: Locale(language),
+          ),
+        );
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(SubjectProgressTabs)),
+          listen: false,
+        );
+        await scope.read(plannerProvider.notifier).loadExistingPlan();
+        await tester.pumpAndSettle();
+        expect(find.text(expected), findsOneWidget);
+        final l10n = AppLocalizations.of(
+          tester.element(find.byType(SubjectProgressTabs)),
+        )!;
+        expect(
+          l10n.daysAndTopics(3, 3),
+          language == 'es' ? '3 días, 3 temas' : '3 days, 3 topics',
+        );
+      });
+    }
 
     testWidgets('renders without error', (tester) async {
       await tester.pumpWidget(buildApp(const SubjectProgressTabs()));

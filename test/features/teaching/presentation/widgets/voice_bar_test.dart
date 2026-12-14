@@ -135,6 +135,11 @@ void main() {
       // Review overlay shown, not yet submitted
       expect(submitted, isEmpty);
       expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(
+        tester.getSemantics(find.byTooltip('Cancel')),
+        isSemantics(label: '', tooltip: 'Cancel', isButton: true),
+      );
+      expect(find.semantics.byLabel('Cancel'), findsNothing);
 
       // Advance past the review overlay duration
       await tester.pump(const Duration(seconds: 2));

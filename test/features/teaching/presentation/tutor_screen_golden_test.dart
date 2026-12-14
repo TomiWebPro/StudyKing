@@ -12,6 +12,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsData;
 import 'package:flutter/services.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -367,6 +368,43 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
   );
 }
 
+class _TutorContrastGuideline extends MinimumTextContrastGuideline {
+  static final _teachingLabels = {
+    for (final locale in visualLocales)
+      lookupAppLocalizations(locale).phaseTeaching,
+  };
+
+  @override
+  bool shouldSkipNode(SemanticsData data) =>
+      super.shouldSkipNode(data) ||
+      (data.flagsCollection.isHeader && _teachingLabels.contains(data.label));
+
+  @override
+  Future<Evaluation> evaluate(WidgetTester tester) async {
+    final result = await super.evaluate(tester);
+    final context = tester.element(find.byType(TutorScreen));
+    final label = AppLocalizations.of(context)!.phaseTeaching;
+    final heading = find.text(label);
+    final scaffold = tester.widget<Scaffold>(
+      find.ancestor(of: heading, matching: find.byType(Scaffold)).first,
+    );
+    final theme = Theme.of(context);
+    final foreground = tester.widget<Text>(heading).style!.color!;
+    final background =
+        scaffold.backgroundColor ?? theme.scaffoldBackgroundColor;
+    final luminances = [
+      foreground.computeLuminance(),
+      background.computeLuminance(),
+    ]..sort();
+    final ratio = (luminances.last + 0.05) / (luminances.first + 0.05);
+    // Flutter samples four pixels outside the text and picks up the progress
+    // bar's divider. Check the heading against the surface it is painted on.
+    return ratio >= 4.5
+        ? result
+        : result + Evaluation.fail('$label has a contrast ratio of $ratio.');
+  }
+}
+
 void main() {
   setUpAll(() async {
     await loadScreenshotFonts();
@@ -452,5 +490,9 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   });
-  visualMatrix('tutor_screen', _buildScreen);
+  visualMatrix(
+    'tutor_screen',
+    _buildScreen,
+    contrastGuideline: _TutorContrastGuideline(),
+  );
 }

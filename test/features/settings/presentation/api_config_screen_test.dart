@@ -130,12 +130,12 @@ Widget buildApiConfigScreen({
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
-      apiKeyProvider.overrideWith((ref) => initialApiKey),
+      apiKeyProvider.overrideWith((ref) => ApiCredential(initialApiKey)),
       apiBaseUrlProvider.overrideWith((ref) => initialBaseUrl),
       llmProviderProvider.overrideWith((ref) => initialProvider),
       selectedModelProvider.overrideWith((ref) => initialSelectedModel),
       backupLlmProviderProvider.overrideWith((ref) => initialBackupProvider),
-      backupApiKeyProvider.overrideWith((ref) => initialBackupApiKey),
+      backupApiKeyProvider.overrideWith((ref) => ApiCredential(initialBackupApiKey)),
       backupBaseUrlProvider.overrideWith((ref) => initialBackupBaseUrl),
       backupModelProvider.overrideWith((ref) => initialBackupModel),
       secureApiKeyServiceProvider.overrideWith((ref) => FakeSecureApiKeyService()),
@@ -1139,15 +1139,32 @@ void main() {
     });
 
     group('State Updates', () {
-      testWidgets('successful save updates apiKeyProvider', (tester) async {
-        await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-old'));
+      testWidgets('loads and saves both credentials without losing case', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-old',
+          initialBackupApiKey: 'sk-backup',
+        ));
         await tester.pumpAndSettle();
 
-        final apiKeyField = find.byType(TextField).first;
-        await tester.enterText(apiKeyField, 'sk-new-key');
+        final fields = find.byType(TextField);
+        expect(tester.widget<TextField>(fields.first).controller!.text, 'sk-old');
+        expect(tester.widget<TextField>(fields.at(2)).controller!.text, 'sk-backup');
+        await tester.enterText(fields.first, ' sk-New ');
+        await tester.enterText(fields.at(2), ' sk-BackupNew ');
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
         await tester.pumpAndSettle();
 
-        expect(find.text('sk-new-key'), findsOneWidget);
+        expect(scope.read(apiKeyProvider).reveal(), 'sk-New');
+        expect(scope.read(backupApiKeyProvider).reveal(), 'sk-BackupNew');
       });
 
       testWidgets('successful save updates apiBaseUrlProvider', (tester) async {

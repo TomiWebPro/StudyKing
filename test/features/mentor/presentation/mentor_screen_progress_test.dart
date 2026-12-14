@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
@@ -92,6 +93,19 @@ void main() {
       expect(find.text('Weak Areas'), findsOneWidget);
       expect(find.text('algebra'), findsOneWidget);
       expect(find.text('geometry'), findsOneWidget);
+
+      for (final (label, content) in [
+        ('Accuracy', find.byType(LinearProgressIndicator)),
+        ('Weak Areas', find.widgetWithText(ListTile, 'algebra')),
+      ]) {
+        final row = find.descendant(
+          of: find.widgetWithText(SectionHeader, label),
+          matching: find.byType(Row),
+        );
+        final gap =
+            tester.getTopLeft(content).dy - tester.getBottomLeft(row).dy;
+        expect(gap, closeTo(8, 0.01), reason: label);
+      }
     });
 
     testWidgets('progress report shows badges', (tester) async {

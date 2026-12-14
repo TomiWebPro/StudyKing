@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -167,23 +168,52 @@ void main() {
       expect(find.text('Planned'), findsOneWidget);
     });
 
-    testWidgets('shows day labels in weekly chart', (tester) async {
-      final monday = DateTime.now().subtract(Duration(days: DateTime.now().weekday - 1));
-      await tester.pumpWidget(buildApp(
-        SizedBox(
-          height: 500,
-          child: ProgressOverlayWidget(
-            data: PlanProgressData(
-              weeklyProgress: [
-                DailyProgress(date: monday, plannedMinutes: 15, actualMinutes: 2),
-                DailyProgress(date: monday.add(const Duration(days: 1)), plannedMinutes: 20, actualMinutes: 3),
-              ],
-            ),
+    testWidgets('shows distinct weekdays and speaks both minute counts',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final week = [
+        for (var i = 1; i <= 7; i++)
+          DailyProgress(
+            date: DateTime(2026, 6, i),
+            plannedMinutes: 15,
+            actualMinutes: i,
           ),
-        ),
-      ));
-
-      expect(find.text('Weekly'), findsOneWidget);
+      ];
+      for (final locale in AppLocalizations.supportedLocales) {
+        final l10n = lookupAppLocalizations(locale);
+        for (final width in [375.0, 1200.0]) {
+          tester.view.physicalSize = Size(width, 1200);
+          for (final scale in [1.0, 1.5, 2.0]) {
+            await tester.pumpWidget(buildApp(
+              MediaQuery(
+                data: MediaQueryData(
+                  size: Size(width, 1200),
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: ProgressOverlayWidget(
+                  data: PlanProgressData(weeklyProgress: week),
+                ),
+              ),
+              locale: locale,
+            ));
+            await tester.pumpAndSettle();
+            for (final day in week) {
+              final short = DateFormat.E(l10n.localeName).format(day.date);
+              final full = DateFormat.EEEE(l10n.localeName).format(day.date);
+              expect(find.text(short), findsOneWidget);
+              expect(
+                find.bySemanticsLabel(
+                  '$full, ${l10n.actual} ${l10n.minutesValue(day.actualMinutes)}, '
+                  '${l10n.planned} ${l10n.minutesValue(day.plannedMinutes)}',
+                ),
+                findsOneWidget,
+              );
+            }
+            expect(tester.takeException(), isNull);
+          }
+        }
+      }
     });
 
     testWidgets('renders weekly chart legend', (tester) async {

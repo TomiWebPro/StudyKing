@@ -567,6 +567,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       separatorBuilder: (context, index) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final session = _filteredSessions[index];
+        final tokens = session.tutorMetadata?.totalTokensUsed;
         final position = _allSessions.indexOf(session);
         final icon = sessionIcon(session.type);
         final color = sessionColor(session.type, theme);
@@ -643,10 +644,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                             : theme.colorScheme.tertiary,
                       ),
                     ),
-                  if (session.tutorMetadata?.totalTokensUsed != null &&
-                      session.tutorMetadata!.totalTokensUsed > 0)
+                  if (tokens != null && tokens > 0)
                     Text(
-                      l10n.tokensLabel(formatCompactNumber(session.tutorMetadata!.totalTokensUsed, l10n.localeName)),
+                      l10n.tokensLabel(formatCompactNumber(tokens, l10n.localeName)),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),

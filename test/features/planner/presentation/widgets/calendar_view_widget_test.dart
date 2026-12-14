@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/calendar_view_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -26,8 +27,9 @@ void _setLargeViewport(WidgetTester tester) {
 PersonalLearningPlan createPlan({
   String studentId = 'student-1',
   int planDurationDays = 7,
+  DateTime? start,
 }) {
-  final now = DateTime.now();
+  final now = start ?? DateTime.now();
   return PersonalLearningPlan(
     studentId: studentId,
     generatedAt: now,
@@ -193,6 +195,65 @@ void main() {
   });
 
   group('CalendarViewWidget', () {
+    testWidgets('minutes and milestones leave day numbers aligned', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final date = DateTime(2026, 1, 14);
+      final roadmap = RoadmapModel(
+        id: 'roadmap',
+        studentId: 'student-1',
+        subjectId: 'subj-1',
+        goal: 'Algebra',
+        createdAt: date,
+        targetCompletionDate: date,
+        milestones: [
+          MilestoneModel(id: 'step', order: 1, title: 'Review', deadline: date),
+        ],
+      );
+      for (final width in [375.0, 1200.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        for (final locale in AppLocalizations.supportedLocales) {
+          for (final scale in [1.0, 2.0]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                locale: locale,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: MediaQuery(
+                    data: MediaQueryData(
+                      size: Size(width, 800),
+                      textScaler: TextScaler.linear(scale),
+                    ),
+                    child: CalendarViewWidget(
+                      plan: createPlan(start: date),
+                      asOf: date,
+                      roadmaps: [roadmap],
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final top = tester.getTopLeft(find.text('14')).dy;
+            for (var day = 12; day <= 18; day++) {
+              expect(tester.getTopLeft(find.text('$day')).dy, closeTo(top, 1));
+            }
+            final minutes = lookupAppLocalizations(
+              locale,
+            ).minutesCountMetric(30);
+            expect(
+              tester.getBottomLeft(find.text(minutes)).dy,
+              lessThan(tester.getTopLeft(find.text('21')).dy),
+            );
+            expect(tester.takeException(), isNull);
+          }
+        }
+      }
+    });
+
     testWidgets('renders month header', (tester) async {
       _setLargeViewport(tester);
       final now = DateTime.now();

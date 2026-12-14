@@ -99,7 +99,6 @@ class PracticeModeGrid extends StatelessWidget {
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
         SectionHeader(icon: Icons.grid_view, title: l10n.practiceModes),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         LayoutBuilder(
           builder: (context, constraints) {
             // Count the gaps as well as the cards when enforcing the minimum.

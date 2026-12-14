@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -23,6 +26,16 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
 import '../../../helpers/locale_switch_harness.dart';
+
+class _Subjects extends SubjectRepository {
+  final response = Completer<Result<List<Subject>>>();
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Subject>>> getAll() => response.future;
+}
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -304,6 +317,27 @@ class _SyncIdleExecutor extends IdleExecutor {
   }
 }
 
+class _DelayedBulkService extends BulkIngestionService {
+  _DelayedBulkService()
+      : super(pipeline: _FakeContentPipeline(), idleExecutor: _SyncIdleExecutor());
+
+  final pending = Completer<List<BulkIngestionJob>>();
+  bool started = false;
+
+  @override
+  Future<List<BulkIngestionJob>> enqueueBulk({
+    required List<BulkUploadFile> files,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    List<String> possibleTopics = const [],
+  }) {
+    started = true;
+    return pending.future;
+  }
+}
+
 /// A [FilePickerPlatform] fake that returns a configurable number of files.
 class _FakeMultiFilePicker extends FilePickerPlatform {
   final int fileCount;
@@ -364,9 +398,15 @@ Widget _buildWidgetWithBulkService({
   );
 }
 
-Widget _buildWidget({ContentPipeline? pipeline, TestNavigatorObserver? navigatorObserver}) {
+Widget _buildWidget({
+  ContentPipeline? pipeline,
+  TestNavigatorObserver? navigatorObserver,
+  _Subjects? subjects,
+  String? preselectedSubjectId,
+}) {
   return ProviderScope(
     overrides: [
+      if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
     ],
@@ -375,12 +415,51 @@ Widget _buildWidget({ContentPipeline? pipeline, TestNavigatorObserver? navigator
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: UploadScreen(pipeline: pipeline, fixedModelId: 'test-model', fixedStudentId: 'test-student'),
+      home: UploadScreen(
+        pipeline: pipeline,
+        preselectedSubjectId: preselectedSubjectId,
+        fixedModelId: 'test-model',
+        fixedStudentId: 'test-student',
+      ),
     ),
   );
 }
 
 void main() {
+  group('Upload subject preselection', () {
+    final subject = Subject(id: 's1', name: 'Math');
+    for (final scenario in ['delayed', 'deleted', 'duplicate', 'empty']) {
+      testWidgets('handles $scenario subjects', (tester) async {
+        final repo = _Subjects();
+        await tester.pumpWidget(_buildWidget(
+          subjects: repo,
+          preselectedSubjectId: 's1',
+        ));
+        DropdownButton<String> dropdown() => tester.widget(
+            find.byType(DropdownButton<String>).first);
+        expect(tester.takeException(), isNull);
+        expect(dropdown().value, '');
+        repo.response.complete(Result.success([
+          if (scenario == 'deleted') Subject(id: 's2', name: 'Art'),
+          if (scenario == 'delayed' || scenario == 'duplicate') subject,
+          if (scenario == 'duplicate') ...[
+            Subject(id: 's1', name: 'Duplicate'),
+            Subject(id: '', name: 'Invalid'),
+          ],
+        ]));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final valid = scenario == 'delayed' || scenario == 'duplicate';
+        expect(dropdown().value, valid ? 's1' : '');
+        expect(dropdown().items!.map((item) => item.value), [
+          '',
+          if (valid) 's1',
+          if (scenario == 'deleted') 's2',
+        ]);
+      });
+    }
+  });
+
   group('UploadScreen', () {
     Future<void> enterTextAndSubmit(WidgetTester tester,
         {String title = '', String content = ''}) async {
@@ -836,6 +915,25 @@ void main() {
     });
 
     group('bulk ingestion', () {
+      testWidgets('leaving during enqueue avoids updates after disposal', (tester) async {
+        final service = _DelayedBulkService();
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(2);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        addTearDown(service.dispose);
+        await tester.pumpWidget(_buildWidgetWithBulkService(bulkService: service));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('File'));
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+        await enterTextAndSubmit(tester, title: 'Background upload');
+        expect(service.started, isTrue);
+        await tester.pumpWidget(const SizedBox.shrink());
+        service.pending.complete([]);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('multi-pick enqueues N jobs and shows snackbar',
           (tester) async {
         final bulkService = BulkIngestionService(

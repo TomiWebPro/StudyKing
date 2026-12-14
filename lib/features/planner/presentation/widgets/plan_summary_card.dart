@@ -48,12 +48,12 @@ class PlanSummaryCard extends StatelessWidget {
                   l10n.totalTime,
                 ),
                 buildSummaryChip(
-                  '${summary.newTopics} ${l10n.newTopics}',
+                  '${formatDecimal(summary.newTopics.toDouble(), l10n.localeName)} ${l10n.newTopics}',
                   l10n.topics,
                 ),
                 buildSummaryChip(
-                  '${summary.reviewTopics} ${l10n.reviewTopics}',
-                  l10n.reviewTopics,
+                  '${formatDecimal(summary.reviewTopics.toDouble(), l10n.localeName)} ${l10n.reviewTopics}',
+                  l10n.topics,
                 ),
                 buildSummaryChip(
                   formatPercent(

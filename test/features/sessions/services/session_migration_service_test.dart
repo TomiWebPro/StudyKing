@@ -39,8 +39,9 @@ void main() {
     late String hivePath;
 
     setUp(() async {
-      SessionMigrationService.resetMigrationState();
-      hivePath = (await Directory.systemTemp.createTemp('migration_test_')).path;
+      hivePath = (await Directory.systemTemp.createTemp(
+        'migration_test_',
+      )).path;
       Hive.init(hivePath);
       if (!Hive.isAdapterRegistered(36)) {
         Hive.registerAdapter(SessionAdapter());
@@ -54,6 +55,39 @@ void main() {
       }
     });
 
+    test(
+      'cold upgrade moves both sources once and persists completion',
+      () async {
+        for (final name in [
+          HiveBoxNames.sessions,
+          HiveBoxNames.focusSessions,
+        ]) {
+          final source = await Hive.openBox<String>(name);
+          await source.put('old', jsonEncode(createFocusSessionJson(id: name)));
+        }
+        await Hive.close();
+        expect(
+          (await SessionMigrationService.migrateIfNeeded()).isSuccess,
+          isTrue,
+        );
+        expect(Hive.box<Session>(HiveBoxNames.sessionsTyped).length, 2);
+        for (final name in [
+          HiveBoxNames.sessions,
+          HiveBoxNames.focusSessions,
+        ]) {
+          expect(Hive.box<String>(name).isEmpty, isTrue);
+        }
+        await Hive.close();
+        final source = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await source.put('new', jsonEncode(createFocusSessionJson()));
+        expect(
+          (await SessionMigrationService.migrateIfNeeded()).isSuccess,
+          isTrue,
+        );
+        expect(source.containsKey('new'), isTrue);
+      },
+    );
+
     test('full migration lifecycle', () async {
       await Hive.openBox<String>(HiveBoxNames.focusSessions);
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
@@ -61,25 +95,46 @@ void main() {
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-      focusBox.put('s1', jsonEncode(createFocusSessionJson(
-        id: 'f1', studentId: 'stu-1', subjectId: 'sub-1',
-        topicId: 'topic-1', startTime: '2025-01-15T10:00:00',
-        endTime: '2025-01-15T10:45:00', actualDurationSeconds: 2700,
-        plannedDurationMinutes: 45, completed: true,
-      )));
+      focusBox.put(
+        's1',
+        jsonEncode(
+          createFocusSessionJson(
+            id: 'f1',
+            studentId: 'stu-1',
+            subjectId: 'sub-1',
+            topicId: 'topic-1',
+            startTime: '2025-01-15T10:00:00',
+            endTime: '2025-01-15T10:45:00',
+            actualDurationSeconds: 2700,
+            plannedDurationMinutes: 45,
+            completed: true,
+          ),
+        ),
+      );
       focusBox.put('corrupt', 'not-json');
 
-      sessionsBox.put('f2', Session(
-        id: 'f2',
-        studentId: 'existing',
-        startTime: DateTime(2025, 1, 15),
-        type: SessionType.focus,
-      ));
+      sessionsBox.put(
+        'f2',
+        Session(
+          id: 'f2',
+          studentId: 'existing',
+          startTime: DateTime(2025, 1, 15),
+          type: SessionType.focus,
+        ),
+      );
       focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
 
-      focusBox.put('s3', jsonEncode(createFocusSessionJson(
-        id: 'f3', endTime: null, actualDurationSeconds: 0, completed: false,
-      )));
+      focusBox.put(
+        's3',
+        jsonEncode(
+          createFocusSessionJson(
+            id: 'f3',
+            endTime: null,
+            actualDurationSeconds: 0,
+            completed: false,
+          ),
+        ),
+      );
 
       await SessionMigrationService.migrateIfNeeded();
 
@@ -109,13 +164,13 @@ void main() {
       expect(sessionsBox.length, 3);
     });
 
-    test('completes without error when focus_sessions box does not exist', () async {
-      await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
-      await expectLater(
-        SessionMigrationService.migrateIfNeeded(),
-        completes,
-      );
-    });
+    test(
+      'completes without error when focus_sessions box does not exist',
+      () async {
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await expectLater(SessionMigrationService.migrateIfNeeded(), completes);
+      },
+    );
 
     test('skips migration gracefully when focus_sessions is empty', () async {
       await Hive.openBox<String>(HiveBoxNames.focusSessions);
@@ -145,10 +200,10 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put('partial', jsonEncode({
-        'id': 'partial-1',
-        'studentId': 'stu-1',
-      }));
+      focusBox.put(
+        'partial',
+        jsonEncode({'id': 'partial-1', 'studentId': 'stu-1'}),
+      );
 
       await SessionMigrationService.migrateIfNeeded();
 
@@ -201,22 +256,26 @@ void main() {
         expect(result2.isSuccess, isTrue);
       });
 
-      test('migrateIfNeeded sets createdAt from startTime when missing', () async {
-        await Hive.openBox<String>(HiveBoxNames.focusSessions);
-        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+      test(
+        'migrateIfNeeded sets createdAt from startTime when missing',
+        () async {
+          await Hive.openBox<String>(HiveBoxNames.focusSessions);
+          await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
-        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-        focusBox.put('s1', jsonEncode(createFocusSessionJson(
-          id: 'f1', createdAt: null,
-        )));
+          final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+          focusBox.put(
+            's1',
+            jsonEncode(createFocusSessionJson(id: 'f1', createdAt: null)),
+          );
 
-        final result = await SessionMigrationService.migrateIfNeeded();
-        expect(result.isSuccess, isTrue);
+          final result = await SessionMigrationService.migrateIfNeeded();
+          expect(result.isSuccess, isTrue);
 
-        final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
-        final migrated = sessionsBox.get('f1')!;
-        expect(migrated.createdAt, migrated.startTime);
-      });
+          final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+          final migrated = sessionsBox.get('f1')!;
+          expect(migrated.createdAt, migrated.startTime);
+        },
+      );
     });
   });
 }

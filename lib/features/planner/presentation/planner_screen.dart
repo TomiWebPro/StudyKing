@@ -81,7 +81,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
 
   Future<void> _showCreateRoadmapDialog({RoadmapModel? existing}) async {
     final l10n = AppLocalizations.of(context)!;
-    final goalController = TextEditingController(text: existing?.goal ?? '');
+    var goalText = existing?.goal ?? '';
     // The edit dialog's Days field follows updateRoadmap's
     // "complete in N days from now" semantics, so it must
     // pre-fill the *remaining* days until the target. The old
@@ -98,11 +98,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     final remainingDays = existing?.targetCompletionDate == null
         ? null
         : _calendarDayDiff(existing!.targetCompletionDate!, now);
-    final daysController = TextEditingController(
-      text: existing == null || remainingDays == null
-          ? '30'
-          : '${remainingDays < 0 ? 0 : remainingDays}',
-    );
+    var daysText = remainingDays == null
+        ? '30'
+        : '${remainingDays < 0 ? 0 : remainingDays}';
     var selectedSubjectId = existing?.subjectId ?? '';
     var daysError = '';
 
@@ -117,8 +115,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: goalController,
+                TextFormField(
+                  initialValue: goalText,
+                  onChanged: (value) => goalText = value,
                   decoration: InputDecoration(
                     labelText: l10n.roadmapGoal,
                     hintText: l10n.roadmapGoalHint,
@@ -127,8 +126,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   maxLines: 2,
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: daysController,
+                TextFormField(
+                  initialValue: daysText,
+                  onChanged: (value) => daysText = value,
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: l10n.days,
@@ -173,9 +173,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             ),
             FilledButton(
               onPressed: () {
-                final goal = goalController.text.trim();
+                final goal = goalText.trim();
                 if (goal.isEmpty) return;
-                final daysStr = daysController.text.trim();
+                final daysStr = daysText.trim();
                 final days = int.tryParse(daysStr);
                 if (daysStr.isNotEmpty && days == null) {
                   setDialogState(() {
@@ -195,11 +195,6 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         ),
       ),
     );
-
-    // Controllers are short-lived dialog scope; let GC handle disposal to avoid
-    // use-after-dispose during dialog pop animation (TextField may still hold
-    // listener during rebuild). Explicit dispose caused "used after being disposed"
-    // in widget tests.
 
     if (result == null || result['goal']!.isEmpty) return;
 

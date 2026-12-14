@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/study_chart.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// The table is always available, including to keyboard and screen reader users.
@@ -56,24 +57,9 @@ class StudyChart extends StatelessWidget {
               runSpacing: 4,
               children: [
                 for (final (i, name) in data.headers.skip(1).indexed)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.circle,
-                        size: 10,
-                        color: colors[i % colors.length],
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          name,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: cs.onSurface,
-                          ),
-                        ),
-                      ),
-                    ],
+                  ChartLegendEntry(
+                    label: name,
+                    color: colors[i % colors.length],
                   ),
               ],
             ),

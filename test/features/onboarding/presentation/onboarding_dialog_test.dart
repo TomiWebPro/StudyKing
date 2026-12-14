@@ -879,13 +879,13 @@ void main() {
       expect(find.byIcon(Icons.key), findsOneWidget);
     });
 
-    testWidgets('key icon uses theme error color', (tester) async {
+    testWidgets('key icon uses the error container foreground', (tester) async {
       await tester.pumpWidget(buildBannerApp(
         ApiKeyBanner(onDismiss: () {}),
       ));
       await tester.pump();
       final keyIcon = tester.widget<Icon>(find.byIcon(Icons.key));
-      expect(keyIcon.color, ThemeData.light().colorScheme.error);
+      expect(keyIcon.color, ThemeData.light().colorScheme.onErrorContainer);
     });
 
     testWidgets(

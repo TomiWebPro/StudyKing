@@ -150,25 +150,6 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, int>>> getTodayDurationBySubject() async {
-    if (_failNextOperations) return Result.failure('Simulated failure');
-    final now = _clock.now();
-    final start = DateTime(now.year, now.month, now.day);
-    final end = DateTime(start.year, start.month, start.day + 1);
-    final today = _store.values.where((s) =>
-        !s.startTime.isBefore(start) &&
-        s.startTime.isBefore(end)).toList();
-    final bySubject = <String, int>{};
-    for (final s in today) {
-      final subjectId = s.subjectId;
-      if (subjectId != null && subjectId.isNotEmpty) {
-        bySubject[subjectId] = (bySubject[subjectId] ?? 0) + s.actualDurationMs;
-      }
-    }
-    return Result.success(bySubject);
-  }
-
-  @override
   Future<Result<bool>> hasSchedulingConflict({
     required DateTime startTime,
     required int durationMinutes,
@@ -812,6 +793,7 @@ void main() {
       test('getTodayDurationBySubject returns failure', () async {
         final result = await repo.getTodayDurationBySubject();
         expect(result.isFailure, isTrue);
+        expect(result.error, 'Simulated failure');
       });
 
       test('getTodayStats returns failure', () async {

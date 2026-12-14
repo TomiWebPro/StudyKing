@@ -358,7 +358,7 @@ void main() {
         const config = LlmConfiguration(
           provider: LlmProvider.ollama,
           apiKey: 'key',
-          baseUrl: 'http://my-ollama.local:8080',
+          baseUrl: 'https://my-ollama.local:8080',
         );
         final service = LlmService(config: config, httpClient: client);
         final result = await service.chat(
@@ -1874,7 +1874,7 @@ void main() {
         const config = LlmConfiguration(
           provider: LlmProvider.ollama,
           apiKey: 'key',
-          baseUrl: 'http://my-ollama.local:8080',
+          baseUrl: 'https://my-ollama.local:8080',
         );
         final service = LlmService(config: config, httpClient: client);
         final stream = service.chatStream(message: 'Hi', modelId: 'm');

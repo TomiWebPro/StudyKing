@@ -24,7 +24,6 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
-import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -44,8 +43,6 @@ import 'core/services/plan_adherence_orchestrator.dart';
 import 'core/data/repositories/engagement_nudge_repository.dart';
 import 'core/data/repositories/plan_adherence_repository.dart';
 import 'features/planner/services/planner_service.dart';
-import 'features/settings/data/models/user_profile_model.dart';
-import 'features/settings/data/models/accessibility_preferences.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
@@ -60,9 +57,8 @@ import 'core/widgets/splash_screen.dart';
 final Logger _mainLogger = const Logger('App');
 
 EngagementScheduler? _engagementScheduler;
-SecureApiKeyService? _secureApiKeyService;
-String _effectiveApiKey = '';
-String _effectiveBackupApiKey = '';
+ApiCredential _effectiveApiKey = const ApiCredential('');
+ApiCredential _effectiveBackupApiKey = const ApiCredential('');
 final _appInitNotifier = ValueNotifier<bool>(false);
 
 /// Whether app initialization (Hive, DB, etc.) has completed.
@@ -112,9 +108,7 @@ Future<void> _runAutoBackupCheck() async {
 /// Builds an [LlmConfiguration] from persisted [SettingsBox] values for
 /// constructing the [MentorService] used by the [EngagementScheduler].
 LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
-  final apiKey = _effectiveApiKey.isNotEmpty
-      ? _effectiveApiKey
-      : settings.apiKey;
+  final apiKey = _effectiveApiKey;
   final providerName = settings.llmProviderName.isNotEmpty
       ? settings.llmProviderName
       : 'openRouter';
@@ -125,7 +119,7 @@ LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
   if (apiKey.isEmpty && provider != LlmProvider.ollama) return null;
   final modelId = settings.selectedModel;
   LlmProvider? backupProvider;
-  String? backupApiKey;
+  ApiCredential? backupApiKey;
   String? backupBaseUrl;
   String? backupModel;
   if (settings.backupLlmProviderName.isNotEmpty) {
@@ -133,22 +127,20 @@ LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
       (p) => p.name == settings.backupLlmProviderName,
       orElse: () => LlmProvider.openRouter,
     );
-    backupApiKey = _effectiveBackupApiKey.isNotEmpty
-        ? _effectiveBackupApiKey
-        : settings.backupApiKey;
+    backupApiKey = _effectiveBackupApiKey;
     backupBaseUrl = settings.backupBaseUrl;
     backupModel = settings.backupModel;
   }
   return LlmConfiguration(
     provider: provider,
-    apiKey: apiKey,
+    credential: apiKey,
     baseUrl: settings.apiBaseUrl,
     model: modelId,
     requestTimeout: Duration(
       seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt(),
     ),
     backupProvider: backupProvider,
-    backupApiKey: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
+    backupCredential: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
     backupBaseUrl: backupBaseUrl?.isNotEmpty == true ? backupBaseUrl : null,
     backupModel: backupModel?.isNotEmpty == true ? backupModel : null,
   );
@@ -168,10 +160,6 @@ void main() async {
   AppConstants.initialize();
 
   await Hive.initFlutter();
-
-  Hive.registerAdapter(AccessibilityPreferencesAdapter());
-  Hive.registerAdapter(UserProfileAdapter());
-  Hive.registerAdapter(MasteryImprovementMetricAdapter());
 
   // Show splash screen immediately; run heavy init after first frame
   runApp(ProviderScope(child: StudyKingApp()));
@@ -209,7 +197,7 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
-    _secureApiKeyService = secureApiKeyService;
+
 
     // Load saved locale
     try {
@@ -252,17 +240,11 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       // Pre-load settings into the controller to avoid an async race where the
       // widget tree renders with default settings before _loadSettings() completes.
       preloadSettings(settings);
-      final secureKey = (await _secureApiKeyService!.getApiKey()).data ?? '';
+      final secureKey = (await secureApiKeyService.getApiKey()).data ?? '';
       final secureBackupKey =
-          (await _secureApiKeyService!.getBackupApiKey()).data ?? '';
-      if (secureKey.isEmpty && settings.apiKey.isNotEmpty) {
-        await _secureApiKeyService!.saveApiKey(settings.apiKey);
-        _mainLogger.i('Migrated API key from Hive to secure storage');
-      }
-      _effectiveApiKey = secureKey.isNotEmpty ? secureKey : settings.apiKey;
-      _effectiveBackupApiKey = secureBackupKey.isNotEmpty
-          ? secureBackupKey
-          : settings.backupApiKey;
+          (await secureApiKeyService.getBackupApiKey()).data ?? '';
+      _effectiveApiKey=ApiCredential(secureKey);
+      _effectiveBackupApiKey=ApiCredential(secureBackupKey);
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
@@ -466,9 +448,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _engagementScheduler?.updateSettings(settings);
       if (!_providersInited) {
         _providersInited = true;
-        ref.read(apiKeyProvider.notifier).state = _effectiveApiKey.isNotEmpty
-            ? _effectiveApiKey
-            : settings.apiKey;
+        ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
         ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
         final providerName = settings.llmProviderName;
@@ -488,9 +468,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 orElse: () => LlmProvider.openRouter,
               );
         }
-        final effectiveBackupApiKey = _effectiveBackupApiKey.isNotEmpty
-            ? _effectiveBackupApiKey
-            : settings.backupApiKey;
+        final effectiveBackupApiKey = _effectiveBackupApiKey;
         if (effectiveBackupApiKey.isNotEmpty) {
           ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
         }
@@ -653,9 +631,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       }
 
       if (mounted) {
-        final settingsBox = await Hive.openBox(HiveBoxNames.settings);
-        if (!mounted) return;
-        final apiKey = settingsBox.get('apiKey', defaultValue: '') as String;
+        final settingsBox = Hive.box(HiveBoxNames.settings);
+        final apiKey = ref.read(apiKeyProvider);
         final permanentlyDismissed =
             settingsBox.get(_bannerPermanentlyDismissedKey, defaultValue: false)
                 as bool;
@@ -841,18 +818,16 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           ? ApiKeyBanner(
               onDismiss: () {
                 setState(() => _apiKeyBannerDismissed = true);
-                Hive.openBox(HiveBoxNames.settings).then((box) {
-                  box.put(
-                    _bannerDismissedTimeKey,
-                    DateTime.now().millisecondsSinceEpoch,
-                  );
-                });
+                final box = Hive.box(HiveBoxNames.settings);
+                box.put(
+                  _bannerDismissedTimeKey,
+                  DateTime.now().millisecondsSinceEpoch,
+                );
               },
               onDontShowAgain: () {
                 setState(() => _apiKeyBannerDismissed = true);
-                Hive.openBox(HiveBoxNames.settings).then((box) {
-                  box.put(_bannerPermanentlyDismissedKey, true);
-                });
+                final box = Hive.box(HiveBoxNames.settings);
+                box.put(_bannerPermanentlyDismissedKey, true);
               },
             )
           : null,
@@ -917,7 +892,22 @@ class StudyKingShell extends StatelessWidget {
                           }).toList(),
                         ),
                         VerticalDivider(width: thickness, thickness: thickness),
-                        Expanded(child: bodyContent),
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final media = MediaQuery.of(context);
+                              return MediaQuery(
+                                data: media.copyWith(
+                                  size: Size(
+                                    constraints.maxWidth,
+                                    media.size.height,
+                                  ),
+                                ),
+                                child: bodyContent,
+                              );
+                            },
+                          ),
+                        ),
                       ],
                     )
                   : bodyContent,

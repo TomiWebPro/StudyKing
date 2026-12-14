@@ -14,7 +14,7 @@ void registerTeachingAdapters() {
   if (!Hive.isAdapterRegistered(44)) {
     Hive.registerAdapter(LessonFeedbackAdapter());
   }
-  if (!Hive.isAdapterRegistered(30)) {
+  if (!Hive.isAdapterRegistered(45)) {
     Hive.registerAdapter(LessonRecapAdapter());
   }
 }

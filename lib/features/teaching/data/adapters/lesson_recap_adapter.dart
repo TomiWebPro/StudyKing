@@ -3,7 +3,7 @@ import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart'
 
 class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
   @override
-  final int typeId = 30;
+  final int typeId = 45;
 
   @override
   LessonRecapModel read(BinaryReader reader) {
@@ -14,6 +14,10 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       final value = reader.read();
       fields[key] = value;
     }
+    return fromFields(fields);
+  }
+
+  static LessonRecapModel fromFields(Map<int, dynamic> fields) {
     return LessonRecapModel(
       id: fields[0] as String,
       sessionId: fields[1] as String,

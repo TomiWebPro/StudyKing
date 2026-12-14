@@ -227,7 +227,9 @@ void main() {
       );
       final json = original.toJson();
       final restored = SettingsBox.fromJson(json);
-      expect(restored.apiKey, original.apiKey);
+      expect(restored.apiKey, isEmpty);
+      expect(json.containsKey('apiKey'), isFalse);
+      expect(json.containsKey('backupApiKey'), isFalse);
       expect(restored.highContrastEnabled, isTrue);
       expect(restored.largeTouchTargets, isTrue);
       expect(restored.reduceMotion, isTrue);

@@ -1194,9 +1194,27 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Create Roadmap'));
         await tester.pumpAndSettle();
 
+        final fields = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        );
+        final controllers = tester.widgetList<TextField>(fields)
+            .map((field) => field.controller!)
+            .toList();
+        expect(controllers, hasLength(2));
+        await tester.enterText(fields.first, 'Discard this draft');
         await tester.tap(find.text('Cancel'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        for (final controller in controllers) {
+          expect(() => controller.addListener(() {}), throwsFlutterError);
+        }
+
+        await tester.tap(find.text('Create Roadmap'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(fields.first).controller!.text, isEmpty);
+        expect(tester.widget<TextField>(fields.last).controller!.text, '30');
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
 
         final roadmaps = await roadmapRepo.getAllRoadmaps();
         expect(roadmaps.data, isEmpty);

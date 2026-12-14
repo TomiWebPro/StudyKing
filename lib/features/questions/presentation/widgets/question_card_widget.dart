@@ -121,6 +121,11 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                     child: Chip(
                       label: Text(l10n.difficultyLabel(_difficultyLabel(widget.question.difficulty, l10n)), overflow: TextOverflow.ellipsis),
                       backgroundColor: _getDifficultyColor(),
+                      labelStyle: widget.question.difficulty == 3
+                          ? TextStyle(
+                              color: Theme.of(context).colorScheme.onErrorContainer,
+                            )
+                          : null,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),

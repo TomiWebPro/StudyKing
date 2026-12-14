@@ -43,7 +43,7 @@ void main() {
     test('apiKeyProvider defaults to empty', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(apiKeyProvider), equals(''));
+      expect(container.read(apiKeyProvider).reveal(), equals(''));
     });
 
     test('selectedModelProvider defaults to empty', () {

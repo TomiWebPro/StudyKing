@@ -178,7 +178,6 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                       foreground: theme.colorScheme.onPrimaryContainer,
                     ),
             ),
-            const SizedBox(height: 8),
             Text(
               l10n.gettingStartedDesc,
               style: theme.textTheme.bodyMedium?.copyWith(

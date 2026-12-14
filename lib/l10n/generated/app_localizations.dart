@@ -320,6 +320,18 @@ abstract class AppLocalizations {
   /// **'Days'**
   String get days;
 
+  /// No description provided for @daysAndTopics.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{1 day} other{{days} days}}, {topics, plural, =1{1 topic} other{{topics} topics}}'**
+  String daysAndTopics(int days, int topics);
+
+  /// No description provided for @dailyPace.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily pace'**
+  String get dailyPace;
+
   /// Label for hours per day input
   ///
   /// In en, this message translates to:
@@ -3404,6 +3416,24 @@ abstract class AppLocalizations {
   /// **'Your personal AI academic assistant'**
   String get mentorSubtitle;
 
+  /// Heading for an empty tutor conversation
+  ///
+  /// In en, this message translates to:
+  /// **'What would you like to learn?'**
+  String get tutorEmptyTitle;
+
+  /// Suggestions for the first message to a tutor
+  ///
+  /// In en, this message translates to:
+  /// **'Ask your tutor to explain a concept or walk you through an example.'**
+  String get tutorEmptyHint;
+
+  /// Focus the tutor message field
+  ///
+  /// In en, this message translates to:
+  /// **'Ask a question'**
+  String get tutorEmptyAction;
+
   /// Loading message while lesson initializes
   ///
   /// In en, this message translates to:
@@ -4028,6 +4058,24 @@ abstract class AppLocalizations {
   /// **'Weekly Activity'**
   String get weeklyActivity;
 
+  /// No description provided for @totalAttempts.
+  ///
+  /// In en, this message translates to:
+  /// **'Total Attempts'**
+  String get totalAttempts;
+
+  /// No description provided for @accuracyNotAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'–'**
+  String get accuracyNotAvailable;
+
+  /// No description provided for @attemptsToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Attempts Today'**
+  String get attemptsToday;
+
   /// Label for daily activity metric in summary row
   ///
   /// In en, this message translates to:
@@ -4040,6 +4088,18 @@ abstract class AppLocalizations {
   /// **'Daily Activity'**
   String get heatmapTitle;
 
+  /// Heatmap legend and day detail for zero attempted questions
+  ///
+  /// In en, this message translates to:
+  /// **'0 questions'**
+  String get heatmapZeroQuestions;
+
+  /// Upper end of the heatmap legend, meaning this many attempted questions or more
+  ///
+  /// In en, this message translates to:
+  /// **'{count}+'**
+  String heatmapQuestionsOrMore(int count);
+
   /// Tooltip for heatmap cells with no activity
   ///
   /// In en, this message translates to:
@@ -4049,11 +4109,11 @@ abstract class AppLocalizations {
   /// Tooltip text for a heatmap cell
   ///
   /// In en, this message translates to:
-  /// **'{date}: {attempts} questions, {accuracy}% accuracy, {focusTime} focus, {sessions} sessions'**
+  /// **'{date}: {attempts} questions, {accuracy} accuracy, {focusTime} focus, {sessions} sessions'**
   String heatmapTooltip(
     String date,
     int attempts,
-    int accuracy,
+    String accuracy,
     String focusTime,
     int sessions,
   );
@@ -11342,6 +11402,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter model ID'**
   String get enterModelId;
+
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
+
+  /// No description provided for @confirmEndpoint.
+  ///
+  /// In en, this message translates to:
+  /// **'Send a test request to this endpoint?'**
+  String get confirmEndpoint;
+
+  /// No description provided for @localHttpWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTP sends your study data without encryption. Use only a trusted local network.'**
+  String get localHttpWarning;
+
+  /// No description provided for @webSessionKeys.
+  ///
+  /// In en, this message translates to:
+  /// **'In a browser, API keys are kept only for this session.'**
+  String get webSessionKeys;
 }
 
 class _AppLocalizationsDelegate

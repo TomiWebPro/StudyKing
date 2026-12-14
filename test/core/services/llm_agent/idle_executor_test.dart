@@ -329,6 +329,31 @@ void main() {
     });
   });
 
+  group('IdleTask.runPrep', () {
+    test('only explicit success completes the task', () async {
+      final result = await IdleTask.runPrep(() async => {'success': true});
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('preserves the error, message or fallback without throwing', () async {
+      for (final (payload, error) in [
+        ({'success': false, 'error': 'Budget exhausted'}, 'Budget exhausted'),
+        ({'message': 'Offline'}, 'Offline'),
+        (<String, dynamic>{}, 'Prep tool returned failure'),
+      ]) {
+        final result = await IdleTask.runPrep(() async => payload);
+        expect(result.isFailure, isTrue);
+        expect(result.error, error);
+      }
+    });
+
+    test('converts an exceptional future to failure', () async {
+      final result = await IdleTask.runPrep(() => Future.error('Offline'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Offline');
+    });
+  });
+
   group('IdleExecutor enqueuePrepTool', () {
     test('executes a prep tool that returns success', () async {
       final executor = IdleExecutor();
@@ -365,7 +390,7 @@ void main() {
       );
 
       expect(executor.queue.first.isCompleted, isFalse);
-      expect(executor.queue.first.error, contains('Budget exhausted'));
+      expect(executor.queue.first.error, 'Budget exhausted');
     });
 
     test('defers heavy prep tool under CPU pressure and resumes on recovery',

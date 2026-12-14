@@ -317,6 +317,14 @@ void main() {
     });
 
     group('upload', () {
+      test('ignores malformed preselection', () {
+        final route = onGenerateRoute(const RouteSettings(
+          name: AppRoutes.upload,
+          arguments: 42,
+        ));
+        expect(route?.settings.name, AppRoutes.upload);
+      });
+
       test('returns route with string arg', () {
         final route = onGenerateRoute(RouteSettings(
           name: AppRoutes.upload,

@@ -1,11 +1,12 @@
+import 'package:studyking/core/data/legacy_type_30.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 /// Structured end-of-lesson recap ("how the class went").
 ///
 /// Produced from the conversation transcript and attempt data at lesson end and
 /// persisted so it can be surfaced from lesson history / detail screens.
-@HiveType(typeId: 30)
-class LessonRecapModel extends HiveObject {
+@HiveType(typeId: 45)
+class LessonRecapModel extends HiveObject implements LegacyType30 {
   @HiveField(0)
   final String id;
 
@@ -121,35 +122,38 @@ class LessonRecapModel extends HiveObject {
       questionCount: questionCount ?? this.questionCount,
       correctCount: correctCount ?? this.correctCount,
       confidenceRating: confidenceRating ?? this.confidenceRating,
-      participationMessages: participationMessages ?? this.participationMessages,
+      participationMessages:
+          participationMessages ?? this.participationMessages,
       generatedAt: generatedAt ?? this.generatedAt,
-      providerName:
-          clearProviderName ? null : (providerName ?? this.providerName),
+      providerName: clearProviderName
+          ? null
+          : (providerName ?? this.providerName),
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'sessionId': sessionId,
-        'lessonId': lessonId,
-        'studentId': studentId,
-        'subjectId': subjectId,
-        'topicId': topicId,
-        'topicTitle': topicTitle,
-        'topicsCovered': topicsCovered,
-        'struggles': struggles,
-        'homework': homework,
-        'summary': summary,
-        'accuracy': accuracy,
-        'questionCount': questionCount,
-        'correctCount': correctCount,
-        'confidenceRating': confidenceRating,
-        'participationMessages': participationMessages,
-        'generatedAt': generatedAt.toIso8601String(),
-        'providerName': providerName,
-      };
+    'id': id,
+    'sessionId': sessionId,
+    'lessonId': lessonId,
+    'studentId': studentId,
+    'subjectId': subjectId,
+    'topicId': topicId,
+    'topicTitle': topicTitle,
+    'topicsCovered': topicsCovered,
+    'struggles': struggles,
+    'homework': homework,
+    'summary': summary,
+    'accuracy': accuracy,
+    'questionCount': questionCount,
+    'correctCount': correctCount,
+    'confidenceRating': confidenceRating,
+    'participationMessages': participationMessages,
+    'generatedAt': generatedAt.toIso8601String(),
+    'providerName': providerName,
+  };
 
-  factory LessonRecapModel.fromJson(Map<String, dynamic> json) => LessonRecapModel(
+  factory LessonRecapModel.fromJson(Map<String, dynamic> json) =>
+      LessonRecapModel(
         id: json['id'] as String,
         sessionId: json['sessionId'] as String,
         lessonId: json['lessonId'] as String?,

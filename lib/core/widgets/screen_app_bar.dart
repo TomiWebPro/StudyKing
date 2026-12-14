@@ -81,7 +81,7 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
       if (menu.isNotEmpty)
         PopupMenuButton<AppBarAction>(
           icon: const Icon(Icons.more_vert),
-          tooltip: AppLocalizations.of(context)!.moreOptions,
+          tooltip: AppLocalizations.of(context)?.moreOptions ?? 'More options',
           onSelected: (action) => action.onSelected?.call(),
           itemBuilder: (_) => [
             for (final action in menu)

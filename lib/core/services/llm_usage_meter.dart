@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -78,7 +79,7 @@ class LlmUsageMeter {
   Future<void> _saveChain = Future<void>.value();
 
   Future<void> init() async {
-    _box = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
     _loadFromBox();
   }
 

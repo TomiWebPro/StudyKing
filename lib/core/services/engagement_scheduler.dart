@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -221,7 +222,7 @@ class EngagementScheduler {
       if (Hive.isBoxOpen(HiveBoxNames.settings)) {
         schedulerBox = Hive.box(HiveBoxNames.settings);
       } else {
-        schedulerBox = await Hive.openBox(HiveBoxNames.settings);
+        schedulerBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       }
       final lastRunStr = schedulerBox.get(schedulerBoxKey) as String?;
       final lastRun = lastRunStr != null ? DateTime.tryParse(lastRunStr) : null;
@@ -734,7 +735,7 @@ class EngagementScheduler {
     try {
       final box = Hive.isBoxOpen(HiveBoxNames.settings)
           ? Hive.box(HiveBoxNames.settings)
-          : await Hive.openBox(HiveBoxNames.settings);
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       final raw = box.get(_weeklyDigestLastSentKey) as String?;
       final parsed = raw != null ? DateTime.tryParse(raw) : null;
       _lastWeeklyDigestSentAt = parsed;
@@ -750,7 +751,7 @@ class EngagementScheduler {
     try {
       final box = Hive.isBoxOpen(HiveBoxNames.settings)
           ? Hive.box(HiveBoxNames.settings)
-          : await Hive.openBox(HiveBoxNames.settings);
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       await box.put(_weeklyDigestLastSentKey, at.toIso8601String());
     } catch (e) {
       // Hive unavailable (unit tests / storage failure): the in-memory

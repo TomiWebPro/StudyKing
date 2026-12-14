@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -9,79 +9,96 @@ import 'package:studyking/core/utils/study_utils.dart';
 
 class SessionMigrationService {
   static final Logger _logger = const Logger('SessionMigrationService');
-  static bool _migrated = false;
 
-  @visibleForTesting
-  static void resetMigrationState() {
-    _migrated = false;
-  }
+  static const flag = 'focus_migrated_v1';
 
-  static Future<Result<void>> migrateIfNeeded() async {
-    if (_migrated) return Result.success(null);
-
-    try {
-      await _migrateFocusSessions();
-      _migrated = true;
-      _logger.i('Session migration completed successfully');
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Session migration failed', e);
-      return Result.failure(e.toString());
+  static Future<Result<void>> migrateIfNeeded() => Result.capture(() async {
+    final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
+    if (versions.get(flag) == 1) return;
+    HiveInitializer.registerAdapters();
+    final target = await HiveInitializer.box<Session>(
+      HiveBoxNames.sessionsTyped,
+    );
+    for (final source in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
+      final box = await HiveInitializer.box<String>(source);
+      await _move(box, target, focus: source == HiveBoxNames.focusSessions);
     }
-  }
+    await versions.put(flag, 1);
+  }, context: 'migrate sessions');
 
-  static Future<void> _migrateFocusSessions() async {
-    if (!Hive.isBoxOpen(HiveBoxNames.focusSessions)) return;
-
-    final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-    if (focusBox.isEmpty) return;
-
-    final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
-    int migrated = 0;
-    int skipped = 0;
-
-    for (final entry in focusBox.toMap().entries) {
+  static Future<void> _move(
+    Box<String> source,
+    Box<Session> target, {
+    required bool focus,
+  }) async {
+    var skipped = 0;
+    for (final entry in source.toMap().entries) {
+      late final Session session;
+      late final bool keepDetails;
       try {
-        final json = jsonDecode(entry.value) as Map<String, dynamic>;
-        final session = _convertFocusSession(json);
-
-        if (sessionsBox.containsKey(session.id)) {
+        final row = jsonDecode(entry.value) as Map<String, dynamic>;
+        final id = row['id'];
+        final start = row['startTime'];
+        if (id is! String ||
+            id.trim().isEmpty ||
+            start is! String ||
+            DateTime.tryParse(start) == null) {
           skipped++;
           continue;
         }
-
-        sessionsBox.put(session.id, session);
-        migrated++;
+        // The live focus store also has per-topic statistics that the
+        // unified Session cannot represent. Retain those original records.
+        keepDetails =
+            focus &&
+            (row.containsKey('topicBreakdown') ||
+                row.containsKey('masteryChanges'));
+        session = focus
+            ? _focus(row, id, DateTime.parse(start))
+            : Session.fromJson(row);
       } catch (e) {
-        _logger.w('Error migrating focus session ${entry.key}', e);
+        _logger.w('Skipping invalid legacy session', e);
+        skipped++;
+        continue;
       }
+      // Never discard an existing ID collision or swallow a storage error.
+      if (target.containsKey(session.id)) {
+        skipped++;
+        continue;
+      }
+      await target.put(session.id, session);
+      if (!keepDetails) await source.delete(entry.key);
     }
-
-    _logger.i('Migrated $migrated focus sessions, skipped $skipped');
+    if (skipped > 0) {
+      _logger.w('Kept $skipped invalid or duplicate session rows');
+    }
   }
 
-  static Session _convertFocusSession(Map<String, dynamic> json) {
-    final startTime = DateTime.parse(json['startTime']);
-    final endTime = json['endTime'] != null
-        ? DateTime.parse(json['endTime'])
-        : null;
-    final actualSeconds = json['actualDurationSeconds'] ?? 0;
-    final plannedMinutes = json['plannedDurationMinutes'] ?? 25;
-
+  static Session _focus(Map<String, dynamic> row, String id, DateTime start) {
+    DateTime? date(dynamic value) =>
+        value is String ? DateTime.tryParse(value) : null;
+    final end = date(row['endTime']);
+    final seconds = row['actualDurationSeconds'];
+    final minutes = row['plannedDurationMinutes'] ?? row['durationMinutes'];
+    final completed = row['completed'] as bool? ?? end != null;
     return Session(
-      id: json['id'],
-      studentId: json['studentId'] ?? '',
-      subjectId: json['subjectId'],
-      topicId: json['topicId'],
+      id: id,
+      studentId: row['studentId'] as String? ?? '',
+      subjectId: row['subjectId'] as String?,
+      topicId: row['topicId'] as String?,
       type: SessionType.focus,
-      startTime: startTime,
-      endTime: endTime,
-      plannedDurationMinutes: plannedMinutes,
-      actualDurationMs: (actualSeconds as int) * msPerSecond,
-      completed: json['completed'] ?? false,
-      createdAt: json['createdAt'] != null
-          ? DateTime.parse(json['createdAt'])
-          : startTime,
+      startTime: start,
+      endTime: end,
+      plannedDurationMinutes: minutes is int && minutes >= 0 ? minutes : 25,
+      actualDurationMs: seconds is int && seconds >= 0
+          ? seconds * msPerSecond
+          : end != null && end.isAfter(start)
+          ? end.difference(start).inMilliseconds
+          : 0,
+      questionsAnswered: row['questionsAnswered'] as int? ?? 0,
+      correctAnswers: row['correctAnswers'] as int? ?? 0,
+      completed: completed,
+      status: completed ? SessionStatus.completed : SessionStatus.inProgress,
+      createdAt: date(row['createdAt']) ?? start,
     );
   }
 }

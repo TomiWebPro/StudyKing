@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/routes/app_router.dart' show PracticeSessionArgs;
+import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import '../shared_test_helpers.dart' show FakeReadinessScorer;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -134,12 +137,15 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 }
 
 class _FakeMasteryGraphService extends MasteryGraphService {
+  final List<MasteryState> weakTopics;
+  _FakeMasteryGraphService([this.weakTopics = const []]);
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.success([]);
+    return Result.success(weakTopics);
   }
 
   @override
@@ -233,6 +239,7 @@ Widget _buildTestApp({
   QuestionRepository? questionRepo,
   SpacedRepetitionService? srService,
   MasteryGraphService? masteryService,
+  ReadinessScorer? scorer,
   NavigatorObserver? navigatorObserver,
   Map<String, int>? srDueCounts,
   AttemptRepository? attemptRepo,
@@ -252,6 +259,7 @@ Widget _buildTestApp({
       ),
       spacedRepetitionServiceProvider.overrideWithValue(effectiveSrService),
       attemptRepositoryProvider.overrideWithValue(attemptRepo ?? _FakeAttemptRepository()),
+      if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
@@ -266,6 +274,7 @@ Widget _buildTestApp({
       onGenerateRoute: (settings) {
         if (settings.name == '/practice-session') {
           return MaterialPageRoute(
+            settings: settings,
             builder: (_) => const Scaffold(body: Text('Practice Session')),
           );
         }
@@ -925,13 +934,48 @@ void main() {
     });
 
     group('weak areas with attempts', () {
-      testWidgets('weak areas navigates when sufficient attempts exist', (tester) async {
-        final box = _FakeSubjectBox();
-        box.addSubject(_subject(id: '1', name: 'Math'));
-        final repo = _FakeSubjectRepository(box);
-        await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
+      testWidgets('weak areas uses scored topic even when the question ID changed',
+          (tester) async {
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        final now = DateTime.now();
+        final observer = TestNavigatorObserver();
+        final scorer = FakeReadinessScorer([
+          ScoredQuestion(question: _makeQuestion(id: 'replacement', topicId: 'updated'), score: 1),
+        ]);
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          navigatorObserver: observer,
+          scorer: scorer,
+          masteryService: _FakeMasteryGraphService([
+            MasteryState(
+              studentId: 'test-student-id',
+              topicId: 't1',
+              lastAttempt: now,
+              lastUpdated: now,
+            ),
+          ]),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
         await tester.pumpAndSettle();
-        expect(find.byType(Scaffold), findsWidgets);
+        await tester.ensureVisible(find.textContaining('Weak Areas'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Weak Areas'));
+        await tester.pumpAndSettle();
+        expect(scorer.scoreCalls.single.single.id, 'q1');
+        final args = observer.pushedRoutes.last.settings.arguments as PracticeSessionArgs;
+        expect(args.topicId, 'updated');
+        expect(args.orderedQuestionIds, ['replacement']);
+        expect(find.text('Practice Session'), findsOneWidget);
       });
     });
 

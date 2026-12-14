@@ -104,6 +104,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
   final List<Map<String, dynamic>> _weeklyTrend;
   final List<Map<String, dynamic>> _dailyTrend;
   final List<Map<String, dynamic>> _badges;
+  final bool failStats;
   final bool _failGetBadges;
   final bool _throwOnGetDailyTrend;
 
@@ -112,6 +113,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
     List<Map<String, dynamic>> weeklyTrend = const [],
     List<Map<String, dynamic>> dailyTrend = const [],
     List<Map<String, dynamic>> badges = const [],
+    this.failStats = false,
     bool failGetBadges = false,
     bool throwOnGetDailyTrend = false,
   })  : _overallStats = overallStats,
@@ -124,6 +126,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (failStats) return Result.failure('stats unavailable');
     return Result.success(_overallStats ?? {
       'totalAttempts': 0,
       'correctAttempts': 0,
@@ -521,6 +524,15 @@ void main() {
   });
 
   group('dashboardOverallStatsProvider', () {
+    test('exposes tracker failure as a retryable async error', () async {
+      final container = _createContainer(tracker: _FakeProgressTracker(failStats: true));
+      addTearDown(container.dispose);
+      final provider = dashboardOverallStatsProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
+    });
+
     test('returns OverallStats from tracker', () async {
       final tracker = _FakeProgressTracker(
         overallStats: {

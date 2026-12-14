@@ -127,6 +127,9 @@ class ModelListingService {
   Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
     final activeProvider = provider ?? _provider ?? LlmProvider.openRouter;
     try {
+      if(!isAllowedEndpoint(_effectiveBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
+        return Result.failure('Insecure or invalid provider endpoint');
+      }
       switch (activeProvider) {
         case LlmProvider.ollama:
           return Result.success(await _fetchOllamaModels());

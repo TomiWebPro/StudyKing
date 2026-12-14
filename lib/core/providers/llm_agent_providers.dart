@@ -1,3 +1,5 @@
+import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
@@ -221,10 +223,12 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
         required String? baseUrl,
         required String? model,
       }) async {
-        ref.read(llmProviderProvider.notifier).state = provider;
-        if (apiKey != null && apiKey.isNotEmpty) {
-          ref.read(apiKeyProvider.notifier).state = apiKey;
+        if(baseUrl!=null && baseUrl.isNotEmpty && !isAllowedEndpoint(baseUrl,ollama:provider==LlmProvider.ollama)){
+          return Result.failure('Insecure provider endpoint');
         }
+        // Never forward the previous provider's credentials to a new host.
+        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
+        ref.read(llmProviderProvider.notifier).state = provider;
         if (baseUrl != null && baseUrl.isNotEmpty) {
           ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
         }

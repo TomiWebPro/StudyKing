@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -11,18 +12,10 @@ void main() {
       TestWidgetsFlutterBinding.ensureInitialized();
       final dir = await Directory.systemTemp.createTemp('hive_test_');
       Hive.init(dir.path);
-    });
-
-    tearDown(() {
-      Hive.deleteBoxFromDisk('db_version');
-      Hive.deleteBoxFromDisk('questions');
-      Hive.deleteBoxFromDisk('lessons');
-      Hive.deleteBoxFromDisk('topics');
-      Hive.deleteBoxFromDisk('answers');
-      Hive.deleteBoxFromDisk('sources');
-      Hive.deleteBoxFromDisk('attempts');
-      Hive.deleteBoxFromDisk('lessonBlocks');
-      Hive.deleteBoxFromDisk('sessions');
+      addTearDown(() async {
+        await Hive.close();
+        await dir.delete(recursive: true);
+      });
     });
 
     test('runMigrations completes without error', () async {
@@ -32,20 +25,27 @@ void main() {
     test('runMigrations creates version box and sets version', () async {
       await DatabaseMigration.runMigrations();
 
-      final box = Hive.box('db_version');
-      expect(box.get('version'), 1);
+      final box = Hive.box<int>('db_version');
+      expect(box.get('version'), DatabaseMigration.currentVersionNum);
+    });
+
+    test('future schema is never downgraded', () async {
+      final box = await Hive.openBox<int>('db_version');
+      await box.put('version', 99);
+      await expectLater(DatabaseMigration.runMigrations(), throwsStateError);
+      expect(box.get('version'), 99);
     });
 
     test('runMigrations is idempotent', () async {
       await DatabaseMigration.runMigrations();
       await DatabaseMigration.runMigrations();
 
-      final box = Hive.box('db_version');
-      expect(box.get('version'), 1);
+      final box = Hive.box<int>('db_version');
+      expect(box.get('version'), DatabaseMigration.currentVersionNum);
     });
 
-    test('validateSchema returns valid result after migrations', () async {
-      await DatabaseMigration.runMigrations();
+    test('validateSchema checks the initialized schema', () async {
+      await HiveInitializer.initialize();
 
       final result = await DatabaseMigration.validateSchema();
 
@@ -61,24 +61,29 @@ void main() {
       expect(result.hasErrors, isTrue);
     });
 
-    test('validateSchema logs the error when the version box is missing', () async {
-      final logs = <String>[];
-      final original = debugPrint;
-      debugPrint = (String? message, {int? wrapWidth}) {
-        if (message != null) logs.add(message);
-      };
-      addTearDown(() => debugPrint = original);
+    test(
+      'validateSchema logs the error when the version box is missing',
+      () async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        addTearDown(() => debugPrint = original);
 
-      // dbVersion box was never opened, so validateSchema hits its outer catch.
-      final result = await DatabaseMigration.validateSchema();
+        // dbVersion box was never opened, so validateSchema hits its outer catch.
+        final result = await DatabaseMigration.validateSchema();
 
-      expect(result.isValid, isFalse);
-      expect(result.hasErrors, isTrue);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains('Schema validation failed')),
-        isNotEmpty,
-      );
-    });
+        expect(result.isValid, isFalse);
+        expect(result.hasErrors, isTrue);
+        expect(
+          logs.where(
+            (l) => l.contains('[W]') && l.contains('Schema validation failed'),
+          ),
+          isNotEmpty,
+        );
+      },
+    );
 
     test('DatabaseValidationResult defaults', () {
       final result = DatabaseValidationResult();
@@ -104,9 +109,7 @@ void main() {
     });
 
     test('DatabaseValidationResult with only missing boxes', () {
-      final result = DatabaseValidationResult(
-        missingBoxes: ['topics'],
-      );
+      final result = DatabaseValidationResult(missingBoxes: ['topics']);
 
       expect(result.isValid, isTrue);
       expect(result.missingBoxes, ['topics']);
@@ -115,9 +118,7 @@ void main() {
     });
 
     test('DatabaseValidationResult with non-default version', () {
-      final result = DatabaseValidationResult(
-        currentVersion: 5,
-      );
+      final result = DatabaseValidationResult(currentVersion: 5);
 
       expect(result.currentVersion, 5);
       expect(result.isValid, isTrue);

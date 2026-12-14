@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -7,9 +8,9 @@ import 'package:studyking/core/utils/logger.dart';
 /// active study plan context survives app restarts.
 class PlanContextRepository {
   static final Logger _logger = const Logger('PlanContextRepository');
-  Box? _box;
+  Box<String>? _box;
 
-  Result<Box> _requireBox() {
+  Result<Box<String>> _requireBox() {
     final box = _box;
     if (box == null) {
       return Result.failure('PlanContextRepository not initialized');
@@ -20,9 +21,9 @@ class PlanContextRepository {
   Future<Result<void>> init() async {
     try {
       if (Hive.isBoxOpen(HiveBoxNames.planContext)) {
-        _box = Hive.box(HiveBoxNames.planContext);
+        _box = Hive.box<String>(HiveBoxNames.planContext);
       } else {
-        _box = await Hive.openBox(HiveBoxNames.planContext);
+        _box = await HiveInitializer.box<String>(HiveBoxNames.planContext);
       }
       return Result.success(null);
     } catch (e) {
@@ -35,7 +36,7 @@ class PlanContextRepository {
     final boxResult = _requireBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     try {
-      final value = boxResult.data!.get(studentId) as String?;
+      final value = boxResult.data!.get(studentId);
       return Result.success(value);
     } catch (e) {
       _logger.w('Failed to read active plan id', e);

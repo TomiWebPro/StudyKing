@@ -27,11 +27,14 @@ class SingleAnswerWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ...options.map((option) {
-
+          final isIncorrect =
+              isSubmitted && correctAnswer != null &&
+              option == selectedAnswer && option != correctAnswer;
           return Padding(
             padding: EdgeInsets.only(bottom: ResponsiveUtils
                 .verticalSpacing(context) * 0.75),
@@ -61,15 +64,21 @@ class SingleAnswerWidget extends StatelessWidget {
                         selectedAnswer == option
                             ? Icons.radio_button_checked
                             : Icons.radio_button_unchecked,
-                        color: selectedAnswer == option
-                            ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: isIncorrect
+                            ? theme.colorScheme.onErrorContainer
+                            : selectedAnswer == option
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: RichContentRenderer(
                           content: option,
-                          textStyle: Theme.of(context).textTheme.bodyMedium,
+                          textStyle: theme.textTheme.bodyMedium?.copyWith(
+                            color: isIncorrect
+                                ? theme.colorScheme.onErrorContainer
+                                : null,
+                          ),
                         ),
                       ),
                     ],
@@ -118,7 +127,7 @@ class SingleAnswerWidget extends StatelessWidget {
               : Icons.error_outline,
             color: selectedAnswer == correctAnswer
               ? Theme.of(context).colorScheme.tertiary
-              : Theme.of(context).colorScheme.error,
+              : Theme.of(context).colorScheme.onErrorContainer,
           ),
           const SizedBox(width: 8),
           Text(
@@ -128,14 +137,18 @@ class SingleAnswerWidget extends StatelessWidget {
             style: TextStyle(
               color: selectedAnswer == correctAnswer
                 ? Theme.of(context).colorScheme.tertiary
-                : Theme.of(context).colorScheme.error,
+                : Theme.of(context).colorScheme.onErrorContainer,
               fontWeight: AppWeight.emphasis,
             ),
           ),
           const Spacer(),
           Text(
             selectedAnswer == correctAnswer ? l10n.selectedRightOption : l10n.tryAgain,
-            style: Theme.of(context).textTheme.bodySmall,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: selectedAnswer == correctAnswer
+                  ? null
+                  : Theme.of(context).colorScheme.onErrorContainer,
+            ),
           ),
         ],
       ),

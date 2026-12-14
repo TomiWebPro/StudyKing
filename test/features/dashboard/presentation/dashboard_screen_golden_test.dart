@@ -19,7 +19,10 @@
 // See: docs/development/visual-testing.md
 // See: AGENTS.md — hand-written fakes, ProviderScope overrides, no Hive I/O.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/main.dart' show StudyKingShell;
 import 'package:studyking/core/theme/app_theme.dart';
@@ -44,6 +47,7 @@ import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/summary_row.dart';
 // Full imports (no `show`): dashboardInitProvider,
 // dashboardInstrumentationServiceProvider, dashboardStudyProgressTrackerProvider
 // and engagementAdherenceRepoProvider are all reachable through these two
@@ -74,11 +78,13 @@ import 'package:studyking/features/subjects/providers/subjects_list_provider.dar
     show subjectListProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart'
-    show PersonalLearningPlan;
+    show PersonalLearningPlan, SyllabusGoal;
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart'
     show focusSessionRepositoryProvider;
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
+    show flashcardDueCountProvider;
 import 'package:studyking/core/providers/service_providers.dart'
     show learningMethodAnalyticsServiceProvider;
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
@@ -512,6 +518,7 @@ Widget _buildDashboardApp({
   required ThemeMode theme,
   double textScale = 1.0,
   bool shell = false,
+  bool loading = false,
   String? variant,
   String studentId = 'student-1',
 }) {
@@ -529,7 +536,18 @@ Widget _buildDashboardApp({
       settingsProvider.overrideWith(
         (ref) => SettingsController(SettingsRepository()),
       ),
-      dashboardInitProvider.overrideWith((ref) => Future.value()),
+      dashboardInitProvider.overrideWith(
+        (ref) => loading ? Completer<void>().future : Future.value(),
+      ),
+      if (loading)
+        dashboardChecklistProgressProvider(
+          studentId,
+        ).overrideWith((ref) => Completer<ChecklistProgress>().future),
+      if (loading)
+        dashboardSyllabusProgressProvider(
+          studentId,
+        ).overrideWith((ref) => Completer<List<SyllabusGoal>>().future),
+      if (loading) flashcardDueCountProvider.overrideWith((ref) async => 0),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       masteryGraphServiceProvider.overrideWithValue(
         FakeMasteryGraphService(
@@ -644,13 +662,36 @@ Widget _buildDashboardApp({
               onSelected: (_) {},
               bodyContent: DashboardScreen(studentId: studentId),
             )
-          : Scaffold(body: DashboardScreen(studentId: studentId)),
+          : Scaffold(
+              body: loading
+                  ? TickerMode(
+                      enabled: false,
+                      child: DashboardScreen(studentId: studentId),
+                    )
+                  : DashboardScreen(studentId: studentId),
+            ),
     ),
   );
 }
 
+Widget buildDashboardLoadingGolden(
+  Locale locale,
+  ThemeMode theme,
+  double scale,
+) => _buildDashboardApp(
+  locale: locale,
+  theme: theme,
+  textScale: scale,
+  loading: true,
+);
+
 void main() {
   setUpAll(loadScreenshotFonts);
+  interactiveGoldens(
+    'dashboard_loading_cards',
+    buildDashboardLoadingGolden,
+    (tester, _) => tester.ensureVisible(find.byType(SummaryRow)),
+  );
   visualMatrix(
     'app_shell',
     (locale, mode, scale) => _buildDashboardApp(
@@ -679,6 +720,7 @@ void main() {
       ),
       sizes: const [phone, desktop],
       sweep: const [],
+      checkPhoneAccessibility: variant != 'settings',
     );
   }
   visualMatrix(

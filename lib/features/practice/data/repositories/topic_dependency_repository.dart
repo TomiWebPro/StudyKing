@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -8,9 +9,11 @@ class TopicDependencyRepository {
   static final Logger _logger = const Logger('TopicDependencyRepository');
   late Box<TopicDependency> _box;
 
-  Future<void> init() async {
-    _box = await Hive.openBox<TopicDependency>(HiveBoxNames.topicDependencies);
-  }
+  Future<Result<void>> init() => Result.capture(() async {
+    _box = await HiveInitializer.box<TopicDependency>(
+      HiveBoxNames.topicDependencies,
+    );
+  }, context: 'TopicDependencyRepository.init');
 
   void attachBox(Box<TopicDependency> box) {
     _box = box;
@@ -31,8 +34,7 @@ class TopicDependencyRepository {
     }
   }
 
-  Future<Result<void>> updateTopicDependency(
-      TopicDependency dependency) async {
+  Future<Result<void>> updateTopicDependency(TopicDependency dependency) async {
     try {
       await _box.put(dependency.topicId, dependency);
       return Result.success(null);

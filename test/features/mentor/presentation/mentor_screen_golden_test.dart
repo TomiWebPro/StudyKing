@@ -10,6 +10,7 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -57,10 +58,10 @@ Widget _buildMentorScreen(
   double textScale, {
   FakeLlmService? llm,
   List<Session> lessons = const [],
+  ThemeData? themeOverride,
 }) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
+  final themeData = themeOverride ??
+      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
@@ -115,17 +116,77 @@ Widget _buildMentorScreen(
   );
 }
 
+Future<void> _sendMentorMessage(WidgetTester tester, String question) async {
+  await tester.enterText(find.byType(TextField), question);
+  await tester.pump();
+  await tester.tap(find.byIcon(Icons.send_rounded));
+  await tester.pumpAndSettle();
+}
+
+void _expectRetryColors(WidgetTester tester, AppLocalizations l10n) {
+  final banner = find.bySemanticsLabel(l10n.messageFailedRetry);
+  final message = find.text(l10n.messageFailedRetry);
+  final colors = Theme.of(tester.element(banner)).colorScheme;
+  expect(
+    find.descendant(
+      of: banner,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Container && widget.color == colors.errorContainer,
+      ),
+    ),
+    findsOneWidget,
+  );
+  final icon = tester.widget<Icon>(find.descendant(
+    of: banner,
+    matching: find.byIcon(Icons.error_outline),
+  ));
+  final action = tester.widget<TextButton>(
+    find.widgetWithText(TextButton, l10n.retry),
+  );
+  expect(icon.color, colors.onErrorContainer);
+  expect(tester.widget<Text>(message).style?.color, colors.onErrorContainer);
+  expect(action.style?.foregroundColor?.resolve({}), colors.onErrorContainer);
+}
+
 void main() {
   setUpAll(loadScreenshotFonts);
   visualMatrix('mentor_screen', _buildMentorScreen);
 
+  for (final (label, theme) in [
+    ('dark', AppTheme.darkTheme()),
+    ('high-contrast light', AppTheme.highContrastLightTheme()),
+    ('high-contrast dark', AppTheme.highContrastDarkTheme()),
+  ]) {
+    for (final size in [phone, desktop]) {
+      testWidgets(
+        'mentor retry colors in $label at ${size.width}px',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          const locale = Locale('en');
+          await tester.pumpWidget(_buildMentorScreen(
+            locale,
+            ThemeMode.light,
+            1,
+            llm: FakeLlmService(shouldThrow: true),
+            themeOverride: theme,
+          ));
+          await tester.pumpAndSettle();
+          await _sendMentorMessage(tester, 'How can I practice finding the slope?');
+          _expectRetryColors(tester, lookupAppLocalizations(locale));
+        },
+      );
+    }
+  }
+
   for (final retry in [false, true]) {
     interactiveGoldens(
       retry ? 'mentor_retry' : 'mentor_conversation',
-      (locale) => _buildMentorScreen(
+      (locale, mode, scale) => _buildMentorScreen(
         locale,
-        ThemeMode.light,
-        1,
+        mode,
+        scale,
         llm: FakeLlmService(
           shouldThrow: retry,
           reply: locale.languageCode == 'es'
@@ -138,14 +199,44 @@ void main() {
         final question = locale.languageCode == 'es'
             ? '¿Cómo puedo practicar la pendiente?'
             : 'How can I practice finding the slope?';
-        await tester.enterText(find.byType(TextField), question);
-        await tester.pump();
-        await tester.tap(find.byIcon(Icons.send_rounded));
-        await tester.pumpAndSettle();
+        await _sendMentorMessage(tester, question);
         await tester.tap(find.byTooltip(l10n.dismiss).first);
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
-        expect(find.textContaining(question, findRichText: true), findsWidgets);
+        final questionText = find.textContaining(question, findRichText: true);
+        // A long reply can push the question above the chat viewport at 2x.
+        if (questionText.evaluate().isEmpty) {
+          final scrollable = find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          );
+          final position = tester.state<ScrollableState>(scrollable).position;
+          final offset = position.pixels;
+          await tester.scrollUntilVisible(
+            questionText,
+            150,
+            scrollable: scrollable,
+          );
+          expect(questionText, findsWidgets);
+          position.jumpTo(offset);
+          await tester.pumpAndSettle();
+        }
+        if (retry) {
+          _expectRetryColors(tester, l10n);
+          final banner = find.bySemanticsLabel(l10n.messageFailedRetry);
+          expect(banner, findsOneWidget);
+          final node = tester.getSemantics(banner);
+          expect(node, isSemantics(
+            isLiveRegion: true,
+            isButton: true,
+            hasTapAction: true,
+          ));
+          expect(node.hasChildren, isFalse);
+          final action = find.widgetWithText(TextButton, l10n.retry);
+          expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+          expect(tester.getRect(find.text(l10n.messageFailedRetry)).right,
+              lessThanOrEqualTo(tester.getRect(action).left));
+        }
         expect(
           find.textContaining(
             retry
@@ -158,28 +249,89 @@ void main() {
           findsWidgets,
         );
       },
+      modes: const [ThemeMode.light, ThemeMode.dark],
+      scales: const [1, 2],
+      desktopModes: retry
+          ? const [ThemeMode.light]
+          : const [ThemeMode.light, ThemeMode.dark],
     );
   }
+  Session upcomingLesson(Locale locale) => Session(
+    id: 'algebra',
+    studentId: 'student',
+    type: SessionType.tutoring,
+    topicId: locale.languageCode == 'es' ? 'Rectas' : 'Lines',
+    startTime: DateTime(2027, 1, 15, 14),
+  );
+
+  for (final locale in visualLocales) {
+    for (final size in [phone, desktop]) {
+      for (final largeTargets in [false, true]) {
+        final minHeight = largeTargets ? 56.0 : 48.0;
+        testWidgets(
+          'reschedule target is at least ${minHeight}dp '
+          'in ${locale.languageCode} at ${size.width}px',
+          (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = size;
+            addTearDown(tester.view.reset);
+            final lesson = upcomingLesson(locale);
+            final theme = AppTheme.lightTheme(largeTouchTargets: largeTargets);
+            await tester.pumpWidget(
+              _buildMentorScreen(
+                locale,
+                ThemeMode.light,
+                1,
+                lessons: [lesson],
+                themeOverride: size == desktop
+                    ? theme.copyWith(visualDensity: VisualDensity.compact)
+                    : theme,
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            final l10n = lookupAppLocalizations(locale);
+            final action = find.widgetWithText(
+              TextButton,
+              l10n.rescheduleLesson,
+            );
+            final label = find.text(l10n.rescheduleLesson);
+            final title = find.textContaining('${lesson.topicId} —');
+            expect(action.hitTestable(), findsOneWidget);
+            expect(label.hitTestable(), findsOneWidget);
+            expect(
+              tester.getSize(action).height,
+              greaterThanOrEqualTo(minHeight),
+            );
+            expect(
+              tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+              isFalse,
+            );
+            expect(
+              tester.getRect(label).overlaps(tester.getRect(title)),
+              isFalse,
+            );
+          },
+        );
+      }
+    }
+  }
+
   interactiveGoldens(
     'mentor_upcoming',
-    (locale) => _buildMentorScreen(
+    (locale, mode, scale) => _buildMentorScreen(
       locale,
-      ThemeMode.light,
-      1,
-      lessons: [
-        Session(
-          id: 'algebra',
-          studentId: 'student',
-          type: SessionType.tutoring,
-          topicId: locale.languageCode == 'es' ? 'Rectas' : 'Lines',
-          startTime: DateTime(2027, 1, 15, 14),
-        ),
-      ],
+      mode,
+      scale,
+      lessons: [upcomingLesson(locale)],
     ),
     (tester, locale) async {
       final l10n = lookupAppLocalizations(locale);
       expect(find.text(l10n.upcomingLessons), findsOneWidget);
-      expect(find.text(l10n.rescheduleLesson), findsOneWidget);
+      expect(find.text(l10n.rescheduleLesson).hitTestable(), findsOneWidget);
+      expect(find.byType(TextField).hitTestable(), findsOneWidget);
     },
+    modes: const [ThemeMode.light, ThemeMode.dark],
+    scales: const [1, 2],
   );
 }

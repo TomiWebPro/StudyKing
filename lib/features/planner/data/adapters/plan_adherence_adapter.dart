@@ -11,6 +11,10 @@ class PlanAdherenceMetricAdapter extends TypeAdapter<PlanAdherenceMetric> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
+    return fromFields(fields);
+  }
+
+  static PlanAdherenceMetric fromFields(Map<int, dynamic> fields) {
     return PlanAdherenceMetric(
       date: fields[0] as DateTime,
       studentId: fields[1] as String,
@@ -19,7 +23,9 @@ class PlanAdherenceMetricAdapter extends TypeAdapter<PlanAdherenceMetric> {
       plannedMinutes: fields[4] as int,
       actualMinutes: fields[5] as int,
       adherenceScore: fields[6] as double,
-      metadata: fields[7] != null ? Map<String, dynamic>.from(fields[7] as Map) : null,
+      metadata: fields[7] != null
+          ? Map<String, dynamic>.from(fields[7] as Map)
+          : null,
     );
   }
 

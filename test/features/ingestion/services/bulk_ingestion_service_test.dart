@@ -471,6 +471,16 @@ void main() {
     });
 
     group('cancelJob', () {
+      test('a stale cancel reports failure without changing the queue', () {
+        var notified = false;
+        service.addListener(() => notified = true);
+        final result = service.cancelJob('removed');
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Job not found: removed');
+        expect(service.jobs, isEmpty);
+        expect(notified, isFalse);
+      });
+
       test('cancels a pending job', () async {
         pipeline.failCount = 100; // always fails with transient error
         pipeline.failureError = '429';

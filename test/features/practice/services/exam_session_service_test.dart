@@ -550,7 +550,7 @@ void main() {
         ],
       );
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Save failed'));
+      expect(result.error, 'Save failed');
       service.dispose();
     });
 
@@ -849,7 +849,7 @@ void main() {
       await box.clear();
     });
 
-    test('finishExam failure propagates via Result.capture logging', () async {
+    test('finishExam propagates the original session failure', () async {
       final failingRepo = _FailingSessionRepository();
       final service = ExamSessionService(
         sessionRepo: failingRepo,
@@ -864,7 +864,7 @@ void main() {
         ],
       );
       expect(result.isFailure, isTrue);
-      expect(result.error, isNotNull);
+      expect(result.error, 'Save failed');
       service.dispose();
     });
   });

@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -27,7 +28,7 @@ class PrepBudgetRepository {
   static const String _quietEndKey = 'prepBudgetQuietEnd';
   static const String _disabledSubjectsKey = 'prepBudgetDisabledSubjects';
 
-  Box? _box;
+  Box<dynamic>? _box;
 
   /// Opens the settings box if it is not already open. Safe to call repeatedly.
   Future<Result<void>> init() async {
@@ -35,7 +36,7 @@ class PrepBudgetRepository {
     try {
       _box = Hive.isBoxOpen(HiveBoxNames.settings)
           ? Hive.box(HiveBoxNames.settings)
-          : await Hive.openBox(HiveBoxNames.settings);
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to open settings box for prep budget', e);

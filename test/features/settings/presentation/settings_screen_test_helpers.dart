@@ -299,7 +299,7 @@ Widget buildSettingsScreen({
         settingsProvider.overrideWith((ref) => _ThrowingSettingsNotifier())
       else
         settingsProvider.overrideWith((ref) => _TestSettingsNotifier(fakeRepo.settings, fakeRepo)),
-      apiKeyProvider.overrideWith((ref) => apiKey),
+      apiKeyProvider.overrideWith((ref) => ApiCredential(apiKey)),
       selectedModelProvider.overrideWith((ref) => selectedModel),
       llmTaskManagerProvider.overrideWith((ref) => effectiveTaskManager),
       llmUsageMeterProvider.overrideWith((ref) => effectiveUsageMeter),

@@ -62,13 +62,14 @@ class PracticeModeCard extends StatelessWidget {
       isAvailable ? color : Theme.of(context).colorScheme.onSurfaceVariant,
     );
     return Card(
-      child: Semantics(
-        button: true,
-        label: semanticLabel,
-        enabled: isAvailable,
-        child: InkWell(
-          onTap: isAvailable ? onTap : onTapDisabled,
-          borderRadius: BorderRadius.circular(AppRadius.md),
+      child: InkWell(
+        onTap: isAvailable ? onTap : onTapDisabled,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: Semantics(
+          excludeSemantics: true,
+          button: true,
+          label: semanticLabel,
+          enabled: isAvailable,
           child: Stack(
             fit: StackFit.passthrough,
             children: [

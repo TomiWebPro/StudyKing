@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -10,8 +9,10 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'dashboard/presentation/dashboard_screen_golden_test.dart'
+    show buildDashboardLoadingGolden;
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
 import 'lessons/presentation/lesson_list_screen_golden_test.dart'
@@ -41,6 +42,43 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'practice/presentation/widgets/weak_areas_sheet_test.dart'
     show FakeMasteryGraphService, FakeStudentIdService;
 import '../helpers/visual_goldens.dart';
+
+// Keep the destination of the empty-state action in the fixture, as in TutorScreen.
+class _EmptyTutor extends StatefulWidget {
+  const _EmptyTutor();
+
+  @override
+  State<_EmptyTutor> createState() => _EmptyTutorState();
+}
+
+class _EmptyTutorState extends State<_EmptyTutor> {
+  final _focus = FocusNode();
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Column(
+      children: [
+        Expanded(child: TutorEmptyConversation(onAsk: _focus.requestFocus)),
+        ConversationInput(
+          controller: _controller,
+          focusNode: _focus,
+          hintText: l10n.tutorComposerHintShort,
+          sendTooltip: l10n.send,
+          onSend: _controller.clear,
+        ),
+      ],
+    );
+  }
+}
 
 enum _Overlay { weakEmpty, weakPopulated, catchUp, confirmation, errorSnackBar }
 
@@ -107,6 +145,9 @@ Widget _surface(
   double scale,
 ) {
   final l10n = lookupAppLocalizations(locale);
+  if (screen == _Screen.dashboard && state == _State.loading) {
+    return buildDashboardLoadingGolden(locale, theme, scale);
+  }
   if (screen == _Screen.lessons) {
     final result = switch (state) {
       _State.empty => Future.value(Result.success(<Lesson>[])),
@@ -155,20 +196,12 @@ Widget _surface(
               onProgress: () {},
               onTopics: () {},
             ),
-            _Screen.tutor => const TutorEmptyConversation(),
+            _Screen.tutor => const _EmptyTutor(),
             _ => throw StateError('Expected a host screen for $screen'),
           },
           _State.loading => TickerMode(
             enabled: false,
             child: switch (screen) {
-              _Screen.dashboard => SingleChildScrollView(
-                padding: ResponsiveUtils.centeredPadding(
-                  context,
-                  ResponsiveUtils.screenPadding(context),
-                  ResponsiveUtils.dashboardMaxWidth,
-                ),
-                child: DashboardScreen.loadingSkeleton,
-              ),
               _Screen.tutor => const TutorLoading(),
               _ => const LoadingScreen(),
             },
@@ -291,18 +324,17 @@ void main() {
           }
 
           await show(_Screen.dashboard, _State.loading);
-          expect(
-            tester
-                .widgetList<ShimmerWidget>(find.byType(ShimmerWidget))
-                .map((row) => row.height),
-            [150, 260, 88, 88],
-          );
+          expect(find.byType(ShimmerWidget), findsNWidgets(18));
           await show(_Screen.mentor, _State.empty);
           expect(find.text(l10n.mentorSubtitle), findsOneWidget);
           expect(find.byType(ActionChip), findsNWidgets(3));
           await expectLater(tester, meetsGuideline(textContrastGuideline));
           await show(_Screen.tutor, _State.empty);
-          expect(find.text(l10n.startingLesson), findsOneWidget);
+          expect(find.text(l10n.startingLesson), findsNothing);
+          expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
+          expect(find.text(l10n.tutorEmptyTitle), findsOneWidget);
+          expect(find.text(l10n.tutorEmptyHint), findsOneWidget);
+          expect(find.text(l10n.tutorEmptyAction), findsOneWidget);
           await show(_Screen.planner, _State.empty);
           expect(find.text(l10n.noStudyPlanYet), findsOneWidget);
           await show(_Screen.lessons, _State.empty);
@@ -311,6 +343,33 @@ void main() {
       }
     },
   );
+
+  testWidgets('empty tutor action stays centered and opens the composer', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final size in [phone, desktop]) {
+        tester.view.physicalSize = size;
+        for (final scale in [1.0, 2.0]) {
+          await tester.pumpWidget(_surface(
+            _Screen.tutor, _State.empty, locale, ThemeMode.light, scale,
+          ));
+          await tester.pumpAndSettle();
+          final action = find.text(l10n.tutorEmptyAction);
+          expect(tester.getCenter(action).dx, closeTo(size.width / 2, 1));
+          final composer = tester.widget<TextField>(find.byType(TextField));
+          expect(composer.focusNode!.hasFocus, isFalse);
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          expect(composer.focusNode!.hasFocus, isTrue);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+        }
+      }
+    }
+  });
 
   testWidgets('mentor actions keep full labels and padded tap targets', (
     tester,

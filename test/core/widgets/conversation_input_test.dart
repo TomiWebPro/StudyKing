@@ -12,6 +12,23 @@ Widget wrapApp(Widget child) {
 }
 
 void main() {
+  testWidgets('disabled input builds without app localizations', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ConversationInput(
+          controller: controller,
+          isEnabled: false,
+          hintText: 'Unavailable',
+          sendTooltip: 'Send',
+          onSend: () {},
+        ),
+      ),
+    ));
+    expect(find.text('Unavailable'), findsOneWidget);
+  });
+
   testWidgets('phone input retains the whole line above attachment tools', (
     tester,
   ) async {
@@ -401,8 +418,9 @@ void main() {
       expect(semantics, findsAtLeast(1));
     });
 
-    testWidgets('send button has tooltip semantics', (tester) async {
+    testWidgets('sending exposes a single live status', (tester) async {
       final controller = TextEditingController();
+      addTearDown(controller.dispose);
 
       await tester.pumpWidget(
         wrapApp(
@@ -410,12 +428,18 @@ void main() {
             controller: controller,
             hintText: 'Message',
             sendTooltip: 'Send message',
+            isLoading: true,
             onSend: () {},
           ),
         ),
       );
 
-      expect(find.byTooltip('Send message'), findsOneWidget);
+      final status = find.semantics.byLabel(RegExp('Sending|Loading'));
+      expect(status, findsOne);
+      expect(
+        status.evaluate().single,
+        isSemantics(label: 'Sending', tooltip: '', isLiveRegion: true),
+      );
     });
 
     testWidgets('Ctrl+Enter inserts a newline and Enter sends once', (

@@ -24,7 +24,8 @@ class ErrorRetryWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = AppLocalizations.of(context);
+    final heading = title ?? l10n?.somethingWentWrong ?? 'Something went wrong';
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
@@ -42,13 +43,12 @@ class ErrorRetryWidget extends StatelessWidget {
               Semantics(
                 headingLevel: 1,
                 child: Text(
-                  title ?? l10n.somethingWentWrong,
+                  heading,
                   style: theme.textTheme.titleMedium,
                   textAlign: TextAlign.center,
                 ),
               ),
-              if (message != null &&
-                  message != (title ?? l10n.somethingWentWrong)) ...[
+              if (message != null && message != heading) ...[
                 const SizedBox(height: 8),
                 Text(
                   message!,
@@ -71,16 +71,19 @@ class ErrorRetryWidget extends StatelessWidget {
                             )
                           : const Icon(Icons.refresh),
                       label: Text(
-                        retryLabel ?? l10n.retry,
+                        retryLabel ?? l10n?.retry ?? 'Retry',
                         textAlign: TextAlign.center,
                       ),
                     );
-                    if (secondaryAction == null) return retry;
-                    if (constraints.maxWidth < 400) {
-                      return Column(
-                        spacing: 8,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [retry, secondaryAction!],
+                    if (secondaryAction == null || constraints.maxWidth < 400) {
+                      return SizedBox(
+                        width: 320,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 8,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [retry, ?secondaryAction],
+                        ),
                       );
                     }
                     return IntrinsicHeight(

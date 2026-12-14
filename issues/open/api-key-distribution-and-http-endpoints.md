@@ -1,7 +1,6 @@
 # API keys baked into binaries, sent over `http`, and copied through providers/memory
 
-Status: open
-
+Status: claimed by codex-sk at 2026-12-13T02:58:42Z
 ## Severity
 Major — key extraction via binary, network observer, or memory inspection.
 

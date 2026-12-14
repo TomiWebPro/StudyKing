@@ -42,8 +42,7 @@ class SessionSummaryCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-          SectionHeader(icon: Icons.timer, title: l10n.focusTime),
-            const SizedBox(height: 16),
+            SectionHeader(icon: Icons.timer, title: l10n.focusTime),
             LayoutBuilder(
               builder: (context, constraints) {
                 final narrow = constraints.maxWidth < 400;

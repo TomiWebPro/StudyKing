@@ -4,12 +4,18 @@ import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp(Widget child, {Locale? locale}) {
+Widget _buildTestApp(Widget child, {Locale? locale, double textScale = 1}) {
   return MaterialApp(
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+      ),
+      child: child!,
+    ),
     home: Scaffold(body: child),
   );
 }
@@ -52,6 +58,50 @@ void main() {
     });
 
     for (final language in ['en', 'es']) {
+      for (final (width, scale) in [
+        (375.0, 1.0),
+        (375.0, 2.0),
+        (1200.0, 2.0),
+      ]) {
+        testWidgets(
+          'announces the mode once at $width, $scale× in $language',
+          (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = Size(width, 800);
+            addTearDown(tester.view.reset);
+            final locale = Locale(language);
+            final l10n = lookupAppLocalizations(locale);
+            final title = l10n.quickPractice;
+            final subtitle = l10n.randomQuestions(10);
+            final badge = formatCompactNumber(1234, language);
+            final label = '$title, $subtitle, $badge';
+
+            await tester.pumpWidget(_buildTestApp(
+              PracticeModeCard(
+                icon: Icons.flash_on,
+                title: title,
+                subtitle: subtitle,
+                color: Colors.blue,
+                onTap: () {},
+                badge: 1234,
+              ),
+              locale: locale,
+              textScale: scale,
+            ));
+            await tester.pumpAndSettle();
+
+            final nodes = find.semantics.byLabel(RegExp(RegExp.escape(title)));
+            expect(nodes, findsOne);
+            expect(
+              nodes.evaluate().single,
+              isSemantics(label: label, isButton: true, hasTapAction: true),
+            );
+            expect(find.semantics.byLabel(subtitle), findsNothing);
+            expect(find.semantics.byLabel(badge), findsNothing);
+          },
+        );
+      }
+
       testWidgets('compact badge and semantics in $language', (tester) async {
         final formatted = formatCompactNumber(1234, language);
         await tester.pumpWidget(_buildTestApp(

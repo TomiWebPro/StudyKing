@@ -1,6 +1,6 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -364,7 +364,7 @@ class ExamSessionService {
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
   }) async {
-    return Result.capture(() async {
+    try {
       _examTimer?.cancel();
       _isActive = false;
       examActiveNotifier.value = false;
@@ -395,22 +395,25 @@ class ExamSessionService {
       final saveResult = await _sessionRepo.save(session.id, session);
       if (saveResult.isFailure) {
         _logger.w('Failed to save exam session', saveResult.error);
-        throw Exception(saveResult.error ?? 'Failed to save exam session');
+        return Result.failure(saveResult.error ?? 'Failed to save exam session');
       }
 
       final examSaveResult = await _saveExamResult(result);
       if (examSaveResult.isFailure) {
         _logger.w('Failed to save exam result', examSaveResult.error);
-        throw Exception(examSaveResult.error ?? 'Failed to save exam result');
+        return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
       }
 
-      return result;
-    }, context: 'ExamSessionService.finishExam');
+      return Result.success(result);
+    } catch (e, stackTrace) {
+      _logger.w('Failed to finish exam', e, stackTrace);
+      return Result.failure(e.toString());
+    }
   }
 
   static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
     try {
-      final box = await Hive.openBox(HiveBoxNames.examResults);
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       final list = box.values.cast<Map<String, dynamic>>().toList()
         ..sort((a, b) {
           final aTime = a['result']?['startTime'] as String? ?? '';
@@ -426,7 +429,7 @@ class ExamSessionService {
 
   Future<Result<void>> _saveExamResult(ExamResult result) async {
     try {
-      final box = await Hive.openBox(HiveBoxNames.examResults);
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       final id = 'exam_${result.startTime.millisecondsSinceEpoch}';
       final data = <String, dynamic>{
         'id': id,

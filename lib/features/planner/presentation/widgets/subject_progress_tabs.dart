@@ -64,7 +64,8 @@ class SubjectProgressTabs extends ConsumerWidget {
                         ? goal.subjectTitle
                         : l10n.unknown),
                     subtitle: Text(
-                        '${goal.targetDays} ${l10n.days}, $uniqueTopicCount ${l10n.topics}'),
+                      l10n.daysAndTopics(goal.targetDays, uniqueTopicCount),
+                    ),
                     trailing: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [

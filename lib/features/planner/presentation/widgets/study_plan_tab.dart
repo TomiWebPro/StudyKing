@@ -550,7 +550,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               'failedToLoadPlan' ||
               'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
               _ => state.error!,
-            }, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            }, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
           ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
         if (state.plan != null) ...[

@@ -479,6 +479,46 @@ void main() {
       expect(find.byIcon(Icons.check_box), findsOneWidget);
     });
 
+    for (final editing in [true, false]) {
+      testWidgets('switching subjects clears the topic when ${editing ? "editing" : "creating"}',
+          (tester) async {
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(editing
+            ? find.text(mockQuestions.first.text)
+            : find.byType(FloatingActionButton));
+        await tester.pumpAndSettle();
+
+        final fields = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(DropdownButton<String>),
+        );
+        Future<void> choose(int index, String label) async {
+          await tester.ensureVisible(fields.at(index));
+          await tester.tap(fields.at(index));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label).last);
+          await tester.pumpAndSettle();
+        }
+
+        if (!editing) {
+          await choose(0, 'Physics');
+          await choose(1, 'Mechanics');
+        }
+        DropdownButton<String> topic() => tester.widget(fields.at(1));
+        expect(topic().value, 't1');
+        await choose(0, 'Chemistry');
+        expect(tester.takeException(), isNull);
+        expect(topic().value, '');
+        expect(topic().items!.map((item) => item.value), ['', 't2']);
+      });
+    }
+
     testWidgets('edit question dialog changes text', (tester) async {
       final repo = _FakeQuestionRepo(List.from(mockQuestions));
       await tester.pumpWidget(_buildWidget(

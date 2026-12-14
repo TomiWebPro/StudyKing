@@ -12,7 +12,6 @@ class SettingsBox {
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
 
-  @HiveField(0)
   late String apiKey;
 
   @HiveField(1)
@@ -96,7 +95,6 @@ class SettingsBox {
   @HiveField(27)
   late String backupLlmProviderName;
 
-  @HiveField(28)
   late String backupApiKey;
 
   @HiveField(29)
@@ -154,7 +152,6 @@ class SettingsBox {
 
   Map<String, dynamic> toJson() {
     return {
-      'apiKey': apiKey,
       'apiBaseUrl': apiBaseUrl,
       'selectedModel': selectedModel,
       'themeMode': themeMode,
@@ -182,7 +179,6 @@ class SettingsBox {
       'lastConnectionTestMs': lastConnectionTestMs,
       'lastLlmError': lastLlmError,
       'backupLlmProviderName': backupLlmProviderName,
-      'backupApiKey': backupApiKey,
       'backupBaseUrl': backupBaseUrl,
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
@@ -191,7 +187,6 @@ class SettingsBox {
 
   factory SettingsBox.fromJson(Map<String, dynamic> json) {
     return SettingsBox(
-      apiKey: json['apiKey'] is String ? json['apiKey'] as String : '',
       apiBaseUrl: json['apiBaseUrl'] is String
           ? json['apiBaseUrl'] as String
           : ApiConfig.openRouterBaseUrlString,
@@ -252,9 +247,6 @@ class SettingsBox {
           : '',
       backupLlmProviderName: json['backupLlmProviderName'] is String
           ? json['backupLlmProviderName'] as String
-          : '',
-      backupApiKey: json['backupApiKey'] is String
-          ? json['backupApiKey'] as String
           : '',
       backupBaseUrl: json['backupBaseUrl'] is String
           ? json['backupBaseUrl'] as String

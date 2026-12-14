@@ -10,6 +10,9 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,23 +40,47 @@ void main() {
     totalAttempts: 1500,
   );
 
-  visualMatrix(
+  for (final state in [
     'summary_row',
-    (locale, mode, scale) => visualApp(
-      Builder(
-        builder: (context) => SingleChildScrollView(
-          padding: ResponsiveUtils.centeredPadding(
-            context,
-            ResponsiveUtils.screenPadding(context),
-            ResponsiveUtils.dashboardMaxWidth,
+    'summary_row_empty',
+    'summary_row_error',
+  ]) {
+    visualMatrix(
+      state,
+      (locale, mode, scale) => visualApp(
+        Builder(
+          builder: (context) => SingleChildScrollView(
+            padding: ResponsiveUtils.centeredPadding(
+              context,
+              ResponsiveUtils.screenPadding(context),
+              ResponsiveUtils.dashboardMaxWidth,
+            ),
+            child: DashboardCard(
+              asyncValue: state == 'summary_row_error'
+                  ? const AsyncValue<OverallStats>.error(
+                      'offline',
+                      StackTrace.empty,
+                    )
+                  : null,
+              errorWidget: ErrorRetryWidget(
+                title: AppLocalizations.of(context)!.dashboardLoadFailed,
+                onRetry: () {},
+              ),
+              body: SummaryRow(
+                overallStats: state == 'summary_row'
+                    ? testStats
+                    : const OverallStats(),
+              ),
+            ),
           ),
-          child: const DashboardCard(body: SummaryRow(overallStats: testStats)),
         ),
+        locale,
+        mode,
+        scale,
       ),
-      locale,
-      mode,
-      scale,
-    ),
-    sizes: const [phone, desktop],
-  );
+      sizes: state == 'summary_row'
+          ? const [phone, Size(900, 1024), desktop]
+          : const [phone, desktop],
+    );
+  }
 }

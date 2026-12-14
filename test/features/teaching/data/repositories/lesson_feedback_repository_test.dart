@@ -29,35 +29,35 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getByStudent(String studentId) async {
-    if (!_open) return Result.success([]);
+    if (!_open) return Result.failure('Box unavailable');
     return Result.success(
         _store.where((f) => f.studentId == studentId).toList());
   }
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getByLesson(String lessonId) async {
-    if (!_open) return Result.success([]);
+    if (!_open) return Result.failure('Box unavailable');
     return Result.success(
         _store.where((f) => f.lessonId == lessonId).toList());
   }
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getByMessage(String messageId) async {
-    if (!_open) return Result.success([]);
+    if (!_open) return Result.failure('Box unavailable');
     return Result.success(
         _store.where((f) => f.messageId == messageId).toList());
   }
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
-    if (!_open) return Result.success([]);
+    if (!_open) return Result.failure('Box unavailable');
     return Result.success(_store.where((f) => f.reportedIncorrect).toList());
   }
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
       String studentId) async {
-    if (!_open) return Result.success([]);
+    if (!_open) return Result.failure('Box unavailable');
     return Result.success(_store
         .where((f) => f.reportedIncorrect && f.studentId == studentId)
         .toList());
@@ -142,12 +142,11 @@ void main() {
       expect(result.data!.first.id, 'a');
     });
 
-    test('gracefully handles closed box: getByStudent returns empty, save fails',
+    test('gracefully handles closed box: reads and writes fail',
         () async {
       repo.setOpen(false);
       final getResult = await repo.getByStudent('s1');
-      expect(getResult.isSuccess, isTrue);
-      expect(getResult.data, isEmpty);
+      expect(getResult.isFailure, isTrue);
 
       final saveResult = await repo.saveFeedback(makeFeedback());
       expect(saveResult.isFailure, isTrue);

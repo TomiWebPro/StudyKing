@@ -504,7 +504,12 @@ class _GatedReadImagePickerPlatform extends ImagePickerPlatform {
       _pickedFile;
 }
 
-Widget _wrapApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
+Widget _wrapApp(
+  Widget child, {
+  TestNavigatorObserver? navigatorObserver,
+  Locale? locale,
+  double textScale = 1,
+}) {
   return ProviderScope(
     overrides: [
       studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
@@ -514,8 +519,15 @@ Widget _wrapApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
       llmAgentProvider.overrideWith((ref, studentId) => null),
     ],
     child: MaterialApp(
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+        ),
+        child: child!,
+      ),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: child,
     ),
@@ -524,6 +536,74 @@ Widget _wrapApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
 
 void main() {
   group('TutorScreen', () {
+    for (final language in ['en', 'es']) {
+      for (final (width, scale) in [
+        (375.0, 1.0),
+        (1200.0, 2.0),
+      ]) {
+        testWidgets(
+          'announces tutor controls once at $width, $scale× in $language',
+          (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = Size(width, 900);
+            addTearDown(tester.view.reset);
+            final locale = Locale(language);
+            final l10n = lookupAppLocalizations(locale);
+
+            await tester.pumpWidget(_wrapApp(
+              TutorScreen(
+                topicId: '',
+                topicTitle: 'Algebra',
+                subjectId: 'math',
+                tutorService: _FakeTutorService(),
+              ),
+              locale: locale,
+              textScale: scale,
+            ));
+            await tester.pumpAndSettle();
+            await tester.enterText(find.byType(TextField), 'Hello');
+            await tester.pumpAndSettle();
+
+            for (final label in [l10n.send, l10n.voiceInput]) {
+              expect(
+                tester.getSemantics(find.byTooltip(label)),
+                isSemantics(
+                  label: '',
+                  tooltip: label,
+                  isButton: true,
+                  hasTapAction: true,
+                ),
+              );
+              expect(find.semantics.byLabel(label), findsNothing);
+            }
+            expect(find.semantics.byLabel(l10n.phaseTeaching), findsOne);
+            expect(
+              tester.getSemantics(find.text(l10n.phaseTeaching)),
+              isSemantics(label: l10n.phaseTeaching, isHeader: true),
+            );
+          },
+        );
+      }
+    }
+
+    testWidgets('empty conversation action focuses the composer', (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(_wrapApp(Scaffold(
+        body: Column(
+          children: [
+            Expanded(child: TutorEmptyConversation(onAsk: focus.requestFocus)),
+            TextField(focusNode: focus),
+          ],
+        ),
+      )));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      await tester.tap(find.text('Ask a question'));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+    });
+
     testWidgets('shows loading indicator before initialization', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(

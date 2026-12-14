@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../errors/result.dart';
@@ -15,10 +16,10 @@ class Repository<T> {
     _boxName = boxName;
   }
 
-  bool get isOpen => _box != null;
+  bool get isOpen => _box?.isOpen == true;
 
   Box<T> _requireBox() {
-    if (_box != null) return _box!;
+    if (isOpen) return _box!;
     if (_boxName != null && Hive.isBoxOpen(_boxName!)) {
       _box = Hive.box<T>(_boxName!);
       return _box!;
@@ -30,30 +31,11 @@ class Repository<T> {
   }
 
   Future<void> openBox(String boxName) async {
+    // A type mismatch is a configuration error. Never invalidate another
+    // repository's live handle to try to recover.
+    final box = await HiveInitializer.box<T>(boxName);
     _boxName = boxName;
-    try {
-      if (Hive.isBoxOpen(boxName)) {
-        // If the box was previously opened with a different (dynamic) type,
-        // reopen it with the correct type so typed access does not throw.
-        _box = Hive.box<T>(boxName);
-      } else {
-        _box = await Hive.openBox<T>(boxName);
-      }
-    } on HiveError catch (e) {
-      _logger.w('HiveError while opening box "$boxName"; closing and reopening with the requested type', e);
-      final existing = Hive.isBoxOpen(boxName) ? Hive.box(boxName) : null;
-      if (existing != null) {
-        await existing.close();
-      }
-      _box = await Hive.openBox<T>(boxName);
-    } on TypeError catch (e) {
-      _logger.w('TypeError while opening box "$boxName"; closing and reopening with the requested type', e);
-      final existing = Hive.isBoxOpen(boxName) ? Hive.box(boxName) : null;
-      if (existing != null) {
-        await existing.close();
-      }
-      _box = await Hive.openBox<T>(boxName);
-    }
+    _box = box;
   }
 
   void attachBox(Box<T> box) {

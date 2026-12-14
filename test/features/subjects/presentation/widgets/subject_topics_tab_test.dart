@@ -140,7 +140,7 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   void seed(TopicDependency dep) => _storage[dep.topicId] = dep;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<TopicDependency>> getTopicDependency(String topicId) async {

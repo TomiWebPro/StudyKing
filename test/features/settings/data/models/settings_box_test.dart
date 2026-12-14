@@ -45,7 +45,9 @@ void main() {
       final json = settings.toJson();
       final restored = SettingsBox.fromJson(json);
 
-      expect(restored.apiKey, settings.apiKey);
+      expect(restored.apiKey, isEmpty);
+      expect(json.containsKey('apiKey'), isFalse);
+      expect(json.containsKey('backupApiKey'), isFalse);
       expect(restored.apiBaseUrl, settings.apiBaseUrl);
       expect(restored.selectedModel, settings.selectedModel);
       expect(restored.themeMode, settings.themeMode);

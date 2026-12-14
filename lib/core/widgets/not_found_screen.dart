@@ -10,7 +10,7 @@ class NotFoundScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -31,7 +31,7 @@ class NotFoundScreen extends StatelessWidget {
               Semantics(
                 headingLevel: 1,
                 child: Text(
-                  l10n.pageNotFound,
+                  l10n?.pageNotFound ?? 'Page not found',
                   style: theme.textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
@@ -39,7 +39,9 @@ class NotFoundScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                message ?? l10n.pageNotFoundDescription,
+                message ??
+                    l10n?.pageNotFoundDescription ??
+                    'The page you are looking for does not exist or the link may be invalid.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -59,7 +61,7 @@ class NotFoundScreen extends StatelessWidget {
                   }
                 },
                 icon: const Icon(Icons.dashboard),
-                label: Text(l10n.goToDashboard),
+                label: Text(l10n?.goToDashboard ?? 'Go to Dashboard'),
               ),
             ],
           ),

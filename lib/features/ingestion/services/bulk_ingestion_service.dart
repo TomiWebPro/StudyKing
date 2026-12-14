@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -273,7 +274,7 @@ class BulkIngestionService extends ChangeNotifier {
   /// jobs can be re-attached (and thus resumed) after a restart.
   Future<void> init() async {
     try {
-      _box = await Hive.openBox(HiveBoxNames.bulkIngestionJobs);
+      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
       return;
@@ -550,12 +551,13 @@ class BulkIngestionService extends ChangeNotifier {
 
   /// Cancel a job. If it is currently running, the underlying pipeline
   /// is cancelled via its cooperative cancel flag.
-  void cancelJob(String jobId) {
-    final job = _jobs.firstWhere(
-      (j) => j.id == jobId,
-      orElse: () => throw StateError('Job not found: $jobId'),
-    );
-    if (job.isCancelled || job.isCompleted) return;
+  Result<void> cancelJob(String jobId) {
+    final job = _jobs.where((j) => j.id == jobId).firstOrNull;
+    if (job == null) {
+      _logger.w('Cannot cancel missing ingestion job: $jobId');
+      return Result.failure('Job not found: $jobId');
+    }
+    if (job.isCancelled || job.isCompleted) return Result.success(null);
 
     job.status = BulkJobStatus.cancelled;
     job.completedAt = DateTime.now();
@@ -565,6 +567,7 @@ class BulkIngestionService extends ChangeNotifier {
     _pipeline.cancel();
     notifyListeners();
     _persistJobs();
+    return Result.success(null);
   }
 
   /// Whether [error] represents a transient condition (rate limit, timeout,

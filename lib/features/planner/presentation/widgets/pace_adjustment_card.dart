@@ -55,6 +55,21 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
         ? state.plan!.dailyPlans.first.date
         : state.plan!.generatedAt;
 
+    Widget buildPaceRow(double hours) {
+      return Row(
+        children: [
+          Expanded(child: Text(l10n.dailyPace)),
+          Text(
+            l10n.hoursPerDayAbbrev(formatDecimal(hours, l10n.localeName)),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: Theme.of(context).colorScheme.primary,
+              fontWeight: AppWeight.title,
+            ),
+          ),
+        ],
+      );
+    }
+
     if (!hasMultipleSubjects) {
       // _paceHours is seeded once by the _initialized guard above; rebuilding
       // must not clobber it, or the slider snaps back to the persisted pace
@@ -72,19 +87,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Text(l10n.hoursPerDay),
-                const Spacer(),
-                Text(
-                  '${formatDecimal(_paceHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: AppWeight.title,
-                  ),
-                ),
-              ],
-            ),
+            buildPaceRow(_paceHours),
             Text(
               l10n.estimatedFinish(DateFormat.yMd(l10n.localeName).format(estEndDate)),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -123,19 +126,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
                       fontWeight: AppWeight.title,
                     )),
                 const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text(l10n.hoursPerDay),
-                    const Spacer(),
-                    Text(
-                      '${formatDecimal(goalHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontWeight: AppWeight.title,
-                      ),
-                    ),
-                  ],
-                ),
+                buildPaceRow(goalHours),
                 // SyllabusGoal.targetHoursPerDay is an int, so the
                 // per-subject slider only offers whole-hour steps;
                 // half-hour steps would be rounded up on save.

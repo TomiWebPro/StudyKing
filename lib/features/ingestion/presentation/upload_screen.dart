@@ -16,7 +16,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -70,7 +70,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedSubjectId = widget.preselectedSubjectId;
     _loadSubjects();
     // Subscribe to the background queue so the UI rebuilds as jobs transition
     // through states (pending → running → completed/failed). Only subscribe
@@ -98,12 +97,19 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Future<void> _loadSubjects() async {
     try {
-      final repo = SubjectRepository();
+      final repo = ref.read(subjectRepositoryProvider);
       await repo.init();
       final subjectsResult = await repo.getAll();
       if (mounted) {
         setState(() {
-          _subjects = subjectsResult.data ?? [];
+          // Reserve the empty ID for None and keep only the first of each ID.
+          final ids = {''};
+          _subjects = [
+            for (final subject in subjectsResult.data ?? <Subject>[])
+              if (ids.add(subject.id)) subject,
+          ];
+          final requested = _selectedSubjectId ?? widget.preselectedSubjectId;
+          _selectedSubjectId = ids.contains(requested) ? requested : null;
         });
       }
     } catch (e) {
@@ -243,6 +249,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       try {
         final topicRepo = TopicRepository();
         await topicRepo.init();
+        if (!mounted) return;
         final topicsResult = await topicRepo.getBySubject(_selectedSubjectId!);
         possibleTopics = (topicsResult.data ?? [])
             .map((t) => t.title)
@@ -253,6 +260,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
     }
 
+    if (!mounted) return;
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
       final sourceType = _inferSourceType(fileName);
@@ -283,6 +291,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       possibleTopics: possibleTopics,
     );
 
+    if (!mounted) return;
+
     // Clear the form — files are now in the background queue.
     setState(() {
       _selectedFiles = [];
@@ -292,24 +302,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _urlController.clear();
     });
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.bulkUploadEnqueued(
-            jobs.length,
-            service.totalCount,
-          )),
-          duration: Timeouts.snackbarSuccess,
-          action: SnackBarAction(
-            label: l10n.viewQueue,
-            onPressed: () {
-              // Scroll to the background queue section
-            },
-          ),
-          showCloseIcon: true,
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.bulkUploadEnqueued(
+          jobs.length,
+          service.totalCount,
+        )),
+        duration: Timeouts.snackbarSuccess,
+        action: SnackBarAction(
+          label: l10n.viewQueue,
+          onPressed: () {
+            // Scroll to the background queue section
+          },
         ),
-      );
-    }
+        showCloseIcon: true,
+      ),
+    );
   }
 
   Future<void> _fetchUrlContent(String url) async {
@@ -727,7 +735,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               FocusTraversalOrder(
                 order: const NumericFocusOrder(2),
                 child: DropdownButtonFormField<String>(
-                  initialValue: _selectedSubjectId,
+                  initialValue: _selectedSubjectId ?? '',
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
                     border: const OutlineInputBorder(),
@@ -933,12 +941,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     child: Row(
                       children: [
                         Icon(Icons.error_outline,
-                            color: Theme.of(context).colorScheme.error),
+                            color: Theme.of(context).colorScheme.onErrorContainer),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(_errorMessage(l10n),
                               style:
-                                  TextStyle(color: Theme.of(context).colorScheme.error)),
+                                  TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
                         ),
                       ],
                     ),
@@ -1118,6 +1126,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final isFailed = job.isFailed;
     final isRunning = job.isRunning;
     final isPending = job.isPending;
+    final theme = Theme.of(context);
+    final errorForeground = theme.colorScheme.onErrorContainer;
 
     Color? bgColor;
     if (isCompleted) {
@@ -1159,14 +1169,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 statusIcon,
                 size: 20,
                 color: isFailed
-                    ? Theme.of(context).colorScheme.error
-                    : Theme.of(context).colorScheme.primary,
+                    ? errorForeground
+                    : theme.colorScheme.primary,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   job.fileName,
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: isFailed ? errorForeground : null,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1185,8 +1197,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 job.description,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                style: theme.textTheme.bodySmall?.copyWith(
+                      color: isFailed
+                          ? errorForeground
+                          : theme.colorScheme.onSurfaceVariant,
                     ),
               ),
             ),
@@ -1196,6 +1210,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               child: Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: errorForeground),
                   icon: const Icon(Icons.refresh, size: 18),
                   label: Text(l10n.retry),
                   onPressed: () {

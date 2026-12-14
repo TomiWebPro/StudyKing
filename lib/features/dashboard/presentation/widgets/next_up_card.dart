@@ -73,8 +73,7 @@ class NextUpCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SectionHeader(icon: Icons.trending_up,title: l10n.nextUp),
-            const SizedBox(height: 12),
+            SectionHeader(icon: Icons.trending_up, title: l10n.nextUp),
             if (upcomingLessons.isNotEmpty)
               _buildActionTile(
                 context: context,

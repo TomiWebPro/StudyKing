@@ -1,3 +1,5 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -37,6 +39,7 @@ void main() {
   });
 
   setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
     hivePath = (await Directory.systemTemp.createTemp('settings_repo_')).path;
     Hive.init(hivePath);
     repository = SettingsRepository();
@@ -293,6 +296,7 @@ void main() {
       test('legacy migration: reads individual keys', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
         await box.put('apiKey', 'legacy-key');
+        await repository.init();
         await box.put('apiBaseUrl', 'https://legacy.url');
         await box.put('selectedModel', 'legacy-model');
         await box.put('themeMode', 1);
@@ -305,7 +309,8 @@ void main() {
         final result = await repository.getSettings();
         expect(result.isSuccess, isTrue);
         final settings = result.data!;
-        expect(settings.apiKey, equals('legacy-key'));
+        expect(settings.apiKey, isEmpty);
+        expect((await repository.getApiKey(service:'default')).data,'legacy-key');
         expect(settings.apiBaseUrl, equals('https://legacy.url'));
         expect(settings.selectedModel, equals('legacy-model'));
         expect(settings.themeMode, equals(1));
@@ -359,7 +364,7 @@ void main() {
         final result = await repository.getSettings();
         expect(result.isSuccess, isTrue);
         final retrieved = result.data!;
-        expect(retrieved.apiKey, equals('sk-json'));
+        expect(retrieved.apiKey, isEmpty);
         expect(retrieved.apiBaseUrl, equals('https://json.url'));
         expect(retrieved.selectedModel, equals('json-model'));
         expect(retrieved.themeMode, equals(2));
@@ -387,7 +392,7 @@ void main() {
         expect(retrieved.lastConnectionTestMs, equals(123456789));
         expect(retrieved.lastLlmError, equals('rate limit'));
         expect(retrieved.backupLlmProviderName, equals('openAI'));
-        expect(retrieved.backupApiKey, equals('sk-backup'));
+        expect(retrieved.backupApiKey, isEmpty);
         expect(retrieved.backupBaseUrl, equals('https://backup.url'));
         expect(retrieved.backupModel, equals('gpt-4'));
       });
@@ -423,7 +428,8 @@ void main() {
           sessionDurationMinutes: 45,
         ));
         final settings = (await repository.getSettings()).data!;
-        expect(settings.apiKey, equals('sk-all'));
+        expect(settings.apiKey, isEmpty);
+        expect((await repository.getApiKey(service:'default')).data,'sk-all');
         expect(settings.apiBaseUrl, equals('https://all.url'));
         expect(settings.selectedModel, equals('model-all'));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
@@ -504,7 +510,8 @@ void main() {
         expect(settings.lastConnectionTestMs, equals(987654321));
         expect(settings.lastLlmError, equals('timeout'));
         expect(settings.backupLlmProviderName, equals('openAI'));
-        expect(settings.backupApiKey, equals('sk-backup-key'));
+        expect(settings.backupApiKey,isEmpty);
+        expect((await SecureApiKeyService().getBackupApiKey()).data,'sk-backup-key');
         expect(settings.backupBaseUrl, equals('https://backup.example.com'));
         expect(settings.backupModel, equals('gpt-4-turbo'));
       });
@@ -560,7 +567,8 @@ void main() {
         ));
         await repository.updateSettings(SettingsUpdate());
         final settings = (await repository.getSettings()).data!;
-        expect(settings.apiKey, equals('sk-existing'));
+        expect(settings.apiKey, isEmpty);
+        expect((await repository.getApiKey(service:'default')).data,'sk-existing');
         expect(settings.fontSize, equals(18.0));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
       });
@@ -834,12 +842,12 @@ void main() {
         await repository.saveApiKey(service: 'default', key: 'sk-settings-key');
         await repository.saveProfileData(UserProfile(id: 'prof1', name: 'Profile User'));
 
-        expect((await repository.getSettings()).data!.apiKey, equals('sk-settings-key'));
+        expect((await repository.getApiKey(service:'default')).data, equals('sk-settings-key'));
         expect((await repository.getProfileData()).data!.name, equals('Profile User'));
 
         await repository.clearSettings();
 
-        expect((await repository.getSettings()).data!.apiKey, equals(''));
+        expect((await repository.getApiKey(service:'default')).data, equals(''));
         expect((await repository.getProfileData()).data!.name, equals('Profile User'));
       });
 
@@ -849,7 +857,7 @@ void main() {
 
         await repository.clearProfile();
 
-        expect((await repository.getSettings()).data!.apiKey, equals('sk-profile-test'));
+        expect((await repository.getApiKey(service:'default')).data, equals('sk-profile-test'));
         expect((await repository.getSettings()).data!.fontSize, equals(20.0));
 
         final result = await repository.getProfileData();
@@ -995,11 +1003,13 @@ void main() {
           themeMode: ThemeMode.dark,
         ));
         var settings = (await repository.getSettings()).data!;
-        expect(settings.apiKey, equals('sk-full-lifecycle'));
+        expect(settings.apiKey, isEmpty);
+        expect((await repository.getApiKey(service:'default')).data,'sk-full-lifecycle');
 
         await repository.updateSettings(SettingsUpdate(apiKey: 'sk-updated'));
         settings = (await repository.getSettings()).data!;
-        expect(settings.apiKey, equals('sk-updated'));
+        expect(settings.apiKey, isEmpty);
+        expect((await repository.getApiKey(service:'default')).data,'sk-updated');
         expect(settings.fontSize, equals(18.0));
 
         await repository.saveApiKey(service: 'openai', key: 'sk-openai-lifecycle');
@@ -1032,7 +1042,8 @@ void main() {
         await repository.clearProfile();
 
         final settings = (await repository.getSettings()).data!;
-        expect(settings.apiKey, equals('sk-profile-cross'));
+        expect(settings.apiKey, isEmpty);
+        expect((await repository.getApiKey(service:'default')).data,'sk-profile-cross');
         expect(settings.fontSize, equals(24.0));
       });
     });

@@ -143,6 +143,34 @@ class AppLocalizationsEn extends AppLocalizations {
   String get days => 'Days';
 
   @override
+  String daysAndTopics(int days, int topics) {
+    final intl.NumberFormat daysNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String daysString = daysNumberFormat.format(days);
+    final intl.NumberFormat topicsNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String topicsString = topicsNumberFormat.format(topics);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$daysString days',
+      one: '1 day',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      topics,
+      locale: localeName,
+      other: '$topicsString topics',
+      one: '1 topic',
+    );
+    return '$_temp0, $_temp1';
+  }
+
+  @override
+  String get dailyPace => 'Daily pace';
+
+  @override
   String get hoursPerDay => 'Hours/Day';
 
   @override
@@ -1957,6 +1985,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mentorSubtitle => 'Your personal AI academic assistant';
 
   @override
+  String get tutorEmptyTitle => 'What would you like to learn?';
+
+  @override
+  String get tutorEmptyHint =>
+      'Ask your tutor to explain a concept or walk you through an example.';
+
+  @override
+  String get tutorEmptyAction => 'Ask a question';
+
+  @override
   String get startingLesson => 'Starting your lesson...';
 
   @override
@@ -2333,10 +2371,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get weeklyActivity => 'Weekly Activity';
 
   @override
+  String get totalAttempts => 'Total Attempts';
+
+  @override
+  String get accuracyNotAvailable => '–';
+
+  @override
+  String get attemptsToday => 'Attempts Today';
+
+  @override
   String get dailyActivity => 'Today';
 
   @override
   String get heatmapTitle => 'Daily Activity';
+
+  @override
+  String get heatmapZeroQuestions => '0 questions';
+
+  @override
+  String heatmapQuestionsOrMore(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '$countString+';
+  }
 
   @override
   String get heatmapNoActivity => 'No activity';
@@ -2345,11 +2404,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String heatmapTooltip(
     String date,
     int attempts,
-    int accuracy,
+    String accuracy,
     String focusTime,
     int sessions,
   ) {
-    return '$date: $attempts questions, $accuracy% accuracy, $focusTime focus, $sessions sessions';
+    return '$date: $attempts questions, $accuracy accuracy, $focusTime focus, $sessions sessions';
   }
 
   @override
@@ -6926,4 +6985,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enterModelId => 'Enter model ID';
+
+  @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
+
+  @override
+  String get confirmEndpoint => 'Send a test request to this endpoint?';
+
+  @override
+  String get localHttpWarning =>
+      'HTTP sends your study data without encryption. Use only a trusted local network.';
+
+  @override
+  String get webSessionKeys =>
+      'In a browser, API keys are kept only for this session.';
 }

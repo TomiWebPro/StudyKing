@@ -268,23 +268,31 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 ? Border.all(color: theme.colorScheme.primary, width: 2)
                 : null,
           ),
-          child: Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '$day',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: isToday
-                        ? AppWeight.emphasis
-                        : AppWeight.regular,
-                    color: isRestDay
-                        ? theme.colorScheme.onSurfaceVariant
-                        : null,
+          // Reserve the same inset as today's border in every cell.
+          padding: isToday ? EdgeInsets.zero : const EdgeInsets.all(2),
+          child: Column(
+            children: [
+              SizedBox(
+                height: MediaQuery.textScalerOf(context).scale(16),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.topCenter,
+                  child: Text(
+                    '$day',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: isToday
+                          ? AppWeight.emphasis
+                          : AppWeight.regular,
+                      color: isRestDay
+                          ? theme.colorScheme.onSurfaceVariant
+                          : null,
+                    ),
                   ),
                 ),
-                if (dailyPlan != null && !dailyPlan.isRestDay)
-                  FittedBox(
+              ),
+              if (dailyPlan != null && !dailyPlan.isRestDay)
+                Flexible(
+                  child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
                       l10n.minutesCountMetric(dailyPlan.targetMinutes),
@@ -293,18 +301,18 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                       ),
                     ),
                   ),
-                if (hasMilestone)
-                  Container(
-                    margin: const EdgeInsets.only(top: 2),
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.tertiary,
-                      shape: BoxShape.circle,
-                    ),
+                ),
+              if (hasMilestone)
+                Container(
+                  margin: const EdgeInsets.only(top: 2),
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.tertiary,
+                    shape: BoxShape.circle,
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
       ),

@@ -219,6 +219,10 @@ void main() {
 
       expect(find.text('Math'), findsOneWidget);
       expect(find.text('Physics'), findsOneWidget);
+      expect(find.text('Daily pace'), findsNWidgets(2));
+      expect(find.text('2h/day'), findsOneWidget);
+      expect(find.text('1h/day'), findsOneWidget);
+      expect(find.textContaining('Hours/Day'), findsNothing);
       expect(find.byType(Slider), findsNWidgets(2));
     });
 
@@ -238,6 +242,9 @@ void main() {
       await container.read(plannerProvider.notifier).loadExistingPlan();
       await tester.pumpAndSettle();
 
+      expect(find.text('Ritmo diario'), findsOneWidget);
+      expect(find.text('3 h/día'), findsOneWidget);
+      expect(find.textContaining('Horas/día'), findsNothing);
       expect(
         find.textContaining('Estimación de finalización'),
         findsOneWidget,
@@ -433,7 +440,7 @@ void main() {
 
       // The rendered hours label reflects the dragged value.
       final expectedLabel =
-          '${formatDecimal(draggedValue, 'en', minFractionDigits: 1)} Hours/Day';
+          '${formatDecimal(draggedValue, 'en')}h/day';
       expect(find.text(expectedLabel), findsOneWidget);
 
       // Apply persists the dragged pace, not the stale persisted pace.

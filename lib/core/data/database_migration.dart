@@ -1,3 +1,5 @@
+import 'package:studyking/features/sessions/services/session_migration_service.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../utils/logger.dart';
 import 'hive_box_names.dart';
@@ -5,15 +7,28 @@ import 'hive_box_names.dart';
 class DatabaseMigration {
   static final Logger _logger = const Logger('DatabaseMigration');
   static const String versionBoxName = HiveBoxNames.dbVersion;
-  static const int currentVersionNum = 1;
+  static const int currentVersionNum = 2;
 
   static Future<void> runMigrations() async {
-    if (!Hive.isBoxOpen(versionBoxName)) {
-      await Hive.openBox(versionBoxName);
+    final versions = await HiveInitializer.box<int>(versionBoxName);
+    final version = versions.get('version') ?? 0;
+    if (version < 0 || version > currentVersionNum) {
+      throw StateError('Unsupported database version $version');
     }
-
-    await Hive.box(versionBoxName).put('version', currentVersionNum);
-    _logger.i('Database version set to $currentVersionNum');
+    for (var step = version + 1; step <= currentVersionNum; step++) {
+      switch (step) {
+        case 1: // Original, unversioned schema.
+          break;
+        case 2:
+          final moved = await SessionMigrationService.migrateIfNeeded();
+          if (moved.isFailure) {
+            throw StateError(moved.error ?? 'Session migration failed');
+          }
+        default:
+          throw StateError('Missing database migration $step');
+      }
+      await versions.put('version', step);
+    }
   }
 
   static Future<DatabaseValidationResult> validateSchema() async {
@@ -31,7 +46,9 @@ class DatabaseMigration {
       final missingBoxes = <String>[];
       for (final boxName in boxes) {
         try {
-          if (!Hive.isBoxOpen(boxName)) await Hive.openBox(boxName);
+          if (!Hive.isBoxOpen(boxName) && !await Hive.boxExists(boxName)) {
+            missingBoxes.add(boxName);
+          }
         } catch (e) {
           _logger.w('Failed to open box "$boxName"', e);
           missingBoxes.add(boxName);
@@ -41,14 +58,11 @@ class DatabaseMigration {
       return DatabaseValidationResult(
         isValid: missingBoxes.isEmpty,
         missingBoxes: missingBoxes,
-        currentVersion: Hive.box(versionBoxName).get('version', defaultValue: 0),
+        currentVersion: Hive.box<int>(versionBoxName).get('version') ?? 0,
       );
     } catch (e) {
       _logger.w('Schema validation failed', e);
-      return DatabaseValidationResult(
-        isValid: false,
-        error: e.toString(),
-      );
+      return DatabaseValidationResult(isValid: false, error: e.toString());
     }
   }
 }

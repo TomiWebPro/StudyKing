@@ -1,5 +1,4 @@
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -25,10 +24,12 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     QuestionMasteryStateRepository? questionMasteryRepo,
     TopicDependencyRepository? topicDependencyRepo,
     QuestionEvaluationRepository? questionEvaluationRepo,
-  })  : masteryStateRepo = masteryStateRepo ?? MasteryStateRepository(),
-        questionMasteryRepo = questionMasteryRepo ?? QuestionMasteryStateRepository(),
-        topicDependencyRepo = topicDependencyRepo ?? TopicDependencyRepository(),
-        questionEvaluationRepo = questionEvaluationRepo ?? QuestionEvaluationRepository();
+  }) : masteryStateRepo = masteryStateRepo ?? MasteryStateRepository(),
+       questionMasteryRepo =
+           questionMasteryRepo ?? QuestionMasteryStateRepository(),
+       topicDependencyRepo = topicDependencyRepo ?? TopicDependencyRepository(),
+       questionEvaluationRepo =
+           questionEvaluationRepo ?? QuestionEvaluationRepository();
 
   MasteryGraphRepository.test({
     required Box<MasteryState> masteryBox,
@@ -39,10 +40,12 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     QuestionMasteryStateRepository? questionMasteryRepo,
     TopicDependencyRepository? topicDependencyRepo,
     QuestionEvaluationRepository? questionEvaluationRepo,
-  })  : masteryStateRepo = masteryStateRepo ?? MasteryStateRepository(),
-        questionMasteryRepo = questionMasteryRepo ?? QuestionMasteryStateRepository(),
-        topicDependencyRepo = topicDependencyRepo ?? TopicDependencyRepository(),
-        questionEvaluationRepo = questionEvaluationRepo ?? QuestionEvaluationRepository() {
+  }) : masteryStateRepo = masteryStateRepo ?? MasteryStateRepository(),
+       questionMasteryRepo =
+           questionMasteryRepo ?? QuestionMasteryStateRepository(),
+       topicDependencyRepo = topicDependencyRepo ?? TopicDependencyRepository(),
+       questionEvaluationRepo =
+           questionEvaluationRepo ?? QuestionEvaluationRepository() {
     attachBox(masteryBox);
     this.masteryStateRepo.attachBox(masteryBox);
     this.questionMasteryRepo.attachBox(questionMasteryBox);
@@ -50,17 +53,17 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     this.questionEvaluationRepo.attachBox(evaluationBox);
   }
 
-  @override
-  Future<void> openBox(String boxName) async {
-    await super.openBox(boxName);
-  }
-
-  Future<void> init() async {
-    await masteryStateRepo.init();
-    await questionMasteryRepo.init();
-    await topicDependencyRepo.init();
-    await questionEvaluationRepo.init();
-    attachBox(Hive.box<MasteryState>(HiveBoxNames.masteryStates));
+  Future<Result<void>> init() async {
+    final mastery = await masteryStateRepo.init();
+    if (mastery.isFailure) return mastery;
+    final questions = await questionMasteryRepo.init();
+    if (questions.isFailure) return questions;
+    final dependencies = await topicDependencyRepo.init();
+    if (dependencies.isFailure) return dependencies;
+    return Result.capture(() async {
+      await questionEvaluationRepo.init();
+      attachBox(masteryStateRepo.box);
+    }, context: 'MasteryGraphRepository.init');
   }
 
   // --- MasteryState delegation ---
@@ -76,13 +79,11 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     return masteryStateRepo.updateMasteryState(state);
   }
 
-  Future<Result<List<MasteryState>>> getAllMasteryStates(
-      String studentId) {
+  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) {
     return masteryStateRepo.getAllMasteryStates(studentId);
   }
 
-  Future<Result<List<MasteryState>>> getTopicsNeedingReview(
-      String studentId) {
+  Future<Result<List<MasteryState>>> getTopicsNeedingReview(String studentId) {
     return masteryStateRepo.getTopicsNeedingReview(studentId);
   }
 
@@ -90,8 +91,7 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     return masteryStateRepo.getWeakTopics(studentId);
   }
 
-  Future<Result<Map<String, dynamic>>> getMasterySnapshot(
-      String studentId) {
+  Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) {
     return masteryStateRepo.getMasterySnapshot(studentId);
   }
 
@@ -104,8 +104,7 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     return questionMasteryRepo.getQuestionMasteryState(studentId, questionId);
   }
 
-  Future<Result<void>> updateQuestionMasteryState(
-      QuestionMasteryState state) {
+  Future<Result<void>> updateQuestionMasteryState(QuestionMasteryState state) {
     return questionMasteryRepo.updateQuestionMasteryState(state);
   }
 
@@ -120,7 +119,10 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     String studentId, {
     double threshold = 0.5,
   }) {
-    return questionMasteryRepo.getAtRiskQuestions(studentId, threshold: threshold);
+    return questionMasteryRepo.getAtRiskQuestions(
+      studentId,
+      threshold: threshold,
+    );
   }
 
   // --- TopicDependency delegation ---
@@ -129,8 +131,7 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     return topicDependencyRepo.getTopicDependency(topicId);
   }
 
-  Future<Result<void>> updateTopicDependency(
-      TopicDependency dependency) {
+  Future<Result<void>> updateTopicDependency(TopicDependency dependency) {
     return topicDependencyRepo.updateTopicDependency(dependency);
   }
 

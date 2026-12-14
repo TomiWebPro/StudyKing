@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -180,11 +181,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   }
 
   void _loadCurrentValues() {
-    final apiKey = ref.read(apiKeyProvider);
+    final apiKey = ref.read(apiKeyProvider).reveal();
     final baseUrl = ref.read(apiBaseUrlProvider);
     final provider = ref.read(llmProviderProvider);
     final backupProvider = ref.read(backupLlmProviderProvider);
-    final backupApiKey = ref.read(backupApiKeyProvider);
+    final backupApiKey = ref.read(backupApiKeyProvider).reveal();
     final backupBaseUrl = ref.read(backupBaseUrlProvider);
     final backupModel = ref.read(backupModelProvider);
     final model = ref.read(selectedModelProvider);
@@ -242,12 +243,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
-      ref.read(apiKeyProvider.notifier).state = apiKey;
+      ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
       ref.read(selectedModelProvider.notifier).state = model;
       ref.read(backupLlmProviderProvider.notifier).state = _selectedBackupProvider;
-      ref.read(backupApiKeyProvider.notifier).state = backupApiKey;
+      ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
       await ref.read(settingsProvider.notifier).updateSettings(

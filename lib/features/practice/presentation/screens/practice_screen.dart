@@ -547,11 +547,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 AppRoutes.practiceSession,
                 arguments: PracticeSessionArgs(
                   subjectId: subject.id,
-                  topicId: orderedQuestionIds.isNotEmpty
-                      ? weakQuestions
-                            .firstWhere((q) => q.id == orderedQuestionIds.first)
-                            .topicId
-                      : null,
+                  topicId: scored.firstOrNull?.question.topicId,
                   questionCount: orderedQuestionIds.length,
                   orderedQuestionIds: orderedQuestionIds,
                 ),
@@ -1256,8 +1252,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SectionHeader(icon: Icons.history, title: l10n.recentSessions),
-                    const SizedBox(height: 4),
+                    SectionHeader(
+                      icon: Icons.history,
+                      title: l10n.recentSessions,
+                    ),
                     ...(_recentSessions.take(3).map((s) {
                       final score = s.questionsAnswered > 0
                           ? formatPercentWhole(
@@ -1486,7 +1484,6 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       ),
     ];
     return Column(
-      spacing: 12,
       children: [
         SectionHeader(icon: Icons.apps, title: l10n.additionalModes),
         ResponsiveUtils.cardRows(modeCards, columns: columns),
@@ -1499,10 +1496,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (_subjects.length > 1) ...[
+        if (_subjects.length > 1)
           SectionHeader(icon: Icons.book, title: l10n.yourSubjects),
-          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-        ],
         ..._subjects.map(
           (subject) => SubjectPracticeCard(
             subject: subject,

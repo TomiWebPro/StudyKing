@@ -151,7 +151,7 @@ void main() {
         final service = EmbeddingService(
           apiKey: '',
           provider: LlmProvider.ollama,
-          baseUrl: 'http://my-ollama.local',
+          baseUrl: 'https://my-ollama.local',
           httpClient: client,
         );
         final result = await service.embed(text: 'T', modelId: 'm');

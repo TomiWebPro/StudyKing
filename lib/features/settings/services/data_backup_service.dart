@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'dart:convert';
 import 'dart:io' show File, FileSystemException;
 import 'dart:typed_data';
@@ -79,7 +80,10 @@ class DataBackupService {
     final data = <String, List<Map<String, dynamic>>>{};
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
-      if (!Hive.isBoxOpen(boxName)) continue;
+      if (!Hive.isBoxOpen(boxName)) {
+        _logger.w('Backup skipped unavailable box $boxName');
+        continue;
+      }
       final box = _openBackupBox(boxName).box;
       final records = <Map<String, dynamic>>[];
       for (final entry in box.toMap().entries) {
@@ -209,6 +213,8 @@ class DataBackupService {
     } on HiveError catch (e) {
       // Hive requires the exact declared type for boxes opened by repositories.
       final typed = switch (name) {
+        HiveBoxNames.planContext => _BackupBox(Hive.box<String>(name)),
+        HiveBoxNames.masteryImprovementMetrics => _BackupBox(Hive.box<MasteryImprovementMetric>(name)),
         HiveBoxNames.attempts => _BackupBox(Hive.box<StudentAttempt>(name)),
         HiveBoxNames.badges => _BackupBox(Hive.box<BadgeModel>(name)),
         HiveBoxNames.conversations => _BackupBox(

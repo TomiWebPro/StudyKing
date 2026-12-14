@@ -14,6 +14,9 @@ import '../../../../l10n/generated/app_localizations.dart';
 class ChatBubble extends StatelessWidget {
   static final Logger _logger = const Logger('ChatBubble');
 
+  AppLocalizations _localizations(BuildContext context) =>
+      AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('en'));
+
   final ConversationMessage message;
   final bool showSender;
   final bool reduceMotion;
@@ -33,7 +36,7 @@ class ChatBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     final isStudent = message.role == MessageRole.student;
     final isTutor = message.role == MessageRole.tutor;
     final isMentor = message.role == MessageRole.mentor;
@@ -105,7 +108,7 @@ class ChatBubble extends StatelessWidget {
   }
 
   Widget _buildMessageFeedback(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     final theme = Theme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -154,7 +157,7 @@ class ChatBubble extends StatelessWidget {
   Widget _buildContent(BuildContext context) {
     final content = message.content;
     if (message.role == MessageRole.mentor && message.id == 'welcome') {
-      final lines = AppLocalizations.of(context)!.mentorWelcomeBody.split('\n');
+      final lines = _localizations(context).mentorWelcomeBody.split('\n');
       final text = Theme.of(context).textTheme;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,7 +210,7 @@ class ChatBubble extends StatelessWidget {
   }
 
   String _evaluationSemanticLabel(BuildContext context, double score) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     final label = score >= 0.7
         ? l10n.correctFeedback
         : (score <= 0.3 ? l10n.incorrectFeedback : l10n.partialLabel);
@@ -244,7 +247,7 @@ class ChatBubble extends StatelessWidget {
                 Text(
                   formatPercent(
                     score * 100,
-                    AppLocalizations.of(context)!.localeName,
+                    AppLocalizations.of(context)?.localeName ?? 'en',
                     minFractionDigits: 0,
                     maxFractionDigits: 0,
                   ),
@@ -282,8 +285,10 @@ class ChatBubble extends StatelessWidget {
       );
     } catch (e) {
       _logger.w('Failed to build evaluation content', e);
-      final l10n = AppLocalizations.of(context)!;
-      return Text(l10n.unableToDisplayEvaluation);
+      return Text(
+        AppLocalizations.of(context)?.unableToDisplayEvaluation ??
+            'Unable to display evaluation result',
+      );
     }
   }
 }

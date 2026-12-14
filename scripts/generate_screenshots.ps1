@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 $previousOutput = $env:STUDYKING_SCREENSHOT_OUTPUT
 try {
-    $tests = @(Get-ChildItem -LiteralPath test/features -Recurse -File -Filter '*_golden_test.dart' |
+    $tests = @(Get-ChildItem -LiteralPath test -Recurse -File -Filter '*_golden_test.dart' |
         Sort-Object FullName | Select-Object -ExpandProperty FullName)
     if ($tests.Count -eq 0) {
         throw 'No screenshot tests were found.'

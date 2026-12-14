@@ -1,3 +1,4 @@
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -156,23 +157,9 @@ class _SubjectSelectionScreenState
       if (!mounted) return;
       final l10nCtx = AppLocalizations.of(context)!;
       final subjectName = subject.name;
-      Box? settingsBox;
-      String apiKey = '';
-      bool hasApiKey = false;
-      try {
-        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-          settingsBox = Hive.box(HiveBoxNames.settings);
-          apiKey = settingsBox.get('apiKey', defaultValue: '') as String? ?? '';
-          hasApiKey = apiKey.isNotEmpty;
-        } else {
-          _logger.w('Settings box not open, using fallback hasApiKey true', null);
-          hasApiKey = true;
-        }
-      } catch (e) {
-        _logger.w('Failed to get apiKey', e);
-        hasApiKey = true;
-      }
-      if (!mounted) return;
+      final key = await ref.read(secureApiKeyServiceProvider).getApiKey();
+      if(!mounted) return;
+      final hasApiKey = key.data?.isNotEmpty ?? false;
 
       if (!hasApiKey) {
         if (!mounted) return;

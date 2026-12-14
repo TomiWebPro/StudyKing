@@ -6,6 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 
 void main() {
+  testWidgets('overflow has a tooltip without app localizations', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        appBar: ScreenAppBar(
+          title: const Text('Error'),
+          commands: [AppBarAction(Icons.help, 'Help', () {})],
+        ),
+      ),
+    ));
+    expect(find.byTooltip('More options'), findsOneWidget);
+  });
+
   testWidgets(
     'large mobile dashboard titles fit and all commands remain reachable',
     (tester) async {

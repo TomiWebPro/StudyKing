@@ -1,4 +1,4 @@
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -13,7 +13,7 @@ class HiveOnboardingStorage implements OnboardingStorage {
   @override
   Future<bool> getBool(String key, {bool defaultValue = false}) async {
     try {
-      final box = await Hive.openBox(HiveBoxNames.settings);
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       final value = box.get(key, defaultValue: defaultValue);
       if (value is bool) return value;
       if (value != null) {
@@ -29,7 +29,7 @@ class HiveOnboardingStorage implements OnboardingStorage {
   @override
   Future<void> setBool(String key, bool value) async {
     try {
-      final box = await Hive.openBox(HiveBoxNames.settings);
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       await box.put(key, value);
     } catch (e) {
       _logger.w('Failed to write onboarding key', e);

@@ -118,18 +118,17 @@ class SessionRepository extends Repository<Session> {
   /// This powers the per-subject study-time breakdown injected into the mentor
   /// context (Vision Next-Term §3.1, `scenario_multisubject_juggling.md`).
   Future<Result<Map<String, int>>> getTodayDurationBySubject() async {
-    return Result.capture(() async {
-      final todayResult = await getByDate(_clock.now());
-      if (todayResult.isFailure) throw Exception(todayResult.error);
+    final todayResult = await getByDate(_clock.now());
+    return todayResult.map((sessions) {
       final bySubject = <String, int>{};
-      for (final s in todayResult.data!) {
+      for (final s in sessions) {
         final subjectId = s.subjectId;
         if (subjectId != null && subjectId.isNotEmpty) {
           bySubject[subjectId] = (bySubject[subjectId] ?? 0) + s.actualDurationMs;
         }
       }
       return bySubject;
-    }, context: 'getTodayDurationBySubject');
+    });
   }
 
   Future<Result<bool>> hasSchedulingConflict({

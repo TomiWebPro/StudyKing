@@ -68,15 +68,12 @@ final dashboardMasterySnapshotProvider =
 final dashboardOverallStatsProvider =
     FutureProvider.family<OverallStats?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
-    final statsResult = await tracker.getOverallStats(studentId);
-    final stats = statsResult.data ?? <String, dynamic>{};
-    return OverallStats.fromMap(stats);
-  } catch (e) {
-    _dashboardLogger.w('Failed to get overall stats', e);
-    return null;
-  }
+  final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
+  final result = await tracker.getOverallStats(studentId);
+  return result.fold<Future<OverallStats?>>(
+    (stats) => Future.value(OverallStats.fromMap(stats)),
+    (error) => Future.error(StateError(error)),
+  );
 });
 
 final dashboardWeeklyTrendProvider =

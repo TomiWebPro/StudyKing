@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -41,7 +42,7 @@ class StudentIdService {
 
   Future<void> init() async {
     if (_activeBox != null) return;
-    _box = await Hive.openBox(_boxName);
+    _box = await HiveInitializer.box<dynamic>(_boxName);
   }
 
   Result<String> getStudentId() {

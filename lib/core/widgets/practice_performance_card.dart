@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -59,12 +60,11 @@ class PracticePerformanceCard extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 4),
               child: Row(
                 children: [
-                  Icon(Icons.circle, size: compact ? 6 : 8, color: color),
-                  const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      '${tp.correct}/${tp.total} (${formatPercent(tp.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
-                      style: compact ? theme.textTheme.bodySmall : theme.textTheme.bodyMedium,
+                    child: ChartLegendEntry.compact(
+                      label:
+                          '${tp.correct}/${tp.total} (${formatPercent(tp.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
+                      color: color,
                     ),
                   ),
                   if (tp.masteryDelta != 0.0)

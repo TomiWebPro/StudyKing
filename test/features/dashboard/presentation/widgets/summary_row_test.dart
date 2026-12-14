@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,7 +19,99 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('SummaryRow', () {
-    testWidgets('one shared inset for header and metric icons', (tester) async {
+    testWidgets('column count follows card width across window breakpoints', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final (window, available, columns) in [
+        (375.0, 375.0, 2),
+        (768.0, 700.0, 3),
+        (900.0, 820.0, 3),
+        (1100.0, 1000.0, 5),
+        (1200.0, 700.0, 3),
+        (1200.0, 1000.0, 5),
+      ]) {
+        tester.view.physicalSize = Size(window, 800);
+        await tester.pumpWidget(
+          _buildTestApp(SizedBox(width: available, child: const SummaryRow())),
+        );
+        await tester.pumpAndSettle();
+        final cards = find.byType(MetricCard);
+        final firstRow = tester.getTopLeft(cards.first).dy;
+        final rowCount = [
+          for (var i = 0; i < 5; i++)
+            if (tester.getTopLeft(cards.at(i)).dy == firstRow) i,
+        ].length;
+        expect(rowCount, columns);
+        expect(tester.getTopRight(cards.last).dx, closeTo(available, 0.01));
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('reads the heading and each metric separately in order', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const stats = OverallStats(
+        accuracy: 85,
+        totalStudyTimeHours: 12.5,
+        dailyActivity: 6,
+        topicsStudied: 7,
+        totalAttempts: 100,
+      );
+      for (final locale in AppLocalizations.supportedLocales) {
+        for (final width in [375.0, 1200.0]) {
+          tester.view.physicalSize = Size(width, 1200);
+          for (final scale in [1.0, 2.0]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                locale: locale,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: MediaQuery(
+                    data: MediaQueryData(
+                      size: Size(width, 1200),
+                      textScaler: TextScaler.linear(scale),
+                    ),
+                    child: const SummaryRow(overallStats: stats),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final metrics = tester.widgetList<MetricCard>(
+              find.byType(MetricCard),
+            );
+            expect(metrics, hasLength(5));
+            expect(
+              metrics.elementAt(2).label,
+              locale.languageCode == 'es' ? 'Intentos hoy' : 'Attempts Today',
+            );
+            expect(
+              metrics.last.label,
+              locale.languageCode == 'es'
+                  ? 'Intentos totales'
+                  : 'Total Attempts',
+            );
+            final labels = tester.semantics
+                .simulatedAccessibilityTraversal()
+                .map((node) => node.label)
+                .where((label) => label.isNotEmpty);
+            expect(labels, [
+              lookupAppLocalizations(locale).summary,
+              for (final metric in metrics) '${metric.label} ${metric.value}',
+            ]);
+          }
+        }
+      }
+    });
+
+    testWidgets('each metric has padding inside the dashboard card inset', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       for (final (width, inset) in [(375.0, 12.0), (1200.0, 20.0)]) {
@@ -33,8 +126,13 @@ void main() {
             .first;
         expect(row - tester.getTopLeft(material).dx, inset);
         expect(tester.getTopLeft(find.byIcon(Icons.summarize)).dx, row);
-        // The gradient adds a one-pixel border.
-        expect(tester.getTopLeft(find.byIcon(Icons.check_circle)).dx, row + 1);
+        final cards = find.byType(MetricCard);
+        for (var index = 0; index < 5; index++) {
+          final card = cards.at(index);
+          final icon = find.descendant(of: card, matching: find.byType(Icon));
+          // Eight logical pixels inside the one-pixel gradient border.
+          expect(tester.getTopLeft(icon).dx - tester.getTopLeft(card).dx, 9);
+        }
       }
     });
 
@@ -79,7 +177,8 @@ void main() {
       await tester.pumpWidget(_buildTestApp(const SummaryRow()));
       await tester.pumpAndSettle();
 
-      expect(find.text('0%'), findsOneWidget);
+      expect(find.text('–'), findsOneWidget);
+      expect(find.text('0%'), findsNothing);
       expect(find.text('0.0h'), findsOneWidget);
       expect(find.text('0'), findsAtLeast(1));
     });
@@ -90,12 +189,41 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('0%'), findsOneWidget);
+      expect(find.text('–'), findsOneWidget);
+      expect(find.text('0%'), findsNothing);
+    });
+
+    testWidgets('only a measured zero uses the low accuracy color', (
+      tester,
+    ) async {
+      for (final attempts in [0, 1]) {
+        await tester.pumpWidget(
+          _buildTestApp(
+            SummaryRow(overallStats: OverallStats(totalAttempts: attempts)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final first = find.byType(MetricCard).first;
+        final tile = tester.widget<MetricCard>(first);
+        final context = tester.element(first);
+        expect(tile.value, attempts == 0 ? '–' : '0%');
+        expect(
+          tile.accent,
+          attempts == 0
+              ? Theme.of(context).colorScheme.onSurfaceVariant
+              : AppTheme.progressColor(0, context),
+        );
+        expect(tile.valueColor, tile.accent);
+      }
     });
 
     testWidgets('displays accuracy percentage', (tester) async {
       await tester.pumpWidget(
-        _buildTestApp(SummaryRow(overallStats: OverallStats(accuracy: 85))),
+        _buildTestApp(
+          SummaryRow(
+            overallStats: OverallStats(accuracy: 85, totalAttempts: 100),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -113,7 +241,7 @@ void main() {
       expect(find.text('12.5h'), findsOneWidget);
     });
 
-    testWidgets('displays weekly activity count', (tester) async {
+    testWidgets('displays today’s attempt count', (tester) async {
       await tester.pumpWidget(
         _buildTestApp(
           SummaryRow(overallStats: OverallStats(dailyActivity: 15)),
@@ -195,7 +323,7 @@ void main() {
       expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
     });
 
-    testWidgets('displays metric card for total questions', (tester) async {
+    testWidgets('displays total attempts with its count', (tester) async {
       await tester.pumpWidget(
         _buildTestApp(
           SummaryRow(
@@ -211,7 +339,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
+      expect(find.bySemanticsLabel('Total Attempts 42'), findsOneWidget);
     });
   });
 }

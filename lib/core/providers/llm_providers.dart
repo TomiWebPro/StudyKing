@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
@@ -38,7 +39,7 @@ final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
 
-final backupApiKeyProvider = StateProvider<String>((ref) => '');
+final backupApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final backupBaseUrlProvider = StateProvider<String>((ref) => '');
 
@@ -81,11 +82,11 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   return LlmService(
     config: LlmConfiguration(
       provider: llmProvider,
-      apiKey: apiKey,
+      credential: apiKey,
       baseUrl: apiBaseUrl,
       requestTimeout: Duration(seconds: requestTimeoutSeconds.clamp(30, 300).toInt()),
       backupProvider: backupProvider,
-      backupApiKey: backupApiKey,
+      backupCredential: backupApiKey,
       backupBaseUrl: backupBaseUrl,
       backupModel: backupModel,
     ),

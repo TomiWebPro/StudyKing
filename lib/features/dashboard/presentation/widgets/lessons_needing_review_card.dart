@@ -46,7 +46,6 @@ class LessonsNeedingReviewCard extends ConsumerWidget {
                 icon: Icons.flag_outlined,
                 title: l10n.lessonsNeedingReviewTitle,
               ),
-              const SizedBox(height: 8),
               asyncItems.when(
                 skipLoadingOnRefresh: false,
                 loading: () => const LoadingIndicator(),

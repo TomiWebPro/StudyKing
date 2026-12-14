@@ -175,7 +175,9 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
     case AppRoutes.mentor:
       return _materialPageRoute(const MentorScreen(), routeSettings);
     case AppRoutes.upload:
-      final preselectedSubjectId = routeSettings.arguments as String?;
+      final argument = routeSettings.arguments;
+      final preselectedSubjectId =
+          argument is String && argument.trim().isNotEmpty ? argument : null;
       return _materialPageRoute(
         UploadScreen(
           preselectedSubjectId: preselectedSubjectId,

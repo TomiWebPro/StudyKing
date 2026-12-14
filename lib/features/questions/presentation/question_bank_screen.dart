@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -551,27 +552,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ],
                     onChanged: (v) {
                       selectedSubjectId = v ?? '';
+                      selectedTopicId = '';
                       setInnerState(() {});
                     },
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedTopicId.isEmpty ? null : selectedTopicId,
-                    decoration: InputDecoration(
-                      labelText: l10n.topics,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.none)),
-                      ..._allTopics.where((t) => selectedSubjectId.isEmpty || t.subjectId == selectedSubjectId).map((t) => DropdownMenuItem(
-                        value: t.id,
-                        child: Text(t.title),
-                      )),
-                    ],
-                    onChanged: (v) {
-                      selectedTopicId = v ?? '';
-                      setInnerState(() {});
-                    },
+                  TopicDropdown(
+                    topics: _allTopics,
+                    subjectId: selectedSubjectId,
+                    topicId: selectedTopicId,
+                    onChanged: (id) => setInnerState(() => selectedTopicId = id),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -776,7 +766,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
                     'subjectId': selectedSubjectId,
-                    'topicId': selectedTopicId,
+                    'topicId': TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
                     'type': selectedType,
                     'difficulty': selectedDifficulty,
                     'explanation': explanationController.text.trim(),
@@ -896,11 +886,6 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     addOptionField();
     addOptionField();
 
-    List<Topic> topicsForSubject() {
-      if (selectedSubjectId.isEmpty) return _allTopics;
-      return _allTopics.where((t) => t.subjectId == selectedSubjectId).toList();
-    }
-
     List<Source> sourcesForSubject() {
       if (selectedSubjectId.isEmpty) return _allSources;
       return _allSources.where((s) => s.subjectId == selectedSubjectId).toList();
@@ -941,7 +926,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         id: IdGenerator.generate('question'),
         text: textController.text.trim(),
         subjectId: selectedSubjectId,
-        topicId: selectedTopicId,
+        topicId: TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
         type: QuestionType.values.firstWhere(
           (t) => t.name == selectedType,
           orElse: () => QuestionType.singleChoice,
@@ -1015,23 +1000,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedTopicId.isEmpty ? null : selectedTopicId,
-                      decoration: InputDecoration(
-                        labelText: l10n.topics,
-                        border: const OutlineInputBorder(),
-                      ),
-                      items: [
-                        DropdownMenuItem(value: '', child: Text(l10n.none)),
-                        ...topicsForSubject().map((t) => DropdownMenuItem(
-                          value: t.id,
-                          child: Text(t.title),
-                        )),
-                      ],
-                      onChanged: (v) {
-                        selectedTopicId = v ?? '';
-                        setInnerState(() {});
-                      },
+                    TopicDropdown(
+                      topics: _allTopics,
+                      subjectId: selectedSubjectId,
+                      topicId: selectedTopicId,
+                      onChanged: (id) => setInnerState(() => selectedTopicId = id),
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(

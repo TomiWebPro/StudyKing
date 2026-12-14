@@ -61,6 +61,13 @@ void main() {
       final background = sheet.computeLuminance() + 0.05;
       expect(foreground > background ? foreground / background : background / foreground,
           greaterThanOrEqualTo(3));
+      final colors = theme.colorScheme;
+      final errorInk = colors.onErrorContainer.computeLuminance() + 0.05;
+      final errorFill = colors.errorContainer.computeLuminance() + 0.05;
+      expect(
+        errorInk > errorFill ? errorInk / errorFill : errorFill / errorInk,
+        greaterThanOrEqualTo(minimum < 4.5 ? 4.5 : minimum),
+      );
       final bar = theme.navigationBarTheme;
       final rail = theme.navigationRailTheme;
       for (final (pill, surface) in [

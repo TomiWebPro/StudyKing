@@ -26,6 +26,7 @@ class MetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       label: '$label $value',
       excludeSemantics: true,
       child: GradientContainer(

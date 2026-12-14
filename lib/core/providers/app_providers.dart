@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -24,7 +25,7 @@ final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 final fontSizeProvider = StateProvider<double>((ref) => 16.0);
 
-final apiKeyProvider = StateProvider<String>((ref) => '');
+final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final apiBaseUrlProvider = StateProvider<String>((ref) => ApiConfig.openRouterBaseUrlString);
 

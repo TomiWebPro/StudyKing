@@ -1,8 +1,11 @@
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -17,6 +20,115 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('DailyActivityHeatmap', () {
+    for (final (width, locale, rtl) in [
+      (375, 'en', false),
+      (375, 'es', true),
+      (1200, 'es', false),
+      (1200, 'en', true),
+    ]) {
+      testWidgets(
+        'one keyboard stop navigates days at $width in $locale RTL $rtl',
+        (tester) async {
+          await initializeDateFormatting();
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(width.toDouble(), 900);
+          addTearDown(tester.view.reset);
+          final today = DateTime(2026, 10, 23);
+          final first = DateTime(2026, 10, 19 - 52 * 7);
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: Locale(locale),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: rtl ? AppTheme.darkTheme() : AppTheme.lightTheme(),
+              home: Scaffold(
+                body: Directionality(
+                  textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+                  child: MediaQuery(
+                    data: MediaQueryData(
+                      textScaler: TextScaler.linear(rtl ? 2 : 1),
+                    ),
+                    child: DailyActivityHeatmap(
+                      now: today,
+                      dailyTrend: [
+                        DailyTrendEntry(
+                          date: today,
+                          attempts: 2,
+                          compositeScore: 0.75,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          Future<void> press(LogicalKeyboardKey key) async {
+            await tester.sendKeyEvent(key);
+            await tester.pumpAndSettle();
+          }
+
+          void checkDay(DateTime date) {
+            expect(
+              find.textContaining(DateFormat.yMMMd(locale).format(date)),
+              findsOneWidget,
+            );
+            final cell = find.byKey(ValueKey(date));
+            final view = tester.getRect(find.byType(SingleChildScrollView));
+            expect(view.contains(tester.getCenter(cell)), isTrue);
+          }
+
+          await press(LogicalKeyboardKey.tab);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'DailyActivityHeatmap',
+          );
+          final box = tester.widget<Container>(
+            find
+                .descendant(
+                  of: find.byKey(ValueKey(today)),
+                  matching: find.byType(Container),
+                )
+                .first,
+          );
+          final fill = box.decoration! as BoxDecoration;
+          final ring = (fill.border! as Border).top;
+          expect(ring.width, 2);
+          final levels = [
+            ring.color.computeLuminance(),
+            fill.color!.computeLuminance(),
+          ]..sort();
+          expect(
+            (levels.last + .05) / (levels.first + .05),
+            greaterThanOrEqualTo(3),
+          );
+          await press(LogicalKeyboardKey.enter);
+          checkDay(today);
+          await press(
+            rtl ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft,
+          );
+          checkDay(DateTime(2026, 10, 22));
+          await press(
+            rtl ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight,
+          );
+          checkDay(today);
+          await press(LogicalKeyboardKey.pageUp);
+          expect(
+            find.textContaining(DateFormat.yMMMd(locale).format(today)),
+            findsNothing,
+          );
+          await press(LogicalKeyboardKey.pageDown);
+          checkDay(today);
+          await press(LogicalKeyboardKey.home);
+          checkDay(first);
+          await press(LogicalKeyboardKey.end);
+          await press(LogicalKeyboardKey.space);
+          checkDay(today);
+        },
+      );
+    }
+
     testWidgets(
       'screen reader paging and day steps keep the selected week visible',
       (tester) async {
@@ -77,23 +189,30 @@ void main() {
         final anchor = DateTime(2026, 10, 23);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        for (final width in [375.0, 1200.0]) {
+        for (final (width, scale) in [
+          (375.0, 1.0),
+          (375.0, 2.0),
+          (1200.0, 1.0),
+          (1200.0, 2.0),
+        ]) {
           tester.view.physicalSize = Size(width, 800);
           await tester.pumpWidget(
             _buildTestApp(
-              DailyActivityHeatmap(now: anchor, dailyTrend: const []),
+              MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: DailyActivityHeatmap(now: anchor, dailyTrend: const []),
+              ),
             ),
           );
           await tester.pumpAndSettle();
           final strip = tester.getRect(find.byType(SingleChildScrollView));
+          expect(strip.right, closeTo(width, .01));
           final cell = tester.getSize(find.byKey(ValueKey(anchor)));
           final phone = width == 375;
-          expect(cell.width, greaterThanOrEqualTo(phone ? 24 : 20));
-          expect(cell.height, greaterThanOrEqualTo(24));
           final visibleWeeks = strip.width / cell.width;
           expect(visibleWeeks, closeTo(phone ? visibleWeeks.floor() : 53, .01));
           expect(
-            tester.getRect(find.text('More')).right,
+            tester.getRect(find.text('31+')).right,
             closeTo(strip.right, 1),
           );
           expect(find.text('Oct 2026'), findsOneWidget);
@@ -126,6 +245,51 @@ void main() {
       },
     );
     for (final brightness in Brightness.values) {
+      testWidgets(
+        'scroll thumb contrasts with dashboard and scaffold in $brightness',
+        (tester) async {
+          final theme = brightness == Brightness.light
+              ? AppTheme.lightTheme()
+              : AppTheme.darkTheme();
+          await tester.pumpWidget(
+            _buildTestApp(
+              Theme(
+                data: theme,
+                child: SizedBox(
+                  width: 375,
+                  child: DailyActivityHeatmap(
+                    now: DateTime(2026, 10, 23),
+                    dailyTrend: [
+                      DailyTrendEntry(
+                        date: DateTime(2026, 10, 23),
+                        attempts: 2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final context = tester.element(find.byType(Scrollbar));
+          final thumb = ScrollbarTheme.of(context).thumbColor!.resolve({})!;
+          expect(thumb.a, 1);
+          for (final surface in [
+            theme.scaffoldBackgroundColor,
+            theme.colorScheme.surfaceContainerLow,
+          ]) {
+            final levels = [
+              thumb.computeLuminance(),
+              surface.computeLuminance(),
+            ]..sort();
+            expect(
+              (levels.last + .05) / (levels.first + .05),
+              greaterThanOrEqualTo(3),
+            );
+          }
+        },
+      );
+
       testWidgets('adjacent levels have 3:1 contrast in $brightness', (
         tester,
       ) async {
@@ -140,8 +304,7 @@ void main() {
                   for (var level = 0; level < 5; level++)
                     DailyTrendEntry(
                       date: DateTime(2026, 10, 19 + level),
-                      attempts: level,
-                      compositeScore: level / 4,
+                      attempts: const [0, 1, 6, 16, 31][level],
                     ),
                 ],
               ),
@@ -152,7 +315,6 @@ void main() {
         double? previous;
         for (var level = 0; level < 5; level++) {
           final day = find.byKey(ValueKey(DateTime(2026, 10, 19 + level)));
-          expect(tester.getSize(day).height, greaterThanOrEqualTo(24));
           final box = tester.widget<Container>(
             find.descendant(of: day, matching: find.byType(Container)).first,
           );
@@ -188,7 +350,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Less'), findsOneWidget);
+      expect(find.text('0 questions'), findsOneWidget);
     });
 
     testWidgets('renders heatmap cells when trend data provided', (
@@ -263,28 +425,194 @@ void main() {
       );
       expect(
         semantics.getSemanticsData().hasAction(SemanticsAction.tap),
-        isTrue,
+        isFalse,
       );
-      final cell = find.byKey(ValueKey(today));
-      await tester.tapAt(tester.getTopLeft(cell) + const Offset(0.5, 0.5));
-      await tester.pumpAndSettle();
       expect(find.text(semantics.value), findsOneWidget);
     });
 
-    testWidgets('renders legend with color squares', (tester) async {
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final trend = [
-        DailyTrendEntry(date: today, attempts: 5, compositeScore: 0.5),
-      ];
+    testWidgets(
+      'Spanish tooltip and selected day use the same localized percent',
+      (tester) async {
+        await initializeDateFormatting();
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final today = DateTime(2026, 10, 20);
+        for (final (width, scale) in [
+          (375, 1.0),
+          (375, 2.0),
+          (1200, 1.0),
+          (1200, 1.5),
+          (1200, 2.0),
+        ]) {
+          tester.view.physicalSize = Size(width.toDouble(), 1000);
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('es'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: MediaQuery(
+                  data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                  child: DailyActivityHeatmap(
+                    key: ValueKey((width, scale)),
+                    now: today,
+                    dailyTrend: [
+                      DailyTrendEntry(
+                        date: today,
+                        attempts: 10,
+                        accuracy: 85.2,
+                        focusSeconds: 300,
+                        sessions: 2,
+                        compositeScore: 0.8,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final cell = find.byKey(ValueKey(today));
+          final tooltip = tester.widget<Tooltip>(
+            find.ancestor(of: cell, matching: find.byType(Tooltip)),
+          );
+          expect(tooltip.message, contains('85\u00a0% precisión'));
+          final heatmap = find.byType(DailyActivityHeatmap);
+          final edge = tester.getRect(heatmap).right;
+          expect(
+            tester.getRect(find.byType(Scrollbar)).right,
+            closeTo(edge, .01),
+          );
+          expect(tester.getRect(find.text('31+')).right, closeTo(edge, .01));
+          final readout = find.text(tooltip.message!);
+          expect(tester.getSemantics(readout).label, tooltip.message);
 
-      await tester.pumpWidget(
-        _buildTestApp(DailyActivityHeatmap(dailyTrend: trend)),
-      );
-      await tester.pumpAndSettle();
+          final l10n = AppLocalizations.of(tester.element(heatmap))!;
+          final previous = find.widgetWithIcon(IconButton, Icons.chevron_left);
+          final next = find.widgetWithIcon(IconButton, Icons.chevron_right);
+          expect(tester.widget<IconButton>(previous).tooltip, l10n.previous);
+          expect(tester.widget<IconButton>(next).tooltip, l10n.next);
+          expect(tester.widget<IconButton>(next).onPressed, isNull);
+          await tester.tap(previous);
+          await tester.pumpAndSettle();
+          expect(readout, findsNothing);
 
-      expect(find.byType(DailyActivityHeatmap), findsOneWidget);
-    });
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: tester.getCenter(cell));
+          await tester.pumpAndSettle();
+          expect(readout, findsOneWidget);
+          await mouse.removePointer();
+          await tester.pumpAndSettle();
+          expect(readout, findsNothing);
+
+          await tester.tap(cell);
+          await tester.pumpAndSettle();
+          expect(readout, findsNothing);
+          await tester.tap(next);
+          await tester.pumpAndSettle();
+          expect(readout, findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    for (final (language, questions, focusTime) in [
+      ('en', 'questions', '5m focus'),
+      ('es', 'preguntas', '5 min enfoque'),
+    ]) {
+      testWidgets('question count determines all five shades in $language', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const bands = [
+          (0, 0),
+          (0, 0),
+          (1, 1),
+          (5, 1),
+          (6, 2),
+          (15, 2),
+          (16, 3),
+          (30, 3),
+          (31, 4),
+          (80, 4),
+        ];
+        final entries = [
+          for (final (index, (count, level)) in bands.indexed)
+            DailyTrendEntry(
+              date: DateTime(2026, 10, 10 + index),
+              attempts: count,
+              focusSeconds: index == 1 ? 300 : 0,
+              compositeScore: (4 - level) / 4,
+            ),
+        ];
+        for (final width in [375.0, 1200.0]) {
+          tester.view.physicalSize = Size(width, 800);
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: Locale(language),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: MediaQuery(
+                  data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+                  child: DailyActivityHeatmap(
+                    key: ValueKey(width),
+                    now: entries.last.date,
+                    dailyTrend: entries,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('0 $questions'), findsOneWidget);
+          final legend = find.byType(ChartLegendRamp);
+          expect(tester.getRect(legend).right, closeTo(width, .01));
+          final swatches = tester
+              .widgetList<ChartRampSwatch>(
+                find.descendant(
+                  of: legend,
+                  matching: find.byType(ChartRampSwatch),
+                ),
+              )
+              .toList();
+          expect(swatches, hasLength(5));
+
+          for (final (index, (count, level))
+              in bands.indexed.toList().reversed) {
+            final cell = find.byKey(ValueKey(entries[index].date));
+            final swatch = tester.widget<ChartRampSwatch>(
+              find.descendant(of: cell, matching: find.byType(ChartRampSwatch)),
+            );
+            expect(swatch.level, level);
+            expect(swatch.color, swatches[level].color);
+            expect(swatch.size, swatches[level].size);
+            final tooltip = tester
+                .widget<Tooltip>(
+                  find.ancestor(of: cell, matching: find.byType(Tooltip)),
+                )
+                .message!;
+            expect(tooltip, contains('$count $questions'));
+            if (index == 1) expect(tooltip, contains(focusTime));
+
+            expect(swatch.selected, isTrue);
+            final detail = find.text(tooltip);
+            expect(detail, findsOneWidget);
+            expect(tester.getSemantics(detail).label, tooltip);
+            if (index > 0) {
+              await tester.tap(
+                find.widgetWithIcon(IconButton, Icons.chevron_left),
+              );
+              await tester.pumpAndSettle();
+            }
+          }
+          expect(tester.takeException(), isNull);
+        }
+      });
+    }
 
     testWidgets('renders day-of-week labels', (tester) async {
       final now = DateTime.now();

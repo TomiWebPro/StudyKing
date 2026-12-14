@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import '../errors/result.dart';
 import '../utils/study_utils.dart';
@@ -18,7 +19,7 @@ class MasteryImprovementTracker {
 
   Future<void> init() async {
     if (_initialized) return;
-    _box = await Hive.openBox(HiveBoxNames.masteryImprovementMetrics);
+    _box = await HiveInitializer.box<MasteryImprovementMetric>(HiveBoxNames.masteryImprovementMetrics);
     _metrics = _box.values.cast<MasteryImprovementMetric>().toList();
     _initialized = true;
   }

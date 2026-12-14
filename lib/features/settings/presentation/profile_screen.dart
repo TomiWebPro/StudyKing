@@ -484,18 +484,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 padding: ResponsiveUtils.cardPadding(context),
                 child: Row(
                   children: [
-                    Icon(Icons.warning, color: Theme.of(context).colorScheme.error),
+                    Icon(Icons.warning, color: Theme.of(context).colorScheme.onErrorContainer),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Text(
                         l10n.deleteAccountWarning,
-                         style: TextStyle(color: Theme.of(context).colorScheme.error),
+                         style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
                       ),
                     ),
                     TextButton(
                       onPressed: () => _showDeleteConfirmation(context),
                       style: TextButton.styleFrom(
-                         foregroundColor: Theme.of(context).colorScheme.error,
+                         foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
                       ),
                       child: Text(l10n.delete),
                     ),

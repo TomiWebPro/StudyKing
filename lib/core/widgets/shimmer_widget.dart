@@ -6,14 +6,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class ShimmerWidget extends StatefulWidget {
   final double width;
   final double height;
-  final Color color;
-
-  const ShimmerWidget({
-    super.key,
-    required this.width,
-    required this.height,
-    required this.color,
-  });
+  const ShimmerWidget({super.key, required this.width, required this.height});
 
   @override
   State<ShimmerWidget> createState() => _ShimmerWidgetState();
@@ -31,9 +24,10 @@ class _ShimmerWidgetState extends State<ShimmerWidget>
       vsync: this,
       duration: Timeouts.dashboardAnimation,
     );
+    // Keep the fill near the outline role so it stays visible at both ends.
     _animation = Tween<double>(
-      begin: 0.65,
-      end: 1.0,
+      begin: 0.85,
+      end: 0.95,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
     _controller.repeat(reverse: true);
   }
@@ -64,6 +58,7 @@ class _ShimmerWidgetState extends State<ShimmerWidget>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final colors = Theme.of(context).colorScheme;
     return Semantics(
       liveRegion: true,
       label: l10n?.loading ?? '',
@@ -71,15 +66,16 @@ class _ShimmerWidgetState extends State<ShimmerWidget>
         child: AnimatedBuilder(
           animation: _animation,
           builder: (context, child) {
-            return Opacity(
-              opacity: _animation.value,
-              child: Container(
-                width: widget.width,
-                height: widget.height,
-                decoration: BoxDecoration(
-                  color: widget.color,
-                  borderRadius: AppRadius.circularMd,
+            return Container(
+              width: widget.width,
+              height: widget.height,
+              decoration: BoxDecoration(
+                color: Color.lerp(
+                  colors.surface,
+                  colors.outline,
+                  _animation.value,
                 ),
+                borderRadius: AppRadius.circularMd,
               ),
             );
           },

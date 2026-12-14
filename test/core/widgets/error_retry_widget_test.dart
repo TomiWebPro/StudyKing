@@ -4,6 +4,44 @@ import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
+  testWidgets('retry works without app localizations', (tester) async {
+    var retried = false;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ErrorRetryWidget(onRetry: () => retried = true)),
+    ));
+    expect(find.text('Something went wrong'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    expect(retried, isTrue);
+  });
+
+  testWidgets('single retry matches the phone column and caps at 320', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final locale in [const Locale('en'), const Locale('es')]) {
+      for (final width in [375.0, 1200.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: locale,
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 800),
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: Scaffold(body: ErrorRetryWidget(onRetry: () {})),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        final retry = tester.getRect(find.byType(FilledButton));
+        expect(retry.width, width == 375 ? 311 : 320);
+        expect(retry.center.dx, width / 2);
+        expect(find.text(lookupAppLocalizations(locale).retry), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    }
+  });
+
   testWidgets('retry leads equal width actions on phone and desktop', (
     tester,
   ) async {
@@ -36,7 +74,9 @@ void main() {
       final primary = tester.getRect(find.byType(FilledButton));
       final secondary = tester.getRect(find.byType(OutlinedButton));
       expect(primary.width, secondary.width);
+      expect(primary.width, lessThanOrEqualTo(320));
       if (width == 375) {
+        expect(primary.width, 311);
         expect(primary.bottom, lessThan(secondary.top));
       } else {
         expect(primary.top, secondary.top);

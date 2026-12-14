@@ -159,6 +159,14 @@
   "@days": {
     "description": "Label for days input"
   },
+  "daysAndTopics": "{days, plural, =1{1 día} other{{days} días}}, {topics, plural, =1{1 tema} other{{topics} temas}}",
+  "@daysAndTopics": {
+    "placeholders": {
+      "days": {"type": "int", "format": "decimalPattern"},
+      "topics": {"type": "int", "format": "decimalPattern"}
+    }
+  },
+  "dailyPace": "Ritmo diario",
   "hoursPerDay": "Horas/día",
   "@hoursPerDay": {
     "description": "Label for hours per day input"
@@ -2536,6 +2544,18 @@
   "@mentorSubtitle": {
     "description": "Subtitle for mentor screen"
   },
+  "tutorEmptyTitle": "¿Qué le gustaría aprender?",
+  "@tutorEmptyTitle": {
+    "description": "Heading for an empty tutor conversation"
+  },
+  "tutorEmptyHint": "Pida a su tutor que le explique un concepto o le muestre un ejemplo paso a paso.",
+  "@tutorEmptyHint": {
+    "description": "Suggestions for the first message to a tutor"
+  },
+  "tutorEmptyAction": "Hacer una pregunta",
+  "@tutorEmptyAction": {
+    "description": "Focus the tutor message field"
+  },
   "startingLesson": "Iniciando su lección...",
   "@startingLesson": {
     "description": "Loading message while lesson initializes"
@@ -3028,6 +3048,9 @@
   "@weeklyActivity": {
     "description": "Label for weekly activity metric"
   },
+  "totalAttempts": "Intentos totales",
+  "accuracyNotAvailable": "–",
+  "attemptsToday": "Intentos hoy",
   "dailyActivity": "Hoy",
   "@dailyActivity": {
     "description": "Label for daily activity metric in summary row"
@@ -3036,17 +3059,19 @@
   "@heatmapTitle": {
     "description": "Title for the daily activity heatmap card"
   },
+  "heatmapZeroQuestions": "0 preguntas",
+  "heatmapQuestionsOrMore": "{count}+",
   "heatmapNoActivity": "Sin actividad",
   "@heatmapNoActivity": {
     "description": "Tooltip for heatmap cells with no activity"
   },
-  "heatmapTooltip": "{date}: {attempts} preguntas, {accuracy}% precisión, {focusTime} enfoque, {sessions} sesiones",
+  "heatmapTooltip": "{date}: {attempts} preguntas, {accuracy} precisión, {focusTime} enfoque, {sessions} sesiones",
   "@heatmapTooltip": {
     "description": "Tooltip text for a heatmap cell",
     "placeholders": {
       "date": {"type": "String"},
       "attempts": {"type": "int"},
-      "accuracy": {"type": "int"},
+      "accuracy": {"type": "String"},
       "focusTime": {"type": "String"},
       "sessions": {"type": "int"}
     }
@@ -9028,5 +9053,9 @@
   "enterModelId": "Introduzca el ID del modelo",
   "@enterModelId": {
     "description": "Hint for the model ID input"
-  }
+  },
+  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
+  "confirmEndpoint": "¿Enviar una solicitud de prueba a este destino?",
+  "localHttpWarning": "HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.",
+  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión."
 }

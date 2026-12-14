@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/repository.dart';
@@ -178,32 +177,15 @@ void main() {
       expect(repo.box.name, boxName);
     });
 
-    test('openBox logs a warning when recovering from a type mismatch', () async {
-      final logs = <String>[];
-      final original = debugPrint;
-      debugPrint = (String? message, {int? wrapWidth}) {
-        if (message != null) logs.add(message);
-      };
-      addTearDown(() => debugPrint = original);
-
-      // A box already open with a different value type forces the
-      // close-and-reopen recovery path in openBox.
-      const recoveryBoxName = 'recovery_type_box';
-      await Hive.openBox(recoveryBoxName);
-      addTearDown(() async {
-        if (Hive.isBoxOpen(recoveryBoxName)) {
-          await Hive.deleteBoxFromDisk(recoveryBoxName);
-        }
-      });
-
-      final repo = _TestRepository();
-      await repo.openBox(recoveryBoxName);
-
-      expect(repo.isOpen, isTrue);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(recoveryBoxName)),
-        isNotEmpty,
-      );
+    test('wrong type fails without closing the existing handle', () async {
+      const name = 'recovery_type_box';
+      final existing = await Hive.openBox(name);
+      addTearDown(() => Hive.deleteBoxFromDisk(name));
+      final other = _TestRepository();
+      await expectLater(other.openBox(name), throwsA(isA<HiveError>()));
+      expect(other.isOpen, isFalse);
+      expect(existing.isOpen, isTrue);
+      expect(Hive.box(name), same(existing));
     });
   });
 }

@@ -26,7 +26,6 @@ class ScheduledLessonsSection extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionHeader(icon: Icons.schedule, title: l10n.scheduledLessons),
-          const SizedBox(height: 8),
           ...lessons.take(3).map((lesson) {
             final time = DateFormat.jm(
               l10n.localeName,

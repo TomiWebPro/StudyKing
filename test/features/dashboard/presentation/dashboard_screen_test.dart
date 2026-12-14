@@ -14,7 +14,12 @@ import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
+import 'package:studyking/core/widgets/shimmer_widget.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
@@ -110,6 +115,7 @@ class _FakeAttemptRepository extends AttemptRepository {
 }
 
 class FakeStudyProgressTracker extends StudyProgressTracker {
+  bool failStats = false;
   final Map<String, dynamic>? overallStats;
   final List<Map<String, dynamic>> weeklyTrend;
   final List<Map<String, dynamic>> badges;
@@ -135,6 +141,7 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (failStats) return Result.failure('stats unavailable');
     if (statsCompleter != null) return statsCompleter!.future;
     return Result.success(overallStats ?? {
       'totalAttempts': 0,
@@ -339,6 +346,36 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
       ]);
 }
 
+List<Override> _optionalCardOverrides({
+  Future<void>? ready,
+  bool populated = false,
+}) {
+  return [
+    dashboardSyllabusProgressProvider('student-1').overrideWith((_) async {
+      await ready;
+      return [
+        if (populated)
+          const SyllabusGoal(subjectId: 'math', subjectTitle: 'Math'),
+      ];
+    }),
+    dashboardSyllabusBreakdownProvider('student-1').overrideWith((_) async {
+      await ready;
+      return [
+        if (populated)
+          const SyllabusBreakdown(
+            subjectId: 'math',
+            subjectTitle: 'Math',
+            totalTopics: 2,
+          ),
+      ];
+    }),
+    dashboardLearningInsightsProvider('student-1').overrideWith((_) async {
+      await ready;
+      return {'hasData': populated};
+    }),
+  ];
+}
+
 Widget _buildTestApp(
   Widget screen, {
   MasteryGraphService? masteryService,
@@ -346,13 +383,26 @@ Widget _buildTestApp(
   InstrumentationService? instrumentation,
   TopicRepository? topicRepo,
   PlanAdherenceRepository? adherenceRepo,
+  Future<void>? dashboardReady,
+  Future<ChecklistProgress>? checklist,
+  bool populatedOptionalCards = false,
 }) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
         (ref) => SettingsController(SettingsRepository()),
       ),
-      dashboardInitProvider.overrideWith((ref) => Future.value()),
+      dashboardInitProvider.overrideWith(
+        (ref) => dashboardReady ?? Future.value(),
+      ),
+      if (checklist != null)
+        dashboardChecklistProgressProvider('student-1').overrideWith(
+          (ref) => checklist,
+        ),
+      ..._optionalCardOverrides(
+        ready: dashboardReady,
+        populated: populatedOptionalCards,
+      ),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)
         masteryGraphServiceProvider.overrideWithValue(masteryService),
@@ -405,6 +455,7 @@ Widget _buildTestAppWithRoutes(
         (ref) => SettingsController(SettingsRepository()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ..._optionalCardOverrides(),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)
         masteryGraphServiceProvider.overrideWithValue(masteryService),
@@ -489,21 +540,132 @@ void main() {
 
   group('DashboardScreen', () {
     group('initial loading state', () {
-      testWidgets('shows CircularProgressIndicator initially', (tester) async {
-        final masteryService = FakeMasteryGraphService();
-        final tracker = FakeStudyProgressTracker(statsCompleter: Completer());
-        final instrumentation = FakeInstrumentationService();
-
+      testWidgets('waits for the checklist before showing the first-run view', (tester) async {
+        final checklist = Completer<ChecklistProgress>();
+        final ready = Completer<void>();
         await tester.pumpWidget(_buildTestApp(
-          DashboardScreen(studentId: 'student-1'),
-          masteryService: masteryService,
-          tracker: tracker,
-          instrumentation: instrumentation,
+          const TickerMode(
+            enabled: false,
+            child: DashboardScreen(studentId: 'student-1'),
+          ),
+          dashboardReady: ready.future,
+          checklist: checklist.future,
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
           topicRepo: defaultTopicRepo,
         ));
-
-        expect(find.byType(DashboardScreen), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(find.byType(ExportSection), findsOneWidget);
+        expect(find.text('Getting Started'), findsNothing);
+        checklist.complete(const ChecklistProgress());
+        await tester.pumpAndSettle();
+        expect(find.text('Getting Started'), findsOneWidget);
+        expect(find.byType(ExportSection), findsNothing);
+        ready.complete();
+        await tester.pumpAndSettle();
       });
+
+      for (final (width, summaryRows) in [(375.0, 3), (1200.0, 1)]) {
+        testWidgets('loading keeps the card layout at ${width}px', (
+          tester,
+        ) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(width, 800);
+          addTearDown(tester.view.reset);
+          final ready = Completer<void>();
+          final checklist = Completer<ChecklistProgress>();
+          await tester.pumpWidget(
+            _buildTestApp(
+              const TickerMode(
+                enabled: false,
+                child: DashboardScreen(studentId: 'student-1'),
+              ),
+              dashboardReady: ready.future,
+              checklist: checklist.future,
+              populatedOptionalCards: width == 1200,
+              masteryService: FakeMasteryGraphService(
+                allMastery: [
+                  _masteryState(topicId: 'topic-weak-1', totalAttempts: 5),
+                ],
+              ),
+              tracker: FakeStudyProgressTracker(),
+              topicRepo: defaultTopicRepo,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final cards = find.byType(DashboardCard);
+          expect(cards, findsNWidgets(14));
+          final cardOrder = tester
+              .widgetList<DashboardCard>(cards)
+              .map((card) => card.key)
+              .toList();
+          for (var index = 0; index < 14; index++) {
+            expect(
+              find.descendant(
+                of: cards.at(index),
+                matching: find.byType(ShimmerWidget),
+              ),
+              findsNWidgets(index == 0 ? 5 : 1),
+            );
+          }
+          final summaryTiles = find.descendant(
+            of: cards.first,
+            matching: find.byType(ShimmerWidget),
+          );
+          final tileTops = [
+            for (var index = 0; index < 5; index++)
+              tester.getTopLeft(summaryTiles.at(index)).dy,
+          ];
+          expect(tileTops.toSet(), hasLength(summaryRows));
+          final summaryHeight = tester.getSize(cards.first).height;
+
+          final export = find.byType(ExportSection);
+          expect(export, findsOneWidget);
+          expect(
+            tester.getTopLeft(export).dy,
+            greaterThan(tester.getBottomLeft(cards.first).dy),
+          );
+          expect(
+            tester.getBottomLeft(export).dy,
+            lessThan(tester.getTopLeft(cards.at(1)).dy),
+          );
+          final scroll = tester.state<ScrollableState>(
+            find.byType(Scrollable).first,
+          );
+          final loadingExtent = scroll.position.maxScrollExtent;
+
+          checklist.complete(const ChecklistProgress(
+            hasSubjects: true, hasSources: true,
+            hasPracticeSessions: true, hasScheduledLessons: true,
+          ));
+          await tester.pumpAndSettle();
+          expect(cards, findsNWidgets(14));
+          ready.complete();
+          await tester.pumpAndSettle();
+
+          const optional = [
+            ValueKey('dashboard-syllabus-progress'),
+            ValueKey('dashboard-syllabus-breakdown'),
+            ValueKey('dashboard-learning-insights'),
+          ];
+          expect(cards, findsNWidgets(width == 1200 ? 14 : 11));
+          expect(
+            tester.widgetList<DashboardCard>(cards).map((card) => card.key),
+            width == 1200 ? cardOrder : cardOrder.where((key) => !optional.contains(key)),
+          );
+          expect(find.byType(ShimmerWidget), findsNothing);
+          expect(export, findsOneWidget);
+          final loadedSummaryHeight = tester.getSize(cards.first).height;
+          expect(summaryHeight, closeTo(loadedSummaryHeight, 2));
+          if (width == 375) {
+            expect(
+              loadingExtent,
+              closeTo(scroll.position.maxScrollExtent, loadedSummaryHeight),
+            );
+          }
+        });
+      }
     });
 
     group('header', () {
@@ -530,6 +692,7 @@ void main() {
       testWidgets('shows metric cards with values', (tester) async {
         final masteryService = FakeMasteryGraphService();
         final tracker = FakeStudyProgressTracker(overallStats: {
+          'totalAttempts': 100,
           'accuracy': 80,
           'totalStudyTimeHours': '12.5',
           'dailyActivity': 15,
@@ -568,7 +731,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('0%'), findsAtLeast(1));
+        expect(find.text('–'), findsOneWidget);
         expect(find.text('0.0h'), findsOneWidget);
       });
 
@@ -577,6 +740,7 @@ void main() {
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(),
           tracker: FakeStudyProgressTracker(overallStats: {
+            'totalAttempts': 100,
             'accuracy': 80,
             'totalStudyTimeHours': '10',
             'dailyActivity': 20,
@@ -595,6 +759,7 @@ void main() {
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(),
           tracker: FakeStudyProgressTracker(overallStats: {
+            'totalAttempts': 100,
             'accuracy': 100,
             'totalStudyTimeHours': '999.9',
             'dailyActivity': 9999,
@@ -1706,7 +1871,9 @@ void main() {
     group('provider error state', () {
       testWidgets('overall stats error shows collapsible card error with retry', (tester) async {
         final masteryService = FakeMasteryGraphService();
-        final tracker = FakeStudyProgressTracker();
+        final tracker = FakeStudyProgressTracker(
+          overallStats: {'totalAttempts': 4, 'accuracy': 75},
+        )..failStats = true;
         final instrumentation = FakeInstrumentationService();
         final topicRepo = FakeTopicRepository();
 
@@ -1720,7 +1887,19 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
+        expect(find.text('Could not load the dashboard.'), findsOneWidget);
+        expect(find.text('Summary'), findsNothing);
+        tracker.failStats = false;
+        final retry = find.descendant(
+          of: find.widgetWithText(DashboardCard, 'Could not load the dashboard.'),
+          matching: find.text('Retry'),
+        );
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(find.text('Could not load the dashboard.'), findsNothing);
         expect(find.text('Summary'), findsOneWidget);
+        expect(find.text('75%'), findsOneWidget);
       });
 
       testWidgets('badges provider error still shows other sections', (tester) async {
@@ -1756,6 +1935,7 @@ void main() {
           instrumentation: FakeInstrumentationService(),
           topicRepo: FakeTopicRepository(),
           adherenceRepo: FakePlanAdherenceRepository(),
+          checklist: Future.value(const ChecklistProgress()),
         ));
         await tester.pumpAndSettle();
 
@@ -1773,6 +1953,7 @@ void main() {
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
           topicRepo: FakeTopicRepository(),
+          checklist: Future.value(const ChecklistProgress()),
         ));
         await tester.pumpAndSettle();
 

@@ -2000,7 +2000,7 @@ class _ErrorAdherenceRepository extends PlanAdherenceRepository {
 
 class _FailingMasteryGraphRepository extends MasteryGraphRepository {
   @override
-  Future<void> init() async => throw Exception('Init failed');
+  Future<Result<void>> init() async => throw Exception('Init failed');
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async =>

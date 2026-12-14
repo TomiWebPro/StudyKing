@@ -17,6 +17,24 @@ Widget wrapApp(Widget child) {
 }
 
 void main() {
+  testWidgets('malformed evaluation without app localizations', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ChatBubble(
+          message: ConversationMessage(
+            id: 'bad',
+            sessionId: 's1',
+            role: MessageRole.system,
+            type: MessageType.feedback,
+            content: '{invalid json}',
+            timestamp: DateTime(2026),
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('Unable to display evaluation result'), findsOneWidget);
+  });
+
   group('ChatBubble', () {
     final now = DateTime.now();
 

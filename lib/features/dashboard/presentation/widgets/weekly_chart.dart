@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -108,22 +108,13 @@ class WeeklyChart extends ConsumerWidget {
         if (gapWeeks.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: theme.colorScheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(AppRadius.mark),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(l10n.noActivity,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    )),
-              ],
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ChartLegendEntry(
+                label: l10n.noActivity,
+                color: theme.colorScheme.outlineVariant,
+                outlined: true,
+              ),
             ),
           ),
       ],

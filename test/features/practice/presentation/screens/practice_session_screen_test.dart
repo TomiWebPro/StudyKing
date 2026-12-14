@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
 import 'package:flutter/material.dart';
@@ -41,7 +42,55 @@ class _ControllableQuestionRepository extends QuestionRepository {
       _completer.future;
 }
 
+class _SessionTopics extends FakeTopicRepository {
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    return Result.success([
+      for (final id in ['a', 'a', 'b'])
+        Topic(
+          id: id,
+          subjectId: 'subject-$id',
+          title: 'Topic $id',
+          description: '',
+          syllabusText: '',
+        ),
+    ]);
+  }
+}
+
 void main() {
+  testWidgets('create question only offers unique topics for this session',
+      (tester) async {
+    await tester.pumpWidget(sessionAppWithRepo(
+      result: FakeQuestionRepository(Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ])),
+      topicRepo: _SessionTopics(),
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(_l10n.createQuestion));
+    await tester.pumpAndSettle();
+    final field = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(DropdownButton<String>),
+    ).at(1);
+    DropdownButton<String> topic() => tester.widget(field);
+    expect(topic().items!.map((item) => item.value), ['', 'a']);
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Topic a').last);
+    await tester.pumpAndSettle();
+    expect(topic().value, 'a');
+  });
+
   group('PracticeSessionScreen', () {
     group('question type branches', () {
       testWidgets('renders singleChoice question type', (tester) async {
@@ -2119,6 +2168,7 @@ class _FailingOrderedRepo extends FakeQuestionRepository {
 }
 
 Widget sessionAppWithRepo({
+  FakeTopicRepository? topicRepo,
   required QuestionRepository result,
   String? topicId,
   int? questionCount,
@@ -2132,7 +2182,8 @@ Widget sessionAppWithRepo({
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(result),
       sourceRepositoryProvider.overrideWithValue(FakeSourceRepository()),
-      topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
+      topicRepositoryProvider.overrideWithValue(topicRepo ?? FakeTopicRepository()),
+      readinessScorerProvider.overrideWithValue(FakeReadinessScorer()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(FakeMasteryRecorder()),
       mistakeReviewServiceProvider.overrideWithValue(FakeMistakeReviewService()),

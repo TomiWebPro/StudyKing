@@ -377,6 +377,8 @@ class ApiKeyBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final foreground = theme.colorScheme.onErrorContainer;
+    final actionStyle = TextButton.styleFrom(foregroundColor: foreground);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -387,12 +389,12 @@ class ApiKeyBanner extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.key, color: theme.colorScheme.error, size: 24),
+              Icon(Icons.key, color: foreground, size: 24),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   l10n.apiKeyNeeded,
-                  style: theme.textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
                 ),
               ),
             ],
@@ -402,6 +404,7 @@ class ApiKeyBanner extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               TextButton(
+                style: actionStyle,
                 onPressed: () {
                   Navigator.pushNamed(context, AppRoutes.apiConfig);
                 },
@@ -409,10 +412,15 @@ class ApiKeyBanner extends StatelessWidget {
               ),
               if (onDontShowAgain != null)
                 TextButton(
+                  style: actionStyle,
                   onPressed: onDontShowAgain,
                   child: Text(l10n.dontShowAgain),
                 ),
-              TextButton(onPressed: onDismiss, child: Text(l10n.dismiss)),
+              TextButton(
+                style: actionStyle,
+                onPressed: onDismiss,
+                child: Text(l10n.dismiss),
+              ),
             ],
           ),
         ],

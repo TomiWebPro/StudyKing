@@ -20,14 +20,20 @@ class AdherenceBanner extends ConsumerWidget {
 
     final missedMinutes = state.plan?.targetMinutesPerDay.toInt() ?? 60;
     final isAbsence = deviation is AbsenceDeviation;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final foreground = deviation.requiresEscalation
+        ? colors.onErrorContainer
+        : colors.onTertiaryContainer;
+    final actionStyle = TextButton.styleFrom(foregroundColor: foreground);
 
     return FocusTraversalGroup(
       child: Container(
         padding: ResponsiveUtils.cardPadding(context),
         decoration: BoxDecoration(
           color: deviation.requiresEscalation
-              ? Theme.of(context).colorScheme.errorContainer
-              : Theme.of(context).colorScheme.tertiaryContainer,
+              ? colors.errorContainer
+              : colors.tertiaryContainer,
           borderRadius: BorderRadius.circular(AppRadius.md),
         ),
         child: Row(
@@ -36,9 +42,7 @@ class AdherenceBanner extends ConsumerWidget {
               deviation.requiresEscalation
                   ? Icons.warning_amber_rounded
                   : Icons.info_outline,
-              color: deviation.requiresEscalation
-                  ? Theme.of(context).colorScheme.error
-                  : Theme.of(context).colorScheme.tertiary,
+              color: foreground,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -47,7 +51,7 @@ class AdherenceBanner extends ConsumerWidget {
                 children: [
                   Text(
                     deviation.message,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: theme.textTheme.bodySmall?.copyWith(color: foreground),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -55,6 +59,7 @@ class AdherenceBanner extends ConsumerWidget {
                     children: [
                       if (isAbsence) ...[
                         TextButton.icon(
+                          style: actionStyle,
                           onPressed: () => showCatchUpSheet(context, ref),
                           icon: const Icon(
                             Icons.play_arrow,
@@ -64,6 +69,7 @@ class AdherenceBanner extends ConsumerWidget {
                         ),
                       ] else ...[
                         TextButton.icon(
+                          style: actionStyle,
                           onPressed: () => ref
                               .read(plannerProvider.notifier)
                               .redistributeWorkload(missedMinutes, l10n),
@@ -82,11 +88,7 @@ class AdherenceBanner extends ConsumerWidget {
                               Icons.restart_alt,
                               size: AppIconSize.small,
                             ),
-                            style: TextButton.styleFrom(
-                              foregroundColor: Theme.of(
-                                context,
-                              ).colorScheme.error,
-                            ),
+                            style: actionStyle,
                             label: Text(l10n.regeneratePlan),
                           ),
                       ],

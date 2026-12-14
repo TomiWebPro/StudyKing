@@ -65,6 +65,9 @@ class EmbeddingService {
     required String modelId,
   }) async {
     try {
+      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama)){
+        return Result.failure('Insecure or invalid provider endpoint');
+      }
       final response = await _httpClient.post(
         Uri.parse(_embeddingsUrl),
         headers: _headers,

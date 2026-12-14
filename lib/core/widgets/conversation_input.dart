@@ -69,56 +69,53 @@ class _ConversationInputState extends State<ConversationInput> {
   }
 
   Widget _buildActionButton(BuildContext context, ColorScheme colorScheme) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = AppLocalizations.of(context);
     final canStop = widget.isLoading && widget.onStop != null;
     final label = canStop
-        ? l10n.stopResponse
+        ? l10n?.stopResponse ?? 'Stop response'
         : widget.isLoading
-        ? l10n.sending
+        ? l10n?.sending ?? 'Sending'
         : widget.sendTooltip;
 
-    return Semantics(
-      label: label,
-      button: canStop || !widget.isLoading,
-      child: IconButton.filled(
-        icon: canStop
-            ? const Icon(Icons.stop_rounded)
-            : widget.isLoading
-            ? Semantics(
-                liveRegion: true,
-                label: l10n.sending,
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: LoadingIndicator(
-                    strokeWidth: 2,
-                    color: colorScheme.onPrimary,
-                  ),
-                ),
-              )
-            : const Icon(Icons.send_rounded),
-        onPressed: canStop
-            ? widget.onStop
-            : widget.isEnabled &&
-                  !widget.isLoading &&
-                  !_isSendingInternal &&
-                  widget.controller.text.trim().isNotEmpty
-            ? _debouncedSend
-            : null,
-        tooltip: label,
-        style: IconButton.styleFrom(
-          disabledBackgroundColor: colorScheme.onSurface.withValues(
-            alpha: 0.12,
-          ),
-          disabledForegroundColor: colorScheme.onSurface.withValues(
-            alpha: 0.38,
-          ),
-          backgroundColor: colorScheme.primary,
-          foregroundColor: colorScheme.onPrimary,
-          minimumSize: const Size(48, 48),
-        ),
+    final button = IconButton.filled(
+      icon: canStop
+          ? const Icon(Icons.stop_rounded)
+          : widget.isLoading
+          ? SizedBox(
+              width: 20,
+              height: 20,
+              child: LoadingIndicator(
+                strokeWidth: 2,
+                color: colorScheme.onPrimary,
+              ),
+            )
+          : const Icon(Icons.send_rounded),
+      onPressed: canStop
+          ? widget.onStop
+          : widget.isEnabled &&
+                !widget.isLoading &&
+                !_isSendingInternal &&
+                widget.controller.text.trim().isNotEmpty
+          ? _debouncedSend
+          : null,
+      tooltip: label,
+      style: IconButton.styleFrom(
+        disabledBackgroundColor: colorScheme.onSurface.withValues(alpha: 0.12),
+        disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
+        backgroundColor: colorScheme.primary,
+        foregroundColor: colorScheme.onPrimary,
+        minimumSize: const Size(48, 48),
       ),
     );
+    return widget.isLoading && !canStop
+        ? Semantics(
+            container: true,
+            excludeSemantics: true,
+            liveRegion: true,
+            label: label,
+            child: button,
+          )
+        : button;
   }
 
   @override
@@ -241,7 +238,8 @@ class _ConversationInputState extends State<ConversationInput> {
                   children: [
                     Expanded(
                       child: Text(
-                        AppLocalizations.of(context)!.sendHint,
+                        AppLocalizations.of(context)?.sendHint ??
+                            'Press Enter to send, Ctrl+Enter for new line',
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),

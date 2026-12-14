@@ -69,8 +69,8 @@ void main() {
         ),
       ));
 
-      expect(find.textContaining('8 new'), findsOneWidget);
-      expect(find.textContaining('4 review'), findsOneWidget);
+      expect(find.text('8 new · Topics'), findsOneWidget);
+      expect(find.text('4 review · Topics'), findsOneWidget);
     });
 
     testWidgets('localizes the subject count for the es locale',
@@ -94,6 +94,8 @@ void main() {
       ));
 
       expect(find.textContaining('2 materias'), findsOneWidget);
+      expect(find.text('5 nuevos · Temas'), findsOneWidget);
+      expect(find.text('3 revisión · Temas'), findsOneWidget);
     });
 
     testWidgets('shows estimated coverage percentage', (tester) async {
@@ -199,8 +201,8 @@ void main() {
 
       expect(find.textContaining('100Q'), findsOneWidget);
       expect(find.textContaining('600 min'), findsOneWidget);
-      expect(find.textContaining('8 new'), findsOneWidget);
-      expect(find.textContaining('4 review'), findsOneWidget);
+      expect(find.text('8 new · Topics'), findsOneWidget);
+      expect(find.text('4 review · Topics'), findsOneWidget);
       expect(find.textContaining('85%'), findsOneWidget);
     });
 

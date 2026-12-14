@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/study_chart.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/widgets/study_chart.dart';
 import '../../helpers/visual_goldens.dart';
@@ -96,11 +97,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final dots = find.byIcon(Icons.circle);
-      final error = Theme.of(tester.element(dots.first)).colorScheme.error;
+      final entries = find.byType(ChartLegendEntry);
+      final error = Theme.of(tester.element(entries.first)).colorScheme.error;
       final colors = tester
-          .widgetList<Icon>(dots)
-          .map((icon) => icon.color)
+          .widgetList<ChartLegendEntry>(entries)
+          .map((entry) => entry.color)
           .toList();
       expect(colors, hasLength(count));
       expect(colors, isNot(contains(error)));

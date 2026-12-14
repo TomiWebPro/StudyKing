@@ -235,7 +235,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                 child: Row(
                   children: [
                     Icon(Icons.warning_amber_rounded,
-                        size: AppIconSize.inline, color: theme.colorScheme.error),
+                        size: AppIconSize.inline, color: theme.colorScheme.onErrorContainer),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(

@@ -136,18 +136,16 @@ class ProgressOverlayWidget extends StatelessWidget {
           math.max(maximum, math.max(day.plannedMinutes, day.actualMinutes)),
     );
     final weekday = DateFormat.E(l10n.localeName);
+    final fullWeekday = DateFormat.EEEE(l10n.localeName);
 
-    Widget bar(String label, int minutes, Color color) => Flexible(
-      child: Semantics(
-        label: '$label ${l10n.minutesValue(minutes)}',
-        child: Container(
-          width: 12,
-          height: 60 * minutes.clamp(0, peak) / peak,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(AppRadius.mark),
-            ),
+    Widget bar(int minutes, Color color) => Flexible(
+      child: Container(
+        width: 12,
+        height: 60 * minutes.clamp(0, peak) / peak,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AppRadius.mark),
           ),
         ),
       ),
@@ -162,55 +160,71 @@ class ProgressOverlayWidget extends StatelessWidget {
           children: [
             for (final day in data.weeklyProgress)
               Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      height: 60,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          bar(
-                            l10n.actual,
-                            day.actualMinutes,
-                            theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 2),
-                          bar(
-                            l10n.planned,
-                            day.plannedMinutes,
-                            theme.colorScheme.primaryContainer,
-                          ),
-                        ],
+                child: Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  label:
+                      '${fullWeekday.format(day.date)}, '
+                      '${l10n.actual} ${l10n.minutesValue(day.actualMinutes)}, '
+                      '${l10n.planned} ${l10n.minutesValue(day.plannedMinutes)}',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: 60,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            bar(day.actualMinutes, theme.colorScheme.primary),
+                            const SizedBox(width: 2),
+                            bar(
+                              day.plannedMinutes,
+                              theme.colorScheme.primaryContainer,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      weekday.format(day.date).substring(0, 1),
-                      style: theme.textTheme.labelSmall,
-                    ),
-                  ],
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            weekday.format(day.date),
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
           ],
         ),
         const SizedBox(height: 4),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(width: 8, height: 8, color: theme.colorScheme.primary),
-            const SizedBox(width: 4),
-            Text(l10n.actual, style: theme.textTheme.labelSmall),
-            const SizedBox(width: 12),
-            Container(
-              width: 8,
-              height: 8,
-              color: theme.colorScheme.primaryContainer,
-            ),
-            const SizedBox(width: 4),
-            Text(l10n.planned, style: theme.textTheme.labelSmall),
-          ],
+        Center(
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              for (final (label, color) in [
+                (l10n.actual, theme.colorScheme.primary),
+                (l10n.planned, theme.colorScheme.primaryContainer),
+              ])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(width: 8, height: 8, color: color),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(label, style: theme.textTheme.labelSmall),
+                    ),
+                  ],
+                ),
+            ],
+          ),
         ),
       ],
     );

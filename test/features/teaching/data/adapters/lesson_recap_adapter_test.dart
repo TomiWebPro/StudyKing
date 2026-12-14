@@ -7,7 +7,7 @@ import '../../../../helpers/hive_test_utils.dart';
 void main() {
   group('LessonRecapAdapter', () {
     test('has correct typeId', () {
-      expect(LessonRecapAdapter().typeId, 30);
+      expect(LessonRecapAdapter().typeId, 45);
     });
 
     test('is a TypeAdapter<LessonRecapModel>', () {

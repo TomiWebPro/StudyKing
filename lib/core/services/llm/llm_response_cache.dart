@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -13,8 +15,9 @@ class LlmResponseCache {
   Box<Map>? _box;
 
   Future<void> init() async {
+    if(kIsWeb) return;
     try {
-      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final box = await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
       final now = DateTime.now().millisecondsSinceEpoch;
       final expired = box.toMap().entries.where((entry) {
         final expiresAt = entry.value['expiresAt'];

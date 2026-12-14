@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
@@ -129,7 +130,7 @@ class LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   Future<void> init() async {
-    _box = await Hive.openBox(HiveBoxNames.llmTasks);
+    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
     _loadFromBox();
   }
 

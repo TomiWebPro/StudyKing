@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:math';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -10,7 +11,7 @@ class LearningMethodAnalyticsService {
 
   Future<void> init() async {
     if (!Hive.isBoxOpen(HiveBoxNames.learningPreferences)) {
-      _box = await Hive.openBox<LearningPreference>(HiveBoxNames.learningPreferences);
+      _box = await HiveInitializer.box<LearningPreference>(HiveBoxNames.learningPreferences);
     } else {
       _box = Hive.box<LearningPreference>(HiveBoxNames.learningPreferences);
     }

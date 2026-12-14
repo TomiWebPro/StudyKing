@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -1083,26 +1084,25 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       ConversationPhase.adaptiveReview => l10n.phaseAdaptiveReview,
       ConversationPhase.closing => l10n.phaseClosing,
     };
-    return Semantics(
-      label: phaseLabel,
-      header: true,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: ResponsiveUtils.screenPadding(context).horizontal / 2,
-          vertical: 2,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: AppIconSize.small, color: color),
-            const SizedBox(width: 4),
-            Text(
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).horizontal / 2,
+        vertical: 2,
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: AppIconSize.small, color: color),
+          const SizedBox(width: 4),
+          Semantics(
+            header: true,
+            child: Text(
               phaseLabel,
               style: Theme.of(
                 context,
               ).textTheme.labelSmall?.copyWith(color: color),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1135,7 +1135,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             Icon(
               Icons.access_alarm,
               size: AppIconSize.inline,
-              color: Theme.of(context).colorScheme.error,
+              color: Theme.of(context).colorScheme.onErrorContainer,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -1161,7 +1161,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       color: cs.errorContainer,
       child: Row(
         children: [
-          Icon(Icons.error_outline, size: AppIconSize.inline, color: cs.error),
+          Icon(
+            Icons.error_outline,
+            size: AppIconSize.inline,
+            color: cs.onErrorContainer,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -1172,11 +1176,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             ),
           ),
           TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
             onPressed: _retryLastMessage,
             icon: const Icon(Icons.refresh, size: AppIconSize.inline),
             label: Text(l10n.retry),
           ),
           TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
             onPressed: _cancelRetryMessage,
             icon: const Icon(Icons.close, size: AppIconSize.inline),
             label: Text(l10n.cancel),
@@ -1227,7 +1233,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         ? _displayMessages.sublist(1)
         : _displayMessages;
     if (messages.isEmpty) {
-      return const TutorEmptyConversation();
+      return TutorEmptyConversation(onAsk: _inputFocusNode.requestFocus);
     }
 
     return Align(
@@ -1368,11 +1374,21 @@ class _DrawingCanvasDialogState extends State<_DrawingCanvasDialog> {
 }
 
 class TutorEmptyConversation extends StatelessWidget {
-  const TutorEmptyConversation({super.key});
+  const TutorEmptyConversation({super.key, required this.onAsk});
+
+  final VoidCallback onAsk;
 
   @override
-  Widget build(BuildContext context) =>
-      Center(child: Text(AppLocalizations.of(context)!.startingLesson));
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return EmptyStateWidget(
+      icon: Icons.chat_bubble_outline,
+      title: l10n.tutorEmptyTitle,
+      subtitle: l10n.tutorEmptyHint,
+      actionLabel: l10n.tutorEmptyAction,
+      onAction: onAsk,
+    );
+  }
 }
 
 class TutorLoading extends StatelessWidget {

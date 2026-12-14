@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -62,16 +62,10 @@ class DueReviewsCard extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.circle,
-                          size: AppIconSize.badge,
-                          color: theme.colorScheme.secondary,
-                        ),
-                        const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            subject.subjectName,
-                            style: theme.textTheme.bodySmall,
+                          child: ChartLegendEntry.compact(
+                            label: subject.subjectName,
+                            color: theme.colorScheme.secondary,
                           ),
                         ),
                         Text(

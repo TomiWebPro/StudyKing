@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1052,11 +1053,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     optionControllers.add(TextEditingController());
     optionControllers.add(TextEditingController());
 
-    List<Topic> topicsForSubject() {
-      if (widget.args.subjectId.isEmpty) return _topics;
-      return _topics.where((t) => t.subjectId == widget.args.subjectId).toList();
-    }
-
     List<Source> sourcesForSubject() {
       if (widget.args.subjectId.isEmpty) return _sources;
       return _sources.where((s) => s.subjectId == widget.args.subjectId).toList();
@@ -1091,23 +1087,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                     },
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedTopicId.isEmpty ? null : selectedTopicId,
-                    decoration: InputDecoration(
-                      labelText: l10n.topics,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.none)),
-                      ...topicsForSubject().map((t) => DropdownMenuItem(
-                        value: t.id,
-                        child: Text(t.title),
-                      )),
-                    ],
-                    onChanged: (v) {
-                      selectedTopicId = v ?? '';
-                      setInnerState(() {});
-                    },
+                  TopicDropdown(
+                    topics: _topics,
+                    subjectId: widget.args.subjectId,
+                    topicId: selectedTopicId,
+                    onChanged: (id) => setInnerState(() => selectedTopicId = id),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -1263,7 +1247,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
                     'type': selectedType,
-                    'topicId': selectedTopicId,
+                    'topicId': TopicDropdown.validId(_topics, widget.args.subjectId, selectedTopicId),
                     'difficulty': selectedDifficulty,
                     'options': optionControllers.map((c) => c.text.trim()).where((s) => s.isNotEmpty).toList(),
                     'correctOption': selectedCorrectOption,

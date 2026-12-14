@@ -1,4 +1,6 @@
-class PlanAdherenceMetric {
+import 'package:studyking/core/data/legacy_type_30.dart';
+
+class PlanAdherenceMetric implements LegacyType30 {
   final DateTime date;
   final String studentId;
   final int plannedQuestions;

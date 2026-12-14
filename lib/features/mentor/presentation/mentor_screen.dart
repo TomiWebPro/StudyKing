@@ -37,6 +37,9 @@ import 'package:studyking/features/mentor/data/models/chat_message_data.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 
+AppLocalizations _localizations(BuildContext context) =>
+    AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('en'));
+
 class MentorScreen extends ConsumerStatefulWidget {
   const MentorScreen({super.key});
 
@@ -92,7 +95,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       }
       final recentNudges = recentNudgesResult.data ?? [];
       if (recentNudges.isNotEmpty && mounted) {
-        final l10n = AppLocalizations.of(context)!;
+        final l10n = _localizations(context);
         setState(() {
           final nudgeMessages = recentNudges
               .map(
@@ -204,7 +207,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Future<void> _sendWelcomeMessage() async {
     if (!mounted) return;
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     final welcome = ConversationMessage(
       id: 'welcome',
       sessionId: 'mentor',
@@ -225,7 +228,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _clearConversation() {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -331,7 +334,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     _scrollToBottom();
 
     if (!_mentorService.hasApiKey) {
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = _localizations(context);
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
@@ -378,7 +381,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to send mentor message', e);
       if (!mounted) return;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = _localizations(context);
       _pendingRetryText = text;
       setState(() {
         _messages[replyIndex] = ChatMessageData(
@@ -428,7 +431,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (rescheduleSessionId != null) {
         _mentorService.clearPendingReschedule();
         if (!mounted) return;
-        final l10n = AppLocalizations.of(context)!;
+        final l10n = _localizations(context);
         final result = await _mentorService.suggestReschedule(
           rescheduleSessionId,
         );
@@ -456,7 +459,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (plan != null) {
         _mentorService.clearPendingPlan();
         if (!mounted) return;
-        final l10nCtx = AppLocalizations.of(context)!;
+        final l10nCtx = _localizations(context);
         if (plan.goal != null) {
           final created = await _showRoadmapConfirmationDialog(plan, l10nCtx);
           if (created) return;
@@ -506,7 +509,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       _logger.w('Failed to handle post-chat intents', e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)?.errorOccurred ??
+                  'An error occurred. Please try again.',
+            ),
+          ),
         );
       }
     }
@@ -515,7 +523,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   Future<void> _showScheduleConfirmationDialog(
     ScheduleProposal proposal,
   ) async {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
     var editableDuration = proposal.durationMinutes;
 
@@ -594,7 +602,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
 
     if (resultDuration != null && mounted) {
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = _localizations(context);
       final updatedProposal = ScheduleProposal(
         topicTitle: proposal.topicTitle,
         topicId: proposal.topicId,
@@ -697,7 +705,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Widget? _buildVoiceButton() {
     final voiceService = ref.read(voiceServiceProvider);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     if (!voiceService.isAvailable) return null;
 
     return IconButton(
@@ -748,7 +756,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
 
     return Scaffold(
       appBar: ScreenAppBar(
@@ -910,7 +918,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   void _showMentorHelpDialog(BuildContext ctx) {
     final theme = Theme.of(ctx);
-    final l10n = AppLocalizations.of(ctx)!;
+    final l10n = _localizations(ctx);
     showDialog(
       context: ctx,
       builder: (context) => AlertDialog(
@@ -989,7 +997,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _suggestTopicsInput() {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     _textController.text = l10n.mentorHelpTopicsHint;
     _sendMessage();
   }
@@ -1030,10 +1038,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Widget _buildSuggestedActionError(AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: ResponsiveUtils.screenPadding(context),
       child: Card(
-        color: Theme.of(context).colorScheme.errorContainer,
+        color: cs.errorContainer,
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
           child: Column(
@@ -1042,16 +1051,17 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               Text(
                 l10n.errorOccurred,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
+                  color: cs.onErrorContainer,
                 ),
               ),
               OverflowBar(
                 children: [
                   Icon(
                     Icons.error_outline,
-                    color: Theme.of(context).colorScheme.error,
+                    color: cs.onErrorContainer,
                   ),
                   TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
                     onPressed: () {
                       setState(() => _suggestedActionError = false);
                       _loadSuggestedAction();
@@ -1060,6 +1070,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     label: Text(l10n.retry),
                   ),
                   IconButton(
+                    color: cs.onErrorContainer,
                     icon: const Icon(Icons.close),
                     tooltip: l10n.dismiss,
                     onPressed: () =>
@@ -1076,35 +1087,50 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Widget _buildRetryBanner(AppLocalizations l10n) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: cs.errorContainer,
-      child: Row(
-        children: [
-          Icon(Icons.error_outline, size: AppIconSize.inline, color: cs.error),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              l10n.messageFailedRetry,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
+    // The localized message already includes the retry instruction. Expose
+    // the whole banner as one action so the button label isn't repeated.
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      button: true,
+      excludeSemantics: true,
+      label: l10n.messageFailedRetry,
+      onTap: _retryLastMessage,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        color: cs.errorContainer,
+        child: Row(
+          children: [
+            Icon(
+              Icons.error_outline,
+              size: AppIconSize.inline,
+              color: cs.onErrorContainer,
             ),
-          ),
-          TextButton.icon(
-            onPressed: _retryLastMessage,
-            icon: const Icon(Icons.refresh, size: AppIconSize.inline),
-            label: Text(l10n.retry),
-          ),
-        ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.messageFailedRetry,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
+              ),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
+              onPressed: _retryLastMessage,
+              icon: const Icon(Icons.refresh, size: AppIconSize.inline),
+              label: Text(l10n.retry),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Future<void> _onRescheduleLesson(Session lesson) async {
     try {
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = _localizations(context);
       final result = await _mentorService.suggestReschedule(lesson.id);
       final content = result.isSuccess
           ? result.data!
@@ -1131,7 +1157,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       _logger.w('Failed to suggest reschedule', e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)?.errorOccurred ??
+                  'An error occurred. Please try again.',
+            ),
+          ),
         );
       }
     }
@@ -1178,13 +1209,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 );
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    spacing: 8,
+                    overflowSpacing: 4,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '$title — $timeStr',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                      Text(
+                        '$title — $timeStr',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                       TextButton.icon(
                         onPressed: () => _onRescheduleLesson(lesson),
@@ -1195,7 +1227,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         label: Text(l10n.rescheduleLesson),
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
-                          visualDensity: VisualDensity.compact,
+                          visualDensity: VisualDensity.standard,
                         ),
                       ),
                     ],
@@ -1228,7 +1260,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Widget _buildMessageList(bool reduceMotion) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     final errorText = l10n.errorWithResponse;
     return Align(
       alignment: Alignment.topCenter,
@@ -1299,9 +1331,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   Future<void> _showProgressReport() async {
     if (!_isInitialized) return;
 
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     try {
-      final localeName = AppLocalizations.of(context)!.localeName;
+      final localeName = l10n.localeName;
       final topicRepo = ref.read(topicRepositoryProvider);
       final reportResult = await _mentorService.getProgressReport();
       if (reportResult.isFailure || reportResult.data == null) {
@@ -1326,7 +1358,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           context: context,
           builder: (ctx) {
             final theme = Theme.of(ctx);
-            final l10n = AppLocalizations.of(ctx)!;
+            final l10n = _localizations(ctx);
             return AlertDialog(
               semanticLabel: l10n.progressReport,
               title: Row(
@@ -1350,10 +1382,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         l10n.mentorAccuracy,
                       ),
                     ),
-                    const SizedBox(height: 8),
                     if (report.totalAttempts == 0)
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        padding: const EdgeInsets.only(bottom: 8),
                         child: Row(
                           children: [
                             Icon(
@@ -1456,7 +1487,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           l10n.weakAreas,
                         ),
                       ),
-                      const SizedBox(height: 4),
                       ...report.weakTopics
                           .take(3)
                           .map(
@@ -1536,7 +1566,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           l10n.mentorBadges,
                         ),
                       ),
-                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
                         runSpacing: 4,
@@ -1570,7 +1599,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           l10n.mentorRecommendationsSection,
                         ),
                       ),
-                      const SizedBox(height: 8),
                       ...report.recommendations
                           .take(3)
                           .map(
@@ -1625,7 +1653,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              AppLocalizations.of(context)!.mentorProgressReportError,
+              AppLocalizations.of(context)?.mentorProgressReportError ??
+                  'Unable to generate progress report. Please try again later.',
             ),
           ),
         );
@@ -1727,7 +1756,7 @@ class MentorWelcome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = _localizations(context);
     return EmptyStateWidget(
       icon: Icons.auto_awesome,
       title: l10n.mentorSubtitle,

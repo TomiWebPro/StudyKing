@@ -20,7 +20,7 @@ class ThrowingStudentIdService extends StudentIdService {
   }
 }
 
-Widget _buildThrowingApp() {
+Widget _buildThrowingApp({bool localized = true}) {
   return ProviderScope(
     overrides: [
       studentIdServiceProvider.overrideWithValue(ThrowingStudentIdService()),
@@ -35,7 +35,7 @@ Widget _buildThrowingApp() {
       mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
     ],
     child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: localized ? AppLocalizations.localizationsDelegates : null,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       home: const MentorScreen(),
@@ -44,6 +44,14 @@ Widget _buildThrowingApp() {
 }
 
 void main() {
+  testWidgets('init failure is recoverable without app localizations', (tester) async {
+    await tester.pumpWidget(_buildThrowingApp(localized: false));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not start the mentor.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Go to Settings'), findsOneWidget);
+  });
+
   group('MentorScreen init error generic message', () {
     testWidgets('catch path shows generic message and hides raw exception', (tester) async {
       await tester.pumpWidget(_buildThrowingApp());

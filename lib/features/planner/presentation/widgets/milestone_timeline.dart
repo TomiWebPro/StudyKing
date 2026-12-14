@@ -50,6 +50,7 @@ class MilestoneTimeline extends StatelessWidget {
           // keeping both ends of the timeline fully visible.
           return Align(
             alignment: Alignment(fraction * 2 - 1, -1),
+            heightFactor: 1,
             child: Semantics(
               label: l10n.milestoneOfWithDeadline(
                   milestone.title, DateFormat.yMMMd(l10n.localeName).format(milestone.deadline)),
@@ -111,8 +112,10 @@ class MilestoneTimeline extends StatelessWidget {
               ?.copyWith(fontWeight: AppWeight.title),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-        SizedBox(
-          height: ResponsiveUtils.verticalSpacing(context) * 5,
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: ResponsiveUtils.verticalSpacing(context) * 5,
+          ),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final totalWidth = constraints.maxWidth;
@@ -135,7 +138,6 @@ class MilestoneTimeline extends StatelessWidget {
                   physics: const AlwaysScrollableScrollPhysics(),
                   child: SizedBox(
                     width: (totalMilestones * minGap).clamp(totalWidth, double.infinity),
-                    height: ResponsiveUtils.verticalSpacing(context) * 5,
                     child: timelineContent,
                   ),
                 );
@@ -170,7 +172,7 @@ class MilestoneTimeline extends StatelessWidget {
                       color: ms.isCompleted
                         ? Theme.of(context).colorScheme.primary
                         : isPast
-                            ? Theme.of(context).colorScheme.error
+                            ? Theme.of(context).colorScheme.onErrorContainer
                             : Theme.of(context).colorScheme.tertiary,
                   ),
                 ),

@@ -89,7 +89,6 @@ class MasteryProgressCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _header(context, l10n),
-          const SizedBox(height: 12),
           Center(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -105,12 +104,12 @@ class MasteryProgressCard extends StatelessWidget {
       );
     }
 
+    final showSubjectTitle = filtered && subjectTitle != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _header(context, l10n),
-        if (filtered && subjectTitle != null) ...[
-          const SizedBox(height: 4),
+        if (showSubjectTitle)
           Text(
             subjectTitle!,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -118,10 +117,9 @@ class MasteryProgressCard extends StatelessWidget {
               fontWeight: AppWeight.title,
             ),
           ),
-        ],
         if (daysSinceUpdate >= 3)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: EdgeInsets.only(top: showSubjectTitle ? 8 : 0),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
@@ -139,7 +137,7 @@ class MasteryProgressCard extends StatelessWidget {
                         : Icons.info_outline,
                     size: AppIconSize.small,
                     color: daysSinceUpdate >= 7
-                        ? Theme.of(context).colorScheme.error
+                        ? Theme.of(context).colorScheme.onErrorContainer
                         : Theme.of(context).colorScheme.tertiary,
                   ),
                   const SizedBox(width: 4),
@@ -147,7 +145,7 @@ class MasteryProgressCard extends StatelessWidget {
                     l10n.mentorDaysAgo(daysSinceUpdate),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: daysSinceUpdate >= 7
-                          ? Theme.of(context).colorScheme.error
+                          ? Theme.of(context).colorScheme.onErrorContainer
                           : Theme.of(context).colorScheme.tertiary,
                     ),
                   ),
@@ -155,7 +153,8 @@ class MasteryProgressCard extends StatelessWidget {
               ),
             ),
           ),
-        const SizedBox(height: 16),
+        if (showSubjectTitle || daysSinceUpdate >= 3)
+          const SizedBox(height: 16),
         Row(
           children: [
             Expanded(

@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,7 +28,7 @@ void main() {
     test('apiKeyProvider mirrors apiKeyProvider default', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(apiKeyProvider), equals(container.read(apiKeyProvider)));
+      expect(container.read(apiKeyProvider).reveal(), equals(container.read(apiKeyProvider).reveal()));
     });
   });
 
@@ -44,7 +45,7 @@ void main() {
     test('reflects overridden apiKey', () {
       final container = ProviderContainer(
         overrides: [
-          apiKeyProvider.overrideWith((ref) => 'test-api-key'),
+          apiKeyProvider.overrideWith((ref) => ApiCredential('test-api-key')),
         ],
       );
       addTearDown(() => container.dispose());
@@ -77,11 +78,11 @@ void main() {
     test('reads apiKeyProvider overrides', () {
       final container = ProviderContainer(
         overrides: [
-          apiKeyProvider.overrideWith((ref) => 'overridden-key'),
+          apiKeyProvider.overrideWith((ref) => ApiCredential('overridden-key')),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(apiKeyProvider), equals('overridden-key'));
+      expect(container.read(apiKeyProvider).reveal(), equals('overridden-key'));
     });
 
     test('llmServiceProvider reflects provider change to ollama', () {
@@ -102,7 +103,7 @@ void main() {
 
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
       container.read(apiBaseUrlProvider.notifier).state = 'https://api.openai.com/v1';
-      container.read(apiKeyProvider.notifier).state = 'sk-test-key';
+      container.read(apiKeyProvider.notifier).state = ApiCredential('sk-test-key');
 
       final llm = container.read(llmServiceProvider);
       expect(llm.config.provider, equals(LlmProvider.openAI));
@@ -115,7 +116,7 @@ void main() {
       addTearDown(container.dispose);
 
       container.read(apiBaseUrlProvider.notifier).state = 'https://custom.url/v1';
-      container.read(apiKeyProvider.notifier).state = 'custom-key';
+      container.read(apiKeyProvider.notifier).state = ApiCredential('custom-key');
 
       final llm = container.read(llmServiceProvider);
       expect(llm.config.provider, equals(LlmProvider.openRouter));
@@ -128,7 +129,7 @@ void main() {
         overrides: [
           llmProviderProvider.overrideWith((ref) => LlmProvider.ollama),
           apiBaseUrlProvider.overrideWith((ref) => 'http://localhost:11434'),
-          apiKeyProvider.overrideWith((ref) => 'ollama-key'),
+          apiKeyProvider.overrideWith((ref) => ApiCredential('ollama-key')),
         ],
       );
       addTearDown(container.dispose);
@@ -152,7 +153,7 @@ void main() {
     test('llmServiceProvider handles empty API key gracefully', () {
       final container = ProviderContainer(
         overrides: [
-          apiKeyProvider.overrideWith((ref) => ''),
+          apiKeyProvider.overrideWith((ref) => ApiCredential('')),
         ],
       );
       addTearDown(() => container.dispose());
@@ -186,15 +187,15 @@ void main() {
     test('overrides in one container do not affect another', () {
       final container1 = ProviderContainer(
         overrides: [
-          apiKeyProvider.overrideWith((ref) => 'container1-key'),
+          apiKeyProvider.overrideWith((ref) => ApiCredential('container1-key')),
         ],
       );
       final container2 = ProviderContainer();
       addTearDown(() => container1.dispose());
       addTearDown(() => container2.dispose());
 
-      expect(container1.read(apiKeyProvider), equals('container1-key'));
-      expect(container2.read(apiKeyProvider), isEmpty);
+      expect(container1.read(apiKeyProvider).reveal(), equals('container1-key'));
+      expect(container2.read(apiKeyProvider).reveal(), isEmpty);
     });
   });
 

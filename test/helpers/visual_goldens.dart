@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -50,8 +51,11 @@ void visualMatrix(
   ],
   List<Size> sweep = const [phone, desktop],
   List<double> scales = const [1, 1.5, 2],
+  bool checkPhoneAccessibility = false,
+  AccessibilityGuideline contrastGuideline = textContrastGuideline,
 }) {
   if (const {
+    'app_shell',
     'dashboard_screen',
     'practice_screen',
     'mentor_screen',
@@ -59,31 +63,36 @@ void visualMatrix(
     'planner_screen',
     'tutor_screen',
   }.contains(name)) {
-    for (final locale in visualLocales) {
-      for (final size in [phone, desktop]) {
-        testWidgets(
-          'accessibility $name ${locale.languageCode} ${size.width}',
-          (tester) async {
-            tester.view.devicePixelRatio = 1;
-            tester.view.physicalSize = size;
-            addTearDown(tester.view.reset);
-            // testWidgets enables semantics for the duration of this test.
-            await tester.pumpWidget(build(locale, ThemeMode.light, 1));
-            await tester.pumpAndSettle();
-            await expectLater(
-              tester,
-              meetsGuideline(androidTapTargetGuideline),
-            );
-            await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
-            await expectLater(
-              tester,
-              meetsGuideline(labeledTapTargetGuideline),
-            );
-            await expectLater(tester, meetsGuideline(textContrastGuideline));
-          },
-        );
-      }
+    _accessibilityMatrix(
+      name,
+      build,
+      phone,
+      scales: const [1, 2],
+      contrastGuideline: contrastGuideline,
+    );
+    _accessibilityMatrix(
+      name,
+      build,
+      desktop,
+      modes: const [ThemeMode.light],
+      contrastGuideline: contrastGuideline,
+    );
+    if (name == 'app_shell') {
+      _accessibilityMatrix(
+        name,
+        build,
+        desktop,
+        scales: const [2],
+        checkContrast: false,
+      );
     }
+  } else if (checkPhoneAccessibility) {
+    _accessibilityMatrix(
+      name,
+      build,
+      phone,
+      contrastGuideline: contrastGuideline,
+    );
   }
   for (final locale in visualLocales) {
     for (final size in sizes) {
@@ -119,43 +128,105 @@ void visualMatrix(
   }
 }
 
+void _accessibilityMatrix(
+  String name,
+  Widget Function(Locale, ThemeMode, double) build,
+  Size size, {
+  List<ThemeMode> modes = const [ThemeMode.light, ThemeMode.dark],
+  List<double> scales = const [1],
+  bool checkContrast = true,
+  AccessibilityGuideline contrastGuideline = textContrastGuideline,
+}) {
+  for (final locale in visualLocales) {
+    for (final mode in modes) {
+      for (final scale in scales) {
+        testWidgets('accessibility $name ${locale.languageCode} ${size.width} '
+            '${mode.name} ${scale}x', (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(build(locale, mode, scale));
+          await tester.pumpAndSettle();
+          for (final guideline in [
+            androidTapTargetGuideline,
+            iOSTapTargetGuideline,
+            labeledTapTargetGuideline,
+            if (checkContrast) contrastGuideline,
+          ]) {
+            await expectLater(tester, meetsGuideline(guideline));
+          }
+        });
+      }
+    }
+  }
+}
+
 /// Capture a real screen after interactions, using the same output paths
-/// and pixel ratio as visualMatrix.
+/// and pixel ratio as visualMatrix. Phone text-scale variants use light mode.
 void interactiveGoldens(
   String name,
-  Widget Function(Locale) build,
-  Future<void> Function(WidgetTester, Locale) interact,
-) {
+  Widget Function(Locale, ThemeMode, double) build,
+  Future<void> Function(WidgetTester, Locale) interact, {
+  List<ThemeMode> modes = const [ThemeMode.light],
+  List<double> scales = const [1],
+  List<ThemeMode> desktopModes = const [ThemeMode.light],
+}) {
   for (final locale in visualLocales) {
     for (final size in [phone, desktop]) {
       testWidgets('$name ${locale.languageCode} ${size.width}', (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
-        final key = GlobalKey();
-        await tester.pumpWidget(
-          RepaintBoundary(key: key, child: build(locale)),
-        );
-        await tester.pumpAndSettle();
-        await interact(tester, locale);
-        await tester.pumpAndSettle();
+        final variants = {
+          (ThemeMode.light, 1.0),
+          for (final mode in size == desktop ? desktopModes : modes)
+            (mode, 1.0),
+          if (size == phone)
+            for (final scale in scales) (ThemeMode.light, scale),
+        };
+        late final Uint8List baseline;
+        for (final (mode, scale) in variants) {
+          final key = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(key: key, child: build(locale, mode, scale)),
+          );
+          await tester.pumpAndSettle();
+          await interact(tester, locale);
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: '$name ${mode.name} ${scale}x',
+          );
 
-        final boundary = tester.renderObject<RenderRepaintBoundary>(
-          find.byKey(key),
-        );
-        final png = await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 2);
-          try {
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            return data!.buffer.asUint8List();
-          } finally {
-            image.dispose();
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(key),
+          );
+          final png = (await tester.runAsync(() async {
+            final image = await boundary.toImage(pixelRatio: 2);
+            try {
+              final data = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              return data!.buffer.asUint8List();
+            } finally {
+              image.dispose();
+            }
+          }))!;
+          final path = scale == 1
+              ? buildGoldenPath(name, locale, size, mode)
+              : buildGoldenPathWithTextScale(name, locale, size, scale, mode);
+          if (mode == ThemeMode.light && scale == 1) {
+            baseline = png;
+          } else {
+            expect(
+              listEquals(png, baseline),
+              isFalse,
+              reason: '$path must differ from the 1x light golden',
+            );
           }
-        });
-        await expectVisualGolden(
-          png!,
-          buildGoldenPath(name, locale, size, ThemeMode.light),
-        );
+          await expectVisualGolden(png, path);
+        }
       });
     }
   }

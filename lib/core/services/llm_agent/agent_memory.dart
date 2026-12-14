@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:convert';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -9,7 +10,7 @@ class AgentMemoryStore {
   bool _migrated = false;
 
   Future<void> init() async {
-    _box = await Hive.openBox(HiveBoxNames.agentMemory);
+    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.agentMemory);
     await _migrateFromProfileBox();
   }
 

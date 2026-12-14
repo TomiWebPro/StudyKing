@@ -24,9 +24,8 @@ class PlanAdherenceCard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-          SectionHeader(icon: Icons.event_note, title: l10n.planAdherence),
+        SectionHeader(icon: Icons.event_note, title: l10n.planAdherence),
         if (daysSinceLastActivity >= 1) ...[
-          const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
@@ -51,8 +50,8 @@ class PlanAdherenceCard extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 12),
         ],
-        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(

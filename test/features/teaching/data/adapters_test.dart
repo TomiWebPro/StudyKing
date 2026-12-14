@@ -9,7 +9,7 @@ void main() {
       expect(Hive.isAdapterRegistered(27), isTrue);
       expect(Hive.isAdapterRegistered(28), isTrue);
       expect(Hive.isAdapterRegistered(44), isTrue);
-      expect(Hive.isAdapterRegistered(30), isTrue);
+      expect(Hive.isAdapterRegistered(45), isTrue);
     });
 
     test('is idempotent when called multiple times', () {
@@ -17,7 +17,7 @@ void main() {
       expect(() => registerTeachingAdapters(), returnsNormally);
       expect(Hive.isAdapterRegistered(27), isTrue);
       expect(Hive.isAdapterRegistered(28), isTrue);
-      expect(Hive.isAdapterRegistered(30), isTrue);
+      expect(Hive.isAdapterRegistered(45), isTrue);
     });
   });
 }

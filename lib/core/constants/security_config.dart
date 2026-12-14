@@ -59,7 +59,7 @@ class SecurityConfig {
     BuildConfig.validateOrThrow();
     final env = BuildConfig.environment;
     if (env == AppEnvironment.production || kReleaseMode) {
-      encryptionKeyOrThrow();
+      // Hive provisions a random installation key through secure storage.
       if (!requireAuthentication(env)) {
         throw AppException(message: 'Authentication must be enabled in production.', type: ExceptionType.validation);
       }

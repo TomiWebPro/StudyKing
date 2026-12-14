@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -229,6 +231,61 @@ Widget _buildTestApp({OnboardingService? onboardingService}) {
 }
 
 void main() {
+  testWidgets('shell aligns the app bar and body as the window resizes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    addTearDown(tester.view.reset);
+    const maxWidth = ResponsiveUtils.dashboardMaxWidth;
+    const contentKey = ValueKey('shell-content');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: StudyKingShell(
+          selectedIndex: 0,
+          onSelected: (_) {},
+          bodyContent: Scaffold(
+            appBar: const ScreenAppBar(
+              title: Text('Heading'),
+              maxWidth: maxWidth,
+            ),
+            body: Builder(
+              builder: (context) => Padding(
+                padding: ResponsiveUtils.centeredPadding(
+                  context,
+                  ResponsiveUtils.screenPadding(context),
+                  maxWidth,
+                ),
+                child: const SizedBox(key: contentKey, width: double.infinity),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final title = find.text('Heading');
+    final content = find.byKey(contentKey);
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationRail), findsNothing);
+    expect(tester.getTopLeft(title).dx, 12);
+    expect(tester.getTopLeft(content).dx, 12);
+
+    for (final width in [1200.0, 1440.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(
+        tester.getTopLeft(content).dx,
+        closeTo(tester.getTopLeft(title).dx, 1),
+      );
+    }
+    expect(tester.getSize(content).width, closeTo(maxWidth, 1));
+  });
+
   testWidgets('large rail labels stay visible with full tap targets', (
     tester,
   ) async {

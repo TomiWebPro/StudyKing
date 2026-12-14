@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:studyking/core/constants/app_radius.dart';
+import 'package:flutter/services.dart';
+import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -33,6 +35,7 @@ class DailyActivityHeatmap extends StatefulWidget {
 
 class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
   DateTime? _selectedDate;
+  bool _hasFocus = false;
   final _scroll = ScrollController();
 
   @override
@@ -42,6 +45,7 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
   }
 
   static const double _cellGap = 2.0;
+  static const int _highestQuestionBand = 31;
 
   // Alternating luminance gives adjacent steps 3:1 contrast. The inset
   // bar grows with activity so the ordering also works without color.
@@ -182,8 +186,7 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
     // Put endpoints on a separate baseline. A partial month may share
     // its only week with the first day of the next month.
     final monthHeight = lineHeight * 2 + 4;
-    // Keep phone targets at least 24dp. On wider cards trade a few dp of
-    // horizontal hit area for a complete year, retaining full row height.
+    // Fit a full year on wider cards while keeping weeks whole on phones.
     final available = width - dayWidth - 4;
     final fit = available / columns.length;
     final weekPitch = fit >= 20 ? math.min(fit, rowPitch) : rowPitch;
@@ -276,6 +279,22 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
       ),
     );
 
+    Widget daySwatch(DailyTrendEntry entry) {
+      final level = switch (entry.attempts) {
+        <= 0 => 0,
+        <= 5 => 1,
+        <= 15 => 2,
+        < _highestQuestionBand => 3,
+        _ => 4,
+      };
+      return ChartRampSwatch(
+        color: palette[level],
+        size: cellSize,
+        level: level,
+        selected: entry.date == selected.date,
+      );
+    }
+
     Widget weeks() => Row(
       children: [
         for (final column in columns)
@@ -290,23 +309,9 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
                       : Tooltip(
                           excludeFromSemantics: true,
                           message: _semanticLabel(entry, l10n),
-                          child: GestureDetector(
+                          child: Center(
                             key: ValueKey(entry.date),
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => select(entry),
-                            child: Center(
-                              child: _swatch(
-                                entry.compositeScore <= 0
-                                    ? 0
-                                    : (entry.compositeScore * 4).ceil().clamp(
-                                        1,
-                                        4,
-                                      ),
-                                palette,
-                                cellSize,
-                                selected: entry.date == _selectedDate,
-                              ),
-                            ),
+                            child: daySwatch(entry),
                           ),
                         ),
                 ),
@@ -316,12 +321,36 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
     );
 
     final rtl = Directionality.of(context) == TextDirection.rtl;
+    void step(int delta) =>
+        select(days[(index + delta).clamp(0, days.length - 1)]);
+
+    Widget keyboardGrid(Widget child) => CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            step(rtl ? 1 : -1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            step(rtl ? -1 : 1),
+        const SingleActivator(LogicalKeyboardKey.pageUp): () => page(-1),
+        const SingleActivator(LogicalKeyboardKey.pageDown): () => page(1),
+        const SingleActivator(LogicalKeyboardKey.home): () =>
+            select(days.first),
+        const SingleActivator(LogicalKeyboardKey.end): () => select(days.last),
+        const SingleActivator(LogicalKeyboardKey.enter): () => select(selected),
+        const SingleActivator(LogicalKeyboardKey.space): () => select(selected),
+      },
+      child: Focus(
+        debugLabel: 'DailyActivityHeatmap',
+        includeSemantics: false,
+        onFocusChange: (focused) => setState(() => _hasFocus = focused),
+        child: child,
+      ),
+    );
 
     return Align(
       alignment: AlignmentDirectional.centerStart,
       heightFactor: 1,
       child: SizedBox(
-        width: stripWidth + dayWidth + 4,
+        width: width,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -329,15 +358,15 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
               icon: Icons.calendar_view_day,
               title: l10n.heatmapTitle,
             ),
-            const SizedBox(height: 12),
             Semantics(
               container: true,
               excludeSemantics: true,
+              focusable: true,
+              focused: _hasFocus,
               label: l10n.heatmapDays(
                 dateMap.values.where((entry) => entry.attempts > 0).length,
               ),
               value: _semanticLabel(selected, l10n),
-              onTap: () => select(selected),
               onScrollLeft: () => page(rtl ? -1 : 1),
               onScrollRight: () => page(rtl ? 1 : -1),
               increasedValue: index + 1 < days.length
@@ -346,130 +375,99 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
               decreasedValue: index > 0
                   ? _semanticLabel(days[index - 1], l10n)
                   : null,
-              onIncrease: index + 1 < days.length
-                  ? () => select(days[index + 1])
-                  : null,
-              onDecrease: index > 0 ? () => select(days[index - 1]) : null,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Column(
-                    children: [
-                      SizedBox(height: monthHeight),
-                      for (final label in dayLabels)
-                        SizedBox(
-                          height: rowPitch,
-                          width: dayWidth,
-                          child: Center(
-                            child: Text(
-                              label,
-                              style: labelStyle,
-                              textScaler: axisScaler,
+              onIncrease: index + 1 < days.length ? () => step(1) : null,
+              onDecrease: index > 0 ? () => step(-1) : null,
+              child: keyboardGrid(
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Column(
+                      children: [
+                        SizedBox(height: monthHeight),
+                        for (final label in dayLabels)
+                          SizedBox(
+                            height: rowPitch,
+                            width: dayWidth,
+                            child: Center(
+                              child: Text(
+                                label,
+                                style: labelStyle,
+                                textScaler: axisScaler,
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Scrollbar(
-                        controller: _scroll,
-                        thumbVisibility: stripWidth < gridWidth,
-                        child: SingleChildScrollView(
-                          padding: EdgeInsets.only(
-                            bottom: stripWidth < gridWidth ? 12 : 0,
+                      ],
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: stripWidth,
+                      child: ScrollbarTheme(
+                        data: ScrollbarTheme.of(context).copyWith(
+                          thumbColor: WidgetStatePropertyAll(
+                            theme.colorScheme.onSurfaceVariant,
                           ),
-                          scrollDirection: Axis.horizontal,
+                        ),
+                        child: Scrollbar(
                           controller: _scroll,
-                          reverse: true,
-                          child: SizedBox(
-                            width: gridWidth,
-                            child: Column(
-                              children: [monthBand(stripWidth), weeks()],
+                          thumbVisibility: stripWidth < gridWidth,
+                          child: SingleChildScrollView(
+                            padding: EdgeInsets.only(
+                              bottom: stripWidth < gridWidth ? 12 : 0,
+                            ),
+                            scrollDirection: Axis.horizontal,
+                            controller: _scroll,
+                            reverse: true,
+                            child: SizedBox(
+                              width: gridWidth,
+                              child: Column(
+                                children: [monthBand(stripWidth), weeks()],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 8),
-            _buildLegend(l10n, labelStyle, palette, cellSize),
-            if (_selectedDate != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _semanticLabel(selected, l10n),
-                  style: theme.textTheme.bodySmall,
-                ),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: ChartLegendRamp(
+                lowLabel: l10n.heatmapZeroQuestions,
+                highLabel: l10n.heatmapQuestionsOrMore(_highestQuestionBand),
+                colors: palette,
+                cellSize: cellSize,
               ),
+            ),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: l10n.previous,
+                  onPressed: index > 0 ? () => step(-1) : null,
+                  icon: const Icon(Icons.chevron_left),
+                ),
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _semanticLabel(selected, l10n),
+                      style: labelStyle,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.next,
+                  onPressed: index + 1 < days.length ? () => step(1) : null,
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _swatch(
-    int level,
-    List<Color> palette,
-    double size, {
-    bool selected = false,
-  }) {
-    final color = palette[level];
-    final ink = color.computeLuminance() > 0.4 ? Colors.black : Colors.white;
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.bottomCenter,
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(AppRadius.mark),
-        // Retain the ramp contrast inside the cell. The outline also
-        // distinguishes an empty day from either a card or a bare scaffold.
-        border: selected
-            ? Border.all(color: ink, width: 2)
-            : level == 0
-            ? Border.all(color: ink.withValues(alpha: .28))
-            : null,
-      ),
-      child: level == 0
-          ? null
-          : Container(
-              width: size * 0.35,
-              height: size * level / 5,
-              margin: const EdgeInsets.only(bottom: 1),
-              color: ink,
-            ),
-    );
-  }
-
-  Widget _buildLegend(
-    AppLocalizations l10n,
-    TextStyle labelStyle,
-    List<Color> palette,
-    double size,
-  ) {
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Wrap(
-        spacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(l10n.heatLess, style: labelStyle),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: _cellGap,
-            children: [
-              for (var level = 0; level < palette.length; level++)
-                _swatch(level, palette, size),
-            ],
-          ),
-          Text(l10n.heatMore, style: labelStyle),
-        ],
       ),
     );
   }
@@ -481,16 +479,16 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
     return l10n.heatmapTooltip(
       dateStr,
       entry.attempts,
-      entry.accuracy.round(),
+      formatPercentWhole(entry.accuracy, l10n.localeName),
       focusStr,
       entry.sessions,
     );
   }
 
   String _semanticLabel(DailyTrendEntry entry, AppLocalizations l10n) {
-    final dateStr = DateFormat.yMMMd(l10n.localeName).format(entry.date);
-    if (entry.attempts == 0) {
-      return '$dateStr: ${l10n.heatmapNoActivity}';
+    if (entry.attempts == 0 && entry.focusSeconds == 0 && entry.sessions == 0) {
+      final dateStr = DateFormat.yMMMd(l10n.localeName).format(entry.date);
+      return '$dateStr: ${l10n.heatmapZeroQuestions}';
     }
     return _tooltipText(entry, l10n);
   }

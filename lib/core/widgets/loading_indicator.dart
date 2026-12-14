@@ -63,7 +63,6 @@ class CardListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return Semantics(
       liveRegion: true,
       excludeSemantics: true,
@@ -72,11 +71,7 @@ class CardListSkeleton extends StatelessWidget {
         spacing: spacing,
         children: [
           for (final height in heights)
-            ShimmerWidget(
-              width: double.infinity,
-              height: height,
-              color: colors.outlineVariant,
-            ),
+            ShimmerWidget(width: double.infinity, height: height),
         ],
       ),
     );

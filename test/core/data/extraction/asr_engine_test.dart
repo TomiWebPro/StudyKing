@@ -283,18 +283,18 @@ void main() {
     });
 
     test('honors a custom OpenAI-compatible base URL', () async {
-      final url = await captureRequestUrl('http://localhost:8080/v1');
+      final url = await captureRequestUrl('https://localhost:8080/v1');
       expect(
         url.toString(),
-        'http://localhost:8080/v1/audio/transcriptions',
+        'https://localhost:8080/v1/audio/transcriptions',
       );
     });
 
     test('normalizes a trailing slash on the base URL', () async {
-      final url = await captureRequestUrl('http://localhost:8080/v1/');
+      final url = await captureRequestUrl('https://localhost:8080/v1/');
       expect(
         url.toString(),
-        'http://localhost:8080/v1/audio/transcriptions',
+        'https://localhost:8080/v1/audio/transcriptions',
       );
     });
   });

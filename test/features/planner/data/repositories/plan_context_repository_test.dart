@@ -79,7 +79,7 @@ void main() {
 
       // Simulate an app restart: close the open box, then let a new
       // repository reopen it from disk.
-      await Hive.box(HiveBoxNames.planContext).close();
+      await Hive.box<String>(HiveBoxNames.planContext).close();
       final reopened = PlanContextRepository();
       final reinit = await reopened.init();
       expect(reinit.isSuccess, isTrue);

@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -161,7 +162,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final apiKey = ref.watch(apiKeyProvider);
       final llmProvider = ref.watch(llmProviderProvider);
       final apiBaseUrl = ref.watch(apiBaseUrlProvider);
-      return _buildSettingsBody(context, l10n, settings, apiKey, llmProvider, apiBaseUrl);
+      return _buildSettingsBody(context, l10n, settings, apiKey.reveal(), llmProvider, apiBaseUrl);
     } catch (e) {
       _logger.w('Failed to build settings screen', e);
       return _buildSettingsError(context, l10n, e);
@@ -1910,9 +1911,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       backupModel: '',
     ));
     if (!mounted) return;
-    ref.read(apiKeyProvider.notifier).state = '';
+    ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
     ref.read(selectedModelProvider.notifier).state = '';
-    ref.read(backupApiKeyProvider.notifier).state = '';
+    ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
     ref.read(backupModelProvider.notifier).state = '';
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);

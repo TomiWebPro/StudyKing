@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
@@ -19,14 +20,20 @@ enum LlmProvider { openRouter, ollama, openAI, custom }
 
 class LlmConfiguration {
   final LlmProvider provider;
-  final String apiKey;
+  final String _inlineKey;
+  final ApiCredential? credential;
+  String get apiKey=>credential?.reveal()??_inlineKey;
+  @override
+  String toString()=>'LlmConfiguration(provider: $provider, credentials: redacted)';
   final String baseUrl;
   final String model;
   final Duration? requestTimeout;
 
   // Backup provider fields (B4: provider fallback/failover)
   final LlmProvider? backupProvider;
-  final String? backupApiKey;
+  final String? _inlineBackup;
+  final ApiCredential? backupCredential;
+  String? get backupApiKey=>backupCredential?.reveal()??_inlineBackup;
   final String? backupBaseUrl;
   final String? backupModel;
 
@@ -34,16 +41,18 @@ class LlmConfiguration {
 
   const LlmConfiguration({
     required this.provider,
-    required this.apiKey,
+    String apiKey='',
+    this.credential,
+    this.backupCredential,
     this.baseUrl = '',
     this.model = '',
     this.requestTimeout,
     this.backupProvider,
-    this.backupApiKey,
+    String? backupApiKey,
     this.backupBaseUrl,
     this.backupModel,
     this.onTokenUsage,
-  });
+  }):_inlineKey=apiKey,_inlineBackup=backupApiKey;
 
   bool get hasBackup =>
       backupProvider != null &&
@@ -58,12 +67,14 @@ class LlmConfiguration {
   }) {
     return LlmConfiguration(
       provider: provider,
-      apiKey: apiKey,
+      apiKey: _inlineKey,
+      credential:credential,
       baseUrl: baseUrl,
       model: model,
       requestTimeout: requestTimeout,
       backupProvider: backupProvider ?? this.backupProvider,
-      backupApiKey: backupApiKey ?? this.backupApiKey,
+      backupApiKey: backupApiKey ?? _inlineBackup,
+      backupCredential:backupApiKey==null?backupCredential:null,
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       onTokenUsage: onTokenUsage,
@@ -216,9 +227,13 @@ class LlmService {
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig();
 
-  String _baseUrl(String defaultUrl) =>
-      (config.baseUrl.isEmpty ? defaultUrl : config.baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
+  String _baseUrl(String defaultUrl) {
+    final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
+    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
+      throw const FormatException('Insecure or invalid provider endpoint');
+    }
+    return url.replaceFirst(RegExp(r'/+$'),'');
+  }
 
   String get _openRouterUrl => _baseUrl(
         ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl.toString(),

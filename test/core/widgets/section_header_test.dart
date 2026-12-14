@@ -3,6 +3,52 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 
 void main() {
+  for (final (width, spacing) in [
+    (375.0, null),
+    (1200.0, null),
+    (375.0, 4.0),
+  ]) {
+    testWidgets('reserves ${spacing ?? 8} dp below the row at $width dp', (
+      tester,
+    ) async {
+      const contentKey = Key('section-content');
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                if (spacing == null)
+                  const SectionHeader(icon: Icons.list, title: 'Section')
+                else
+                  SectionHeader(
+                    icon: Icons.list,
+                    title: 'Section',
+                    spacing: spacing,
+                  ),
+                const SizedBox(key: contentKey, height: 24),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final row = find.descendant(
+        of: find.byType(SectionHeader),
+        matching: find.byType(Row),
+      );
+      final gap =
+          tester.getTopLeft(find.byKey(contentKey)).dy -
+          tester.getBottomLeft(row).dy;
+      expect(gap, spacing ?? 8);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('title wraps beside a tappable action at large scale', (
     tester,
   ) async {
