@@ -138,8 +138,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _logger.w('Failed to load persisted focus session', e);
       }
 
+      await ref.read(settingsProvider.notifier).loadSettings();
       final settings = ref.read(settingsProvider);
       _breakDuration = settings.breakDurationSeconds;
+      if (widget.defaultDurationMinutes == null && settings.sessionDurationMinutes > 0) {
+        _selectedMinutes = settings.sessionDurationMinutes;
+      }
 
       if (settings.firstFocusVisit) {
         _showOnboarding = true;
