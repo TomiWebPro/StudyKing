@@ -240,6 +240,13 @@ class TutorService {
     String? scheduledSessionId,
     required String localeName,
   }) async {
+    // A previous lesson may still be active when startLesson is called
+    // again (e.g. TutorScreen retrying after an init/greeting failure).
+    // Cancel its TutorSession first so it is not left `inProgress` in
+    // storage as an orphan while `_currentManager` is overwritten (#1011).
+    if (_currentManager != null) {
+      await cancelActiveSession();
+    }
     _localeName = localeName;
     _scheduledSessionId = scheduledSessionId;
     final actualDuration = durationMinutes > 0 ? durationMinutes : _getDefaultDurationMinutes();
@@ -521,8 +528,11 @@ class TutorService {
   /// Returns a failure when the final tutor-session save does not persist —
   /// otherwise the lesson would silently stay `inProgress` (and keep showing
   /// up in `getActiveSession`) while the lesson flow proceeds as if saved.
-  /// Best-effort teardown (mastery, recap, scheduled updates) still runs so a
-  /// single failing write does not lose the rest of the lesson outcome.
+  /// On that failure no downstream completion writes run (mastery attempts,
+  /// Session record, scheduled-session completion, recap/prep) and the
+  /// current manager is retained, so the caller can surface the failure and
+  /// retry [endLesson] instead of losing the lesson outcome or recording it
+  /// twice (#1008).
   Future<Result<void>> endLesson() async {
     if (_currentManager == null) return Result.success(null);
 
@@ -531,6 +541,15 @@ class TutorService {
     );
 
     final saveResult = await _saveCurrentSession(session);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Final tutor session save failed for ${session.id}; '
+        'skipping downstream completion writes and keeping the manager '
+        'so the caller can retry',
+        saveResult.error,
+      );
+      return saveResult;
+    }
     final missedQuestionIds = <String>{};
     final recordedPerExercise = await _persistAndRecordExerciseAttempts(
       session,

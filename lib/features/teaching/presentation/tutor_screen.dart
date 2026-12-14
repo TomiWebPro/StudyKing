@@ -10,6 +10,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -156,6 +157,23 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _startLesson() async {
     try {
+      // Retry after an init/greeting failure: a manager from the failed
+      // attempt is still assigned and its TutorSession is still
+      // `inProgress` in storage. Cancel it before starting a new lesson so
+      // retry does not orphan the first session (#1011). TutorService also
+      // cleans up a stale manager in startLesson as a safeguard.
+      if (_manager != null) {
+        await _tutorService.cancelActiveSession();
+        _timer?.cancel();
+        if (!mounted) return;
+        setState(() {
+          _manager = null;
+          _isInitialized = false;
+          _displayMessages = [];
+          _elapsedMinutes = 0;
+          _lessonPlan = null;
+        });
+      }
       final l10n = AppLocalizations.of(context)!;
       // studentIdValueProvider is '' until the async load resolves on a
       // fresh launch; await the future so the first action is attributed
@@ -646,25 +664,69 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       return;
     }
     if (result == 'save') {
-      await _endLessonInternal();
-      if (mounted) Navigator.of(context).pop();
+      // Only pop once the lesson actually persisted; on failure stay on
+      // the screen with a retryable error instead of claiming "saved".
+      await _tryEndLesson(() {
+        if (mounted) Navigator.of(context).pop();
+      });
     }
   }
 
   Future<void> _endLesson() async {
-    await _endLessonInternal();
-    if (!mounted) return;
-    _showSummaryDialog();
+    await _tryEndLesson(() {
+      if (mounted) _showSummaryDialog();
+    });
   }
 
-  Future<void> _endLessonInternal() async {
-    if (_manager == null) return;
+  /// Ends the lesson and runs [onEnded] only when the final save succeeded.
+  /// A failed save is surfaced with a retry action and the "saved" summary
+  /// (or the exit pop) is withheld (#1008).
+  Future<void> _tryEndLesson(FutureOr<void> Function() onEnded) async {
+    final result = await _endLessonInternal();
+    if (!mounted) return;
+    if (result.isFailure) {
+      _showEndLessonSaveFailure(
+        result,
+        onRetry: () => _tryEndLesson(onEnded),
+      );
+      return;
+    }
+    await onEnded();
+  }
+
+  void _showEndLessonSaveFailure(
+    Result<void> result, {
+    required Future<void> Function() onRetry,
+  }) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    _logger.w('Failed to save ended lesson: ${result.error}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(result.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => unawaited(onRetry()),
+        ),
+      ),
+    );
+  }
+
+  Future<Result<void>> _endLessonInternal() async {
+    if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
-    // duplicate LLM call whose text no caller displays.
-    await _tutorService.endLesson();
+    // duplicate LLM call whose text no caller displays. Its Result is
+    // honoured: only a successful save counts as "saved" (#1008).
+    final result = await _tutorService.endLesson();
+    if (result.isFailure) {
+      // Keep `_timer`/`_manager` alive so the student can retry the save
+      // from the error snackbar instead of losing the lesson.
+      return result;
+    }
     _timer?.cancel();
+    return result;
   }
 
   void _startClosingGraceTimer() {
@@ -672,9 +734,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _closingTimer = Timer(const Duration(minutes: 3), () {
       if (!mounted || _manager == null) return;
       _logger.i('Closing grace period expired, auto-ending lesson');
-      unawaited(_endLessonInternal().then<void>((_) {
-        if (mounted) _showSummaryDialog();
-      }));
+      unawaited(
+        _tryEndLesson(() {
+          if (mounted) _showSummaryDialog();
+        }),
+      );
     });
   }
 
