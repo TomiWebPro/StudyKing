@@ -476,6 +476,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
 class _FakeErrorPlannerService extends PlannerService {
   final bool throwOnScheduleLesson;
+  final bool returnFalseOnScheduleLesson;
   final bool throwOnAcceptPendingAction;
   final bool throwOnDismissPendingAction;
   final bool throwOnRedistribute;
@@ -494,6 +495,7 @@ class _FakeErrorPlannerService extends PlannerService {
     super.fixedStudentId,
     super.repository,
     this.throwOnScheduleLesson = false,
+    this.returnFalseOnScheduleLesson = false,
     this.throwOnAcceptPendingAction = false,
     this.throwOnDismissPendingAction = false,
     this.throwOnRedistribute = false,
@@ -510,6 +512,7 @@ class _FakeErrorPlannerService extends PlannerService {
     int durationMinutes = 30,
   }) async {
     if (throwOnScheduleLesson) throw Exception('schedule error');
+    if (returnFalseOnScheduleLesson) return Result.success(false);
     return super.scheduleLesson(
       topicId: topicId,
       topicTitle: topicTitle,
@@ -617,6 +620,7 @@ _FakeErrorPlannerService _createErrorService({
   _FakePlanAdherenceOrchestrator? planOrchestrator,
   PersonalLearningPlanService? planService,
   bool throwOnScheduleLesson = false,
+  bool returnFalseOnScheduleLesson = false,
   bool throwOnAcceptPendingAction = false,
   bool throwOnDismissPendingAction = false,
   bool throwOnRedistribute = false,
@@ -636,6 +640,7 @@ _FakeErrorPlannerService _createErrorService({
         _FakePlanService(throwsOnRedistribute: throwOnRedistribute),
     fixedStudentId: 'test-student',
     throwOnScheduleLesson: throwOnScheduleLesson,
+    returnFalseOnScheduleLesson: returnFalseOnScheduleLesson,
     throwOnAcceptPendingAction: throwOnAcceptPendingAction,
     throwOnDismissPendingAction: throwOnDismissPendingAction,
     throwOnRedistribute: throwOnRedistribute,
@@ -1126,6 +1131,32 @@ void main() {
         expect(result, false);
         expect(throwingNotifier.currentState.error, 'Failed to schedule lesson');
       });
+
+      test('sets error when service returns false without throwing', () async {
+        final fakeService = _createErrorService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          returnFalseOnScheduleLesson: true,
+        );
+        final failingNotifier = PlannerNotifier(fakeService);
+
+        final result = await failingNotifier.scheduleLesson(
+          topicId: 'topic-1',
+          topicTitle: 'Kinematics',
+          subjectId: 'sub_physics',
+          scheduledTime: DateTime.now(),
+          l10n: l10n,
+        );
+
+        expect(result, false);
+        expect(
+            failingNotifier.currentState.error, 'Failed to schedule lesson');
+      });
     });
 
     group('cancelLesson', () {
@@ -1198,6 +1229,7 @@ void main() {
           l10n: l10n,
         );
         expect(result, false);
+        expect(notifier.currentState.error, 'Failed to schedule lesson');
       });
     });
 

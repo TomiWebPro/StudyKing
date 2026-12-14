@@ -609,7 +609,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         subjectId: subjectId,
         plannerService: plannerService,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref
+          return ref
               .read(plannerProvider.notifier)
               .scheduleLesson(
                 topicId: topicId,

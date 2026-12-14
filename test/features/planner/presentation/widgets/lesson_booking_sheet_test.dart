@@ -126,6 +126,7 @@ void main() {
                       subjectId: 'subj-1',
                       onSchedule: (time, duration) async {
                         scheduled = true;
+                        return true;
                       },
                     ),
                   ),
@@ -148,7 +149,7 @@ void main() {
     });
 
     testWidgets('button shows loading state when tapped', (tester) async {
-      final scheduleCompleter = Completer<void>();
+      final scheduleCompleter = Completer<bool>();
 
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -187,7 +188,7 @@ void main() {
 
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-      scheduleCompleter.complete();
+      scheduleCompleter.complete(true);
       await tester.pumpAndSettle();
     });
 
@@ -336,6 +337,7 @@ void main() {
                       plannerService: conflictService,
                       onSchedule: (time, duration) async {
                         onScheduleCalled = true;
+                        return true;
                       },
                     ),
                   ),
@@ -423,6 +425,7 @@ void main() {
                         clock: _FakeClock(DateTime(2026, 10, 12, 23, 30)),
                         onSchedule: (time, duration) async {
                           scheduledAt = time;
+                          return true;
                         },
                       ),
                     ),
@@ -447,9 +450,9 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        // The scheduled DateTime must match the displayed midnight time on the
-        // same day, not the next-day normalization of an invalid hour 24.
-        expect(scheduledAt, DateTime(2026, 10, 12, 0, 0));
+        // The scheduled DateTime must match the displayed midnight time on
+        // the next calendar day, not today 00:00 in the past.
+        expect(scheduledAt, DateTime(2026, 10, 13, 0, 0));
       },
     );
 
@@ -641,6 +644,7 @@ void main() {
                         onSchedule: (time, duration) async {
                           scheduledAt = time;
                           scheduledDuration = duration;
+                          return true;
                         },
                       ),
                     ),
@@ -753,6 +757,118 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'failed write keeps sheet open and shows error instead of closing as booked',
+      (tester) async {
+        var onScheduleCalled = false;
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MediaQuery(
+                      data: const MediaQueryData(size: Size(400, 800)),
+                      child: LessonBookingSheet(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra Basics',
+                        subjectId: 'subj-1',
+                        onSchedule: (time, duration) async {
+                          onScheduleCalled = true;
+                          return false;
+                        },
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await tester.tap(find.text('Schedule Lesson').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(onScheduleCalled, isTrue);
+        // Sheet stays open (does not close as if booked) ...
+        expect(find.byType(LessonBookingSheet), findsOneWidget);
+        expect(find.text('Algebra Basics'), findsOneWidget);
+        // ... and surfaces the failure.
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text('Failed to schedule lesson'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'untouched default time is conflict-checked and booking is refused',
+      (tester) async {
+        var onScheduleCalled = false;
+        final conflictService =
+            _FakeConflictPlannerService(conflictResult: true);
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MediaQuery(
+                      data: const MediaQueryData(size: Size(400, 800)),
+                      child: LessonBookingSheet(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra Basics',
+                        subjectId: 'subj-1',
+                        plannerService: conflictService,
+                        onSchedule: (time, duration) async {
+                          onScheduleCalled = true;
+                          return true;
+                        },
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Initial check after availability loads flags the default slot
+        // without any date/time/duration control being touched.
+        expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+
+        // Pressing Schedule immediately re-checks and refuses to book.
+        await tester.tap(find.text('Schedule Lesson').last);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(onScheduleCalled, isFalse);
+        expect(find.byType(LessonBookingSheet), findsOneWidget);
+        expect(find.byType(SnackBar), findsOneWidget);
+      },
+    );
   });
 }
 
@@ -765,7 +881,7 @@ class _FakeClock implements Clock {
   DateTime now() => fixed;
 }
 
-Future<void> _fakeSchedule(DateTime time, int duration) async {}
+Future<bool> _fakeSchedule(DateTime time, int duration) async => true;
 
 class _FakeConflictPlannerService extends PlannerService {
   final bool conflictResult;

@@ -519,6 +519,10 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.lessonScheduled);
+      } else {
+        _logger.w(
+            'Failed to schedule lesson: ${successResult.error ?? 'service returned false'}');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -612,6 +616,10 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.lessonScheduled);
+      } else {
+        _logger.w(
+            'Failed to reschedule lesson: ${successResult.error ?? 'service returned false'}');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
