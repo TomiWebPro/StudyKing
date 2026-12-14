@@ -531,14 +531,20 @@ class TutorService {
     );
 
     final saveResult = await _saveCurrentSession(session);
-    final recordedPerExercise =
-        await _persistAndRecordExerciseAttempts(session);
+    final missedQuestionIds = <String>{};
+    final recordedPerExercise = await _persistAndRecordExerciseAttempts(
+      session,
+      missedQuestionIds: missedQuestionIds,
+    );
     if (!recordedPerExercise) {
       // No per-exercise history (or no recorder wired): fall back to the
       // coarse session-level attempt so topic mastery still moves.
       await _recordMasteryAttempt(session);
     }
-    await _markTopicsForPriorityReview(session);
+    await _markTopicsForPriorityReview(
+      session,
+      missedQuestionIds: missedQuestionIds,
+    );
     await _recordLessonActivity(session);
     await _recordLearningMethodEffectiveness(session);
     await _saveAsSessionModel(session);
@@ -684,15 +690,46 @@ class TutorService {
     );
   }
 
-  Future<void> _markTopicsForPriorityReview(TutorSession session) async {
+  /// Only questions that are actually due — plus the exercises missed in this
+  /// lesson — become priority-review targets. Rewriting every topic question
+  /// (including ones scheduled weeks out, or recorded seconds ago by
+  /// [_persistAndRecordExerciseAttempts] via the SM-2 engine) would discard
+  /// the SM-2 schedule while leaving `srDataJson` untouched, flooding the
+  /// review queue after every lesson.
+  Future<void> _markTopicsForPriorityReview(
+    TutorSession session, {
+    Set<String> missedQuestionIds = const {},
+  }) async {
     try {
-      final questionsResult = await _spacedRepetitionService.getTopicTimeDue(session.topicId);
+      final questionsResult =
+          await _spacedRepetitionService.getTopicTimeDue(session.topicId);
+      if (questionsResult.isFailure) {
+        _logger.w(
+          'Failed to load topic questions for priority review',
+          questionsResult.error,
+        );
+        return;
+      }
       final questions = questionsResult.data ?? [];
       if (questions.isEmpty) return;
       final now = _clock.now();
-      for (final q in questions) {
-        final updated = q.copyWith(nextReview: now.subtract(const Duration(hours: 1)));
-        await _database.questionRepository.save(q.id, updated);
+      final due = questions
+          .where((q) =>
+              SpacedRepetitionService.isDue(q.nextReview, now) ||
+              missedQuestionIds.contains(q.id))
+          .toList();
+      if (due.isEmpty) return;
+      for (final q in due) {
+        final updated =
+            q.copyWith(nextReview: now.subtract(const Duration(hours: 1)));
+        final saveResult =
+            await _database.questionRepository.save(q.id, updated);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to mark question ${q.id} for priority review',
+            saveResult.error,
+          );
+        }
       }
     } catch (e) {
       _logger.w('Failed to mark topics for priority review', e);
@@ -1242,7 +1279,14 @@ class TutorService {
   /// the legacy session-level aggregate, which would record the unevaluable
   /// answers as incorrect). False means the caller should keep the legacy
   /// session-level aggregate attempt.
-  Future<bool> _persistAndRecordExerciseAttempts(TutorSession session) async {
+  ///
+  /// Question ids of missed (incorrect) gradable exercises with a persisted
+  /// attempt are added to [missedQuestionIds] so the caller can route them to
+  /// priority review even when the SM-2 engine scheduled them in the future.
+  Future<bool> _persistAndRecordExerciseAttempts(
+    TutorSession session, {
+    Set<String>? missedQuestionIds,
+  }) async {
     final manager = _currentManager;
     if (manager == null || manager.exerciseCount == 0) return false;
 
@@ -1316,6 +1360,9 @@ class TutorService {
           attemptResult.error,
         );
         continue;
+      }
+      if (!exercise.isCorrect) {
+        missedQuestionIds?.add(question.id);
       }
       recorded++;
     }
