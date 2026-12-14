@@ -1136,14 +1136,14 @@ void main() {
     });
 
     testWidgets(
-      'error path does not setState after dispose when the error persist completes after the route is popped',
+      'stream failure completes gracefully without setState after dispose',
       (tester) async {
-        final persistGate = Completer<void>();
-        final persistStarted = Completer<void>();
-        final tutorService = _GatedPersistTutorService(
+        // After Result migration, ConversationManager no longer rethrows
+        // stream failures: it logs and ends the turn gracefully, so
+        // TutorScreen never enters its error-persist path. Disposing
+        // mid-stream must still produce no exceptions.
+        final tutorService = _FakeTutorService(
           llmService: _MidStreamFailureLlmService(),
-          persistGate: persistGate,
-          persistStarted: persistStarted,
         );
         await tester.pumpWidget(_wrapApp(
           TutorScreen(
@@ -1159,7 +1159,8 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
 
         // Send a message; the reply streams one chunk, then the
-        // provider stream fails (connection refused).
+        // provider stream fails (connection refused). With no rethrow,
+        // the turn ends gracefully with the partial content preserved.
         await tester.enterText(find.byType(TextField), 'Hello tutor');
         await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
@@ -1167,20 +1168,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.text('partial tutor reply'), findsOneWidget);
 
-        // The catch block is now parked inside the error-message
-        // persist (addAssistantMessage).
-        await persistStarted.future;
-
-        // The screen is disposed (session exit) while the persist
-        // is still in flight.
+        // Dispose mid-stream; the failing stream completes in the
+        // background without touching the disposed State.
         await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
 
-        // The persist completes after the dispose.
-        persistGate.complete();
-        await tester.pump();
-
-        // Pre-fix, the catch block ran setState on the disposed
-        // State ("setState() called after dispose()").
         expect(tester.takeException(), isNull);
       },
     );
