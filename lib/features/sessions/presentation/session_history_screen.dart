@@ -63,6 +63,19 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     });
     try {
       final sessionsResult = await _sessionRepository.getAll();
+      if (sessionsResult.isFailure) {
+        // getAll() reports read failures as Result.failure (it does not
+        // throw), so without this check the failure would render as an
+        // empty history and the error/retry state would be unreachable.
+        _logger.w('Failed to load sessions', sessionsResult.error);
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+          });
+        }
+        return;
+      }
       final sessions = sessionsResult.data ?? [];
       if (mounted) {
         setState(() {
@@ -548,9 +561,29 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   bool _isStale(Session session) {
-    return session.endTime == null &&
-        !session.completed &&
-        session.startTime.isBefore(DateTime.now().subtract(Timeouts.recentSessionWindow));
+    if (session.endTime != null || session.completed) return false;
+    if (session.status == SessionStatus.completed ||
+        session.status == SessionStatus.cancelled) {
+      return false;
+    }
+    final elapsed = DateTime.now().difference(session.startTime);
+    final planned = session.plannedDuration;
+    if (planned != null) {
+      // Timer sessions are persisted at start with endTime == null and can
+      // run up to their planned duration (180 minutes in the focus timer),
+      // so a session still within its planned length (plus the recent
+      // window of grace) is plausibly running and never stale. Past that
+      // the timer would have auto-completed it, so it is abandoned.
+      return elapsed > planned + Timeouts.recentSessionWindow;
+    }
+    if (session.status == SessionStatus.inProgress) {
+      // No planned duration recorded (legacy rows): an explicitly running
+      // session gets the maximum timer length, plus the recent window,
+      // before it can be considered abandoned.
+      const maxTimerDuration = Duration(minutes: 180);
+      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+    }
+    return elapsed > Timeouts.recentSessionWindow;
   }
 
   Future<void> _dismissStaleSession(Session session) async {
@@ -573,7 +606,25 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      final dismissed = session.copyWith(completed: true);
+      // Dismissal must write a proper end state, not just completed:true
+      // with endTime still null and a zero persisted duration: close the
+      // session out with an end time and the elapsed duration. A recorded
+      // duration is kept; otherwise elapsed time is capped at the planned
+      // duration when one was recorded (the timer would have stopped there).
+      final now = DateTime.now();
+      final elapsedMs = now.difference(session.startTime).inMilliseconds;
+      final plannedMs = session.plannedDuration?.inMilliseconds;
+      final dismissedDurationMs = session.actualDurationMs > 0
+          ? session.actualDurationMs
+          : (plannedMs != null && elapsedMs > plannedMs)
+              ? plannedMs
+              : elapsedMs;
+      final dismissed = session.copyWith(
+        completed: true,
+        status: SessionStatus.completed,
+        endTime: now,
+        actualDurationMs: dismissedDurationMs,
+      );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);

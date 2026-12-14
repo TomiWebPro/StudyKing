@@ -116,6 +116,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     });
     try {
       final sessionsResult = await _sessionRepository.getAll();
+      if (sessionsResult.isFailure) {
+        // getAll() reports read failures as Result.failure (it does not
+        // throw), so without this check the failure would render as an
+        // empty history (0 streak) and the error/retry state would be
+        // unreachable.
+        _logger.w('Failed to load sessions', sessionsResult.error);
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+          });
+        }
+        return;
+      }
       final sessions = sessionsResult.data ?? [];
       if (mounted) {
         setState(() {

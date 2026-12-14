@@ -53,6 +53,7 @@ class _FakeSessionRepository extends SessionRepository {
     this.failOnDelete = false,
     this.failOnSave = false,
     this.throwOnGetAll = false,
+    this.failOnGetAll = false,
   }) : sessions = List<Session>.from(seed ?? []);
 
   final List<Session> sessions;
@@ -60,10 +61,12 @@ class _FakeSessionRepository extends SessionRepository {
   final bool failOnDelete;
   final bool failOnSave;
   final bool throwOnGetAll;
+  bool failOnGetAll;
 
   @override
   Future<Result<List<Session>>> getAll() async {
     if (throwOnGetAll) throw Exception('load failed');
+    if (failOnGetAll) return Result.failure('load failed');
     return Result.success(List<Session>.from(sessions));
   }
 
@@ -910,6 +913,28 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.byType(Dismissible), findsOneWidget);
     });
+
+    testWidgets('read failure (Result.failure) shows error/retry, not empty history (#1013)', (tester) async {
+      final repo = _FakeSessionRepository(failOnGetAll: true);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // The repository reports the failure as a Result, not a throw: the
+      // screen must show its error/retry state, distinct from a genuinely
+      // empty history.
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      expect(find.text('No sessions yet'), findsNothing);
+
+      // Retrying once the read recovers lands on the genuine empty state.
+      repo.failOnGetAll = false;
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('An error occurred. Please try again.'), findsNothing);
+      expect(find.text('No sessions yet'), findsOneWidget);
+    });
   });
 
   group('SessionHistoryScreen - Delete session error', () {
@@ -1035,6 +1060,57 @@ void main() {
       // stale banner is gone after the reload (session itself remains).
       expect(find.text('Not completed'), findsNothing);
       expect(find.byKey(const Key('s1')), findsOneWidget);
+      // Dismissal writes a proper end state (#1014): closed out with an
+      // end time and completed status, recorded duration preserved.
+      final dismissed = repo.sessions.singleWhere((s) => s.id == 's1');
+      expect(dismissed.completed, isTrue);
+      expect(dismissed.status, SessionStatus.completed);
+      expect(dismissed.endTime, isNotNull);
+      expect(dismissed.actualDurationMs, 600000);
+    });
+
+    testWidgets('running 90-minute timer session is neither stale nor dismissable (#1014)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'running1', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(minutes: 90)),
+          endTime: null, completed: false,
+          status: SessionStatus.inProgress,
+          plannedDurationMinutes: 180,
+          actualDurationMs: 0,
+          type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // A legitimately running session older than the 1-hour window must
+      // not be flagged stale or offered dismissal-as-completed.
+      expect(find.byKey(const Key('running1')), findsOneWidget);
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
+      expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+    });
+
+    testWidgets('in-progress session without planned duration gets the full timer ceiling (#1014)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'running2', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(minutes: 90)),
+          endTime: null, completed: false,
+          status: SessionStatus.inProgress,
+          actualDurationMs: 0,
+          type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('running2')), findsOneWidget);
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
     });
   });
 
