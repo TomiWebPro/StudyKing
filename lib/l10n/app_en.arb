@@ -8052,6 +8052,10 @@
     "@saveOnly": {
       "description": "Button label to save content without AI processing"
     },
+    "saveAndAddAnother": "Save and add another",
+    "@saveAndAddAnother": {
+      "description": "Checkbox label to save and reopen the create dialog for another question"
+    },
     "proceedAnyway": "Proceed Anyway",
     "@proceedAnyway": {
       "description": "Button label to proceed despite a warning"
