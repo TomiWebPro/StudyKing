@@ -163,6 +163,19 @@ class _ProviderHttpError implements Exception {
   String toString() => message;
 }
 
+/// Raised when a portal-cancelled task's in-flight request is aborted
+/// (#728). The message must never match [_isTransientError]'s patterns,
+/// otherwise the retry/fallback wrappers would spend tokens again on a
+/// task the user explicitly cancelled.
+class _LlmTaskCancelled implements Exception {
+  final String taskId;
+
+  const _LlmTaskCancelled(this.taskId);
+
+  @override
+  String toString() => 'LLM task cancelled by user: $taskId';
+}
+
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
   static String defaultSystemPromptForLocale(String localeName) {
@@ -405,6 +418,8 @@ class LlmService {
         // Stream completed successfully — exit the retry loop.
         return;
       } catch (e) {
+        // Portal cancel (#728): never retry or fail over to backup.
+        if (e is _LlmTaskCancelled) rethrow;
         final errorStr = e.toString();
         final isTransient = e is _ProviderHttpError
             ? e.statusCode >= 500 && e.statusCode <= 599
@@ -552,6 +567,10 @@ class LlmService {
           imageDataUrl: imageDataUrl,
         );
       } catch (e) {
+        // Portal cancel (#728): never retry or fail over to backup.
+        if (e is _LlmTaskCancelled) {
+          return Result.failure(e.toString());
+        }
         // Convert thrown exceptions (e.g. TimeoutException, SocketException)
         // to Result.failure for uniform retry / failover handling.
         result = Result.failure(e.toString());
@@ -1015,9 +1034,86 @@ class LlmService {
     return encoded.isEmpty ? null : encoded;
   }
 
-  void _initTask(String taskId) {
-    if (taskId.isNotEmpty) {
-      _taskManager?.startTask(taskId);
+  /// Registers the portal-cancel completer for [taskId] and marks it
+  /// running (#728). Returns the completer so provider paths can race
+  /// their HTTP send / stream reads against a portal cancel, or null
+  /// when no task manager is attached.
+  Completer<void>? _beginTask(String taskId) {
+    if (taskId.isEmpty) return null;
+    final completer = _taskManager?.registerCancelCompleter(taskId);
+    _taskManager?.startTask(taskId);
+    return completer;
+  }
+
+  void _throwIfCancelled(Completer<void>? cancelCompleter, String taskId) {
+    if (cancelCompleter != null && cancelCompleter.isCompleted) {
+      throw _LlmTaskCancelled(taskId);
+    }
+  }
+
+  /// Races [operation] against the portal-cancel completer (#728).
+  /// When the completer wins, throws [_LlmTaskCancelled] promptly even
+  /// if the underlying HTTP future never completes; late results or
+  /// errors from [operation] are discarded by [Future.any].
+  Future<T> _withCancellation<T>(
+    Future<T> operation,
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) {
+    if (cancelCompleter == null) return operation;
+    if (cancelCompleter.isCompleted) {
+      unawaited(operation.then<void>(
+        (_) {},
+        onError: (Object e, StackTrace st) {
+          _logger.w('Late LLM response after cancellation failed', e, st);
+        },
+      ));
+      throw _LlmTaskCancelled(taskId);
+    }
+    return Future.any<T>([
+      operation,
+      cancelCompleter.future.then<T>(
+        (_) => throw _LlmTaskCancelled(taskId),
+      ),
+    ]);
+  }
+
+  /// Closes a streamed response that arrived after its send was raced
+  /// against a portal cancel (#728), so the socket/subscription does
+  /// not linger spending tokens.
+  void _drainLateStreamedResponse(
+    Future<http.StreamedResponse> responseFuture,
+  ) {
+    unawaited(responseFuture.then<void>(
+      (response) async {
+        try {
+          await response.stream.listen(null).cancel();
+        } catch (e) {
+          _logger.w(
+            'Failed to close late LLM response stream after cancellation',
+            e,
+          );
+        }
+      },
+      onError: (Object e, StackTrace st) {
+        _logger.w('Late LLM response after cancellation failed', e, st);
+      },
+    ));
+  }
+
+  /// Starts a streamed send raced against [cancelCompleter] (#728).
+  /// On cancellation the late response (if any) is drained/closed.
+  Future<http.StreamedResponse> _sendWithCancellation(
+    http.BaseRequest request,
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
+    final sendFuture = _httpClient.send(request).timeout(_requestTimeout);
+    try {
+      return await _withCancellation(sendFuture, cancelCompleter, taskId);
+    } on _LlmTaskCancelled {
+      _drainLateStreamedResponse(sendFuture);
+      rethrow;
     }
   }
 
@@ -1083,6 +1179,10 @@ class LlmService {
 
   void _failTask(String taskId, String error) {
     if (taskId.isNotEmpty) {
+      // A portal-cancelled task stays cancelled (#728); the manager
+      // also guards this, but skip the call so onTaskFailed-style
+      // hooks never fire for a user-initiated abort.
+      if (_taskManager?.isCancelled(taskId) ?? false) return;
       _taskManager?.failTask(taskId, error);
     }
   }
@@ -1143,9 +1243,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    _initTask(taskId);
+    final cancelCompleter = _beginTask(taskId);
     try {
       await _throttle();
+      _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
       final messages = _buildMessages(
         message: message,
@@ -1154,17 +1255,21 @@ class LlmService {
         history: history,
         imageDataUrl: imageDataUrl,
       );
-      final response = await _httpClient
-          .post(
-            Uri.parse('$url/chat/completions'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-              'HTTP-Referer': BuildConfig.appName,
-            },
-            body: jsonEncode({'model': modelId, 'messages': messages}),
-          )
-          .timeout(_requestTimeout);
+      final response = await _withCancellation(
+        _httpClient
+            .post(
+              Uri.parse('$url/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+                'HTTP-Referer': BuildConfig.appName,
+              },
+              body: jsonEncode({'model': modelId, 'messages': messages}),
+            )
+            .timeout(_requestTimeout),
+        cancelCompleter,
+        taskId,
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1186,6 +1291,10 @@ class LlmService {
       _failTask(taskId, errorMsg);
       return Result.failure(errorMsg);
     } catch (e) {
+      if (e is _LlmTaskCancelled) {
+        _logger.w('LLM task cancelled in portal; request aborted', e);
+        rethrow;
+      }
       _logger.w('LLM provider request failed', e);
       _failTask(taskId, e.toString());
       rethrow;
@@ -1210,7 +1319,7 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    _initTask(taskId);
+    final cancelCompleter = _beginTask(taskId);
     await _throttle();
     final url = _openRouterUrl;
     final messages = _buildMessages(
@@ -1238,9 +1347,12 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     try {
-      final streamedResponse = await _httpClient
-          .send(request)
-          .timeout(_requestTimeout);
+      _throwIfCancelled(cancelCompleter, taskId);
+      final streamedResponse = await _sendWithCancellation(
+        request,
+        cancelCompleter,
+        taskId,
+      );
       if (streamedResponse.statusCode != 200) {
         final errorMsg = _errorForStatusCode(
           streamedResponse.statusCode,
@@ -1254,32 +1366,52 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      await for (final line in lines) {
-        if (line.startsWith('data: ')) {
-          final dataStr = line.substring(6);
-          if (dataStr == '[DONE]') break;
-          try {
-            final data = jsonDecode(dataStr) as Map<String, dynamic>;
-            _throwIfStreamError(data, 'OpenRouter');
-            final usage = data['usage'] as Map<String, dynamic>?;
-            if (usage != null) {
-              lastUsage = usage;
-            }
-            final choice = data['choices']?[0];
-            if (choice != null) {
-              final delta = choice['delta'] as Map<String, dynamic>?;
-              final content = delta?['content'] as String?;
-              if (content != null && content.isNotEmpty) {
-                fullContent += content;
-                yield content;
+      // StreamIterator + raced moveNext (#728): a portal cancel must
+      // interrupt an idle stream, not wait for the next SSE line, and
+      // cancelling the iterator closes the HTTP subscription.
+      final lineIterator = StreamIterator<String>(lines);
+      try {
+        while (true) {
+          _throwIfCancelled(cancelCompleter, taskId);
+          final hasLine = await _withCancellation(
+            lineIterator.moveNext(),
+            cancelCompleter,
+            taskId,
+          );
+          if (!hasLine) break;
+          final line = lineIterator.current;
+          if (line.startsWith('data: ')) {
+            final dataStr = line.substring(6);
+            if (dataStr == '[DONE]') break;
+            try {
+              final data = jsonDecode(dataStr) as Map<String, dynamic>;
+              _throwIfStreamError(data, 'OpenRouter');
+              final usage = data['usage'] as Map<String, dynamic>?;
+              if (usage != null) {
+                lastUsage = usage;
               }
+              final choice = data['choices']?[0];
+              if (choice != null) {
+                final delta = choice['delta'] as Map<String, dynamic>?;
+                final content = delta?['content'] as String?;
+                if (content != null && content.isNotEmpty) {
+                  fullContent += content;
+                  yield content;
+                }
+              }
+            } catch (e) {
+              // Provider mid-stream failures (data: {"error": ...}) must fail
+              // the call, never be logged-and-ignored as parse noise (#387).
+              if (e is _ProviderHttpError) rethrow;
+              _logger.w('Failed to parse SSE response: $e');
             }
-          } catch (e) {
-            // Provider mid-stream failures (data: {"error": ...}) must fail
-            // the call, never be logged-and-ignored as parse noise (#387).
-            if (e is _ProviderHttpError) rethrow;
-            _logger.w('Failed to parse SSE response: $e');
           }
+        }
+      } finally {
+        try {
+          await lineIterator.cancel();
+        } catch (e) {
+          _logger.w('Failed to cancel OpenRouter stream subscription', e);
         }
       }
       int inputTokens;
@@ -1301,6 +1433,25 @@ class LlmService {
         sessionId: sessionId,
       );
     } catch (e) {
+      if (e is _LlmTaskCancelled) {
+        // Portal cancel (#728): meter partial output already spent,
+        // but never fail (or complete) the cancelled task.
+        if (fullContent.isNotEmpty) {
+          _recordStreamFailure(
+            taskId: taskId,
+            feature: feature,
+            modelId: modelId,
+            message: message,
+            systemPrompt: systemPrompt,
+            partialContent: fullContent,
+            usage: lastUsage,
+            taskType: taskType,
+            sessionId: sessionId,
+          );
+        }
+        _logger.w('LLM task cancelled in portal; stream aborted', e);
+        rethrow;
+      }
       if (fullContent.isNotEmpty) {
         _recordStreamFailure(
           taskId: taskId,
@@ -1340,9 +1491,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    _initTask(taskId);
+    final cancelCompleter = _beginTask(taskId);
     try {
       await _throttle();
+      _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
       final ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
@@ -1363,17 +1515,21 @@ class LlmService {
       }
       ollamaMessages.add(userMessage);
 
-      final response = await _httpClient
-          .post(
-            Uri.parse('$baseUrl/api/chat'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'model': modelId,
-              'messages': ollamaMessages,
-              'stream': false,
-            }),
-          )
-          .timeout(_requestTimeout);
+      final response = await _withCancellation(
+        _httpClient
+            .post(
+              Uri.parse('$baseUrl/api/chat'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'model': modelId,
+                'messages': ollamaMessages,
+                'stream': false,
+              }),
+            )
+            .timeout(_requestTimeout),
+        cancelCompleter,
+        taskId,
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1397,6 +1553,10 @@ class LlmService {
       _failTask(taskId, errorMsg);
       return Result.failure(errorMsg);
     } catch (e) {
+      if (e is _LlmTaskCancelled) {
+        _logger.w('LLM task cancelled in portal; request aborted', e);
+        rethrow;
+      }
       _logger.w('LLM provider request failed', e);
       _failTask(taskId, e.toString());
       rethrow;
@@ -1421,7 +1581,7 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    _initTask(taskId);
+    final cancelCompleter = _beginTask(taskId);
     await _throttle();
     final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
     final ollamaMessages = <Map<String, String>>[
@@ -1451,9 +1611,12 @@ class LlmService {
     int? promptEvalCount;
     int? evalCount;
     try {
-      final streamedResponse = await _httpClient
-          .send(request)
-          .timeout(_requestTimeout);
+      _throwIfCancelled(cancelCompleter, taskId);
+      final streamedResponse = await _sendWithCancellation(
+        request,
+        cancelCompleter,
+        taskId,
+      );
       if (streamedResponse.statusCode != 200) {
         final errorMsg = _errorForStatusCode(
           streamedResponse.statusCode,
@@ -1467,27 +1630,45 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      await for (final line in lines) {
-        if (line.trim().isEmpty) continue;
+      // StreamIterator + raced moveNext (#728): see _streamOpenRouter.
+      final lineIterator = StreamIterator<String>(lines);
+      try {
+        while (true) {
+          _throwIfCancelled(cancelCompleter, taskId);
+          final hasLine = await _withCancellation(
+            lineIterator.moveNext(),
+            cancelCompleter,
+            taskId,
+          );
+          if (!hasLine) break;
+          final line = lineIterator.current;
+          if (line.trim().isEmpty) continue;
+          try {
+            final data = jsonDecode(line) as Map<String, dynamic>;
+            final usage = data['usage'] as Map<String, dynamic>?;
+            if (usage != null) {
+              lastUsage = usage;
+            }
+            final done = data['done'] as bool? ?? false;
+            if (done) {
+              promptEvalCount = data['prompt_eval_count'] as int?;
+              evalCount = data['eval_count'] as int?;
+            }
+            final content = data['message']?['content'] as String?;
+            if (content != null && content.isNotEmpty) {
+              fullContent += content;
+              yield content;
+            }
+            if (done) break;
+          } catch (e) {
+            _logger.w('Failed to parse Ollama response: $e');
+          }
+        }
+      } finally {
         try {
-          final data = jsonDecode(line) as Map<String, dynamic>;
-          final usage = data['usage'] as Map<String, dynamic>?;
-          if (usage != null) {
-            lastUsage = usage;
-          }
-          final done = data['done'] as bool? ?? false;
-          if (done) {
-            promptEvalCount = data['prompt_eval_count'] as int?;
-            evalCount = data['eval_count'] as int?;
-          }
-          final content = data['message']?['content'] as String?;
-          if (content != null && content.isNotEmpty) {
-            fullContent += content;
-            yield content;
-          }
-          if (done) break;
+          await lineIterator.cancel();
         } catch (e) {
-          _logger.w('Failed to parse Ollama response: $e');
+          _logger.w('Failed to cancel Ollama stream subscription', e);
         }
       }
       int inputTokens;
@@ -1510,6 +1691,27 @@ class LlmService {
         sessionId: sessionId,
       );
     } catch (e) {
+      if (e is _LlmTaskCancelled) {
+        // Portal cancel (#728): meter partial output already spent,
+        // but never fail (or complete) the cancelled task.
+        if (fullContent.isNotEmpty) {
+          _recordStreamFailure(
+            taskId: taskId,
+            feature: feature,
+            modelId: modelId,
+            message: message,
+            systemPrompt: systemPrompt,
+            partialContent: fullContent,
+            usage: lastUsage,
+            promptEvalCount: promptEvalCount,
+            evalCount: evalCount,
+            taskType: taskType,
+            sessionId: sessionId,
+          );
+        }
+        _logger.w('LLM task cancelled in portal; stream aborted', e);
+        rethrow;
+      }
       if (fullContent.isNotEmpty) {
         _recordStreamFailure(
           taskId: taskId,
@@ -1551,9 +1753,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    _initTask(taskId);
+    final cancelCompleter = _beginTask(taskId);
     try {
       await _throttle();
+      _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
       final messages = _buildMessages(
         message: message,
@@ -1562,16 +1765,20 @@ class LlmService {
         history: history,
         imageDataUrl: imageDataUrl,
       );
-      final response = await _httpClient
-          .post(
-            Uri.parse('$baseUrl/chat/completions'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-            },
-            body: jsonEncode({'model': modelId, 'messages': messages}),
-          )
-          .timeout(_requestTimeout);
+      final response = await _withCancellation(
+        _httpClient
+            .post(
+              Uri.parse('$baseUrl/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+              },
+              body: jsonEncode({'model': modelId, 'messages': messages}),
+            )
+            .timeout(_requestTimeout),
+        cancelCompleter,
+        taskId,
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1593,6 +1800,10 @@ class LlmService {
       _failTask(taskId, errorMsg);
       return Result.failure(errorMsg);
     } catch (e) {
+      if (e is _LlmTaskCancelled) {
+        _logger.w('LLM task cancelled in portal; request aborted', e);
+        rethrow;
+      }
       _logger.w('LLM provider request failed', e);
       _failTask(taskId, e.toString());
       rethrow;
@@ -1617,7 +1828,7 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    _initTask(taskId);
+    final cancelCompleter = _beginTask(taskId);
     await _throttle();
     final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
     final messages = _buildMessages(
@@ -1647,9 +1858,12 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     try {
-      final streamedResponse = await _httpClient
-          .send(request)
-          .timeout(_requestTimeout);
+      _throwIfCancelled(cancelCompleter, taskId);
+      final streamedResponse = await _sendWithCancellation(
+        request,
+        cancelCompleter,
+        taskId,
+      );
       if (streamedResponse.statusCode != 200) {
         final errorMsg = _errorForStatusCode(
           streamedResponse.statusCode,
@@ -1663,32 +1877,50 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      await for (final line in lines) {
-        if (line.startsWith('data: ')) {
-          final dataStr = line.substring(6);
-          if (dataStr == '[DONE]') break;
-          try {
-            final data = jsonDecode(dataStr) as Map<String, dynamic>;
-            _throwIfStreamError(data, 'OpenAI');
-            final usage = data['usage'] as Map<String, dynamic>?;
-            if (usage != null) {
-              lastUsage = usage;
-            }
-            final choice = data['choices']?[0];
-            if (choice != null) {
-              final delta = choice['delta'] as Map<String, dynamic>?;
-              final content = delta?['content'] as String?;
-              if (content != null && content.isNotEmpty) {
-                fullContent += content;
-                yield content;
+      // StreamIterator + raced moveNext (#728): see _streamOpenRouter.
+      final lineIterator = StreamIterator<String>(lines);
+      try {
+        while (true) {
+          _throwIfCancelled(cancelCompleter, taskId);
+          final hasLine = await _withCancellation(
+            lineIterator.moveNext(),
+            cancelCompleter,
+            taskId,
+          );
+          if (!hasLine) break;
+          final line = lineIterator.current;
+          if (line.startsWith('data: ')) {
+            final dataStr = line.substring(6);
+            if (dataStr == '[DONE]') break;
+            try {
+              final data = jsonDecode(dataStr) as Map<String, dynamic>;
+              _throwIfStreamError(data, 'OpenAI');
+              final usage = data['usage'] as Map<String, dynamic>?;
+              if (usage != null) {
+                lastUsage = usage;
               }
+              final choice = data['choices']?[0];
+              if (choice != null) {
+                final delta = choice['delta'] as Map<String, dynamic>?;
+                final content = delta?['content'] as String?;
+                if (content != null && content.isNotEmpty) {
+                  fullContent += content;
+                  yield content;
+                }
+              }
+            } catch (e) {
+              // Provider mid-stream failures (data: {"error": ...}) must fail
+              // the call, never be logged-and-ignored as parse noise (#387).
+              if (e is _ProviderHttpError) rethrow;
+              _logger.w('Failed to parse SSE response: $e');
             }
-          } catch (e) {
-            // Provider mid-stream failures (data: {"error": ...}) must fail
-            // the call, never be logged-and-ignored as parse noise (#387).
-            if (e is _ProviderHttpError) rethrow;
-            _logger.w('Failed to parse SSE response: $e');
           }
+        }
+      } finally {
+        try {
+          await lineIterator.cancel();
+        } catch (e) {
+          _logger.w('Failed to cancel OpenAI stream subscription', e);
         }
       }
       int inputTokens;
@@ -1710,6 +1942,25 @@ class LlmService {
         sessionId: sessionId,
       );
     } catch (e) {
+      if (e is _LlmTaskCancelled) {
+        // Portal cancel (#728): meter partial output already spent,
+        // but never fail (or complete) the cancelled task.
+        if (fullContent.isNotEmpty) {
+          _recordStreamFailure(
+            taskId: taskId,
+            feature: feature,
+            modelId: modelId,
+            message: message,
+            systemPrompt: systemPrompt,
+            partialContent: fullContent,
+            usage: lastUsage,
+            taskType: taskType,
+            sessionId: sessionId,
+          );
+        }
+        _logger.w('LLM task cancelled in portal; stream aborted', e);
+        rethrow;
+      }
       if (fullContent.isNotEmpty) {
         _recordStreamFailure(
           taskId: taskId,

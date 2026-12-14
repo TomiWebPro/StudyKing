@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -56,6 +57,37 @@ class _FakeHttpClient extends http.BaseClient {
       Stream.fromIterable([responseContent]),
       statusCode,
     );
+  }
+}
+
+/// Fake client whose response stream emits one SSE chunk and then
+/// stays open until its subscription is cancelled (#728).
+class _GatedStreamHttpClient extends http.BaseClient {
+  final Completer<void> started = Completer<void>();
+  bool streamCancelled = false;
+  int callCount = 0;
+  late final StreamController<List<int>> controller;
+
+  _GatedStreamHttpClient() {
+    controller = StreamController<List<int>>(
+      onListen: () {
+        final line =
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
+        scheduleMicrotask(() {
+          if (!controller.isClosed) controller.add(utf8.encode(line));
+        });
+      },
+      onCancel: () {
+        streamCancelled = true;
+      },
+    );
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    callCount++;
+    if (!started.isCompleted) started.complete();
+    return http.StreamedResponse(controller.stream, 200);
   }
 }
 
@@ -1005,6 +1037,112 @@ void main() {
         await expectLater(stream, emitsError(isA<Exception>()));
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      });
+    });
+
+    group('portal cancellation (#728)', () {
+      test('portal cancel aborts stream, closes subscription, meters partial', () async {
+        final client = _GatedStreamHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        final errorCompleter = Completer<Object>();
+        final sub = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'cancel-stream')
+            .listen(
+          chunks.add,
+          onError: (Object e, StackTrace _) {
+            if (!errorCompleter.isCompleted) errorCompleter.complete(e);
+          },
+        );
+
+        for (var i = 0; i < 200 && chunks.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(chunks, ['Hello']);
+        expect(taskManager.tasks, hasLength(1));
+        final taskId = taskManager.tasks.first.id;
+
+        taskManager.cancelTask(taskId);
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+
+        final error = await errorCompleter.future
+            .timeout(const Duration(seconds: 5));
+        expect(error.toString(), contains('cancelled'));
+
+        for (var i = 0; i < 200 && !client.streamCancelled; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(client.streamCancelled, isTrue);
+
+        final task =
+            taskManager.tasks.firstWhere((t) => t.id == taskId);
+        expect(task.status, LlmTaskStatus.cancelled);
+        expect(task.tokensUsed, greaterThan(0));
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.outputTokens, greaterThan(0));
+        expect(usageMeter.getRecords().first.success, isFalse);
+        await sub.cancel();
+      });
+
+      test('portal cancel aborts an in-flight non-streaming request', () async {
+        final client = _FakeHttpClient();
+        final never = Completer<http.Response>();
+        client.handler = (_) => never.future;
+
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final future =
+            service.chat(message: 'Hi', modelId: 'm', feature: 'cancel-chat');
+        for (var i = 0; i < 200 && taskManager.tasks.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(taskManager.tasks, hasLength(1));
+        final taskId = taskManager.tasks.first.id;
+        expect(taskManager.tasks.first.status, LlmTaskStatus.running);
+
+        taskManager.cancelTask(taskId);
+        final result =
+            await future.timeout(const Duration(seconds: 5));
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('cancelled'));
+        final task =
+            taskManager.tasks.firstWhere((t) => t.id == taskId);
+        expect(task.status, LlmTaskStatus.cancelled);
+
+        // Release the gated handler so the late fake response drains.
+        never.complete(http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'late'}}
+            ],
+          }),
+          200,
+        ));
       });
     });
 

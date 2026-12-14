@@ -412,6 +412,66 @@ void main() {
       expect(task.status, LlmTaskStatus.cancelled);
     });
 
+    // #728: a late completion after a portal cancel must never flip
+    // the task to done, but usage spent before cancellation is kept.
+    test('completeTask on a cancelled task keeps cancelled and records usage', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.cancelTask(taskId);
+
+      manager.completeTask(taskId, tokensUsed: 321, estimatedCost: 0.007);
+
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.tokensUsed, 321);
+      expect(task.estimatedCost, 0.007);
+    });
+
+    test('failTask on a cancelled task keeps cancelled and skips failure hook', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      var failureHookCalls = 0;
+      manager.onTaskFailed = (_, _) => failureHookCalls++;
+      manager.cancelTask(taskId);
+
+      manager.failTask(taskId, 'LLM task cancelled by user');
+
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(failureHookCalls, 0);
+    });
+
+    test('startTask does not revive a cancelled task', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(taskId);
+
+      manager.startTask(taskId);
+
+      expect(manager.tasks.first.status, LlmTaskStatus.cancelled);
+      expect(manager.isCancelled(taskId), isTrue);
+    });
+
+    test('registerCancelCompleter on a cancelled task is already completed', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(taskId);
+
+      final completer = manager.registerCancelCompleter(taskId);
+
+      expect(completer, isNotNull);
+      expect(completer!.isCompleted, isTrue);
+    });
+
+    test('double cancelTask does not throw and stays cancelled', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.registerCancelCompleter(taskId);
+
+      manager.cancelTask(taskId);
+      manager.cancelTask(taskId);
+
+      expect(manager.tasks.first.status, LlmTaskStatus.cancelled);
+    });
+
     test('addListener is notified when task is created', () {
       int notificationCount = 0;
       manager.addListener(() {
