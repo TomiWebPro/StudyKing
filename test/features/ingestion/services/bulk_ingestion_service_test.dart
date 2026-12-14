@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -32,6 +34,10 @@ class FakeContentPipeline extends ContentPipeline {
   /// Number of times to fail before succeeding. 0 = never fail.
   int failCount = 0;
   String failureError = '';
+
+  /// Structured kind stamped on the failure, mirroring how the real
+  /// pipeline classifies before localization (#1099).
+  ResultErrorKind? failureKind;
   int callCount = 0;
   List<String> capturedTitles = [];
 
@@ -70,9 +76,10 @@ class FakeContentPipeline extends ContentPipeline {
     onProgress?.call(ProcessingStatus.classifying, 'Classifying content');
 
     if (callCount <= failCount) {
-      return Result.failure(failureError.isNotEmpty
-          ? failureError
-          : 'Processing failed');
+      return Result.failure(
+        failureError.isNotEmpty ? failureError : 'Processing failed',
+        errorKind: failureKind,
+      );
     }
     return Result.success(Source(
       id: 'src_$callCount',
@@ -98,9 +105,10 @@ class FakeContentPipeline extends ContentPipeline {
     callCount++;
     capturedTitles.add(title);
     if (callCount <= failCount) {
-      return Result.failure(failureError.isNotEmpty
-          ? failureError
-          : 'Processing failed');
+      return Result.failure(
+        failureError.isNotEmpty ? failureError : 'Processing failed',
+        errorKind: failureKind,
+      );
     }
     return Result.success(Source(
       id: 'src_$callCount',
@@ -382,6 +390,105 @@ void main() {
         );
 
         expect(service.jobs.first.isCompleted, isTrue);
+      });
+
+      test('retries on localized en rate-limited failure via errorKind (#1099)',
+          () async {
+        // The en display string contains none of the raw markers
+        // ('rate limit' has a hyphen); retry must key on errorKind.
+        pipeline.failCount = 1;
+        pipeline.failureError =
+            lookupAppLocalizations(const Locale('en')).pipelineErrorRateLimited;
+        pipeline.failureKind = ResultErrorKind.rateLimited;
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/localized_en.pdf',
+              fileName: 'localized_en.pdf',
+              title: 'Localized EN',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.retryCount, 1);
+        expect(service.jobs.first.isPending, isTrue);
+
+        await Future.delayed(
+          Duration(
+            seconds: BulkIngestionService.retryBaseDelaySeconds + 1,
+          ),
+        );
+
+        expect(service.jobs.first.isCompleted, isTrue);
+      });
+
+      test('retries on localized es timeout failure via errorKind (#1099)',
+          () async {
+        // The es timeout display string matches no raw English marker;
+        // retry must key on errorKind stamped before localization.
+        pipeline.failCount = 1;
+        pipeline.failureError =
+            lookupAppLocalizations(const Locale('es')).pipelineErrorTimeout;
+        pipeline.failureKind = ResultErrorKind.timeout;
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/localized_es.pdf',
+              fileName: 'localized_es.pdf',
+              title: 'Localized ES',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.retryCount, 1);
+        expect(service.jobs.first.isPending, isTrue);
+
+        await Future.delayed(
+          Duration(
+            seconds: BulkIngestionService.retryBaseDelaySeconds + 1,
+          ),
+        );
+
+        expect(service.jobs.first.isCompleted, isTrue);
+      });
+
+      test('does not retry a localized failure with a permanent kind (#1099)',
+          () async {
+        pipeline.failCount = 100;
+        pipeline.failureError =
+            lookupAppLocalizations(const Locale('es')).pipelineErrorTimeout;
+        // A permanent kind wins over any string content.
+        pipeline.failureKind = ResultErrorKind.auth;
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/localized_perm.pdf',
+              fileName: 'localized_perm.pdf',
+              title: 'Localized Perm',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.isFailed, isTrue);
+        expect(service.jobs.first.retryCount, 0);
       });
     });
 

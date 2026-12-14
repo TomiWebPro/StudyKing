@@ -4,8 +4,10 @@ import 'package:path/path.dart' as p;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 
 class TranscriptionPipeline {
   final TranscriptionExtractor _extractor;
@@ -17,10 +19,26 @@ class TranscriptionPipeline {
   static const _chunkDurationSeconds = 30;
   static const _maxAsrFileSizeBytesDefault = 25 * 1024 * 1024;
 
+  /// Hard ceiling (bytes) on a downloaded audio URL. Deliberately larger
+  /// than [maxFileSizeBytes] so an oversized download can still reach the
+  /// chunked-ASR path instead of being rejected at the download ceiling
+  /// (#1109); only genuinely huge payloads are refused, with an explicit
+  /// `asr_file_too_large` failure.
+  static const _maxDownloadSizeBytesDefault = 200 * 1024 * 1024;
+
   /// File size (bytes) above which ASR is chunk-decoded rather than sent whole.
   /// Configurable so the chunked path can be exercised in tests without
   /// allocating 25+ MB buffers.
   final int maxFileSizeBytes;
+
+  /// Hard download ceiling in bytes; must be >= [maxFileSizeBytes] so the
+  /// chunked branch stays reachable.
+  final int maxDownloadSizeBytes;
+
+  /// Bound applied to both the download request and the response stream,
+  /// so a server that accepts the connection but never responds (or drips
+  /// bytes) cannot hang ingestion forever (#1103).
+  final Duration downloadTimeout;
 
   TranscriptionPipeline({
     required TranscriptionExtractor extractor,
@@ -28,11 +46,21 @@ class TranscriptionPipeline {
     LlmService? llmService,
     http.Client? httpClient,
     int? maxFileSizeBytes,
+    int? maxDownloadSizeBytes,
+    this.downloadTimeout = Timeouts.apiCall,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
         _httpClient = httpClient ?? http.Client(),
-        maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault;
+        maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
+        maxDownloadSizeBytes =
+            maxDownloadSizeBytes ?? _maxDownloadSizeBytesDefault {
+    assert(
+      this.maxDownloadSizeBytes >= this.maxFileSizeBytes,
+      'maxDownloadSizeBytes must be >= maxFileSizeBytes so the chunked '
+      'branch remains reachable',
+    );
+  }
 
   Future<TranscriptionResult> transcribe({
     required String rawContent,
@@ -40,7 +68,7 @@ class TranscriptionPipeline {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -134,6 +162,19 @@ class TranscriptionPipeline {
     return _extractor.transcribeAudio(
       rawContent: 'file://$filePath',
       sourceUrl: null,
+    );
+  }
+
+  TranscriptionResult _downloadTooLargeFailure(int sizeBytes) {
+    final est = _estimateDurationSeconds(sizeBytes);
+    final estStr = est > 0 ? ' (estimated ${_formatDuration(est)})' : '';
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'asr_file_too_large',
+      errorMessage: 'Audio download exceeds the '
+          '${_mb(maxDownloadSizeBytes)} download limit.$estStr '
+          'Provide a shorter recording (under '
+          '${_mb(maxDownloadSizeBytes)}) or upload the file directly.',
     );
   }
 
@@ -318,7 +359,13 @@ class TranscriptionPipeline {
     _logger.d('Pipeline: processing URL $url');
 
     if (_asrEngine != null && _asrEngine.isAvailable) {
-      final downloadedPath = await _downloadToTempFile(url);
+      final download = await _downloadToTempFile(url);
+      if (download.tooLarge) {
+        // Explicit size failure (#1109): never silently fall through to the
+        // LLM/no-handler path for a payload above the download hard cap.
+        return _downloadTooLargeFailure(download.sizeBytes);
+      }
+      final downloadedPath = download.path;
       if (downloadedPath == null) {
         _logger.w('Pipeline: failed to download URL $url');
       } else {
@@ -365,26 +412,34 @@ class TranscriptionPipeline {
   }
 
   /// Streams the audio at [url] to a temp file, aborting as soon as the
-  /// accumulated bytes exceed [maxFileSizeBytes]. Returns `null` when the
-  /// download fails or the ceiling is breached, so an oversized payload is
-  /// rejected before/while downloading — never buffered fully in memory and
-  /// only then compared. Mirrors the bounded pattern in
-  /// `WebScraper.fetchPageContent`.
-  Future<String?> _downloadToTempFile(String url) async {
+  /// accumulated bytes exceed [maxDownloadSizeBytes]. The download ceiling
+  /// is deliberately larger than [maxFileSizeBytes] (#1109) so a payload
+  /// above the chunk threshold still downloads and reaches chunked ASR;
+  /// only payloads above the hard cap are refused. Both the request and
+  /// the response stream are bounded by [downloadTimeout] (#1103), so a
+  /// hung server fails fast instead of blocking ingestion forever.
+  /// Mirrors the bounded pattern in `WebScraper.fetchPageContent`.
+  Future<({String? path, bool tooLarge, int sizeBytes})> _downloadToTempFile(
+      String url) async {
     File? file;
     try {
       final request = http.Request('GET', Uri.parse(url));
-      final response = await _httpClient.send(request);
+      final response =
+          await _httpClient.send(request).timeout(downloadTimeout);
       if (response.statusCode != 200) {
         await response.stream.listen(null).cancel();
         _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
-        return null;
+        return (path: null, tooLarge: false, sizeBytes: 0);
       }
-      if ((response.contentLength ?? 0) > maxFileSizeBytes) {
+      if ((response.contentLength ?? 0) > maxDownloadSizeBytes) {
         await response.stream.listen(null).cancel();
-        _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
-            'ceiling (content-length); aborting before buffering $url');
-        return null;
+        _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadSizeBytes)} '
+            'hard ceiling (content-length); aborting before buffering $url');
+        return (
+          path: null,
+          tooLarge: true,
+          sizeBytes: response.contentLength ?? 0,
+        );
       }
 
       final contentType = response.headers['content-type'] ?? '';
@@ -398,15 +453,16 @@ class TranscriptionPipeline {
       final sink = file.openWrite();
       try {
         var total = 0;
-        await for (final chunk in response.stream) {
+        await for (final chunk in response.stream.timeout(downloadTimeout)) {
           total += chunk.length;
-          if (total > maxFileSizeBytes) {
-            _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
-                'ceiling while streaming; aborting $url');
+          if (total > maxDownloadSizeBytes) {
+            _logger.w('Pipeline: download exceeds the '
+                '${_mb(maxDownloadSizeBytes)} hard ceiling while '
+                'streaming; aborting $url');
             await sink.close();
             file = null;
             await File(filePath).delete();
-            return null;
+            return (path: null, tooLarge: true, sizeBytes: total);
           }
           sink.add(chunk);
         }
@@ -418,13 +474,13 @@ class TranscriptionPipeline {
 
       _logger.d('Pipeline: downloaded URL to $filePath');
       file = null;
-      return filePath;
+      return (path: filePath, tooLarge: false, sizeBytes: 0);
     } catch (e) {
       _logger.w('Pipeline: failed to download URL', e);
       if (file != null && file.existsSync()) {
         await file.delete();
       }
-      return null;
+      return (path: null, tooLarge: false, sizeBytes: 0);
     }
   }
 

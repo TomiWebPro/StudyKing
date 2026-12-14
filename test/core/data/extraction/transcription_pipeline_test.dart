@@ -1,3 +1,4 @@
+import 'dart:async' show StreamController;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -897,8 +898,9 @@ void main() {
       pipeline.dispose();
     });
 
-    test('rejects an oversized audio URL via content-length before buffering',
-        () async {
+    test(
+        'rejects an audio URL above the download hard cap via content-length '
+        'before buffering (#1109)', () async {
       var asrCalls = 0;
       final asrEngine = _FakeAsrEngine(
         available: true,
@@ -928,6 +930,9 @@ void main() {
       final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
+        // Hard cap well below the advertised 30MB content-length.
+        maxFileSizeBytes: 512 * 1024,
+        maxDownloadSizeBytes: 1024 * 1024,
         httpClient: mockClient,
       );
 
@@ -935,10 +940,12 @@ void main() {
         rawContent: 'https://example.com/huge.mp3',
       );
 
-      // Rejected before any body byte is buffered; ASR never runs.
+      // Rejected before any body byte is buffered; ASR never runs, and the
+      // failure is an explicit size error — not pipeline_no_handler (#1109).
       expect(asrCalls, 0);
       expect(mockClient.consumedBytes, 0);
-      expect(result.extractionMethod, 'pipeline_no_handler');
+      expect(result.extractionMethod, 'asr_file_too_large');
+      expect(result.errorMessage, isNotNull);
       pipeline.dispose();
     });
 
@@ -956,7 +963,7 @@ void main() {
         },
       );
 
-      // Unknown total length: 64 x 1MB chunks against an 8MB ceiling.
+      // Unknown total length: 64 x 1MB chunks against an 8MB hard cap.
       final mockClient = _CappedStreamClient(
         contentLength: null,
         chunkSize: 1024 * 1024,
@@ -976,6 +983,7 @@ void main() {
         extractor: extractor,
         asrEngine: asrEngine,
         maxFileSizeBytes: 8 * 1024 * 1024,
+        maxDownloadSizeBytes: 8 * 1024 * 1024,
         httpClient: mockClient,
       );
 
@@ -984,10 +992,10 @@ void main() {
       );
 
       expect(asrCalls, 0);
-      // Aborted at the ceiling instead of buffering all 64MB.
+      // Aborted at the hard cap instead of buffering all 64MB.
       expect(mockClient.consumedBytes,
           lessThanOrEqualTo(8 * 1024 * 1024 + 1024 * 1024));
-      expect(result.extractionMethod, 'pipeline_no_handler');
+      expect(result.extractionMethod, 'asr_file_too_large');
       pipeline.dispose();
     });
 
@@ -1027,6 +1035,185 @@ void main() {
 
       expect(result.text, 'streamed transcript');
       expect(mockClient.consumedBytes, 4);
+      pipeline.dispose();
+    });
+
+    test('oversized audio URL reaches chunked ASR (#1109)', () async {
+      // ~31s synthetic MP3 (~500KB): above the 1KB chunk threshold, below
+      // the download hard cap, so the URL path must chunk it.
+      final bytes = _buildSyntheticMp3(1200);
+      var callCount = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          callCount++;
+          return TranscriptionResult(
+            text: 'url chunk $callCount',
+            extractionMethod: 'whisper_api',
+            confidence: 0.90,
+          );
+        },
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value(bytes),
+          200,
+          contentLength: bytes.length,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/lecture.mp3',
+      );
+
+      expect(result.text, isNotEmpty);
+      expect(result.extractionMethod, 'chunked_asr');
+      expect(callCount, greaterThan(1));
+      pipeline.dispose();
+    });
+
+    test('hanging audio download times out instead of hanging (#1103)',
+        () async {
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'should not happen',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+
+      // Server accepts the connection but never emits a byte.
+      final hangingController = StreamController<List<int>>();
+      addTearDown(() => hangingController.close());
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(
+          hangingController.stream,
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+        downloadTimeout: const Duration(milliseconds: 100),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final result = await pipeline
+          .transcribe(rawContent: 'https://example.com/audio.mp3')
+          .timeout(const Duration(seconds: 10));
+      stopwatch.stop();
+
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
+      expect(result.text, '');
+      expect(result.extractionMethod, 'pipeline_no_handler');
+      pipeline.dispose();
+    });
+
+    test('lookalike YouTube mention in audio URL goes through audio path (#1108)',
+        () async {
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => TranscriptionResult(
+          text: 'lecture transcript',
+          extractionMethod: 'whisper_api',
+          confidence: 0.90,
+        ),
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00])),
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+      );
+
+      // `youtube.com` appears only in the query string of a non-YouTube
+      // host; the audio URL must be downloaded and transcribed via ASR,
+      // not routed to the YouTube caption path.
+      final result = await pipeline.transcribe(
+        rawContent: 'https://cdn.example.com/lecture.mp3?ref=youtube.com',
+      );
+
+      expect(result.text, 'lecture transcript');
+      expect(result.extractionMethod, 'whisper_api');
+      pipeline.dispose();
+    });
+
+    test('notyoutube.com host is not treated as YouTube (#1108)', () async {
+      var chatCalls = 0;
+      final llm = _FakeLlmService(
+        onChat: () async {
+          chatCalls++;
+          return Result.success('not youtube llm transcript');
+        },
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value([]),
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        llmService: llm,
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        llmService: llm,
+        httpClient: mockClient,
+      );
+
+      // Without ASR the audio URL falls through to the extractor LLM path;
+      // the YouTube path would return empty without consulting the LLM.
+      final result = await pipeline.transcribe(
+        rawContent: 'https://notyoutube.com/watch?v=abc123',
+      );
+
+      expect(result.text, 'not youtube llm transcript');
+      expect(chatCalls, 1);
       pipeline.dispose();
     });
   });
