@@ -57,14 +57,15 @@ class LessonAgentService {
         : const <String>{};
 
     try {
-      final blocks = await _generateLessonBlocks(subjectId, topicId, topicTitle, localeName, feature, taskType);
+      final blocks = await _generateLessonBlocks(subjectId, topicTitle, localeName, feature, taskType);
 
+      final lessonId = const Uuid().v4();
       final lesson = Lesson(
-        id: const Uuid().v4(),
+        id: lessonId,
         subjectId: subjectId,
         title: topicTitle,
         topicId: topicId,
-        blocks: blocks,
+        blocks: _withOwnerIds(blocks, lessonId, subjectId),
         difficulty: 3,
         generatedBy: GeneratedBy.ai,
         createdAt: DateTime.now(),
@@ -102,9 +103,21 @@ class LessonAgentService {
     }
   }
 
+  // Blocks are stamped with placeholder owner ids while parsing; the
+  // owning Lesson id only exists once the Lesson is constructed, so
+  // backfill the real lesson/subject ids before persisting (#842).
+  List<LessonBlock> _withOwnerIds(
+    List<LessonBlock> blocks,
+    String lessonId,
+    String subjectId,
+  ) {
+    return blocks
+        .map((b) => b.copyWith(lessonId: lessonId, subjectId: subjectId))
+        .toList();
+  }
+
   Future<List<LessonBlock>> _generateLessonBlocks(
     String subjectId,
-    String topicId,
     String topicTitle,
     String localeName,
     String feature,
@@ -122,165 +135,224 @@ class LessonAgentService {
 
     if (result.isFailure || result.data == null) {
       _logger.w('LLM lesson generation failed: ${result.error}');
-      return _fallbackBlocks(subjectId, topicId, topicTitle, localeName);
+      return _fallbackBlocks(subjectId, topicTitle, localeName);
     }
 
     final blocks = _parseBlocks(result.data!, subjectId);
     if (blocks.isEmpty) {
-      return _fallbackBlocks(subjectId, topicId, topicTitle, localeName);
+      return _fallbackBlocks(subjectId, topicTitle, localeName);
     }
 
-    return blocks.map((b) => b.copyWith(lessonId: topicId)).toList();
+    return blocks;
   }
 
   List<LessonBlock> _parseBlocks(String llmResponse, String subjectId) {
-    try {
-      // Unwrap only an outer JSON fence. Slide content can contain its own
-      // Markdown fences for plots, diagrams and formulas.
-      final fenced = RegExp(
-        r'^```(?:json)?\s*\n(.*)\n\s*```$',
-        caseSensitive: false,
-        dotAll: true,
-      ).firstMatch(llmResponse.trim());
-      final data = jsonDecode(fenced?[1] ?? llmResponse);
-      if (data is List) {
-        return data.map((item) => _parseBlock(item, subjectId)).whereType<LessonBlock>().toList();
-      }
-      if (data is Map && data.containsKey('blocks')) {
-        return (data['blocks'] as List).map((item) => _parseBlock(item, subjectId)).whereType<LessonBlock>().toList();
-      }
-    } catch (e) {
-      _logger.w('Failed to parse LLM lesson blocks, trying text fallback', e);
+    final trimmed = llmResponse.trim();
+    if (trimmed.isEmpty) return const [];
+
+    // Candidate JSON payloads, in priority order (#947):
+    // 1. a fence wrapping the whole response (any language tag; greedy so
+    //    slide content may itself contain Markdown fences for plots),
+    // 2. any fenced block anywhere in surrounding prose,
+    // 3. the first balanced JSON array/object extracted from prose.
+    final candidates = <String>[];
+    void addCandidate(String? value) {
+      final candidate = value?.trim();
+      if (candidate == null || candidate.isEmpty) return;
+      if (!candidates.contains(candidate)) candidates.add(candidate);
     }
 
-    return _parseBlocksFromText(llmResponse, subjectId);
+    final anchored = RegExp(
+      r'^```[\w-]*\s*\n(.*)\n\s*```$',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(trimmed);
+    addCandidate(anchored?.group(1));
+
+    String? firstFence;
+    for (final match in RegExp(
+      r'```[\w-]*\s*\n(.*?)```',
+      caseSensitive: false,
+      dotAll: true,
+    ).allMatches(trimmed)) {
+      firstFence ??= match.group(1);
+      addCandidate(match.group(1));
+    }
+
+    for (final candidate in _extractBalancedJsonCandidates(trimmed)) {
+      addCandidate(candidate);
+    }
+
+    Object? lastError;
+    for (final candidate in candidates) {
+      try {
+        final data = jsonDecode(candidate);
+        if (data is List) {
+          return data
+              .map((item) => _parseBlock(item, subjectId))
+              .whereType<LessonBlock>()
+              .toList();
+        }
+        if (data is Map && data['blocks'] is List) {
+          return (data['blocks'] as List)
+              .map((item) => _parseBlock(item, subjectId))
+              .whereType<LessonBlock>()
+              .toList();
+        }
+        // Valid JSON but scalar / without a blocks list: unparseable.
+        // Return empty so callers use localized fallback blocks instead
+        // of persisting the raw response (e.g. the literal `null`).
+        _logger.w(
+          'LLM lesson JSON has unexpected shape (expected a block list), using fallback',
+        );
+        return const [];
+      } catch (e) {
+        lastError = e;
+        continue;
+      }
+    }
+
+    // The whole response may itself be scalar JSON (`null`, `42`, ...),
+    // which has no fence/brackets and so was not a candidate above.
+    try {
+      jsonDecode(trimmed);
+      _logger.w('LLM lesson JSON is scalar/unexpected shape, using fallback');
+      return const [];
+    } catch (e) {
+      lastError = e;
+    }
+
+    _logger.w(
+      'Failed to parse LLM lesson blocks, trying text fallback',
+      lastError,
+    );
+    // Reuse the unwrapped fence content for the text fallback (#947)
+    // rather than persisting prose + fences as one raw-text block.
+    final textSource = anchored?.group(1) ?? firstFence ?? llmResponse;
+    return _parseBlocksFromText(textSource, subjectId);
+  }
+
+  /// Extracts balanced `[...]` / `{...}` substrings from [text], respecting
+  /// JSON string literals, so prose-wrapped JSON can still be decoded.
+  List<String> _extractBalancedJsonCandidates(String text) {
+    final results = <String>[];
+    var start = 0;
+    while (start < text.length) {
+      final opening = text[start];
+      if (opening != '[' && opening != '{') {
+        start++;
+        continue;
+      }
+      final stack = <String>[];
+      var inString = false;
+      var escaped = false;
+      var end = -1;
+      for (var i = start; i < text.length; i++) {
+        final char = text[i];
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (char == '\\') {
+            escaped = true;
+          } else if (char == '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (char == '"') {
+          inString = true;
+        } else if (char == '[') {
+          stack.add(']');
+        } else if (char == '{') {
+          stack.add('}');
+        } else if (char == ']' || char == '}') {
+          if (stack.isEmpty || stack.last != char) {
+            end = -1;
+            break;
+          }
+          stack.removeLast();
+          if (stack.isEmpty) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end >= start) {
+        results.add(text.substring(start, end + 1));
+        start = end + 1;
+      } else {
+        start++;
+      }
+    }
+    return results;
   }
 
   List<LessonBlock> _parseBlocksFromText(String text, String subjectId) {
+    const markerTypes = <String, LessonBlockType>{
+      'slide': LessonBlockType.slide,
+      'quiz': LessonBlockType.quiz,
+      'exercise': LessonBlockType.exercise,
+      'summary': LessonBlockType.summary,
+      'example': LessonBlockType.example,
+      'visual': LessonBlockType.visual,
+      'analogy': LessonBlockType.analogy,
+    };
+    // Hash markers may omit the colon (`#slide Intro`); bare markers
+    // require a colon (`slide: Intro`) as before (#948).
+    final markerRe = RegExp(
+      r'^(?:#(slide|quiz|exercise|summary|example|visual|analogy)(?:\s*:\s*|\s+|$)'
+      r'|(slide|quiz|exercise|summary|example|visual|analogy)\s*:\s*)',
+      caseSensitive: false,
+    );
+    final fenceRe = RegExp(r'^```[\w-]*$');
+
     final blocks = <LessonBlock>[];
-    final lines = text.split('\n');
     var order = 0;
     final buffer = StringBuffer();
-
     LessonBlockType? currentType;
 
-    for (final line in lines) {
-      final trimmed = line.normalized;
-      if (trimmed.startsWith('#slide') || trimmed.startsWith('slide:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.slide;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?slide:\s*', caseSensitive: false), ''));
-      } else if (trimmed.startsWith('#quiz') || trimmed.startsWith('quiz:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.quiz;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?quiz:\s*', caseSensitive: false), ''));
-      } else if (trimmed.startsWith('#exercise') || trimmed.startsWith('exercise:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.exercise;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?exercise:\s*', caseSensitive: false), ''));
-      } else if (trimmed.startsWith('#summary') || trimmed.startsWith('summary:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.summary;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?summary:\s*', caseSensitive: false), ''));
-      } else if (trimmed.startsWith('#example') || trimmed.startsWith('example:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.example;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?example:\s*', caseSensitive: false), ''));
-      } else if (trimmed.startsWith('#visual') || trimmed.startsWith('visual:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.visual;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?visual:\s*', caseSensitive: false), ''));
-      } else if (trimmed.startsWith('#analogy') || trimmed.startsWith('analogy:')) {
-        if (currentType != null && buffer.isNotEmpty) {
-          blocks.add(LessonBlock(
-            id: const Uuid().v4(),
-            subjectId: subjectId,
-            lessonId: '',
-            type: currentType,
-            content: buffer.toString().trim(),
-            order: order++,
-          ));
-          buffer.clear();
-        }
-        currentType = LessonBlockType.analogy;
-        buffer.writeln(line.replaceFirst(RegExp(r'^#?analogy:\s*', caseSensitive: false), ''));
+    void flush() {
+      if (currentType == null) return;
+      final content = buffer.toString().trim();
+      buffer.clear();
+      if (content.isEmpty) return;
+      blocks.add(
+        LessonBlock(
+          id: const Uuid().v4(),
+          subjectId: subjectId,
+          lessonId: '',
+          type: currentType,
+          content: content,
+          order: order++,
+        ),
+      );
+    }
+
+    for (final line in text.split('\n')) {
+      final trimmed = line.trim();
+      // Ignore fence-only lines so an outer ``` fence is not glued to
+      // the first/last block (#948).
+      if (fenceRe.hasMatch(trimmed.normalized)) continue;
+
+      final marker = markerRe.firstMatch(trimmed);
+      final markerName = marker == null
+          ? null
+          : (marker.group(1) ?? marker.group(2))?.normalized;
+      final markerType = markerName == null ? null : markerTypes[markerName];
+      if (marker != null && markerType != null) {
+        flush();
+        currentType = markerType;
+        // Strip the marker from the trimmed line (preserving case) so
+        // indented and colon-less markers do not leak into content.
+        final remainder = trimmed.substring(marker.end).trim();
+        if (remainder.isNotEmpty) buffer.writeln(remainder);
       } else {
         currentType ??= LessonBlockType.text;
         buffer.writeln(line);
       }
     }
 
-    if (buffer.isNotEmpty && currentType != null) {
-      blocks.add(LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: currentType,
-        content: buffer.toString().trim(),
-        order: order,
-      ));
-    }
-
+    flush();
     return blocks;
   }
 
@@ -306,13 +378,15 @@ class LessonAgentService {
     }
   }
 
-  List<LessonBlock> _fallbackBlocks(String subjectId, String topicId, String topicTitle, String localeName) {
+  List<LessonBlock> _fallbackBlocks(String subjectId, String topicTitle, String localeName) {
     final l10n = lookupAppLocalizations(Locale(localeName));
+    // lessonId is a placeholder here; callers backfill the real lesson
+    // id via _withOwnerIds once the Lesson exists (#842).
     return [
       LessonBlock(
         id: const Uuid().v4(),
         subjectId: subjectId,
-        lessonId: topicId,
+        lessonId: '',
         type: LessonBlockType.text,
         content: '${l10n.lessonFallbackTitle}: $topicTitle',
         order: 0,
@@ -320,7 +394,7 @@ class LessonAgentService {
       LessonBlock(
         id: const Uuid().v4(),
         subjectId: subjectId,
-        lessonId: topicId,
+        lessonId: '',
         type: LessonBlockType.text,
         content: l10n.lessonFallbackContent(topicTitle),
         order: 1,
@@ -360,12 +434,13 @@ class LessonAgentService {
     final blocks = _parseBlocks(result.data!, subjectId);
     if (blocks.isEmpty) return null;
 
+    final lessonId = const Uuid().v4();
     final lesson = Lesson(
-      id: const Uuid().v4(),
+      id: lessonId,
       subjectId: subjectId,
       title: topicTitle,
       topicId: topicId,
-      blocks: blocks,
+      blocks: _withOwnerIds(blocks, lessonId, subjectId),
       generatedBy: GeneratedBy.ai,
       createdAt: DateTime.now(),
       // Source-grounded lessons are AI-generated and unreviewed until

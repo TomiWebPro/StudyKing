@@ -912,6 +912,98 @@ void main() {
       });
     });
 
+    group('#842 block owner ids', () {
+      ChatHandler chapterHandler({bool failChapter = false}) {
+        return ({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(
+              jsonEncode({
+                'chapters': [
+                  {
+                    'title': 'Ch1',
+                    'sections': [],
+                    'startIndex': 0,
+                    'endIndex': 50,
+                  },
+                ],
+              }),
+            );
+          }
+          if (feature == 'slide_deck_chapter') {
+            if (failChapter) return Result.failure('chapter LLM failed');
+            return Result.success(
+              jsonEncode([
+                {
+                  'slideType': 'concept',
+                  'content': 'Concept',
+                  'sectionTitle': '',
+                  'sectionOrder': 0,
+                },
+              ]),
+            );
+          }
+          return Result.success('');
+        };
+      }
+
+      test('every block references its owning lesson and subject', () async {
+        fakeLlm.setHandler(chapterHandler());
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final lessons = result.data!;
+        expect(lessons.length, 2);
+        for (final lesson in lessons) {
+          expect(lesson.blocks, isNotEmpty);
+          for (final block in lesson.blocks) {
+            expect(block.lessonId, lesson.id);
+            expect(block.lessonId, isNot('topic-1'));
+            expect(block.lessonId, isNotEmpty);
+            expect(block.subjectId, 'sub-1');
+          }
+        }
+        // The TOC block references the TOC lesson id specifically.
+        final toc = lessons.first;
+        expect(toc.blocks.single.lessonId, toc.id);
+      });
+
+      test('fallback slide blocks also carry owning ids', () async {
+        fakeLlm.setHandler(chapterHandler(failChapter: true));
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        for (final lesson in result.data!) {
+          for (final block in lesson.blocks) {
+            expect(block.lessonId, lesson.id);
+            expect(block.subjectId, 'sub-1');
+          }
+        }
+      });
+    });
+
     group('SlideDeckStyle', () {
       test('has all expected values', () {
         expect(SlideDeckStyle.values.length, 3);
