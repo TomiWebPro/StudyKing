@@ -145,6 +145,36 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
+class _FailingMasteryRecorder extends MasteryRecorder {
+  _FailingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionMasteryRepo: QuestionMasteryStateRepository(),
+    questionRepo: QuestionRepository(),
+  );
+
+  bool shouldFail = true;
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    if (shouldFail) return Result.failure('mastery write failed');
+    return Result.success(null);
+  }
+}
+
 class _DeterministicExamSessionService extends ExamSessionService {
   final SessionRepository _repo;
   _DeterministicExamSessionService({
@@ -255,6 +285,7 @@ Widget _buildTestApp({
   required List<Question> questions,
   NavigatorObserver? observer,
   QuestionRepository? questionRepository,
+  MasteryRecorder? masteryRecorder,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
   final fakeSessionRepo = _FakeSessionRepository();
@@ -271,7 +302,7 @@ Widget _buildTestApp({
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
-      masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+      masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
     ],
     child: MaterialApp(
@@ -949,6 +980,58 @@ void main() {
           await tester.ensureVisible(find.text('Because of reason'));
           await tester.pump();
           expect(find.text('Because of reason'), findsOneWidget);
+        });
+      });
+
+      group('mastery failure path (#453)', () {
+        testWidgets('failed mastery write is not recorded and submit can be retried',
+            (tester) async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          try {
+            final recorder = _FailingMasteryRecorder();
+            await tester.pumpWidget(_buildTestApp(
+              questions: [_typedQuestion(id: 'q1')],
+              masteryRecorder: recorder,
+            ));
+            await tester.pumpAndSettle();
+            await _startExam(tester);
+            await tester.pumpAndSettle();
+
+            await tester.ensureVisible(find.byType(TextField));
+            await tester.pump();
+            await tester.enterText(find.byType(TextField), 'Answer q1');
+            await tester.pump();
+            await tester.tap(find.text('Submit Answer'));
+            await tester.pumpAndSettle();
+
+            // The failure is logged and surfaced, but the result is not
+            // recorded: no feedback is shown and Submit stays enabled.
+            expect(
+              logs.where((l) =>
+                  l.contains('[W]') &&
+                  l.contains('Failed to record mastery attempt')),
+              isNotEmpty,
+            );
+            expect(find.byType(SnackBar), findsOneWidget);
+            expect(find.text('Correct!'), findsNothing);
+            expect(find.text('Incorrect'), findsNothing);
+            expect(recorder.attempts, 1);
+
+            // Retry with a healthy recorder: the single result is
+            // recorded and feedback is shown.
+            recorder.shouldFail = false;
+            await tester.tap(find.text('Submit Answer'));
+            await tester.pumpAndSettle();
+
+            expect(recorder.attempts, 2);
+            expect(find.text('Correct!'), findsWidgets);
+          } finally {
+            debugPrint = original;
+          }
         });
       });
     });
