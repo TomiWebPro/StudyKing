@@ -1,10 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+
+import 'planner_service_test_helpers.dart' show FakeSessionRepository;
 
 class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool suggestFailure = false;
@@ -48,9 +52,10 @@ class FakePlannerService extends PlannerService {
   bool throwOnCancel = false;
   bool throwOnRegenerate = false;
 
-  FakePlannerService()
+  FakePlannerService({SessionRepository? sessionRepo})
       : super(
           planOrchestrator: _FakePlanAdherenceOrchestrator(),
+          sessionRepo: sessionRepo,
         );
 
   @override
@@ -282,7 +287,26 @@ void main() {
       });
 
       group('reschedule', () {
-        test('executes reschedule with sessionId, cancels old then schedules new', () async {
+        late FakeSessionRepository sessionRepo;
+
+        Session originalSession() => Session(
+              id: 'session-1',
+              studentId: 'student-1',
+              subjectId: 'subject-1',
+              topicId: 'topic-1',
+              startTime: DateTime(2026, 6, 1, 10),
+              plannedDurationMinutes: 60,
+            );
+
+        setUp(() async {
+          sessionRepo = FakeSessionRepository();
+          await sessionRepo.save('session-1', originalSession());
+          plannerService = FakePlannerService(sessionRepo: sessionRepo);
+          executor = ActionExecutor(plannerService: plannerService);
+        });
+
+        test('executes reschedule with sessionId, cancels old then schedules new',
+            () async {
           final action = createAction(
             actionType: 'reschedule',
             payload: {
@@ -302,7 +326,62 @@ void main() {
           expect(plannerService.lastDurationMinutes, 60);
         });
 
-        test('returns failure when topicId is missing in reschedule', () async {
+        test('resolves session id from the action when payload lacks it',
+            () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+              'durationMinutes': 60,
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isTrue);
+          expect(plannerService.cancelCalled, isTrue);
+          expect(plannerService.lastSessionId, 'session-1');
+          expect(plannerService.scheduleCalled, isTrue);
+        });
+
+        test('returns failure without cancelling when original is missing',
+            () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'gone-session',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('treats cancel success(false) as failure without scheduling',
+            () async {
+          plannerService.cancelResult = false;
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isTrue);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('validates payload before cancelling the original', () async {
           final action = createAction(
             actionType: 'reschedule',
             payload: {
@@ -313,9 +392,33 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
         });
 
-        test('returns failure when scheduledTime is invalid in reschedule', () async {
+        test('restores the original when the replacement fails to book',
+            () async {
+          plannerService.scheduleShouldFail = true;
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isTrue);
+          final restored = (await sessionRepo.get('session-1')).data;
+          expect(restored, isNotNull);
+          expect(restored!.completed, isFalse);
+          expect(restored.topicId, 'topic-1');
+        });
+
+        test('returns failure when scheduledTime is invalid in reschedule',
+            () async {
           final action = createAction(
             actionType: 'reschedule',
             payload: {
@@ -327,6 +430,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
         });
 
         test('returns failure when cancelLesson throws', () async {

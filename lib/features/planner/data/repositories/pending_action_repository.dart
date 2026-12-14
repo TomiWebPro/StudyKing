@@ -56,6 +56,51 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     }
   }
 
+  /// Atomically claims a pending action for execution.
+  ///
+  /// Only a `pending` action transitions to `executing`; returns
+  /// `success(false)` when the action is missing or already handled, so a
+  /// second accept of the same action can never re-execute it. Call
+  /// [releaseClaim] when execution fails so the action becomes retryable.
+  Future<Result<bool>> claimPendingAction(String id) async {
+    try {
+      final action = box.get(id);
+      if (action == null || action.status != 'pending') {
+        return Result.success(false);
+      }
+      final result =
+          await super.save(id, action.copyWith(status: 'executing'));
+      if (result.isFailure) {
+        _logger.w('Failed to claim pending action $id', result.error);
+        return Result.failure(result.error);
+      }
+      return Result.success(true);
+    } catch (e) {
+      _logger.w('Failed to claim pending action $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Releases a previously claimed action back to `pending` so a failed
+  /// execution can be retried. No-op unless the action is `executing`.
+  Future<Result<void>> releaseClaim(String id) async {
+    try {
+      final action = box.get(id);
+      if (action == null || action.status != 'executing') {
+        return Result.success(null);
+      }
+      final result =
+          await super.save(id, action.copyWith(status: 'pending'));
+      if (result.isFailure) {
+        _logger.w('Failed to release claim on pending action $id', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to release claim on pending action $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> clearAll(String studentId) async {
     try {
       final actions = filterBy((a) => a.studentId, studentId);

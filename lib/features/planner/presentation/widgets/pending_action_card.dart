@@ -9,12 +9,14 @@ class PendingActionCard extends StatelessWidget {
   final PendingActionModel action;
   final VoidCallback onAccept;
   final VoidCallback onDismiss;
+  final bool isAccepting;
 
   const PendingActionCard({
     super.key,
     required this.action,
     required this.onAccept,
     required this.onDismiss,
+    this.isAccepting = false,
   });
 
   @override
@@ -59,10 +61,19 @@ class PendingActionCard extends StatelessWidget {
               button: true,
               label: l10n.accept,
               child: IconButton(
-                icon: Icon(Icons.check_circle,
-                    color: theme.colorScheme.primary),
+                icon: isAccepting
+                    ? SizedBox(
+                        width: AppIconSize.action,
+                        height: AppIconSize.action,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    : Icon(Icons.check_circle,
+                        color: theme.colorScheme.primary),
                 tooltip: l10n.accept,
-                onPressed: onAccept,
+                onPressed: isAccepting ? null : onAccept,
               ),
             ),
             Semantics(

@@ -64,6 +64,7 @@ class PlannerState {
   final List<Session> missedLessons;
   final AdherenceDeviation? adherenceDeviation;
   final int activeTab;
+  final Set<String> acceptingActionIds;
 
   const PlannerState({
     this.plan,
@@ -77,6 +78,7 @@ class PlannerState {
     this.missedLessons = const [],
     this.adherenceDeviation,
     this.activeTab = 0,
+    this.acceptingActionIds = const {},
   });
 
   PlannerState copyWith({
@@ -91,6 +93,7 @@ class PlannerState {
     List<Session>? missedLessons,
     AdherenceDeviation? adherenceDeviation,
     int? activeTab,
+    Set<String>? acceptingActionIds,
   }) {
     return PlannerState(
       plan: plan ?? this.plan,
@@ -104,6 +107,7 @@ class PlannerState {
       missedLessons: missedLessons ?? this.missedLessons,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       activeTab: activeTab ?? this.activeTab,
+      acceptingActionIds: acceptingActionIds ?? this.acceptingActionIds,
     );
   }
 
@@ -472,6 +476,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   }
 
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
+    // Drop double-taps while an accept is in flight so one action can never
+    // execute twice; the service adds its own claim for the same reason.
+    if (state.acceptingActionIds.contains(actionId)) return;
+    state = state.copyWith(
+      acceptingActionIds: {...state.acceptingActionIds, actionId},
+    );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
@@ -483,6 +493,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       state = state.copyWith(error: l10n.failedToAcceptAction);
+    } finally {
+      // copyWith clears messages when they are not passed; preserve them.
+      final error = state.error;
+      final successMessage = state.successMessage;
+      state = state.copyWith(
+        error: error,
+        successMessage: successMessage,
+        acceptingActionIds: state.acceptingActionIds
+            .where((id) => id != actionId)
+            .toSet(),
+      );
     }
   }
 
@@ -558,6 +579,13 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         startTime: scheduledTime,
         durationMinutes: durationMinutes,
       );
+      if (hasConflictResult.isFailure) {
+        _logger.w(
+          'Blocking booking: conflict check failed: ${hasConflictResult.error}',
+        );
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       if (hasConflictResult.data ?? false) {
         state = state.copyWith(error: l10n.timeConflict);
         return false;

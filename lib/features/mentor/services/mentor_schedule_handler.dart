@@ -94,17 +94,29 @@ class MentorScheduleHandler {
   }
 
   Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+
     String? topicId;
     String? subjectId;
     if (proposal.topicTitle.isNotEmpty && proposal.topicTitle != 'general') {
       await _database.topicRepository.init();
       final allTopicsResult = await _database.topicRepository.getAll();
       final allTopics = allTopicsResult.data ?? [];
-      final match = allTopics.where(
-        (t) => t.title.normalized.contains(proposal.topicTitle.normalized),
-      ).firstOrNull;
-      topicId = match?.id;
-      subjectId = match?.subjectId;
+      final normalizedTitle = proposal.topicTitle.normalized;
+      final matches = allTopics
+          .where((t) => t.title.normalized == normalizedTitle)
+          .toList();
+      if (matches.length != 1) {
+        final msg = l10n.mentorScheduleFail;
+        await _memory.addAssistantMessage(msg);
+        _logger.w(
+          'Topic "${proposal.topicTitle}" matched ${matches.length} topics; '
+          'refusing to book without a unique match',
+        );
+        return Result.failure(msg);
+      }
+      topicId = matches.single.id;
+      subjectId = matches.single.subjectId;
     }
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
@@ -112,7 +124,14 @@ class MentorScheduleHandler {
       durationMinutes: proposal.durationMinutes,
     );
 
-    final l10n = lookupAppLocalizations(Locale(_localeName));
+    if (hasConflictResult.isFailure) {
+      final msg = l10n.mentorScheduleFail;
+      await _memory.addAssistantMessage(msg);
+      _logger.w(
+        'Conflict check failed; blocking booking: ${hasConflictResult.error}',
+      );
+      return Result.failure(msg);
+    }
 
     if (hasConflictResult.data ?? false) {
       final existingLessonsResult = await _plannerService.getScheduledLessons();
@@ -126,10 +145,20 @@ class MentorScheduleHandler {
       return Result.failure(msg);
     }
 
+    if (topicId == null || subjectId == null) {
+      final msg = l10n.mentorScheduleFail;
+      await _memory.addAssistantMessage(msg);
+      _logger.w(
+        'No topic match for "${proposal.topicTitle}"; '
+        'refusing to book a session with empty ids',
+      );
+      return Result.failure(msg);
+    }
+
     final successResult = await _plannerService.scheduleLesson(
-      topicId: topicId ?? '',
+      topicId: topicId,
       topicTitle: proposal.topicTitle,
-      subjectId: subjectId ?? '',
+      subjectId: subjectId,
       scheduledTime: proposal.proposedTime,
       durationMinutes: proposal.durationMinutes,
     );
@@ -200,6 +229,16 @@ class MentorScheduleHandler {
       excludeSessionId: sessionId,
     );
 
+    if (hasConflictResult.isFailure) {
+      final msg = lookupAppLocalizations(Locale(_localeName)).mentorScheduleFail;
+      await _memory.addSystemMessage(msg);
+      _logger.w(
+        'Conflict check failed for reschedule of $sessionId; '
+        'blocking booking: ${hasConflictResult.error}',
+      );
+      return Result.failure(msg);
+    }
+
     if (hasConflictResult.data ?? false) {
       final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNoFreeSlot(
         session.topicTitle,
@@ -216,6 +255,7 @@ class MentorScheduleHandler {
       topicTitle: session.topicTitle,
       sessionId: sessionId,
       payload: {
+        'sessionId': sessionId,
         'topicId': session.topicId,
         'subjectId': session.subjectId,
         'scheduledTime': nextFree.toIso8601String(),

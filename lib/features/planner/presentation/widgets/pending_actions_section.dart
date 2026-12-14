@@ -31,6 +31,7 @@ class PendingActionsSection extends ConsumerWidget {
           const SizedBox(height: 8),
           ...actions.map((action) => PendingActionCard(
                 action: action,
+                isAccepting: state.acceptingActionIds.contains(action.id),
                 onAccept: () => ref
                     .read(plannerProvider.notifier)
                     .acceptPendingAction(action.id, l10n),

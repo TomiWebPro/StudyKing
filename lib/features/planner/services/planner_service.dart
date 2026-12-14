@@ -86,6 +86,7 @@ class PlannerService {
   final String _localeName;
   final NotificationService? _notificationService;
   ActionExecutor? _actionExecutor;
+  final Set<String> _acceptInFlight = {};
 
   ActionExecutor get actionExecutor {
     _actionExecutor ??= ActionExecutor(plannerService: this);
@@ -609,6 +610,15 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    if (topicId.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'Refusing to schedule lesson with empty ids: '
+        'topicId="$topicId" subjectId="$subjectId"',
+      );
+      return Result.failure(
+        'topicId and subjectId are required to schedule a lesson',
+      );
+    }
     try {
       await sessionRepo.init();
       final session = Session(
@@ -834,6 +844,19 @@ class PlannerService {
     }
   }
 
+  /// Returns the session with [sessionId], or `null` when it does not exist.
+  /// Used to snapshot a session before a destructive reschedule so the
+  /// original can be restored if the replacement fails to book.
+  Future<Result<Session?>> getSession(String sessionId) async {
+    try {
+      await sessionRepo.init();
+      return await sessionRepo.get(sessionId);
+    } catch (e) {
+      _logger.w('Failed to get session $sessionId', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();
@@ -952,31 +975,58 @@ class PlannerService {
   }
 
   Future<Result<bool>> acceptPendingAction(String actionId) async {
+    if (!_acceptInFlight.add(actionId)) {
+      _logger.w('Ignoring duplicate accept for pending action: $actionId');
+      return Result.success(false);
+    }
     try {
       await pendingActionRepo.init();
       final actionResult = await pendingActionRepo.get(actionId);
       final action = actionResult.data;
       if (action == null) return Result.success(false);
+      if (action.status != 'pending') {
+        _logger.w(
+          'Pending action $actionId already handled (status=${action.status})',
+        );
+        return Result.success(false);
+      }
+      final claimResult =
+          await pendingActionRepo.claimPendingAction(actionId);
+      if (claimResult.isFailure) {
+        _logger.w(
+          'Failed to claim pending action: $actionId',
+          claimResult.error,
+        );
+        return Result.failure(claimResult.error);
+      }
+      if (!(claimResult.data ?? false)) return Result.success(false);
       final executedResult = await actionExecutor.execute(action);
       if (executedResult.isFailure) {
         _logger.w('Failed to execute pending action: ${executedResult.error}');
+        await pendingActionRepo.releaseClaim(actionId);
         return Result.failure(executedResult.error);
       }
       final executed = executedResult.data ?? false;
       if (executed) {
-        final completedResult = await pendingActionRepo.markCompleted(actionId);
+        final completedResult =
+            await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
           _logger.w(
             'Failed to mark pending action completed: $actionId',
             completedResult.error,
           );
+          await pendingActionRepo.releaseClaim(actionId);
           return Result.failure(completedResult.error);
         }
+      } else {
+        await pendingActionRepo.releaseClaim(actionId);
       }
       return Result.success(executed);
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       return Result.failure(e.toString());
+    } finally {
+      _acceptInFlight.remove(actionId);
     }
   }
 
@@ -1006,7 +1056,10 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w('hasSchedulingConflict failed: ${result.error}');
+        return Result.failure(result.error);
+      }
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       for (final session in sessions) {

@@ -232,6 +232,25 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<bool>> claimPendingAction(String id) async {
+    final action = _actions[id];
+    if (action == null || action.status != 'pending') {
+      return Result.success(false);
+    }
+    _actions[id] = action.copyWith(status: 'executing');
+    return Result.success(true);
+  }
+
+  @override
+  Future<Result<void>> releaseClaim(String id) async {
+    final action = _actions[id];
+    if (action != null && action.status == 'executing') {
+      _actions[id] = action.copyWith(status: 'pending');
+    }
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     if (throwOnMarkRejected) throw Exception('mark rejected error');
     if (failOnMarkRejected) {

@@ -273,6 +273,38 @@ void main() {
       final result = await repo.hasPending('test');
       expect(result.isFailure, isTrue);
     });
+
+    test('claimPendingAction returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.claimPendingAction('any');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('releaseClaim returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.releaseClaim('any');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('claimPendingAction returns failure when the write fails', () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.claimPendingAction('a1');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('releaseClaim returns failure when the write fails', () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.releaseClaim('a1');
+      expect(result.isFailure, isTrue);
+    });
   });
 
   group('write failure propagation', () {
@@ -377,6 +409,32 @@ void main() {
     test('hasPending returns false when only completed actions exist', () async {
       await repository.create(createTestAction(id: 'hp2', studentId: 's1', status: 'completed'));
       expect((await repository.hasPending('s1')).data, isFalse);
+    });
+
+    test('claimPendingAction claims a pending action once', () async {
+      await repository.create(createTestAction(id: 'c1', studentId: 's1'));
+      expect((await repository.claimPendingAction('c1')).data, isTrue);
+      expect((await repository.get('c1')).data?.status, 'executing');
+      expect((await repository.claimPendingAction('c1')).data, isFalse);
+    });
+
+    test('claimPendingAction returns false for missing action', () async {
+      expect((await repository.claimPendingAction('missing')).data, isFalse);
+    });
+
+    test('releaseClaim returns a claimed action to pending', () async {
+      await repository.create(createTestAction(id: 'c2', studentId: 's1'));
+      await repository.claimPendingAction('c2');
+      await repository.releaseClaim('c2');
+      expect((await repository.get('c2')).data?.status, 'pending');
+      expect((await repository.claimPendingAction('c2')).data, isTrue);
+    });
+
+    test('releaseClaim is a no-op for non-claimed actions', () async {
+      await repository.create(createTestAction(id: 'c3', studentId: 's1'));
+      await repository.releaseClaim('c3');
+      expect((await repository.get('c3')).data?.status, 'pending');
+      await repository.releaseClaim('missing');
     });
   });
 }

@@ -301,6 +301,25 @@ class _FakePendingActionRepo extends PendingActionRepository {
   }
 
   @override
+  Future<Result<bool>> claimPendingAction(String id) async {
+    final action = _actions[id];
+    if (action == null || action.status != 'pending') {
+      return Result.success(false);
+    }
+    _actions[id] = action.copyWith(status: 'executing');
+    return Result.success(true);
+  }
+
+  @override
+  Future<Result<void>> releaseClaim(String id) async {
+    final action = _actions[id];
+    if (action != null && action.status == 'executing') {
+      _actions[id] = action.copyWith(status: 'pending');
+    }
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _actions[id];
     if (action != null) {
@@ -1287,6 +1306,31 @@ void main() {
 
         expect(notifier.currentState.error, 'Failed to execute action — missing parameters');
         expect(notifier.currentState.successMessage, isNull);
+      });
+
+      test('concurrent accepts execute only once and clear the guard', () async {
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-6',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+
+        await Future.wait([
+          notifier.acceptPendingAction('action-6', l10n),
+          notifier.acceptPendingAction('action-6', l10n),
+        ]);
+
+        expect((await sessionRepo.getAll()).data, hasLength(1));
+        expect((await pendingActionRepo.get('action-6')).data?.status, 'completed');
+        expect(notifier.currentState.acceptingActionIds, isEmpty);
       });
     });
 

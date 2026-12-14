@@ -288,7 +288,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         excludeSessionId: widget.excludeSessionId,
       );
       if (mounted) {
-        setState(() => _hasConflict = conflictResult.data ?? false);
+        if (conflictResult.isFailure) {
+          _logger.w(
+            'Conflict check failed; blocking booking',
+            conflictResult.error,
+          );
+        }
+        setState(() => _hasConflict =
+            conflictResult.isFailure || (conflictResult.data ?? false));
       }
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
