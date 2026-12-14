@@ -758,6 +758,31 @@ void main() {
       expect(day.targetMinutes, 300);
     });
 
+    test('clamps out-of-range hours into the validated 1-8 range before '
+        'persisting', () async {
+      await planRepo.savePlan(twoSubjectPlan());
+
+      final high = await service.updateSyllabusGoalHours('math', 10.0);
+      expect(high.isSuccess, isTrue);
+      var plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math').targetHoursPerDay,
+        8,
+      );
+      // (8 + 1) h = 540 min.
+      expect(plan.targetMinutesPerDay, 540.0);
+
+      final low = await service.updateSyllabusGoalHours('physics', 0.0);
+      expect(low.isSuccess, isTrue);
+      plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'physics').targetHoursPerDay,
+        1,
+      );
+      // (8 + 1) h = 540 min.
+      expect(plan.targetMinutesPerDay, 540.0);
+    });
+
     test('returns failure when no plan exists', () async {
       final result = await service.updateSyllabusGoalHours('math', 4.0);
       expect(result.isFailure, isTrue);
