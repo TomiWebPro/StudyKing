@@ -112,15 +112,29 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _reconcileBackgroundTime() {
     if (!_service.hasActiveSession || _lastTickMs <= 0) return;
-    final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final expectedMs = nowMs - _lastTickMs;
+    // Refresh the tick timestamp even when no reconciliation happens so a
+    // second `resumed` event before the next tick cannot re-add the same
+    // background gap (#989).
+    _lastTickMs = nowMs;
     if (expectedMs > 2000) {
       final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-      final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-      _service.reconcileElapsedMs(clampedMs);
-      if (_service.elapsedMs >= maxPlannedMs) {
-        _service.completeSession();
+      // Clamp to the *remaining* planned time, not the full planned
+      // duration: capping at maxPlannedMs would let elapsed reach
+      // elapsed + planned (e.g. 20/25 min + 25 min = 45 min) (#989).
+      final remainingMs = maxPlannedMs - _service.elapsedMs;
+      final clampedRemainingMs = remainingMs < 0 ? 0 : remainingMs;
+      final clampedMs = expectedMs > clampedRemainingMs ? clampedRemainingMs : expectedMs;
+      if (clampedMs > 0) {
+        _service.reconcileElapsedMs(clampedMs);
       }
-      _checkMidSessionCap();
+      // `reconcileElapsedMs` caps elapsed at the planned duration and
+      // completes the session exactly once internally when it is
+      // reached, so do not call `completeSession()` again here (#989).
+      if (_service.hasActiveSession && _service.elapsedMs < maxPlannedMs) {
+        _checkMidSessionCap();
+      }
     }
   }
 
@@ -175,9 +189,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadSubjects() async {
     try {
-      final subjectRepo = ref.read(subjectsRepositoryProvider).valueOrNull;
-      if (subjectRepo == null) return;
+      // Await the resolved repository instead of a one-shot
+      // `valueOrNull` read: on the first Focus visit the provider is
+      // still `AsyncLoading` while `SubjectRepository.init()` runs, and
+      // giving up then left the (keep-alive) hub stuck on the empty
+      // state for the whole session (#853). An initialization failure
+      // throws here and is surfaced via `_subjectsError` below so the
+      // retry card shows instead of "No subjects yet".
+      if (ref.read(subjectsRepositoryProvider).hasError) {
+        // Retrying an errored provider rethrows its cached error;
+        // invalidate so build (and repository init) runs again.
+        ref.invalidate(subjectsRepositoryProvider);
+      }
+      final subjectRepo = await ref.read(subjectsRepositoryProvider.future);
       final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects', result.error);
+        if (mounted) {
+          setState(() => _subjectsError = true);
+        }
+        return;
+      }
       final subjects = result.data ?? [];
       if (mounted) {
         setState(() {
@@ -413,8 +445,23 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       }
 
+      // Pass the real student id: `StudyTimerService.startSession`
+      // defaults it to '', and sessions stored under '' are invisible
+      // to per-student queries (`SessionRepository.getByStudent`) and
+      // the stats built on them (#855). Resolve the async id when the
+      // synchronous value has not loaded yet on a fresh launch (#765
+      // pattern used elsewhere in this screen).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
+      if (studentId.isEmpty) {
+        _logger.w('Starting focus session without a resolved student id');
+      }
+
       final result = await _service.startSession(
         plannedDurationMinutes: _selectedMinutes,
+        studentId: studentId,
         type: SessionType.focus,
         subjectId: _selectedSubjectId.isNotEmpty
             ? _selectedSubjectId

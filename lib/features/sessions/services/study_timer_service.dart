@@ -18,6 +18,7 @@ class StudyTimerService {
   Session? _currentSession;
   int _elapsedMs = 0;
   bool _isPaused = false;
+  bool _isCompleting = false;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
@@ -55,14 +56,25 @@ class StudyTimerService {
 
   Result<void> reconcileElapsedMs(int expectedMs) {
     if (!hasActiveSession || _isPaused) return Result.success(null);
-    _elapsedMs += expectedMs;
+    // Cap elapsed at the planned duration (#989): a background gap can
+    // far exceed the remaining time, and adding it uncapped would let
+    // elapsed (and the saved `actualDurationMs`) reach twice the
+    // planned duration. Capping also makes a repeated reconcile of the
+    // same gap idempotent.
+    final plannedMs = (_currentSession!.plannedDurationMinutes ?? 25) * msPerMinute;
+    if (expectedMs > 0) {
+      _elapsedMs += expectedMs;
+      if (_elapsedMs > plannedMs) {
+        _elapsedMs = plannedMs;
+      }
+    }
     // Reset the tick clock so the next periodic tick measures only
     // post-reconcile time. Without this, `_lastTickTime` still points
     // at the tick before the (suspended) background period and the
     // next tick re-adds up to 5 s of the gap already counted here.
     _lastTickTime = _clock.now();
     final plannedSeconds = (_currentSession!.plannedDurationMinutes ?? 25) * 60;
-    if (_elapsedMs ~/ msPerSecond >= plannedSeconds) {
+    if (!_isCompleting && _elapsedMs ~/ msPerSecond >= plannedSeconds) {
       _timer?.cancel();
       completeSession();
     }
@@ -222,27 +234,54 @@ class StudyTimerService {
     if (_currentSession == null) {
       return Result.failure('No_active_session');
     }
+    // Complete exactly once (#989): a repeated background-resume
+    // reconcile (or reconcile + manual complete) can race the async
+    // save below; the second call would operate on the session the
+    // first call is clearing and crash on a null check. The flag is
+    // set synchronously, before any await, so concurrent callers see it.
+    if (_isCompleting) {
+      return Result.failure('Session_completion_in_progress');
+    }
+    _isCompleting = true;
 
     _timer?.cancel();
     final now = _clock.now();
+    // Never persist more than the planned duration (#989): elapsed can
+    // overshoot via a tick or a background-resume reconcile, and the
+    // saved `actualDurationMs` of a completed session must equal the
+    // planned duration in that case.
+    final plannedMinutes = _currentSession!.plannedDurationMinutes;
+    final plannedMs =
+        plannedMinutes != null ? plannedMinutes * msPerMinute : null;
+    final cappedElapsedMs =
+        plannedMs != null && _elapsedMs > plannedMs ? plannedMs : _elapsedMs;
     _currentSession = _currentSession!.copyWith(
       endTime: now,
-      actualDurationMs: _elapsedMs,
+      actualDurationMs: cappedElapsedMs,
       completed: true,
     );
 
-    final saveResult =
-        await _repository.save(_currentSession!.id, _currentSession!);
+    Result<void> saveResult;
+    try {
+      saveResult =
+          await _repository.save(_currentSession!.id, _currentSession!);
+    } catch (e) {
+      _isCompleting = false;
+      _logger.w('Failed to persist completed session', e);
+      rethrow;
+    }
     if (saveResult.isFailure) {
+      _isCompleting = false;
       _logger.w('Failed to persist completed session', saveResult.error);
       return Result.failure(saveResult.error);
     }
 
     final completed = _currentSession!;
-    final elapsedMs = _elapsedMs;
+    final elapsedMs = cappedElapsedMs;
     _currentSession = null;
     _elapsedMs = 0;
     _isPaused = false;
+    _isCompleting = false;
 
     // Sub-minute completions are not announced: the localized
     // body only carries whole minutes, so anything shorter would

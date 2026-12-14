@@ -30,6 +30,12 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async {
+    final list = _store.values.where((s) => s.studentId == studentId).toList();
+    return Result.success(list);
+  }
+
+  @override
   Future<Result<List<Session>>> getByDate(DateTime date) async {
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -207,6 +213,21 @@ void main() {
       test('sets elapsedMs to 0 on start', () async {
         await service.startSession(plannedDurationMinutes: 25);
         expect(service.elapsedMs, 0);
+      });
+
+      test('#855 started session is returned by getByStudent for its student', () async {
+        final session = (await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        )).data!;
+        expect(session.studentId, 'student-1');
+
+        final byStudent = (await repository.getByStudent('student-1')).data!;
+        expect(byStudent.map((s) => s.id), contains(session.id));
+
+        // Stored under '' it would be invisible to per-student stats.
+        final byEmpty = (await repository.getByStudent('')).data!;
+        expect(byEmpty, isEmpty);
       });
 
       test('uses empty string for studentId when not provided', () async {
@@ -406,6 +427,42 @@ void main() {
         await service.startSession(plannedDurationMinutes: 25);
         service.reconcileElapsedMs(5000);
         expect(service.elapsedMs, 5000);
+      });
+
+      test('#989 background gap clamped to remaining time: 20/25 min + 30 min gap saves exactly 25 min', () async {
+        final session = (await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        )).data!;
+        service.reconcileElapsedMs(20 * 60 * 1000); // 20 of 25 min elapsed
+        expect(service.elapsedMs, 20 * 60 * 1000);
+
+        // Backgrounded for 30 minutes: only the remaining 5 minutes may
+        // be added, never the full planned duration again.
+        service.reconcileElapsedMs(30 * 60 * 1000);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(service.hasActiveSession, isFalse);
+        final stored = (await repository.get(session.id)).data!;
+        expect(stored.completed, isTrue);
+        expect(stored.actualDurationMs, 25 * 60 * 1000);
+      });
+
+      test('#989 repeated reconcile of the same gap does not double-add', () async {
+        final session = (await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        )).data!;
+        service.reconcileElapsedMs(20 * 60 * 1000);
+        service.reconcileElapsedMs(30 * 60 * 1000);
+        // A second `resumed` event re-reconciling the same gap is a
+        // no-op once the session has completed at the planned cap.
+        service.reconcileElapsedMs(30 * 60 * 1000);
+        await Future<void>.delayed(Duration.zero);
+
+        final stored = (await repository.get(session.id)).data!;
+        expect(stored.actualDurationMs, 25 * 60 * 1000);
+        expect(service.elapsedMs, 0);
       });
 
       test('auto-completes session when elapsed exceeds planned duration', () async {
