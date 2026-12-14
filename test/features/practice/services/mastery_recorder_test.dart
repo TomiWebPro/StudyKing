@@ -5,6 +5,8 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -17,12 +19,30 @@ import 'package:studyking/core/services/llm_answer_evaluator.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
   int recordAttemptCallCount = 0;
+  int recordTopicAttemptCallCount = 0;
   String? lastStudentId;
   String? lastTopicId;
   String? lastQuestionId;
   bool? lastIsCorrect;
 
   _FakeMasteryGraphService() : super();
+
+  @override
+  Future<Result<void>> recordTopicAttempt({
+    required String studentId,
+    required String topicId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+  }) async {
+    recordTopicAttemptCallCount++;
+    lastStudentId = studentId;
+    lastTopicId = topicId;
+    lastIsCorrect = isCorrect;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> recordAttempt({
@@ -206,8 +226,10 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      expect(fakeMasteryGraph.recordAttemptCallCount, 1);
-      expect(fakeMasteryGraph.lastQuestionId, 'q1');
+      expect(fakeMasteryGraph.recordTopicAttemptCallCount, 1);
+      expect(fakeMasteryGraph.recordAttemptCallCount, 0);
+      expect(fakeMasteryGraph.lastQuestionId, isNull);
+      expect(fakeMasteryGraph.lastTopicId, 't1');
       expect(fakeMasteryGraph.lastIsCorrect, isTrue);
       expect(fakeEngine.mapConfidenceToGrade(isCorrect: true, confidence: 4), 4);
 
@@ -789,6 +811,180 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
     });
   });
+
+  group('MasteryRecorder - single-write regression (issue #182)', () {
+    late _InMemoryMasteryStateRepo masteryStateRepo;
+    late _InMemoryQuestionMasteryRepo questionMasteryRepo;
+    late MasteryGraphService realMasteryService;
+    late _FakeAttemptRepo2 attemptRepo;
+    late _FakeQuestionRepo2 questionRepo;
+    late MasteryRecorder recorder;
+
+    Question buildQuestion() => Question(
+          id: 'q1',
+          text: 'Test?',
+          type: QuestionType.singleChoice,
+          subjectId: 'sub1',
+          topicId: 't1',
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+
+    setUp(() {
+      masteryStateRepo = _InMemoryMasteryStateRepo();
+      questionMasteryRepo = _InMemoryQuestionMasteryRepo();
+      // Real service (not a no-op fake) so a double-write would be visible
+      // in the stored counters.
+      realMasteryService = MasteryGraphService(
+        masteryStateRepo: masteryStateRepo,
+        questionMasteryRepo: questionMasteryRepo,
+      );
+      attemptRepo = _FakeAttemptRepo2();
+      questionRepo = _FakeQuestionRepo2();
+      recorder = MasteryRecorder(
+        masteryGraphService: realMasteryService,
+        srEngine: _FakeSrEngine(),
+        attemptRepo: attemptRepo,
+        questionMasteryRepo: questionMasteryRepo,
+        questionRepo: questionRepo,
+      );
+    });
+
+    test('one correct attempt increments question counters exactly once',
+        () async {
+      await questionRepo.save('q1', buildQuestion());
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'correct',
+        timestamp: DateTime(2026, 1, 1, 12, 0),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final state = questionMasteryRepo.states['s1_q1']!;
+      expect(state.correctCount, 1);
+      expect(state.incorrectCount, 0);
+      expect(state.currentStreak, 1);
+      expect(state.confidenceHistory, hasLength(1));
+      expect(state.confidenceHistory.single, 4);
+      expect(state.totalTimeMs, 5000);
+    });
+
+    test('one incorrect attempt increments incorrectCount exactly once',
+        () async {
+      await questionRepo.save('q1', buildQuestion());
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: false,
+        timeSpentMs: 3000,
+        confidence: 2,
+        userAnswer: 'wrong',
+        timestamp: DateTime(2026, 1, 1, 12, 0),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final state = questionMasteryRepo.states['s1_q1']!;
+      expect(state.correctCount, 0);
+      expect(state.incorrectCount, 1);
+      expect(state.currentStreak, 0);
+      expect(state.confidenceHistory, hasLength(1));
+      expect(state.totalTimeMs, 3000);
+    });
+
+    test('topic mastery still updates after the call', () async {
+      await questionRepo.save('q1', buildQuestion());
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'correct',
+        timestamp: DateTime(2026, 1, 1, 12, 0),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final topic = masteryStateRepo.states['s1_t1']!;
+      expect(topic.totalAttempts, 1);
+      expect(topic.correctAttempts, 1);
+    });
+  });
+}
+
+class _InMemoryMasteryStateRepo extends MasteryStateRepository {
+  final Map<String, MasteryState> states = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<MasteryState>> getMasteryState(
+    String studentId,
+    String topicId, {
+    String? subjectId,
+  }) async {
+    final key = '${studentId}_$topicId';
+    final existing = states[key];
+    if (existing != null) return Result.success(existing);
+    final fresh = MasteryState.initial(
+      studentId: studentId,
+      topicId: topicId,
+      subjectId: subjectId ?? '',
+    );
+    states[key] = fresh;
+    return Result.success(fresh);
+  }
+
+  @override
+  Future<Result<void>> updateMasteryState(MasteryState state) async {
+    states['${state.studentId}_${state.topicId}'] = state;
+    return Result.success(null);
+  }
+}
+
+class _InMemoryQuestionMasteryRepo extends QuestionMasteryStateRepository {
+  final Map<String, QuestionMasteryState> states = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<QuestionMasteryState>> getQuestionMasteryState(
+    String studentId,
+    String questionId,
+  ) async {
+    final key = '${studentId}_$questionId';
+    final existing = states[key];
+    if (existing != null) return Result.success(existing);
+    final fresh = QuestionMasteryState(
+      studentId: studentId,
+      questionId: questionId,
+      lastAttempt: DateTime.now(),
+    );
+    states[key] = fresh;
+    return Result.success(fresh);
+  }
+
+  @override
+  Future<Result<void>> updateQuestionMasteryState(
+    QuestionMasteryState state,
+  ) async {
+    states['${state.studentId}_${state.questionId}'] = state;
+    return Result.success(null);
+  }
 }
 
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
@@ -838,8 +1034,26 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
   bool? lastIsCorrect;
+  int recordAttemptCallCount = 0;
+  int recordTopicAttemptCallCount = 0;
 
   _FakeMasteryGraphSvc() : super();
+
+  @override
+  Future<Result<void>> recordTopicAttempt({
+    required String studentId,
+    required String topicId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+  }) async {
+    recordTopicAttemptCallCount++;
+    lastIsCorrect = isCorrect;
+    if (shouldFail) return Result.failure('Mastery graph failure');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> recordAttempt({
@@ -852,6 +1066,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     String? subjectId,
     String? subtopicId,
   }) async {
+    recordAttemptCallCount++;
     lastIsCorrect = isCorrect;
     if (shouldFail) return Result.failure('Mastery graph failure');
     return Result.success(null);
