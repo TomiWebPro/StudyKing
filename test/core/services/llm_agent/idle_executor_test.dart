@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -2207,6 +2208,225 @@ void main() {
       // Later tasks have not yet been polled — they will be deferred on the next timer tick.
       expect(queued[1].deferredReason, isNull);
       expect(queued[2].deferredReason, isNull);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor multiple reconstructors (issue #573)', () {
+    // Simulates a process restart: enqueue while deferred, then drop the
+    // closures (they are never serialised) so _tryExecuteNext must consult
+    // the registered reconstructors.
+    test('two owners each resume their own restored tasks', () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      await executor.enqueue('owner A job', () async {});
+      await executor.enqueue('owner B job', () async {});
+      expect(executor.queue, hasLength(2));
+
+      for (final task in executor.queue) {
+        task.taskFn = null;
+      }
+
+      var ranA = false;
+      var ranB = false;
+      executor.addTaskReconstructor(
+        (task) => task.description == 'owner A job'
+            ? () async {
+                ranA = true;
+                return Result.success(null);
+              }
+            : null,
+      );
+      executor.addTaskReconstructor(
+        (task) => task.description == 'owner B job'
+            ? () async {
+                ranB = true;
+                return Result.success(null);
+              }
+            : null,
+      );
+
+      defer = false;
+      await executor.processNext();
+      await executor.processNext();
+
+      expect(ranA, isTrue,
+          reason: 'owner A reconstructor must resume its task');
+      expect(ranB, isTrue,
+          reason: 'owner B reconstructor must resume its task');
+      expect(executor.queue.every((t) => t.isCompleted), isTrue);
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+    });
+
+    test('restored task with no matching reconstructor stays queued',
+        () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      var ran = false;
+      await executor.enqueue('orphaned job', () async {
+        ran = true;
+      });
+      executor.queue.first.taskFn = null;
+      executor.addTaskReconstructor((_) => null);
+
+      defer = false;
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      final task = executor.queue.first;
+      expect(task.isCompleted, isFalse,
+          reason: 'no-match tasks must not be silently completed');
+      expect(task.error, isNull);
+      expect(executor.hasPendingTasks, isTrue);
+
+      executor.dispose();
+    });
+
+    test('constructor-supplied reconstructor resumes restored tasks',
+        () async {
+      var defer = true;
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+        taskReconstructor: (_) => () async {
+          ran = true;
+          return Result.success(null);
+        },
+      );
+
+      await executor.enqueue('legacy job', () async {});
+      executor.queue.first.taskFn = null;
+
+      defer = false;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor prep attribution (issue #575)', () {
+    test('concurrent foreground LLM work is not charged to the prep task',
+        () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'pdf ingestion with concurrent foreground turn',
+        () async {
+          // This run's own child: no explicit sessionId, so it inherits the
+          // run's attribution id and counts toward the prep task.
+          final childId = manager.createTask(
+            feature: 'pdf_ingestion',
+            modelId: 'test-model',
+            taskType: 'classification',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 400, estimatedCost: 0.001);
+          // A foreground tutor turn completing mid-run carries its own
+          // sessionId and must not be attributed to this prep run.
+          final foregroundId = manager.createTask(
+            feature: 'tutor',
+            modelId: 'test-model',
+            taskType: 'tutor',
+            sessionId: 'lesson_123',
+          );
+          manager.startTask(foregroundId);
+          manager.completeTask(
+            foregroundId,
+            tokensUsed: 5000,
+            estimatedCost: 0.05,
+          );
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final parent = manager.tasks.firstWhere(
+        (t) => t.modelId == 'background',
+      );
+      expect(parent.status, LlmTaskStatus.done);
+      expect(parent.tokensUsed, 400,
+          reason: "only this run's own child counts toward the prep task");
+      expect(parent.estimatedCost, closeTo(0.001, 0.0001));
+
+      // The meter bridge fires once for the run's own non-prep child under
+      // the parent category; the foreground turn never touches prep spend.
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['pdf_ingestion'], 400);
+      expect(byType['tutor'], isNull);
+
+      executor.dispose();
+    });
+
+    test(
+        'unrelated prep-category work does not suppress the aggregate bridge',
+        () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'pdf ingestion alongside unrelated lesson prep',
+        () async {
+          final childId = manager.createTask(
+            feature: 'pdf_ingestion',
+            modelId: 'test-model',
+            taskType: 'classification',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 400, estimatedCost: 0.001);
+          // Unrelated prep-category work with its own sessionId: excluded
+          // from both the token aggregate and the double-count guard.
+          final unrelatedId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_prep',
+            sessionId: 'lesson_456',
+          );
+          manager.startTask(unrelatedId);
+          manager.completeTask(
+            unrelatedId,
+            tokensUsed: 5000,
+            estimatedCost: 0.05,
+          );
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final parent = manager.tasks.firstWhere(
+        (t) => t.modelId == 'background',
+      );
+      expect(parent.tokensUsed, 400);
+
+      // The bridge still fires for this run's own child even though an
+      // unrelated prep-category task exists.
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['pdf_ingestion'], 400);
+      expect(byType['lesson_prep'], isNull);
 
       executor.dispose();
     });
