@@ -347,6 +347,14 @@ void main() {
       }
     });
 
+    test('marks deferrable prep results with the deferrable prefix', () async {
+      final result = await IdleTask.runPrep(
+        () async => {'success': false, 'deferrable': true, 'error': 'Budget low'},
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, startsWith(IdleTask.deferrableMarker));
+    });
+
     test('converts an exceptional future to failure', () async {
       final result = await IdleTask.runPrep(() => Future.error('Offline'));
       expect(result.isFailure, isTrue);
@@ -389,8 +397,96 @@ void main() {
         taskType: 'pdf_ingestion',
       );
 
-      expect(executor.queue.first.isCompleted, isFalse);
+      // A hard failure is terminal: the task is done-with-error so the next
+      // poll does not re-select it and re-spend tokens (issue #383).
+      expect(executor.queue.first.isCompleted, isTrue);
       expect(executor.queue.first.error, 'Budget exhausted');
+    });
+
+    test('a failing task runs once and is not re-selected on the next poll', () async {
+      final executor = IdleExecutor();
+
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'poisoned prep job',
+        () async {
+          runs++;
+          return {'success': false, 'error': 'boom'};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(runs, 1);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.hasPendingTasks, isFalse);
+
+      await executor.processNext();
+
+      expect(runs, 1,
+          reason: 'a terminal failure must not be retried on the next poll');
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+    });
+
+    test('a deferrable result stays queued without a failed LlmTask', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'gated prep job',
+        () async {
+          runs++;
+          return {'success': false, 'deferrable': true, 'error': 'budget low'};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(runs, 1);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a deferrable result keeps the task queued for a later poll');
+      expect(executor.queue.first.error, isNull,
+          reason: 'deferral is not a failure');
+      expect(executor.hasPendingTasks, isTrue);
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.failed),
+        isEmpty,
+        reason: 'a deferral must not create a failed LlmTask',
+      );
+
+      executor.dispose();
+    });
+
+    test('an exception in the task body is terminal, not retried forever', () async {
+      final executor = IdleExecutor();
+
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'throwing prep job',
+        () async {
+          runs++;
+          throw StateError('kaput');
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(runs, 1);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.error, contains('kaput'));
+
+      await executor.processNext();
+
+      expect(runs, 1,
+          reason: 'a throwing task must not be retried on the next poll');
+
+      executor.dispose();
     });
 
     test('defers heavy prep tool under CPU pressure and resumes on recovery',
@@ -1577,6 +1673,7 @@ void main() {
         payload: '{"topicId":"weak_1"}',
         estimatedInputTokens: 8000,
         estimatedOutputTokens: 2000,
+        attempts: 3,
       );
       final json = original.toPersistJson();
       final restored = IdleTask.fromPersistJson(json);
@@ -1592,6 +1689,8 @@ void main() {
       expect(restored.payload, equals('{"topicId":"weak_1"}'));
       expect(restored.estimatedInputTokens, equals(8000));
       expect(restored.estimatedOutputTokens, equals(2000));
+      expect(restored.attempts, equals(3),
+          reason: 'failure history must survive restarts');
       expect(restored.taskFn, isNull,
           reason: 'taskFn closure must not survive persistence');
     });

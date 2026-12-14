@@ -627,6 +627,8 @@ void main() {
         expect(result.data, isNotNull);
         expect(result.data!.id, equals('default_profile'));
         expect(result.data!.name, equals(''));
+        // Unset language so main.dart first-launch detection can run.
+        expect(result.data!.language, equals(''));
       });
 
       test('saves and retrieves profile data', () async {

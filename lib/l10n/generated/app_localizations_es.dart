@@ -5277,6 +5277,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get searchInText => 'Buscar en texto';
 
   @override
+  String get noSearchMatches =>
+      'No se encontraron coincidencias en esta fuente';
+
+  @override
   String get noExtractedText => 'No hay texto extraído disponible';
 
   @override

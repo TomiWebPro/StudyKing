@@ -17,7 +17,6 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ContentLibraryScreen extends ConsumerStatefulWidget {
@@ -72,6 +71,25 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       await subjectsRepo.init();
       final subjectsResult = await subjectsRepo.getAll();
       final sourcesResult = await _sourceRepo.getAll();
+      // Repository.getAll reports Hive failures as Result.failure instead of
+      // throwing, so the catch below never runs for a failed read. Branch on
+      // the Result so a failed sources load shows ErrorRetryWidget instead
+      // of the empty state.
+      if (sourcesResult.isFailure) {
+        _logger.w('Failed to load sources: ${sourcesResult.error}');
+        if (mounted) {
+          setState(() {
+            _loadFailed = true;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+      // Subjects are best-effort: the list stays usable (without subject
+      // names/filter entries) when only the subjects load fails.
+      if (subjectsResult.isFailure) {
+        _logger.w('Failed to load subjects: ${subjectsResult.error}');
+      }
       if (mounted) {
         setState(() {
           _sources = sourcesResult.data ?? [];
@@ -167,7 +185,15 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     return result;
   }
 
-  Future<void> _deleteSource(Source source) async {
+  /// Single confirmation + delete for a swipe.
+  ///
+  /// Used as the tile's `confirmDismiss`: shows the only delete dialog,
+  /// deletes any opted-in questions, then deletes the source. Returns
+  /// `true` only when the source delete succeeded, so the Dismissible
+  /// animates out and `onDismissed` can synchronously remove the row.
+  /// Cancelling or a failed delete returns `false`: the row snaps back,
+  /// stays in `_sources`, and no dismissed-Dismissible assertion can fire.
+  Future<bool> _confirmAndDeleteSource(Source source) async {
     final l10n = AppLocalizations.of(context)!;
     final deleteQuestions = source.generatedQuestionIds.isNotEmpty;
     bool alsoDeleteQuestions = false;
@@ -210,21 +236,48 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         ),
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
 
-    if (alsoDeleteQuestions) {
-      var failedQuestionDeletes = 0;
-      for (final qId in source.generatedQuestionIds) {
-        final deleteResult = await _questionRepo.delete(qId);
-        if (deleteResult.isFailure) {
-          failedQuestionDeletes++;
-          _logger.w('Failed to delete question $qId', deleteResult.error);
+    try {
+      if (alsoDeleteQuestions) {
+        var failedQuestionDeletes = 0;
+        for (final qId in source.generatedQuestionIds) {
+          final deleteResult = await _questionRepo.delete(qId);
+          if (deleteResult.isFailure) {
+            failedQuestionDeletes++;
+            _logger.w('Failed to delete question $qId', deleteResult.error);
+          }
+        }
+        if (failedQuestionDeletes > 0 && mounted) {
+          // Repository.delete reports write failures as Result.failure (it
+          // does not throw), so the checked result — not an exception —
+          // is the realistic failure path.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
         }
       }
-      if (failedQuestionDeletes > 0 && mounted) {
-        // Repository.delete reports write failures as Result.failure (it
-        // does not throw), so the checked result — not an exception —
-        // is the realistic failure path.
+
+      final result = await _sourceRepo.delete(source.id);
+      if (result.isFailure) {
+        _logger.w('Failed to delete source ${source.id}: ${result.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+        return false;
+      }
+      return true;
+    } catch (e) {
+      _logger.w('Failed to delete source ${source.id}', e);
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.somethingWentWrong),
@@ -232,39 +285,43 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
           ),
         );
       }
+      return false;
     }
+  }
 
-    final result = await _sourceRepo.delete(source.id);
-    if (result.isSuccess && mounted) {
-      setState(() {
-        _sources.removeWhere((s) => s.id == source.id);
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.sourceDeleted),
-          action: SnackBarAction(
-            label: l10n.undo,
-            onPressed: () async {
-              final recreateResult = await _sourceRepo.create(source);
-              if (recreateResult.isFailure) {
-                _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
-                  );
-                }
-                return;
-              }
+  /// Removes the row after a successful swipe dismissal (the repository
+  /// delete already succeeded in [_confirmAndDeleteSource]) and offers Undo.
+  void _handleSourceDismissed(Source source) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      _sources.removeWhere((s) => s.id == source.id);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.sourceDeleted),
+        action: SnackBarAction(
+          label: l10n.undo,
+          onPressed: () async {
+            final recreateResult = await _sourceRepo.create(source);
+            if (recreateResult.isFailure) {
+              _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
               if (mounted) {
-                setState(() {
-                  _sources.add(source);
-                });
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.somethingWentWrong)),
+                );
               }
-            },
-          ),
+              return;
+            }
+            if (mounted) {
+              setState(() {
+                _sources.add(source);
+              });
+            }
+          },
         ),
-      );
-    }
+      ),
+    );
   }
 
   @override
@@ -342,7 +399,8 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                         arguments: source.id,
                                       );
                                     },
-                                    onDelete: () => _deleteSource(source),
+                                    onConfirmDismiss: () => _confirmAndDeleteSource(source),
+                                    onDismissed: () => _handleSourceDismissed(source),
                                   );
                                 },
                               ),
@@ -524,7 +582,13 @@ class _SourceListTile extends StatelessWidget {
   final Color statusColor;
   final String statusLabel;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
+
+  /// Shows the single delete confirmation, performs the repository delete,
+  /// and returns true only on success (see `_confirmAndDeleteSource`).
+  final Future<bool> Function() onConfirmDismiss;
+
+  /// Removes the row once dismissal is confirmed successful.
+  final VoidCallback onDismissed;
 
   const _SourceListTile({
     required this.source,
@@ -533,7 +597,8 @@ class _SourceListTile extends StatelessWidget {
     required this.statusColor,
     required this.statusLabel,
     required this.onTap,
-    required this.onDelete,
+    required this.onConfirmDismiss,
+    required this.onDismissed,
   });
 
   @override
@@ -550,25 +615,8 @@ class _SourceListTile extends StatelessWidget {
         color: theme.colorScheme.error,
         child: Icon(Icons.delete, color: theme.colorScheme.onError),
       ),
-      confirmDismiss: (_) async {
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(l10n.deleteSourceTitle),
-            content: Text(l10n.deleteSourceBody),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: AppTheme.destructiveButtonStyle(ctx),
-                child: Text(l10n.delete),
-              ),
-            ],
-          ),
-        );
-        return confirmed == true;
-      },
-      onDismissed: (_) => onDelete(),
+      confirmDismiss: (_) => onConfirmDismiss(),
+      onDismissed: (_) => onDismissed(),
       child: Semantics(
         button: true,
         label: '${source.title}${subjectName != null ? ", $subjectName" : ""}, $statusLabel',

@@ -139,6 +139,8 @@ class SettingsRepository {
         return Result.success(UserProfile(
           id: 'default_profile',
           name: '',
+          // Unset language: main.dart detects and persists the device locale.
+          language: '',
         ));
       }
 

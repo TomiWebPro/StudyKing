@@ -8639,6 +8639,12 @@ abstract class AppLocalizations {
   /// **'Search in text'**
   String get searchInText;
 
+  /// Placeholder when a source text search has no matches
+  ///
+  /// In en, this message translates to:
+  /// **'No matches found in this source'**
+  String get noSearchMatches;
+
   /// Placeholder when no extracted text exists
   ///
   /// In en, this message translates to:

@@ -487,5 +487,80 @@ void main() {
         expect(result.data!.length, 1);
       });
     });
+
+    group('custom provider without base URL', () {
+      test('returns failure without performing any HTTP request', () async {
+        var requested = false;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requested = true;
+          return http.Response(jsonEncode({'data': []}), 200);
+        };
+
+        final service = ModelListingService(
+          apiKey: 'sk-custom-secret-428',
+          httpClient: client,
+          provider: LlmProvider.custom,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Base URL'));
+        expect(requested, isFalse,
+            reason: 'No request may be sent, so the custom key can never '
+                'reach another provider host');
+      });
+
+      test('explicit provider override to custom also fails without a request',
+          () async {
+        var requested = false;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requested = true;
+          return http.Response(jsonEncode({'data': []}), 200);
+        };
+
+        final service = ModelListingService(
+          apiKey: 'sk-custom-secret-428',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result =
+            await service.fetchAvailableModels(provider: LlmProvider.custom);
+
+        expect(result.isFailure, isTrue);
+        expect(requested, isFalse);
+      });
+
+      test('custom key with explicit baseUrl goes to that host only', () async {
+        const rawKey = 'sk-custom-secret-428';
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.host, 'models.example');
+          expect(request.url.host, isNot('openrouter.ai'));
+          expect(request.headers['Authorization'], 'Bearer $rawKey');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'custom-model'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: rawKey,
+          baseUrl: 'https://models.example',
+          httpClient: client,
+          provider: LlmProvider.custom,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.length, 1);
+        expect(result.data![0].id, 'custom-model');
+      });
+    });
   });
 }

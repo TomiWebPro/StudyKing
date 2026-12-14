@@ -31,6 +31,12 @@ class DocumentExtractor {
   /// safe limits for downstream classification/summarization/generation.
   static const int maxCharsPerSource = 250000;
 
+  /// Per-chunk ceiling mirroring [ChunkedContentProcessor.maxCharsPerChunk].
+  /// Extraction chunks are pre-split to this size so the pipeline never
+  /// builds a single giant prompt from one oversized chunk, and the capped
+  /// chunk list (not just the text) fits the per-source ceiling above.
+  static const int maxCharsPerChunk = 3000;
+
   static final _headingPatterns = [
     RegExp(r'^#{1,6}\s+(.+)$', multiLine: true),
     RegExp(r'^(.+)\n={3,}$', multiLine: true),
@@ -126,13 +132,17 @@ class DocumentExtractor {
 
   /// Enforces the per-source character ceiling. If the extracted text exceeds
   /// [maxCharsPerSource], it is truncated and a user-visible note is attached
-  /// so the student understands content was cut off. Error results are never
-  /// truncated — the error must be surfaced as-is.
+  /// so the student understands content was cut off. The chunk stream is
+  /// capped to the same budget (trimming the boundary chunk, dropping the
+  /// rest) so the full payload can neither reach the LLM nor be persisted
+  /// via `chunksToJson()`. Error results are never truncated — the error
+  /// must be surfaced as-is.
   ExtractionResult _truncateIfExceeds(ExtractionResult result) {
     if (result.isError) return result;
     if (result.truncated || result.text.length <= maxCharsPerSource) return result;
 
     final truncatedText = result.text.substring(0, maxCharsPerSource);
+    final cappedChunks = _capChunks(result.chunks, maxCharsPerSource);
     return ExtractionResult(
       text: truncatedText,
       extractionMethod: result.extractionMethod,
@@ -142,12 +152,37 @@ class DocumentExtractor {
       durationSeconds: result.durationSeconds,
       mimeType: result.mimeType,
       errorMessage: result.errorMessage,
-      chunks: result.chunks,
+      chunks: cappedChunks,
       figures: result.figures,
       truncated: true,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
+  }
+
+  /// Trims [chunks] so their combined text fits within [budget] characters,
+  /// preserving order. The chunk straddling the boundary is trimmed and later
+  /// chunks are dropped; surviving indices are re-sequenced from zero.
+  static List<SourceChunk> _capChunks(List<SourceChunk> chunks, int budget) {
+    if (chunks.isEmpty) return chunks;
+    final capped = <SourceChunk>[];
+    var used = 0;
+    for (final chunk in chunks) {
+      if (used >= budget) break;
+      final remaining = budget - used;
+      final text = chunk.text.length <= remaining
+          ? chunk.text
+          : chunk.text.substring(0, remaining);
+      capped.add(SourceChunk(
+        chunkIndex: capped.length,
+        pageStart: chunk.pageStart,
+        pageEnd: chunk.pageEnd,
+        text: text,
+        heading: chunk.heading,
+      ));
+      used += text.length;
+    }
+    return capped;
   }
 
   /// True when [value] is a bare, scannable URL (no surrounding prose).
@@ -360,31 +395,87 @@ class DocumentExtractor {
       }
     }
 
-    final chunks = _chunkContent(rawContent);
+    final split = _splitFallbackText(rawContent);
     final heading = _detectHeading(rawContent);
     final extractionMethod = rawContent.startsWith('file://')
         ? 'pdf_file_fallback'
         : 'pdf_text_direct';
-    if (chunks.isNotEmpty) {
+    if (split.isNotEmpty) {
+      // Preserve the historical single-chunk shape (page range + heading)
+      // when the content fits in one chunk.
+      final chunks = split.length == 1
+          ? <SourceChunk>[
+              SourceChunk(
+                chunkIndex: 0,
+                pageStart: 1,
+                pageEnd: 1,
+                text: split.first.text,
+                heading: heading,
+              ),
+            ]
+          : split;
       return ExtractionResult(
         text: rawContent,
         extractionMethod: extractionMethod,
         pageCount: chunks.length > 1 ? chunks.length : null,
-        chunks: <SourceChunk>[
-          SourceChunk(
-            chunkIndex: 0,
-            pageStart: 1,
-            pageEnd: chunks.length,
-            text: rawContent,
-            heading: heading,
-          ),
-        ],
+        chunks: chunks,
       );
     }
     return ExtractionResult(
       text: rawContent,
       extractionMethod: extractionMethod,
     );
+  }
+
+  /// Splits pasted/plain-document text into chunks of at most
+  /// [maxCharsPerChunk] characters. Paragraphs are packed greedily (a blank
+  /// line separates paragraphs); a single paragraph larger than the ceiling
+  /// is hard-sliced. Previously this path returned one [SourceChunk] holding
+  /// the entire raw content, bypassing the per-chunk ceiling downstream.
+  List<SourceChunk> _splitFallbackText(String rawContent) {
+    final paragraphs = rawContent
+        .split(RegExp(r'\n\s*\n'))
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (paragraphs.isEmpty) return [];
+    final chunks = <SourceChunk>[];
+    final buffer = StringBuffer();
+    void flush() {
+      final text = buffer.toString().trim();
+      buffer.clear();
+      if (text.isEmpty) return;
+      chunks.add(SourceChunk(
+        chunkIndex: chunks.length,
+        text: text,
+        heading: _detectHeading(text),
+      ));
+    }
+
+    for (final paragraph in paragraphs) {
+      if (paragraph.length > maxCharsPerChunk) {
+        flush();
+        var start = 0;
+        while (start < paragraph.length) {
+          final end = (start + maxCharsPerChunk).clamp(0, paragraph.length);
+          chunks.add(SourceChunk(
+            chunkIndex: chunks.length,
+            text: paragraph.substring(start, end),
+            heading: start == 0 ? _detectHeading(paragraph) : null,
+          ));
+          start = end;
+        }
+        continue;
+      }
+      if (buffer.isNotEmpty &&
+          buffer.length + paragraph.length + 2 > maxCharsPerChunk) {
+        flush();
+      }
+      if (buffer.isNotEmpty) buffer.write('\n\n');
+      buffer.write(paragraph);
+    }
+    flush();
+    return chunks;
   }
 
   ExtractionResult _extractWebPage(String rawContent, String? sourceUrl) {
@@ -615,7 +706,7 @@ class DocumentExtractor {
   /// DOM parser. This is a Readability-style two-pass extraction: non-content
   /// subtrees (script/style/nav/aside/footer/...) are removed, the most text-
   /// dense block is selected as the main content, and its text is rendered with
-  /// short/empty lines dropped. Falls back to naive tag-stripping if parsing
+  /// empty lines dropped. Falls back to naive tag-stripping if parsing
   /// fails.
   static String stripHtmlToText(String html) {
     try {
@@ -759,7 +850,7 @@ class DocumentExtractor {
     final lines = blocks
         .expand((b) => b.split(RegExp(r'\s*\n\s*')))
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && l.length >= 20)
+        .where((l) => l.isNotEmpty)
         .toList();
     return lines.join('\n\n');
   }
@@ -817,7 +908,7 @@ class DocumentExtractor {
     final lines = result
         .split('\n')
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && l.length > 20)
+        .where((l) => l.isNotEmpty)
         .toList();
     return lines.join('\n\n');
   }
@@ -860,14 +951,7 @@ class DocumentExtractor {
 
     final body = document.findAllElements('w:body').firstOrNull;
     if (body != null) {
-      for (final child in body.childElements) {
-        final localName = child.name.local;
-        if (localName == 'p') {
-          _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
-        } else if (localName == 'tbl') {
-          buffer.writeln(_extractDocxTable(child));
-        }
-      }
+      _walkDocxBody(body, archive, buffer, footnoteBuffer, figures);
     }
 
     final footnotes = _extractDocxFootnotes(archive);
@@ -879,6 +963,78 @@ class DocumentExtractor {
     }
 
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
+  }
+
+  /// DOCX body wrappers whose content is still body content: content
+  /// controls (`sdt`/`sdtContent`), tracked insertions (`ins`), and
+  /// `smartTag`/`customXml` ranges. Paragraphs and tables nested inside
+  /// them must be extracted in document order instead of being skipped.
+  static const _docxBodyWrappers = {
+    'sdt',
+    'sdtContent',
+    'ins',
+    'smartTag',
+    'customXml',
+  };
+
+  void _walkDocxBody(
+    XmlElement parent,
+    Archive archive,
+    StringBuffer buffer,
+    StringBuffer footnoteBuffer,
+    List<SourceFigure> figures,
+  ) {
+    for (final child in parent.childElements) {
+      final localName = child.name.local;
+      if (localName == 'p') {
+        _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
+      } else if (localName == 'tbl') {
+        // Table-cell paragraphs are rendered by _extractDocxTable only,
+        // so they are not visited again here (no duplication).
+        buffer.writeln(_extractDocxTable(child));
+      } else if (_docxBodyWrappers.contains(localName)) {
+        _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+      }
+    }
+  }
+
+  /// Walks a DOCX paragraph in document order: `w:t` text verbatim,
+  /// `w:tab` -> tab, `w:br`/`w:cr` -> newline, `w:noBreakHyphen` -> `-`.
+  /// Tracked deletions (`w:del`/`w:delText`) are skipped; insertions are
+  /// kept because their runs are ordinary children of the walk.
+  static String _docxParagraphText(XmlElement paragraph) {
+    final buffer = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 't':
+          buffer.write(node.innerText);
+          return;
+        case 'tab':
+          buffer.write('\t');
+          return;
+        case 'br':
+        case 'cr':
+          buffer.write('\n');
+          return;
+        case 'noBreakHyphen':
+          buffer.write('-');
+          return;
+        case 'del':
+        case 'delText':
+          return;
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final node in paragraph.nodes) {
+      writeNode(node);
+    }
+    return buffer.toString();
   }
 
   void _extractDocxParagraph(
@@ -893,9 +1049,7 @@ class DocumentExtractor {
         paragraph.findAllElements('wp:inline').isNotEmpty ||
         paragraph.findAllElements('wp:anchor').isNotEmpty;
 
-    for (final text in paragraph.findAllElements('w:t')) {
-      buffer.write(text.innerText);
-    }
+    buffer.write(_docxParagraphText(paragraph));
 
     if (hasFootnoteRef) {
       for (final ref in paragraph.findAllElements('w:footnoteReference')) {
@@ -933,9 +1087,7 @@ class DocumentExtractor {
       for (final cell in row.findAllElements('w:tc')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('w:p')) {
-          for (final text in paragraph.findAllElements('w:t')) {
-            cellText.write(text.innerText);
-          }
+          cellText.write(_docxParagraphText(paragraph));
         }
         cells.add(cellText.toString());
       }
@@ -1003,8 +1155,13 @@ class DocumentExtractor {
         if (id == null || id < 1) continue;
 
         final text = StringBuffer();
-        for (final t in fn.findAllElements('w:t')) {
-          text.write(t.innerText);
+        for (final paragraph in fn.findAllElements('w:p')) {
+          text.write(_docxParagraphText(paragraph));
+        }
+        if (text.isEmpty) {
+          for (final t in fn.findAllElements('w:t')) {
+            text.write(t.innerText);
+          }
         }
         if (text.isNotEmpty) {
           footnotes[id] = text.toString();
@@ -1286,6 +1443,13 @@ class DocumentExtractor {
       final figures = <SourceFigure>[];
 
       for (final paragraph in document.findAllElements('text:p')) {
+        // Paragraphs inside table cells are rendered once by the table
+        // pass below; emitting them here too would duplicate cell text.
+        // Figures in such paragraphs are still collected.
+        if (_isInsideOdtTableCell(paragraph)) {
+          _collectOdtParagraphFigures(archive, paragraph, figures);
+          continue;
+        }
         _extractOdtParagraph(archive, paragraph, buffer, figures);
       }
 
@@ -1300,36 +1464,72 @@ class DocumentExtractor {
     }
   }
 
+  static bool _isInsideOdtTableCell(XmlElement element) {
+    XmlNode? current = element.parent;
+    while (current != null) {
+      if (current is XmlElement && current.name.local == 'table-cell') {
+        return true;
+      }
+      current = current.parent;
+    }
+    return false;
+  }
+
+  /// Walks [paragraph]'s nodes in document order, writing bare text nodes
+  /// verbatim and recursing into inline elements (`span`, `a`, …) so plain
+  /// text and link text are not dropped. `text:s`/`text:tab`/
+  /// `text:line-break` map to space/tab/newline.
+  static String _odtParagraphText(XmlElement paragraph) {
+    final buffer = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is XmlText) {
+        buffer.write(node.value);
+        return;
+      }
+      if (node is XmlElement) {
+        switch (node.name.local) {
+          case 'tab':
+            buffer.write('\t');
+            return;
+          case 'line-break':
+            buffer.writeln();
+            return;
+          case 's':
+            final count =
+                int.tryParse(node.getAttribute('text:c') ?? '') ?? 1;
+            buffer.write(' ' * (count > 0 ? count : 1));
+            return;
+          default:
+            for (final child in node.nodes) {
+              writeNode(child);
+            }
+        }
+      }
+    }
+
+    for (final node in paragraph.nodes) {
+      writeNode(node);
+    }
+    return buffer.toString();
+  }
+
   void _extractOdtParagraph(
     Archive archive,
     XmlElement paragraph,
     StringBuffer buffer,
     List<SourceFigure> figures,
   ) {
-    final hasChildElements = paragraph.childElements.isNotEmpty;
+    buffer.write(_odtParagraphText(paragraph));
+    _collectOdtParagraphFigures(archive, paragraph, figures);
+    buffer.writeln();
+  }
 
-    if (hasChildElements) {
-      for (final child in paragraph.childElements) {
-        final localName = child.name.local;
-        if (localName == 'span') {
-          buffer.write(child.innerText);
-        } else if (localName == 's') {
-          final textContent = child.innerText;
-          if (textContent.isNotEmpty) {
-            buffer.write(textContent);
-          } else {
-            buffer.write(' ');
-          }
-        } else if (localName == 'tab') {
-          buffer.write('\t');
-        } else if (localName == 'line-break') {
-          buffer.writeln();
-        }
-      }
-    } else {
-      buffer.write(paragraph.innerText);
-    }
-
+  void _collectOdtParagraphFigures(
+    Archive archive,
+    XmlElement paragraph,
+    List<SourceFigure> figures,
+  ) {
     for (final image in paragraph.findAllElements('draw:image')) {
       final href = image.getAttribute('xlink:href') ?? '';
       if (href.isNotEmpty && !href.startsWith('data:')) {
@@ -1351,8 +1551,6 @@ class DocumentExtractor {
         }
       }
     }
-
-    buffer.writeln();
   }
 
   String _extractOdtTable(XmlElement table) {
@@ -1362,9 +1560,7 @@ class DocumentExtractor {
       for (final cell in row.findAllElements('table:table-cell')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
-          for (final text in paragraph.findAllElements('text:span')) {
-            cellText.write(text.innerText);
-          }
+          cellText.write(_odtParagraphText(paragraph));
         }
         final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {
@@ -1502,6 +1698,7 @@ class DocumentExtractor {
   }
 
   void dispose() {
+    _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
     _transcriptionPipeline?.dispose();
   }

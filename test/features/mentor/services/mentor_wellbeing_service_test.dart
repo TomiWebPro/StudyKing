@@ -39,6 +39,24 @@ class _FakeSessionRepo extends SessionRepository {
   }
 }
 
+/// Session repo stub that answers per calendar date, used to verify the
+/// late-night check sees last night's sessions on the morning after.
+class _DateAwareSessionRepo extends _FakeSessionRepo {
+  List<Session> yesterdaySessions = [];
+
+  @override
+  Future<Result<List<Session>>> getByDate(DateTime date) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    if (day == today) return Result.success(_todaySessions);
+    if (day == today.subtract(const Duration(days: 1))) {
+      return Result.success(yesterdaySessions);
+    }
+    return Result.success([]);
+  }
+}
+
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
   int _todayCount = 0;
@@ -155,6 +173,69 @@ void main() {
         expect(result.data, isNotEmpty);
         expect(nudgeRepo.createdNudges, isNotEmpty);
         expect(nudgeRepo.createdNudges.first.message, contains('late-night'));
+      });
+
+      test('creates late-night nudge for yesterday sessions on the morning after',
+          () async {
+        // A 23:00 session belongs to yesterday's calendar date, so the
+        // 09:00 automatic check would miss it if only today's sessions
+        // were evaluated.
+        final yesterday = DateTime.now().subtract(const Duration(days: 1));
+        final lateNightSession = Session(
+          id: 'late-yesterday',
+          studentId: 'test-student',
+          startTime: DateTime(
+            yesterday.year,
+            yesterday.month,
+            yesterday.day,
+            23,
+            0,
+          ),
+        );
+        final sessionRepo = _DateAwareSessionRepo();
+        sessionRepo.setTodaySessions([]);
+        sessionRepo.yesterdaySessions = [lateNightSession];
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.data, isNotEmpty);
+        expect(nudgeRepo.createdNudges, hasLength(1));
+        expect(
+          nudgeRepo.createdNudges.first.message,
+          contains('1 late-night study session'),
+        );
+      });
+
+      test('does not double-count a session visible on both dates', () async {
+        // A date-agnostic repository returns the same late session for
+        // both the today and yesterday queries; it must still count once.
+        final now = DateTime.now();
+        final lateNightSession = Session(
+          id: 'late-1',
+          studentId: 'test-student',
+          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([lateNightSession]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.data, isNotEmpty);
+        expect(nudgeRepo.createdNudges, hasLength(1));
+        expect(
+          nudgeRepo.createdNudges.first.message,
+          contains('1 late-night study session'),
+        );
       });
 
       test('creates revision nudge when 3+ at-risk questions', () async {

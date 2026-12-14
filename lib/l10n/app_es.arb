@@ -6771,6 +6771,10 @@
   "@searchInText": {
     "description": "Hint text for searching within extracted text"
   },
+  "noSearchMatches": "No se encontraron coincidencias en esta fuente",
+  "@noSearchMatches": {
+    "description": "Placeholder when a source text search has no matches"
+  },
   "noExtractedText": "No hay texto extraído disponible",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
