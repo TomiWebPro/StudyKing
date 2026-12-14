@@ -1904,13 +1904,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       return;
     }
 
-    await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
+    final settingsResult =
+        await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
       apiKey: '',
       selectedModel: '',
       backupApiKey: '',
       backupModel: '',
     ));
     if (!mounted) return;
+    if (settingsResult.isFailure) {
+      _logger.w('Failed to clear settings on sign out: ${settingsResult.error}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
     ref.read(selectedModelProvider.notifier).state = '';
     ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');

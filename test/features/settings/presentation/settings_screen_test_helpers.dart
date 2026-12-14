@@ -32,9 +32,14 @@ import '../../../helpers/navigator_observer_helper.dart';
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   bool _shouldThrow = false;
+  bool _failUpdateSettings = false;
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
+  }
+
+  void setFailUpdateSettings(bool shouldFail) {
+    _failUpdateSettings = shouldFail;
   }
 
   @override
@@ -45,6 +50,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (_failUpdateSettings) return Result.failure('Simulated update failure');
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,

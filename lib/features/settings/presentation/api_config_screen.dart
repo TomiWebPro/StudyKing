@@ -15,7 +15,6 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
-import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/constants/llm_defaults.dart';
@@ -243,6 +242,36 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
+      // Persist first: the repository writes keys to secure storage and the
+      // rest to Hive. Only mutate the in-memory providers after every write
+      // succeeds, so a persistence failure never reports success and never
+      // leaves providers showing unsaved values.
+      final persistResult =
+          await ref.read(settingsProvider.notifier).updateSettings(
+                SettingsUpdate(
+                  apiKey: apiKey,
+                  apiBaseUrl: baseUrl,
+                  selectedModel: model,
+                  backupLlmProviderName: _selectedBackupProvider.name,
+                  backupApiKey: backupApiKey,
+                  backupBaseUrl: backupBaseUrl,
+                  backupModel: backupModel,
+                ),
+                llmProvider: _selectedProvider,
+              );
+      if (persistResult.isFailure) {
+        _logger.w('Failed to save API config: ${persistResult.error}');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.unableToSaveApiConfig),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
+
+      if (!mounted) return;
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
@@ -251,22 +280,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
-            SettingsUpdate(
-              apiKey: apiKey,
-              apiBaseUrl: baseUrl,
-              selectedModel: model,
-              backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
-              backupBaseUrl: backupBaseUrl,
-              backupModel: backupModel,
-            ),
-            llmProvider: _selectedProvider,
-          );
-
-      final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

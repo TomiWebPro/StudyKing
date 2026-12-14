@@ -525,7 +525,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           FilledButton(
             onPressed: () async {
               final clearResult = await ref.read(settingsRepositoryProvider).clearProfile();
-              if (clearResult.isFailure) return;
+              if (clearResult.isFailure) {
+                _logger.w('Failed to clear profile: ${clearResult.error}');
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.somethingWentWrong)),
+                );
+                return;
+              }
               if (!context.mounted) return;
               Navigator.of(context).pop();
               if (!context.mounted) return;
