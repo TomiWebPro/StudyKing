@@ -30,6 +30,9 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
@@ -477,6 +480,35 @@ class CountingQuestionRepository extends FakeQuestionRepository {
   }
 }
 
+/// SlideDeckGenerator fake that records invocations instead of calling
+/// an LLM or persisting lessons, so pipeline tests can assert the
+/// slide-deck stage ran (or was suppressed) (#1095).
+class FakeSlideDeckGenerator extends SlideDeckGenerator {
+  int generateCallCount = 0;
+  String? lastTopicId;
+
+  FakeSlideDeckGenerator()
+      : super(
+          llmService: FakeLlmService(),
+          modelId: 'm',
+          lessonRepository: LessonRepository(),
+        );
+
+  @override
+  Future<Result<List<Lesson>>> generateSlideDeck({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    SlideDeckStyle style = SlideDeckStyle.detailed,
+  }) async {
+    generateCallCount++;
+    lastTopicId = topicId;
+    return Result.success([]);
+  }
+}
+
 class FakeWebScraper extends WebScraper {
   final Result<ScrapedPage> pageResult;
   FakeWebScraper(this.pageResult) : super();
@@ -496,6 +528,7 @@ ContentPipeline buildPipeline({
   required FakeWebScraper webScraper,
   QuestionRepository? questionRepository,
   SubjectRepository? subjectRepository,
+  SlideDeckGenerator? slideDeckGenerator,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -504,6 +537,7 @@ ContentPipeline buildPipeline({
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
     subjectRepository: subjectRepository,
+    slideDeckGenerator: slideDeckGenerator,
     documentExtractor: docExtractor,
     webScraper: webScraper,
     chunkedProcessor: chunked,
@@ -668,6 +702,59 @@ void main() {
       expect(src.topicConfidence, '1.00');
       expect(src.summary, 'fake summary');
       expect(src.processingStatus, 'completed');
+    });
+
+    test('runs the slide-deck stage by default when a generator is wired (#1095)', () async {
+      final generator = FakeSlideDeckGenerator();
+      final topic = Topic(
+        id: 'topic-1',
+        subjectId: '',
+        title: 'Biology',
+        description: '',
+        syllabusText: '',
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          // Two chunks: classification (which sets topicId) only runs
+          // through classifyChunks when chunks.length > 1.
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([topic]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        slideDeckGenerator: generator,
+      );
+
+      // No generateSlideDecks argument: the stage must run by default
+      // now that production wiring supplies a generator (#1095).
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-1');
+      expect(generator.generateCallCount, 1);
+      expect(generator.lastTopicId, 'topic-1');
     });
 
     test('caps persisted chunks at the ceiling for oversized pdf content',

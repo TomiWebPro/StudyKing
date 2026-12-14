@@ -194,7 +194,10 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
-    bool generateSlideDecks = false,
+    // #1095: default true so production paths that omit the flag (bulk
+    // ingestion, reprocess screens) actually run the slide-deck stage
+    // now that contentPipelineProvider supplies a generator.
+    bool generateSlideDecks = true,
     bool generateFlashcards = false,
     QuestionValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
@@ -663,7 +666,7 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
-    bool generateSlideDecks = false,
+    bool generateSlideDecks = true,
     bool generateFlashcards = false,
     QuestionValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,

@@ -190,7 +190,7 @@ void main() {
       }
     });
 
-    test('falls back to extractor when ASR fails for file', () async {
+    test('surfaces failure instead of LLM fallback when ASR is empty for file (#1102)', () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_fallback_test_');
       try {
         final file = File('${dir.path}/test.mp3');
@@ -225,7 +225,11 @@ void main() {
           rawContent: 'file://${file.path}',
         );
 
-        expect(result.text, 'llm transcript');
+        // File audio is never base64-sent to the text LLM; the failure
+        // surfaces with an actionable error instead of a fake transcript.
+        expect(result.text, '');
+        expect(result.extractionMethod, 'file_no_audio_capable_fallback');
+        expect(result.isError, isTrue);
         pipeline.dispose();
       } finally {
         dir.deleteSync(recursive: true);

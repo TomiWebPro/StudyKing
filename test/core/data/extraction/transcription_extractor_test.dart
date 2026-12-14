@@ -11,6 +11,10 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 class _FakeLlmService extends LlmService {
   final Future<Result<String>> Function()? _onChat;
 
+  /// Every chat message handed to this fake, so regressions can assert
+  /// binary/base64 audio never reaches the text LLM (#1102).
+  final List<String> capturedMessages = [];
+
   _FakeLlmService({Future<Result<String>> Function()? onChat})
       : _onChat = onChat,
         super(
@@ -32,6 +36,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    capturedMessages.add(message);
     if (_onChat != null) return _onChat();
     return Result.success('transcribed text');
   }
@@ -292,6 +297,55 @@ void main() {
         expect(result.extractionMethod, 'transcribed_llm');
         extractor.dispose();
       });
+
+      test('does not accept an LLM refusal as a transcript (#1102)', () async {
+        final llm = _FakeLlmService(
+          onChat: () async =>
+              Result.success("I can't access audio, so I cannot transcribe it."),
+        );
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+        );
+
+        final result = await extractor.transcribeAudio(
+          rawContent: 'this is some audio content that is longer than 20 characters',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'transcription_llm_refused');
+        expect(result.isError, isTrue);
+        extractor.dispose();
+      });
+
+      test('never sends base64 audio to the text LLM (#1102)', () async {
+        final base64Audio = base64Encode(
+          List<int>.generate(90, (i) => (i * 7) % 256),
+        );
+        final llm = _FakeLlmService(
+          onChat: () async => Result.success('fabricated transcript'),
+        );
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+        );
+
+        final result = await extractor.transcribeAudio(
+          rawContent: base64Audio,
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'transcription_binary_rejected');
+        expect(result.isError, isTrue);
+        // Not a single chat message — let alone the base64 blob — was sent.
+        expect(llm.capturedMessages, isEmpty);
+        expect(llm.capturedMessages.join('\n'), isNot(contains(base64Audio)));
+        extractor.dispose();
+      });
     });
 
     group('transcribeAudio with file://', () {
@@ -362,11 +416,12 @@ void main() {
         expect(result.extractionMethod, 'file_no_llm');
       });
 
-      test('transcribes existing file via LLM', () async {
+      test('never sends existing file audio to the text LLM (#1102)', () async {
         final dir = Directory.systemTemp.createTempSync('audio_llm_test_');
         try {
           final file = File('${dir.path}/test.mp3');
-          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+          final bytes = [0xFF, 0xFB, 0x90, 0x00, 0x11, 0x22];
+          await file.writeAsBytes(bytes);
 
           final llm = _FakeLlmService(
             onChat: () async => Result.success('file transcription'),
@@ -380,8 +435,18 @@ void main() {
             rawContent: 'file://${file.path}',
             sourceUrl: null,
           );
-          expect(result.text, 'file transcription');
-          expect(result.extractionMethod, 'transcribed_llm');
+          // Failure surfaces instead of storing an arbitrary LLM reply.
+          expect(result.text, '');
+          expect(result.extractionMethod, 'file_no_audio_capable_fallback');
+          expect(result.isError, isTrue);
+          expect(result.errorMessage, contains('ASR'));
+          // The text LLM must never receive the audio (base64 or
+          // otherwise): it was not consulted at all.
+          expect(llm.capturedMessages, isEmpty);
+          expect(
+            llm.capturedMessages.join('\n'),
+            isNot(contains(base64Encode(bytes))),
+          );
           extractor.dispose();
         } finally {
           dir.deleteSync(recursive: true);
@@ -936,7 +1001,7 @@ void main() {
         }
       });
 
-      test('falls back to LLM when ASR returns empty', () async {
+      test('surfaces failure instead of LLM fallback when ASR returns empty (#1102)', () async {
         final dir = Directory.systemTemp.createTempSync('asr_fallback_test_');
         try {
           final file = File('${dir.path}/test.mp3');
@@ -966,8 +1031,11 @@ void main() {
             sourceUrl: null,
           );
 
-          expect(result.text, 'llm fallback text');
-          expect(result.extractionMethod, 'transcribed_llm');
+          expect(result.text, '');
+          expect(result.extractionMethod, 'file_no_audio_capable_fallback');
+          expect(result.isError, isTrue);
+          // The file audio must not be routed to the text LLM.
+          expect(llm.capturedMessages, isEmpty);
           extractor.dispose();
         } finally {
           dir.deleteSync(recursive: true);

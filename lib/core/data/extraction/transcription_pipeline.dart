@@ -122,9 +122,11 @@ class TranscriptionPipeline {
         return asrResult;
       }
       _logger.w(
-        'Pipeline: ASR returned empty for $filePath, falling back to LLM',
+        'Pipeline: ASR returned empty for $filePath; a text LLM cannot '
+        'hear audio, so the extractor will surface a failure',
       );
-      // Small file: fall through to the extractor LLM path below.
+      // Small file: fall through to the extractor below, which refuses
+      // to send file audio to a text LLM (#1102).
     } else if (fileSizeBytes > maxFileSizeBytes) {
       // No ASR configured and the recording is too large to safely send to an
       // LLM (base64 inflates it ~33%). Fail loud with guidance.

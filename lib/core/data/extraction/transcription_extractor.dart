@@ -133,13 +133,14 @@ class TranscriptionExtractor {
         if (asrResult.text.isNotEmpty) {
           return asrResult;
         }
-        _logger.w('ASR returned empty result for $filePath, falling back to LLM');
+        _logger.w('ASR returned empty result for $filePath; a text LLM '
+            'cannot hear audio, so there is no LLM fallback for files');
       }
 
       // No LLM configured: the outcome is file_no_llm regardless of the
-      // file, so return before touching it — reading/base64-encoding a
-      // large recording would be wasted work, and a read error would
-      // dishonestly mask this as file_read_error.
+      // file, so return before touching it — reading a large recording
+      // would be wasted work, and a read error would dishonestly mask
+      // this as file_read_error.
       if (_llmService == null) {
         return const TranscriptionResult(
           text: '',
@@ -155,9 +156,20 @@ class TranscriptionExtractor {
         );
       }
 
-      final bytes = await file.readAsBytes();
-      final base64Str = base64Encode(bytes);
-      return await _transcribeWithLlm(base64Str);
+      // #1102: never base64-encode audio into a text chat. LlmService.chat
+      // accepts only a String message, so the model would receive base64
+      // text it cannot hear, and any non-empty reply (e.g. "I can't access
+      // audio") would be persisted as the transcript. Surface the failure
+      // instead so document extraction halts with an actionable reason.
+      _logger.w('Refusing to send audio file $filePath to a text LLM; '
+          'no audio-capable transcription is configured');
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'file_no_audio_capable_fallback',
+        errorMessage: 'No audio-capable transcription is available for '
+            'this file. Configure an ASR (speech-to-text) key in Settings, '
+            'or provide a transcript/captions instead.',
+      );
     } catch (e) {
       _logger.w('Failed to read audio/video file', e);
       return const TranscriptionResult(
@@ -359,6 +371,19 @@ class TranscriptionExtractor {
       );
     }
 
+    // #1102 defense in depth: never hand binary/base64 audio to a text
+    // chat, whatever the caller. The model receiving such a token cannot
+    // hear it, and accepting its reply would store fabrication.
+    if (_looksLikeBase64Audio(content)) {
+      _logger.w('Refusing to send base64/binary audio to a text LLM');
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'transcription_binary_rejected',
+        errorMessage: 'Binary/base64 audio cannot be transcribed by a '
+            'text model. Configure an ASR (speech-to-text) key in Settings.',
+      );
+    }
+
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.transcribeUserPrompt(content);
@@ -387,6 +412,22 @@ class TranscriptionExtractor {
         );
       }
 
+      // #1102: a refusal ("I can't access audio", ...) is not a
+      // transcript. Accepting it would persist the model's apology as
+      // the source's extractedText, masking the real failure.
+      if (_looksLikeLlmRefusal(response)) {
+        final trimmed = response.trim();
+        _logger.w('LLM response looks like a refusal, not a transcript: '
+            '${trimmed.length > 120 ? '${trimmed.substring(0, 120)}…' : trimmed}');
+        return const TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_refused',
+          errorMessage: 'The model could not transcribe this audio (it '
+              'reported it cannot access/hear the audio). Configure an '
+              'ASR (speech-to-text) key in Settings.',
+        );
+      }
+
       return TranscriptionResult(
         text: response.trim(),
         extractionMethod: 'transcribed_llm',
@@ -399,6 +440,50 @@ class TranscriptionExtractor {
         errorMessage: 'Transcription failed: $e',
       );
     }
+  }
+
+  /// Whether [content] looks like a base64 blob (the encoding of binary
+  /// audio). `base64Encode` output is a single whitespace-free token in
+  /// the base64 alphabet, padded to a multiple of 4 — ordinary sentences
+  /// and URLs never match (they contain spaces or characters outside the
+  /// alphabet).
+  bool _looksLikeBase64Audio(String content) {
+    final trimmed = content.trim();
+    if (trimmed.length < 40 || trimmed.length % 4 != 0) return false;
+    if (RegExp(r'\s').hasMatch(trimmed)) return false;
+    return RegExp(r'^[A-Za-z0-9+/]+={0,2}$').hasMatch(trimmed);
+  }
+
+  /// Whether an LLM reply reads as a refusal to transcribe (it cannot
+  /// access/hear the audio) rather than transcribed speech (#1102).
+  bool _looksLikeLlmRefusal(String response) {
+    final text = response.toLowerCase().replaceAll('’', "'");
+    const markers = [
+      "can't access",
+      'cannot access',
+      "can't hear",
+      'cannot hear',
+      "can't listen",
+      'cannot listen',
+      "can't transcribe",
+      'cannot transcribe',
+      'unable to access',
+      'unable to hear',
+      'unable to listen',
+      'unable to transcribe',
+      'not able to access',
+      'not able to hear',
+      'not able to listen',
+      'not able to transcribe',
+      "i don't have access",
+      'i do not have access',
+      'no audio-capable',
+      'no audio capable',
+      'as an ai language model',
+      "i'm unable",
+      'i am unable',
+    ];
+    return markers.any(text.contains);
   }
 
   void dispose() {

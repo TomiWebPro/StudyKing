@@ -520,6 +520,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           possibleTopics: possibleTopics,
           generateQuestions: _generateQuestions,
           generateLessons: _generateLessons,
+          generateSlideDecks: true,
           generateFlashcards: _generateFlashcards,
           onProgress: (status, description) {
             if (mounted) {

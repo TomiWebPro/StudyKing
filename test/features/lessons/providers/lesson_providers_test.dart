@@ -1,6 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
@@ -217,6 +222,61 @@ void main() {
       expect(lessons.data, isEmpty);
     });
   });
+
+  group('slideDeckGeneratorProvider', () {
+    test('constructs a SlideDeckGenerator and is singleton (#1095)', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_FakeSlideDeckLlmService()),
+          lessonRepositoryProvider.overrideWithValue(_RecordingLessonRepository()),
+        ],
+      );
+      addTearDown(container.dispose);
+      final generator1 = container.read(slideDeckGeneratorProvider);
+      final generator2 = container.read(slideDeckGeneratorProvider);
+      expect(generator1, isA<SlideDeckGenerator>());
+      expect(generator1, same(generator2));
+    });
+
+    test('behavioral: provider-wired generator persists lessons through '
+        'the overridden LLM and repository (#1095)', () async {
+      final fakeLlm = _FakeSlideDeckLlmService();
+      final fakeRepo = _RecordingLessonRepository();
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(fakeLlm),
+          lessonRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final generator = container.read(slideDeckGeneratorProvider);
+      final expectedModelId = container.read(settingsProvider).selectedModel;
+
+      final result = await generator.generateSlideDeck(
+        subjectId: 'sub-1',
+        topicId: 'topic-1',
+        topicTitle: 'Wired Topic',
+        sourceContent: 'Some source content for the wired provider test',
+        localeName: 'en',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Empty structure response -> single chapter + table of contents.
+      expect(result.data, hasLength(2));
+      expect(fakeRepo.created, hasLength(2));
+      // Chapters persist first, the table-of-contents lesson last.
+      expect(fakeRepo.created.first.title, 'Wired Topic');
+      expect(fakeRepo.created.last.title, contains('Table of Contents'));
+      // Downstream wiring: the generator really called the injected
+      // fake LLM, using the settings-selected model from the provider.
+      expect(fakeLlm.capturedModelIds, isNotEmpty);
+      expect(
+        fakeLlm.capturedModelIds.every((id) => id == expectedModelId),
+        isTrue,
+      );
+    });
+  });
 }
 
 class _SeededFakeLessonRepository extends LessonRepository {
@@ -312,5 +372,61 @@ class FakeSessionRepository extends SessionRepository {
     } catch (_) {
       return Result.success(null);
     }
+  }
+}
+
+/// Hand-written fake LLM for the slide-deck provider wiring test:
+/// records every modelId it is called with and answers the structure
+/// and chapter prompts with minimal valid payloads.
+class _FakeSlideDeckLlmService extends LlmService {
+  final List<String> capturedModelIds = [];
+
+  _FakeSlideDeckLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    capturedModelIds.add(modelId);
+    if (feature == 'slide_deck_structure') {
+      return Result.success('[]');
+    }
+    if (feature == 'slide_deck_chapter') {
+      return Result.success(jsonEncode([
+        {
+          'slideType': 'title',
+          'content': 'Title Slide',
+          'sectionTitle': '',
+          'sectionOrder': 0,
+        },
+      ]));
+    }
+    return Result.success('');
+  }
+}
+
+/// LessonRepository fake that records every persisted lesson instead of
+/// touching Hive.
+class _RecordingLessonRepository extends LessonRepository {
+  final List<Lesson> created = [];
+
+  @override
+  Future<Result<void>> create(Lesson lesson) async {
+    created.add(lesson);
+    return Result.success(null);
   }
 }
