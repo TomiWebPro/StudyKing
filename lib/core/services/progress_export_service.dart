@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/csv_utils.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -135,7 +136,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -144,7 +145,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toIso8601String()}');
+            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toIso8601String()}');
       }
 
       buffer.writeln();
@@ -153,7 +154,7 @@ class ProgressExportService {
           'Week,Attempts,Accuracy (%),Improvement (%)');
       for (final t in trend) {
         buffer.writeln(
-            '${t['week']}-W${t['weekNumber']},${t['attempts']},${t['accuracy']},${t['improvement']}');
+            '${csvCell('${t['week']}-W${t['weekNumber']}')},${t['attempts']},${t['accuracy']},${t['improvement']}');
       }
 
       buffer.writeln();
@@ -162,7 +163,7 @@ class ProgressExportService {
           'Badge Name,Description,Date Unlocked');
       for (final b in badges) {
         buffer.writeln(
-            '"${b['name']}","${b['description']}","${b['unlockedAt']}"');
+            '${csvCell(b['name'])},${csvCell(b['description'])},${csvCell(b['unlockedAt'])}');
       }
 
       return buffer.toString();

@@ -6,6 +6,8 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 
+import 'csv_utils_test.dart' show parseCsvRow;
+
 void main() {
   late Directory tmpDir;
 
@@ -140,6 +142,38 @@ void main() {
       expect(result.isSuccess, true);
       final content = await File(result.data!).readAsString();
       expect(content, contains('"Hello, world"'));
+    });
+
+    test('exportAsCsv neutralizes formula injection in text cells', () async {
+      final q = Question(
+        id: 'q_evil',
+        text: '=HYPERLINK("http://evil","x")',
+        type: QuestionType.typedAnswer,
+        subjectId: '',
+        topicId: '',
+        tags: ['=evil', '+plus', '-minus', '@at'],
+        explanation: '+cmd|\'/C calc\'!A0',
+        model: '@malicious',
+        difficultyText: '-hard',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      final result = await QuestionExportUtils.exportAsCsv([q], directory: tmpDir);
+      expect(result.isSuccess, true);
+      final content = await File(result.data!).readAsString();
+      final row = content.trim().split('\n')[1];
+      final cells = parseCsvRow(row);
+      // text(1), explanation(11), tags(12), model(13), difficultyText(14)
+      // parse back to the original text with a leading quote only.
+      expect(cells[1], "'=HYPERLINK(\"http://evil\",\"x\")");
+      expect(cells[11], "'+cmd|'/C calc'!A0");
+      expect(cells[12], "'=evil;+plus;-minus;@at");
+      expect(cells[13], "'@malicious");
+      expect(cells[14], "'-hard");
+      // No raw cell still starts with a formula trigger.
+      for (final c in [cells[1], cells[11], cells[12], cells[13], cells[14]]) {
+        expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+      }
     });
   });
 }

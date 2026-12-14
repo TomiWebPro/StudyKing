@@ -21,6 +21,8 @@ import 'package:studyking/features/practice/data/repositories/topic_dependency_r
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 
+import '../utils/csv_utils_test.dart' show parseCsvRow, parseFirstCsvRecord;
+
 class _FakeMasteryGraphService implements MasteryGraphService {
   List<MasteryState> states = [];
 
@@ -498,6 +500,59 @@ void main() {
         expect(csv.data, contains('Proficient'));
         expect(csv.data, isNot(contains('Novato')));
         expect(csv.data, isNot(contains('Competente')));
+      });
+
+      test('badge row with embedded quotes round-trips through a CSV parser',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockTracker.badges = [
+          {
+            'name': 'Sharp "Shooter"',
+            'description': 'Answered, "fast"\nand well',
+            'unlockedAt': '2026-01-01T00:00:00.000',
+          },
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final badgeHeader = lines.indexWhere((l) => l == 'Badge Name,Description,Date Unlocked');
+        expect(badgeHeader, isNot(-1));
+        // The badge row may itself contain a quoted newline, so parse the
+        // first record from the raw tail instead of splitting lines.
+        final tail = lines.sublist(badgeHeader + 1).join('\n');
+        final record = parseFirstCsvRecord(tail);
+        expect(record.cells[0], 'Sharp "Shooter"');
+        expect(record.cells[1], 'Answered, "fast"\nand well');
+        expect(record.cells[2], '2026-01-01T00:00:00.000');
+      });
+
+      test('badge cells with formula prefixes are neutralized', () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockTracker.badges = [
+          {
+            'name': '=HYPERLINK("http://evil","x")',
+            'description': '+cmd|\'/C calc\'!A0',
+            'unlockedAt': '2026-01-01T00:00:00.000',
+          },
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final badgeHeader = lines.indexWhere((l) => l == 'Badge Name,Description,Date Unlocked');
+        final cells = parseCsvRow(lines[badgeHeader + 1]);
+        expect(cells[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(cells[1], "'+cmd|'/C calc'!A0");
+        for (final c in cells.sublist(0, 2)) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
       });
     });
 

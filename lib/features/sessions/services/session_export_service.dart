@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../core/data/models/session_model.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/utils/csv_utils.dart';
 import '../../../core/utils/number_format_utils.dart';
 import 'package:intl/intl.dart';
 
@@ -31,13 +32,6 @@ String _localizedSessionType(SessionType type, AppLocalizations l10n) {
 class SessionExportService {
   static final Logger _logger = const Logger('SessionExportService');
 
-  static String _csvEscape(String value) {
-    if (value.contains(',') || value.contains('"') || value.contains('\n')) {
-      return '"${value.replaceAll('"', '""')}"';
-    }
-    return value;
-  }
-
   static String sessionsToCSV(List<Session> sessions) {
     final buffer = StringBuffer();
     buffer.writeln('Session ID,Student ID,Subject,Type,Start Time,End Time,'
@@ -53,9 +47,9 @@ class SessionExportService {
 
       final plannedDuration = s.plannedDurationMinutes?.toString() ?? '';
       buffer.writeln(
-        '${_csvEscape(s.id)},'
-        '${_csvEscape(s.studentId)},'
-        '${_csvEscape(s.subjectId ?? '')},'
+        '${csvCell(s.id)},'
+        '${csvCell(s.studentId)},'
+        '${csvCell(s.subjectId ?? '')},'
         '${s.type.name},'
         '$startStr,'
         '$endStr,'
