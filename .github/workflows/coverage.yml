@@ -19,6 +19,9 @@ jobs:
           channel: stable
           flutter-version: 3.50.3
 
+      - name: Precache artifacts
+        run: flutter precache
+
       - name: Install dependencies
         run: flutter pub get
 
