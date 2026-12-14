@@ -245,10 +245,12 @@ class MentorContextBuilder {
       buffer.writeln('$bullet$_currentSyllabusContext');
       // Vision Next-Term §3.1: surface an explicit focus set mid-conversation
       // so the LLM knows the student deliberately chose this syllabus.
-      if (_focusService?.hasFocus == true) {
-        final focus = _focusService!;
-        final focusLabel = focus.subjectTitle ?? focus.subjectId;
-        final daysNote = focus.days != null ? ' for ${focus.days} days' : '';
+      final focusService = _focusService;
+      if (focusService != null && focusService.hasFocus) {
+        final focusLabel =
+            focusService.subjectTitle ?? focusService.subjectId ?? 'unknown';
+        final focusDays = focusService.days;
+        final daysNote = focusDays != null ? ' for $focusDays days' : '';
         buffer.writeln('$bullet Syllabus focus explicitly set to "$focusLabel"$daysNote');
       }
       for (final goal in syllabusGoals) {
@@ -455,7 +457,7 @@ class MentorContextBuilder {
 
     final recentResult = await _sessionRepository.getByDate(DateTime.now());
     if (recentResult.isSuccess) {
-      final todaySessions = recentResult.data!;
+      final todaySessions = recentResult.data ?? const <Session>[];
       if (todaySessions.isNotEmpty) {
         buffer.writeln('$bullet${l10n.mentorContextSessionsToday(todaySessions.length)}');
         final lateNight = todaySessions.where((s) => s.startTime.hour >= lateNightHour).toList();
@@ -472,7 +474,7 @@ class MentorContextBuilder {
         final insightsResult = await _learningAnalyticsService
             .getLearningInsights(_plannerService.studentId);
         if (insightsResult.isSuccess && insightsResult.data != null) {
-          final insights = insightsResult.data!;
+          final insights = insightsResult.data ?? const <String, dynamic>{};
           final hasData = insights['hasData'] as bool? ?? false;
           if (hasData) {
             buffer.writeln('$bullet Learning Method Insights:');
@@ -507,7 +509,7 @@ class MentorContextBuilder {
   Future<Result<List<MasteryState>>> _loadWeakTopics() async {
     return Result.capture(() async {
       final result = await _masteryService.getWeakTopics(_plannerService.studentId);
-      return result.isSuccess ? result.data! : [];
+      return result.isSuccess ? (result.data ?? const <MasteryState>[]) : [];
     }, context: '_loadWeakTopics');
   }
 
@@ -540,7 +542,8 @@ class MentorContextBuilder {
     );
     if (result.isFailure || result.data == null) return const <String>[];
 
-    final recent = result.data!
+    final atRisk = result.data ?? const [];
+    final recent = atRisk
         .where((s) => s.incorrectCount > 0 && s.totalAttempts > 0)
         .toList()
       ..sort((a, b) {
@@ -556,11 +559,13 @@ class MentorContextBuilder {
       if (_questionRepository != null) {
         final qResult = await _questionRepository.get(s.questionId);
         if (qResult.isSuccess && qResult.data != null) {
-          final q = qResult.data!;
-          conceptLabel = q.topic?.isNotEmpty == true
-              ? q.topic
-              : (q.topicId.isNotEmpty ? q.topicId : null);
-          variantCount = q.variantIds.length;
+          final q = qResult.data;
+          if (q != null) {
+            conceptLabel = q.topic?.isNotEmpty == true
+                ? q.topic
+                : (q.topicId.isNotEmpty ? q.topicId : null);
+            variantCount = q.variantIds.length;
+          }
         }
       }
       final total = s.correctCount + s.incorrectCount;
@@ -618,8 +623,9 @@ class MentorContextBuilder {
 
     // Vision Next-Term §3.1: honor an explicit syllabus focus set by the
     // switch_syllabus_focus tool over implicit (upcoming-lesson) resolution.
-    if (_focusService?.hasFocus == true) {
-      final focusSubjectId = _focusService!.subjectId;
+    final focusService = _focusService;
+    if (focusService != null && focusService.hasFocus) {
+      final focusSubjectId = focusService.subjectId ?? '';
       final focusedGoal = goals.firstWhere(
         (g) => g.subjectId == focusSubjectId,
         orElse: () => goals.first,
@@ -727,7 +733,8 @@ class MentorContextBuilder {
 
   Future<int> _getTodayStudyMinutes() async {
     final result = await _sessionRepository.getTodayDurationMs();
-    return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
+    final durationMs = result.isSuccess ? (result.data ?? 0) : 0;
+    return durationMs ~/ msPerMinute;
   }
 
   /// Returns per-subject study time (in minutes) for today, keyed by `subjectId`.
@@ -736,7 +743,8 @@ class MentorContextBuilder {
   Future<Map<String, int>> _getTodayStudyMinutesBySubject() async {
     final result = await _sessionRepository.getTodayDurationBySubject();
     if (result.isFailure || result.data == null) return const <String, int>{};
-    return Map<String, int>.from(result.data!);
+    final bySubject = result.data ?? const <String, int>{};
+    return Map<String, int>.from(bySubject);
   }
 
   /// Builds a single concise, LLM-facing line summarising device/system state
@@ -744,7 +752,10 @@ class MentorContextBuilder {
   /// constraints. Only fields with a known value are included; unknown readings
   /// degrade to a healthy signal by design (see [SystemMonitorService]).
   String _buildDeviceStatusLine() {
-    final monitor = _systemMonitor!;
+    final monitor = _systemMonitor;
+    if (monitor == null) {
+      return 'Device status: unknown — heavy prep deferred';
+    }
     final parts = <String>[];
     if (monitor.isCharging) {
       parts.add('plugged in');
@@ -759,8 +770,9 @@ class MentorContextBuilder {
     if (monitor.isBatterySaver) {
       parts.add('battery-saver on');
     }
-    if (monitor.networkType != null) {
-      parts.add(monitor.networkType!);
+    final networkType = monitor.networkType;
+    if (networkType != null && networkType.isNotEmpty) {
+      parts.add(networkType);
     }
     final prepNote = monitor.canRunHeavyPrepNow
         ? 'heavy prep available'
@@ -788,10 +800,14 @@ class MentorContextBuilder {
   /// provider status and failover instead of guessing. LLM-facing: invariant
   /// English per AGENTS.md i18n convention.
   String _buildProviderStatusLine() {
-    final config = _llmConfig!;
+    final config = _llmConfig;
+    if (config == null) {
+      return 'LLM provider: unknown. Backup: not configured.';
+    }
     final active = _providerLabel(config.provider);
-    if (config.hasBackup && config.backupProvider != null) {
-      final backup = _providerLabel(config.backupProvider!);
+    final backupProvider = config.backupProvider;
+    if (config.hasBackup && backupProvider != null) {
+      final backup = _providerLabel(backupProvider);
       return 'LLM provider: $active. Backup: $backup configured.';
     }
     return 'LLM provider: $active. Backup: not configured.';
@@ -1031,7 +1047,8 @@ class MentorContextBuilder {
         limit: _maxSourceExcerpts,
       );
       if (result.isFailure || result.data == null) continue;
-      for (final match in result.data!) {
+      final chunkMatches = result.data ?? const [];
+      for (final match in chunkMatches) {
         final key = '${match.sourceId}:${match.chunkIndex}';
         if (seen.add(key)) {
           matches.add(match);
@@ -1061,20 +1078,25 @@ class MentorContextBuilder {
   /// the source title, optional heading, and page reference.
   String _formatExcerptHeader(SourceChunkSearchMatch match) {
     final parts = <String>[match.sourceTitle];
-    if (match.heading != null && match.heading!.isNotEmpty) {
-      parts.add(match.heading!);
+    final heading = match.heading;
+    if (heading != null && heading.isNotEmpty) {
+      parts.add(heading);
     }
-    if (match.topicConfidence != null && match.topicConfidence!.isNotEmpty) {
-      final confPct = formatPercent(
-        double.parse(match.topicConfidence!) * 100,
-        _localeName,
-        minFractionDigits: 0,
-        maxFractionDigits: 0,
-      );
-      parts.add('topic-confidence $confPct');
+    final confidenceRaw = match.topicConfidence;
+    if (confidenceRaw != null && confidenceRaw.isNotEmpty) {
+      final confidenceValue = double.tryParse(confidenceRaw);
+      if (confidenceValue != null && !confidenceValue.isNaN) {
+        final confPct = formatPercent(
+          confidenceValue * 100,
+          _localeName,
+          minFractionDigits: 0,
+          maxFractionDigits: 0,
+        );
+        parts.add('topic-confidence $confPct');
+      }
     }
-    if (match.pageStart != null) {
-      final start = match.pageStart!;
+    final start = match.pageStart;
+    if (start != null) {
       final end = match.pageEnd;
       final page = (end != null && end != start) ? '$start-$end' : '$start';
       parts.add('p.$page');

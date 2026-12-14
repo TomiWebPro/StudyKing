@@ -83,7 +83,11 @@ class SettingsRepository {
   Future<Result<void>> saveProvider(LlmProvider provider) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       await box.put('llmProvider', provider.name);
       return Result.success(null);
@@ -96,7 +100,11 @@ class SettingsRepository {
   Future<Result<LlmProvider>> getProvider() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
       final provider = LlmProvider.values.firstWhere(
@@ -113,7 +121,11 @@ class SettingsRepository {
   Future<Result<void>> saveProfileData(UserProfile profile) async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       await box.put(profile.id, profile);
       await box.put(_currentProfileKey, profile.id);
@@ -127,7 +139,11 @@ class SettingsRepository {
   Future<Result<UserProfile?>> getProfileData() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final currentId = box.get(_currentProfileKey);
       if (currentId is String) {
@@ -159,7 +175,11 @@ class SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
 
       final stored = box.get(_settingsKey);
@@ -205,10 +225,19 @@ class SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
+      final currentSettings = currentResult.data;
+      if (currentSettings == null) {
+        _logger.w('Failed to update settings: null payload');
+        return Result.failure('Failed to update settings: null payload');
+      }
 
       if(update.apiKey!=null){
         final saved=await _keys.saveApiKey(update.apiKey!);
@@ -218,7 +247,7 @@ class SettingsRepository {
         final saved=await _keys.saveBackupApiKey(update.backupApiKey!);
         if(saved.isFailure) return saved;
       }
-      final updated = currentResult.data!.copyWith(
+      final updated = currentSettings.copyWith(
         apiBaseUrl: update.apiBaseUrl,
         selectedModel: update.selectedModel,
         llmProviderName: update.llmProviderName,
@@ -263,12 +292,21 @@ class SettingsRepository {
   }) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
+      final currentSettings = currentResult.data;
+      if (currentSettings == null) {
+        _logger.w('Failed to update stats: null payload');
+        return Result.failure('Failed to update stats: null payload');
+      }
 
-      final updated = currentResult.data!.copyWith(
+      final updated = currentSettings.copyWith(
         totalSessionCount: sessionCount,
         totalStudyTimeMs: studyTimeMs,
         totalQuestions: questions,
@@ -284,7 +322,11 @@ class SettingsRepository {
   Future<Result<void>> clearSettings() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final cleared=await _keys.clearAll();
       if(cleared.isFailure) return cleared;
@@ -299,7 +341,11 @@ class SettingsRepository {
   Future<Result<void>> clearProfile() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       await box.clear();
       return Result.success(null);

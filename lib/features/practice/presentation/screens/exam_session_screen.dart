@@ -217,7 +217,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null || question.markscheme!.correctAnswer.isEmpty) {
+    final markscheme = question.markscheme;
+    if (markscheme == null || markscheme.correctAnswer.isEmpty) {
       setState(() => _isCorrect = false);
       return false;
     }

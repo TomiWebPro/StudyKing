@@ -171,6 +171,24 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     return _allTopics.where((t) => t.id == topicId).firstOrNull?.title;
   }
 
+  String _typeFilterLabel(AppLocalizations l10n) {
+    if (_typeFilter.isEmpty) return l10n.allTypes;
+    final parsed = int.tryParse(_typeFilter);
+    if (parsed == null ||
+        parsed < 0 ||
+        parsed >= QuestionType.values.length) {
+      _logger.w('Ignoring malformed question type filter: $_typeFilter');
+      return l10n.allTypes;
+    }
+    return questionTypeLabel(QuestionType.values[parsed], l10n);
+  }
+
+  String _modelFilterLabel(AppLocalizations l10n) {
+    final modelFilter = _modelFilter;
+    if (modelFilter == null) return l10n.allTypes;
+    return modelFilter ? l10n.manual : l10n.aiGenerated;
+  }
+
   Future<void> _deleteQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showConfirmationDialog(context,
@@ -252,8 +270,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
     if (!mounted) return;
     if (result.isSuccess) {
+      final variants = result.data;
+      if (variants == null) {
+        _logger.w('Variant generation returned null payload');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.error ?? l10n.generateVariants),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
+        SnackBar(content: Text(l10n.variantsGenerated(variants.length))),
       );
       await _load();
     } else {
@@ -340,7 +369,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         : await QuestionExportUtils.exportAsJson(filtered);
 
     if (result.isSuccess && mounted) {
-      await QuestionExportUtils.shareFile(result.data!);
+      final exportPath = result.data;
+      if (exportPath == null || exportPath.isEmpty) {
+        _logger.w('Question export returned null payload');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
+      await QuestionExportUtils.shareFile(exportPath);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(result.error ?? ''))),
@@ -389,8 +426,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         existingTexts: _allQuestions.map((q) => q.text.normalized).toSet(),
       );
       if (importResult.isSuccess && importResult.data != null && mounted) {
+        final imported = importResult.data ?? const <Question>[];
         var saved = 0;
-        for (final q in importResult.data!) {
+        for (final q in imported) {
           final saveResult = await _questionRepo.create(q);
           if (saveResult.isSuccess) {
             saved++;
@@ -417,12 +455,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         withData: false,
       );
       if (picked == null || picked.files.single.path == null) return;
-      await _importFromCsvFile(picked.files.single.path!);
+      final csvPath = picked.files.single.path;
+      if (csvPath == null || csvPath.isEmpty) return;
+      await _importFromCsvFile(csvPath);
     } catch (e) {
       _logger.w('Failed to pick CSV file', e);
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        SnackBar(content: Text(l10n.somethingWentWrong)),
       );
     }
   }
@@ -441,7 +483,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       return;
     }
-    final csvResult = importResult.data!;
+    final csvResult = importResult.data;
+    if (csvResult == null) {
+      _logger.w('CSV import returned null payload');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     var saved = 0;
     for (final q in csvResult.questions) {
       final saveResult = await _questionRepo.create(q);
@@ -513,10 +562,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     final selectedSourceIds = Set<String>.from(question.sourceIds);
 
     if (question.markscheme != null) {
-      final correct = question.markscheme!.correctAnswer;
-      final optIdx = question.options.indexOf(correct);
-      if (optIdx >= 0) {
-        selectedCorrectOption = optIdx;
+      final markscheme = question.markscheme;
+      final correct = markscheme?.correctAnswer ?? '';
+      if (correct.isNotEmpty) {
+        final optIdx = question.options.indexOf(correct);
+        if (optIdx >= 0) {
+          selectedCorrectOption = optIdx;
+        }
       }
     }
 
@@ -1491,9 +1543,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _typeFilter.isEmpty
-                      ? l10n.allTypes
-                      : questionTypeLabel(QuestionType.values[int.parse(_typeFilter)], l10n),
+                  label: _typeFilterLabel(l10n),
                   selected: _typeFilter.isNotEmpty,
                   onTap: () => _showTypeFilter(l10n),
                   onClear: _typeFilter.isNotEmpty ? () => setState(() => _typeFilter = '') : null,
@@ -1507,7 +1557,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _modelFilter == null ? l10n.allTypes : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
+                  label: _modelFilterLabel(l10n),
                   selected: _modelFilter != null,
                   onTap: () => _showModelFilter(l10n),
                   onClear: _modelFilter != null ? () => setState(() => _modelFilter = null) : null,

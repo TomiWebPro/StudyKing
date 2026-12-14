@@ -657,10 +657,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
+      final goal = plan.goal;
+      if (goal == null || goal.trim().isEmpty) {
+        _logger.w('Roadmap creation skipped: plan goal is missing');
+        return false;
+      }
       await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
-            goal: plan.goal!,
+            goal: goal,
             days: plan.days,
             l10n: l10nCtx,
             subjectId: plan.subjectId,
@@ -670,7 +675,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
-        content: l10nCtx.roadmapCreated(plan.goal!),
+        content: l10nCtx.roadmapCreated(goal),
         timestamp: DateTime.now(),
       );
       if (mounted) {

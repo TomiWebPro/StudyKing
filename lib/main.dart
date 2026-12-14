@@ -236,7 +236,11 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
     var settingsResult = await initSettingsRepo.getSettings();
     SettingsBox? settings;
     if (settingsResult.isSuccess) {
-      settings = settingsResult.data!;
+      final loadedSettings = settingsResult.data;
+      if (loadedSettings == null) {
+        _mainLogger.w('Error loading initial settings: null payload');
+      } else {
+        settings = loadedSettings;
       // Pre-load settings into the controller to avoid an async race where the
       // widget tree renders with default settings before _loadSettings() completes.
       preloadSettings(settings);
@@ -245,6 +249,7 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
           (await secureApiKeyService.getBackupApiKey()).data ?? '';
       _effectiveApiKey=ApiCredential(secureKey);
       _effectiveBackupApiKey=ApiCredential(secureBackupKey);
+      }
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
@@ -713,7 +718,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (sessions.isEmpty || !mounted) return;
 
       final session = sessions.first;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n =
+          AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       final timeStr = DateFormat.jm(
         l10n.localeName,
       ).format(session.startTime.toLocal());
@@ -784,7 +791,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
 
     final reduceMotion =
         ref.watch(settingsProvider).reduceMotion ||
@@ -852,7 +861,9 @@ class StudyKingShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     return Semantics(
