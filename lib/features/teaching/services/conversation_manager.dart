@@ -726,6 +726,11 @@ class ConversationManager {
     exerciseCount++;
 
     EvaluationResult result;
+    // Whether the evaluator actually graded this answer. A failed or
+    // throwing evaluator still yields a neutral placeholder score for
+    // pacing/UI, but the recorded exercise is marked unevaluable so lesson
+    // end skips mastery/SM-2 write-through for it.
+    var evaluable = true;
     try {
       final evalResult = await _exerciseEvaluator.evaluate(
         question: _lastExerciseQuestion,
@@ -735,6 +740,7 @@ class ConversationManager {
       );
       if (evalResult.isFailure) {
         _logger.w('Exercise evaluation failed: ${evalResult.error}');
+        evaluable = false;
         final l10n = lookupAppLocalizations(Locale(localeName));
         result = EvaluationResult(
           score: 0.5,
@@ -745,6 +751,7 @@ class ConversationManager {
       }
     } catch (e, st) {
       _logger.w('Exercise evaluation threw unexpected error', e, st);
+      evaluable = false;
       final l10n = lookupAppLocalizations(Locale(localeName));
       result = EvaluationResult(
         score: 0.5,
@@ -753,7 +760,7 @@ class ConversationManager {
     }
 
     lastEvaluationResult = result;
-    _recordEvaluatedExercise(content, result);
+    _recordEvaluatedExercise(content, result, evaluable: evaluable);
 
     if (result.score >= _masteryThreshold) {
       correctCount++;
@@ -778,12 +785,17 @@ class ConversationManager {
     return result;
   }
 
-  void _recordEvaluatedExercise(String studentAnswer, EvaluationResult result) {
+  void _recordEvaluatedExercise(
+    String studentAnswer,
+    EvaluationResult result, {
+    bool evaluable = true,
+  }) {
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: _clock.now(),
+      evaluable: evaluable,
     ));
     if (_evaluatedExercises.length > _maxRecordedExercises) {
       _evaluatedExercises.removeRange(

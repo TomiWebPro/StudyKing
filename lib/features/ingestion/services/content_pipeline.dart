@@ -44,6 +44,7 @@ class ContentPipeline {
   final WebScraper _webScraper;
   final ChunkedContentProcessor _chunkedProcessor;
   final QuestionBankImporter _questionBankImporter;
+  final SubjectRepository _subjectRepository;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -62,6 +63,7 @@ class ContentPipeline {
     WebScraper? webScraper,
     ChunkedContentProcessor? chunkedProcessor,
     QuestionBankImporter? questionBankImporter,
+    SubjectRepository? subjectRepository,
     required String transcriptionModelId,
     required String localeName,
     AsrEngine? asrEngine,
@@ -83,6 +85,7 @@ class ContentPipeline {
               createQuestion: questionRepository.create,
               topicRepository: topicRepository,
             ),
+        _subjectRepository = subjectRepository ?? SubjectRepository(),
         _localeName = localeName,
         _feature = feature;
 
@@ -251,9 +254,12 @@ class ContentPipeline {
       return Result.failure(e.toString());
     }
 
-    try {
-      Source updated = source;
+    // Tracks staged progress across the pipeline so the failure handler
+    // below can persist what was already extracted instead of rewriting
+    // the pristine `source` and wiping staged artefacts (#339).
+    Source updated = source;
 
+    try {
       if (_cancelled) return Result.failure('Pipeline cancelled');
       onProgress?.call(ProcessingStatus.extracting, _l10n.pipelineStageExtracting);
       updated = _updateStatus(updated, ProcessingStatus.extracting);
@@ -382,9 +388,18 @@ class ContentPipeline {
           ? extractionResult.text
           : content;
 
-      final chunks = extractionResult.chunks.isNotEmpty
-          ? extractionResult.chunks
-          : _chunkedProcessor.splitIntoChunks(textToClassify);
+      final chunks =
+          extractionResult.chunks.isNotEmpty &&
+                  extractionResult.chunks.every(
+                    (c) =>
+                        c.text.length <=
+                        ChunkedContentProcessor.maxCharsPerChunk,
+                  )
+              ? extractionResult.chunks
+              // An oversized extraction chunk would become one giant prompt
+              // (and bypass the per-chunk ceiling), so re-split it instead of
+              // trusting it.
+              : _chunkedProcessor.splitIntoChunks(textToClassify);
 
       _chunkedProcessor.reset();
 
@@ -481,19 +496,6 @@ class ContentPipeline {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
 
-        if (oldQuestionIds.isNotEmpty) {
-          for (final oldId in oldQuestionIds) {
-            final deleteResult = await _questionRepository.delete(oldId);
-            if (deleteResult.isFailure) {
-              _logger.w(
-                'Failed to delete stale question $oldId',
-                deleteResult.error,
-              );
-              return Result.failure(deleteResult.error);
-            }
-          }
-        }
-
         List<String> questionIds;
         if (chunks.length > 1) {
           questionIds = await _generateQuestionsChunked(
@@ -527,6 +529,47 @@ class ContentPipeline {
           if (questionsSave.isFailure) {
             return Result.failure(questionsSave.error);
           }
+          // Two-phase replacement (#338): the new bank is generated and
+          // persisted BEFORE any stale question is removed, so a failed
+          // regeneration can never empty the bank. Only delete stale ids
+          // that were actually superseded by the new bank.
+          for (final oldId in oldQuestionIds) {
+            if (questionIds.contains(oldId)) continue;
+            final deleteResult = await _questionRepository.delete(oldId);
+            if (deleteResult.isFailure) {
+              _logger.w(
+                'Failed to delete stale question $oldId',
+                deleteResult.error,
+              );
+              return Result.failure(deleteResult.error);
+            }
+          }
+        } else if (oldQuestionIds.isNotEmpty) {
+          // Regeneration produced nothing: keep the existing bank linked,
+          // record the failure, and do not mark the source completed (#338).
+          const bankKeptMessage = 'Question regeneration produced no '
+              'questions; keeping the existing question bank.';
+          updated = updated.copyWith(
+            generatedQuestionIds: List<String>.from(oldQuestionIds),
+            errorMessage: bankKeptMessage,
+          );
+          final bankSave = await _saveSource(updated);
+          if (bankSave.isFailure) {
+            return Result.failure(bankSave.error);
+          }
+          _logger.w(
+            'Question regeneration produced no questions for source '
+            '${updated.id}; keeping ${oldQuestionIds.length} existing '
+            'question(s)',
+          );
+          final failed = updated.copyWith(
+            processingStatus: ProcessingStatus.failed.name,
+          );
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            return Result.failure(failedSave.error);
+          }
+          return Result.failure(bankKeptMessage);
         }
         _logger.d(
           'Stage 4 complete: ${questionIds.length} questions generated',
@@ -643,11 +686,20 @@ class ContentPipeline {
       final userMsg = userFriendlyError(e);
       _logger.w('Pipeline failed', e);
       try {
-        final failed = source.copyWith(
+        // Persist the staged `updated` source (not the pristine `source`)
+        // so extraction/summary/topic artefacts saved by earlier stages
+        // survive a late failure (#339).
+        final failed = updated.copyWith(
           processingStatus: ProcessingStatus.failed.name,
           errorMessage: userMsg,
         );
-        await _saveSource(failed);
+        final failedSave = await _saveSource(failed);
+        if (failedSave.isFailure) {
+          _logger.w(
+            'Failed to persist failure status for source ${source.id}',
+            failedSave.error,
+          );
+        }
         return Result.failure(userMsg);
       } catch (e2) {
         _logger.w('Failed to save failed source', e2);
@@ -816,9 +868,18 @@ class ContentPipeline {
           // Do not link or return a topic id that was never persisted.
           return '';
         }
-        final subjRepo = SubjectRepository();
-        await subjRepo.init();
-        await subjRepo.addTopicToSubject(subjectId, newTopic.id);
+        await _subjectRepository.init();
+        final linkResult = await _subjectRepository.addTopicToSubject(
+          subjectId,
+          newTopic.id,
+        );
+        if (linkResult.isFailure) {
+          _logger.w(
+            'Failed to link auto-created topic "$topicTitle" to subject $subjectId',
+            linkResult.error,
+          );
+          return '';
+        }
         _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
         return newTopic.id;
       }
@@ -974,9 +1035,18 @@ class ContentPipeline {
             // Do not link or return a topic id that was never persisted.
             return '';
           }
-          final subjRepo = SubjectRepository();
-          await subjRepo.init();
-          await subjRepo.addTopicToSubject(subjectId, newTopic.id);
+          await _subjectRepository.init();
+          final linkResult = await _subjectRepository.addTopicToSubject(
+            subjectId,
+            newTopic.id,
+          );
+          if (linkResult.isFailure) {
+            _logger.w(
+              'Failed to link auto-created topic "$topicTitle" to subject $subjectId',
+              linkResult.error,
+            );
+            return '';
+          }
           _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
           return newTopic.id;
         }
@@ -1035,12 +1105,48 @@ class ContentPipeline {
 
       if (topicNames.isEmpty) return [];
 
+      // Dedupe within the extracted list first so the same syllabus name
+      // stated twice does not create two topics (#340).
+      final seenNames = <String>{};
+      final uniqueNames = <String>[];
+      for (final name in topicNames) {
+        if (seenNames.add(name.normalized)) uniqueNames.add(name);
+      }
+
       final createdIds = <String>[];
       await _topicRepository.init();
-      final subjRepo = SubjectRepository();
-      await subjRepo.init();
+      final existingResult = await _topicRepository.getAll();
+      if (existingResult.isFailure) {
+        _logger.w(
+          'Failed to load existing topics for syllabus dedupe',
+          existingResult.error,
+        );
+      }
+      final existingTopics = existingResult.data ?? <Topic>[];
+      await _subjectRepository.init();
 
-      for (final name in topicNames) {
+      for (final name in uniqueNames) {
+        final normalized = name.normalized;
+        // Reuse the existing topic when the normalized title already
+        // exists under this subject instead of creating a duplicate (#340).
+        final existingMatch = existingTopics.where(
+          (t) => t.subjectId == subjectId && t.title.normalized == normalized,
+        ).firstOrNull;
+        if (existingMatch != null) {
+          final reuseLink = await _subjectRepository.addTopicToSubject(
+            subjectId,
+            existingMatch.id,
+          );
+          if (reuseLink.isFailure) {
+            _logger.w(
+              'Failed to link existing syllabus topic "$name" to subject $subjectId',
+              reuseLink.error,
+            );
+            continue;
+          }
+          createdIds.add(existingMatch.id);
+          continue;
+        }
         final topic = Topic(
           id: IdGenerator.generate('topic'),
           subjectId: subjectId,
@@ -1058,7 +1164,19 @@ class ContentPipeline {
           // linked to the subject or returned to the caller.
           continue;
         }
-        await subjRepo.addTopicToSubject(subjectId, topic.id);
+        final linkResult = await _subjectRepository.addTopicToSubject(
+          subjectId,
+          topic.id,
+        );
+        if (linkResult.isFailure) {
+          _logger.w(
+            'Failed to link syllabus topic "$name" to subject $subjectId',
+            linkResult.error,
+          );
+          // The topic was created but never linked; do not report it as
+          // an extracted topic for this subject (#340).
+          continue;
+        }
         createdIds.add(topic.id);
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
       }

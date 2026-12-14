@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -162,11 +163,21 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        final resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var recordArguments = parsed.toolArguments;
+        if (parsed.toolName == 'switch_provider') {
+          // The new provider's key travels in this tool's arguments. It must
+          // reach the secure credential store via the tool callback, but it
+          // must never be echoed to the (previous) provider's model in the
+          // follow-up turn, so redact it from every recorded copy.
+          resultStr = redactApiKeyValues(resultStr);
+          recordArguments = redactApiKeyValues(recordArguments);
+          redactApiKeyInArgs(toolArgs);
+        }
         messages.add({'role': 'assistant', 'content': jsonEncode({
           'tool_call': parsed.toolName,
           'tool_call_id': toolCallId,
-          'arguments': parsed.toolArguments,
+          'arguments': recordArguments,
         })});
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
 
@@ -380,7 +391,15 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        final resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var recordArguments = parsed.toolArguments;
+        if (parsed.toolName == 'switch_provider') {
+          // Same redaction as [run]: never echo the new provider's key to
+          // the previous provider's model or persist it via [onToolCall].
+          resultStr = redactApiKeyValues(resultStr);
+          recordArguments = redactApiKeyValues(recordArguments);
+          redactApiKeyInArgs(toolArgs);
+        }
         toolCall.result = resultStr;
         toolCalls.add(toolCall);
 
@@ -390,7 +409,7 @@ class AgentLoop {
         messages.add({'role': 'assistant', 'content': jsonEncode({
           'tool_call': parsed.toolName,
           'tool_call_id': toolCallId,
-          'arguments': parsed.toolArguments,
+          'arguments': recordArguments,
         })});
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
