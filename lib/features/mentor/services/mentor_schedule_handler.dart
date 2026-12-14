@@ -183,30 +183,60 @@ class MentorScheduleHandler {
   }
 
   Future<Result<String>> _suggestRescheduleInner(String sessionId) async {
-    final sessionResult = await _database.tutorSessionRepository.getSession(sessionId);
-    final session = sessionResult.data;
-    if (session == null) {
-      final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
-      await _memory.addSystemMessage(msg);
-      return Result.failure(msg);
+    // Callers pass planner `Session` ids (see `getScheduledLessons`):
+    // resolve them against the planner sessions first. The
+    // tutor-sessions box is only a legacy fallback — `TutorSession`
+    // ids are minted independently and never coincide with planner ids.
+    final plannerResult = await _plannerService.getSession(sessionId);
+    final plannerSession = plannerResult.data;
+
+    final String topicTitle;
+    final String? topicId;
+    final String? subjectId;
+    final DateTime startTime;
+    final int durationMinutes;
+    if (plannerSession != null) {
+      topicTitle = plannerSession.tutorMetadata?.topicTitle ??
+          plannerSession.topicId ??
+          '';
+      topicId = plannerSession.topicId;
+      subjectId = plannerSession.subjectId;
+      startTime = plannerSession.startTime;
+      durationMinutes = plannerSession.plannedDurationMinutes ??
+          defaultSessionDurationMinutes;
+    } else {
+      final sessionResult =
+          await _database.tutorSessionRepository.getSession(sessionId);
+      final session = sessionResult.data;
+      if (session == null) {
+        final msg =
+            lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
+        await _memory.addSystemMessage(msg);
+        return Result.failure(msg);
+      }
+      topicTitle = session.topicTitle;
+      topicId = session.topicId;
+      subjectId = session.subjectId;
+      startTime = session.startTime;
+      durationMinutes = session.plannedDurationMinutes;
     }
 
     final existingLessonsResult = await _plannerService.getScheduledLessons();
     final existingLessons = existingLessonsResult.data ?? [];
     final nextFree = _findNextFreeSlot(
       existingLessons.where((l) => l.id != sessionId).toList(),
-      session.plannedDurationMinutes,
+      durationMinutes,
     );
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: nextFree,
-      durationMinutes: session.plannedDurationMinutes,
+      durationMinutes: durationMinutes,
       excludeSessionId: sessionId,
     );
 
     if (hasConflictResult.data ?? false) {
       final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNoFreeSlot(
-        session.topicTitle,
+        topicTitle,
       );
       await _memory.addSystemMessage(msg);
       return Result.failure(msg);
@@ -217,14 +247,14 @@ class MentorScheduleHandler {
       id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
       studentId: studentId,
       actionType: PendingActionType.reschedule.name,
-      topicTitle: session.topicTitle,
+      topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
-        'topicId': session.topicId,
-        'subjectId': session.subjectId,
+        'topicId': topicId,
+        'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),
-        'durationMinutes': session.plannedDurationMinutes,
-        'originalSessionStart': session.startTime.toIso8601String(),
+        'durationMinutes': durationMinutes,
+        'originalSessionStart': startTime.toIso8601String(),
       },
     );
     await _pendingActionRepo.init();
@@ -238,7 +268,7 @@ class MentorScheduleHandler {
     }
 
     final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
-      session.topicTitle,
+      topicTitle,
       localizedDateTime(nextFree, _localeName),
     );
     await _memory.addSystemMessage(msg);

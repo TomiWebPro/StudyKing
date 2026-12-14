@@ -271,6 +271,7 @@ void main() {
         expect(settings.studyRemindersEnabled, isTrue);
         expect(settings.requestTimeoutSeconds, equals(120));
         expect(settings.sessionDurationMinutes, equals(30));
+        expect(settings.ocrMode, equals('hybrid'));
         expect(settings.highContrastEnabled, isFalse);
         expect(settings.largeTouchTargets, isFalse);
         expect(settings.reduceMotion, isFalse);
@@ -401,6 +402,17 @@ void main() {
     group('updateSettings', () {
       setUp(() async {
         await repository.init();
+      });
+
+      test('persists OCR mode across reads', () async {
+        final updateResult = await repository.updateSettings(
+          const SettingsUpdate(ocrMode: 'fast'),
+        );
+        expect(updateResult.isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.ocrMode, equals('fast'));
+        expect(settings.ocrModeEnum.name, equals('fast'));
       });
 
       test('updates only specified fields, preserves others', () async {
@@ -627,6 +639,8 @@ void main() {
         expect(result.data, isNotNull);
         expect(result.data!.id, equals('default_profile'));
         expect(result.data!.name, equals(''));
+        // Unset language so main.dart first-launch detection can run.
+        expect(result.data!.language, equals(''));
       });
 
       test('saves and retrieves profile data', () async {

@@ -282,8 +282,22 @@ class FakePlannerService extends PlannerService {
 
   @override
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay,
-          {bool recalculateDuration = false}) async =>
-      Result.success(null);
+      {bool recalculateDuration = false}) async {
+    // Mirror PlannerService: no plan / invalid targets are failures, and a
+    // successful adjustment persists the new target on the stored plan.
+    final current = plan;
+    if (current == null) {
+      return Result.failure('No plan found');
+    }
+    if (current.targetMinutesPerDay <= 0) {
+      return Result.failure('Plan has invalid targetMinutesPerDay');
+    }
+    if (newTargetMinutesPerDay <= 0) {
+      return Result.failure('newTargetMinutesPerDay must be positive');
+    }
+    plan = current.copyWith(targetMinutesPerDay: newTargetMinutesPerDay);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
@@ -325,6 +339,7 @@ class FakePlannerService extends PlannerService {
   // addSubjectToPlan (AddSubjectToPlanTool — Vision §3.1 / longterm-user Step 2).
   final List<SyllabusGoal> recordedAddSubjectGoals = [];
   bool addSubjectToPlanShouldFail = false;
+  bool addSubjectToPlanReturnNull = false;
 
   @override
   Future<Result<PersonalLearningPlan?>> addSubjectToPlan({
@@ -334,6 +349,9 @@ class FakePlannerService extends PlannerService {
     recordedAddSubjectGoals.add(newGoal);
     if (addSubjectToPlanShouldFail) {
       return Result.failure('addSubjectToPlan failed');
+    }
+    if (addSubjectToPlanReturnNull) {
+      return Result.success(null);
     }
     return Result.success(existingPlan);
   }

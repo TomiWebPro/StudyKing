@@ -72,9 +72,26 @@ class MentorWellbeingService {
   }
 
   Future<void> _checkLateNight(List<String> messages) async {
-    final recentResult = await _sessionRepository.getByDate(DateTime.now());
-    if (!recentResult.isSuccess) return;
-    final lateNight = recentResult.data!.where((s) => s.startTime.hour >= lateNightHour).toList();
+    final now = DateTime.now();
+    final todayResult = await _sessionRepository.getByDate(now);
+    if (!todayResult.isSuccess) return;
+    // Last night's late sessions belong to yesterday's calendar date, so
+    // a morning automatic check would never see them if only today's
+    // sessions were evaluated. Include yesterday as well: a session is
+    // "yesterday" for exactly one day, so the nudge fires once on the
+    // morning after. Dedupe by id so a date-agnostic repository (or a
+    // session exactly on the day bound) is never counted twice.
+    var sessions = todayResult.data!;
+    final yesterdayResult = await _sessionRepository.getByDate(
+      now.subtract(const Duration(days: 1)),
+    );
+    if (yesterdayResult.isSuccess) {
+      sessions = [...sessions, ...yesterdayResult.data!];
+    }
+    final seenIds = <String>{};
+    final lateNight = sessions
+        .where((s) => s.startTime.hour >= lateNightHour && seenIds.add(s.id))
+        .toList();
     if (lateNight.isEmpty) return;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);
     final createResult = await _nudgeRepo.create(EngagementNudgeModel(

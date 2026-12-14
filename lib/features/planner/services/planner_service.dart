@@ -87,6 +87,11 @@ class PlannerService {
   final NotificationService? _notificationService;
   ActionExecutor? _actionExecutor;
 
+  /// Action ids with an accept call currently in flight on this
+  /// instance; a second concurrent accept is refused instead of
+  /// executing the same pending action twice (double tap).
+  final Set<String> _acceptingPendingActionIds = {};
+
   ActionExecutor get actionExecutor {
     _actionExecutor ??= ActionExecutor(plannerService: this);
     return _actionExecutor!;
@@ -215,16 +220,44 @@ class PlannerService {
       await planRepo.init();
       await planContextRepo.init();
       final plansResult = await planRepo.getAllPlansForStudent(studentId);
+      if (plansResult.isFailure) {
+        _logger.w(
+            'deletePlan failed to load plans for $studentId',
+            plansResult.error);
+        return Result.failure(plansResult.error);
+      }
       final plans = plansResult.data ?? [];
       final target = plans.where((p) => p.planId == planId).firstOrNull;
       if (target == null) {
         return Result.failure('Plan $planId does not belong to student');
       }
-      await planRepo.deletePlanById(planId);
+      // Read the active pointer before deleting anything: a read
+      // failure is an error (not "not active") and must leave both
+      // the plan and the pointer untouched.
       final activeIdResult = await planContextRepo.getActivePlanId(studentId);
-      final activeId = activeIdResult.isSuccess ? activeIdResult.data : null;
+      if (activeIdResult.isFailure) {
+        _logger.w(
+            'deletePlan failed to read active plan id for $studentId',
+            activeIdResult.error);
+        return Result.failure(activeIdResult.error);
+      }
+      final activeId = activeIdResult.data;
+      final deleteResult = await planRepo.deletePlanById(planId);
+      if (deleteResult.isFailure) {
+        _logger.w(
+            'deletePlan failed to delete plan $planId', deleteResult.error);
+        return Result.failure(deleteResult.error);
+      }
+      // Only clear the active pointer after a successful delete.
       if (activeId == planId) {
-        await planContextRepo.clearActivePlanId(studentId);
+        final clearResult =
+            await planContextRepo.clearActivePlanId(studentId);
+        if (clearResult.isFailure) {
+          _logger.w(
+              'deletePlan failed to clear active plan id for $studentId',
+              clearResult.error);
+          return Result.failure(clearResult.error);
+        }
       }
       return Result.success(null);
     } catch (e) {
@@ -418,7 +451,10 @@ class PlannerService {
         return Result.success(preservedNewPlan);
       }
 
-      return Result.success(result.data);
+      _logger.w('addSubjectToPlan plan generation failed: ${result.error}');
+      return Result.failure(
+        result.error ?? 'Plan could not be generated; nothing was saved',
+      );
     } catch (e) {
       _logger.w('addSubjectToPlan failed', e);
       return Result.failure(e.toString());
@@ -887,6 +923,22 @@ class PlannerService {
     }
   }
 
+  /// Returns the planner [Session] with [sessionId], or null when absent.
+  ///
+  /// Mentor reschedule flows pass planner `Session` ids (see
+  /// `getScheduledLessons`); they must be resolved against this planner
+  /// repository, not the tutor-sessions box, whose `TutorSession` ids are
+  /// minted independently (`tutor_<ms>` vs `Uuid().v4()`) and never coincide.
+  Future<Result<Session?>> getSession(String sessionId) async {
+    try {
+      await sessionRepo.init();
+      return await sessionRepo.get(sessionId);
+    } catch (e) {
+      _logger.w('Failed to get session $sessionId', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<List<Session>>> getScheduledLessons() async {
     try {
       await sessionRepo.init();
@@ -952,14 +1004,52 @@ class PlannerService {
   }
 
   Future<Result<bool>> acceptPendingAction(String actionId) async {
+    if (!_acceptingPendingActionIds.add(actionId)) {
+      _logger.w(
+          'Pending action $actionId is already being accepted; refusing duplicate execution');
+      return Result.success(false);
+    }
     try {
       await pendingActionRepo.init();
       final actionResult = await pendingActionRepo.get(actionId);
+      if (actionResult.isFailure) {
+        _logger.w(
+          'Failed to load pending action $actionId',
+          actionResult.error,
+        );
+        return Result.failure(actionResult.error);
+      }
       final action = actionResult.data;
       if (action == null) return Result.success(false);
-      final executedResult = await actionExecutor.execute(action);
+      if (action.status != 'pending') {
+        _logger.w(
+            'Pending action $actionId is ${action.status}, not pending; refusing to execute again');
+        return Result.success(false);
+      }
+      // Claim the action (pending -> executing) BEFORE executing, so a
+      // concurrent/second accept can never execute it twice and a
+      // failed completion write cannot leave an already-executed
+      // action pending for replay.
+      final claimResult = await pendingActionRepo.markExecuting(actionId);
+      if (claimResult.isFailure) {
+        _logger.w(
+          'Failed to claim pending action $actionId for execution',
+          claimResult.error,
+        );
+        return Result.failure(claimResult.error);
+      }
+      final executedResult = await actionExecutor.execute(
+          action.copyWith(status: 'executing'));
       if (executedResult.isFailure) {
         _logger.w('Failed to execute pending action: ${executedResult.error}');
+        // Nothing was booked: revert the claim so the user can retry.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert pending action $actionId to pending after failed execution',
+            revertResult.error,
+          );
+        }
         return Result.failure(executedResult.error);
       }
       final executed = executedResult.data ?? false;
@@ -967,16 +1057,28 @@ class PlannerService {
         final completedResult = await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
           _logger.w(
-            'Failed to mark pending action completed: $actionId',
-            completedResult.error,
+            'Pending action $actionId was executed but failed to mark completed '
+            '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
           return Result.failure(completedResult.error);
+        }
+      } else {
+        // Executor ran but reported no booking; restore pending so a
+        // later retry is still possible.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert pending action $actionId to pending',
+            revertResult.error,
+          );
         }
       }
       return Result.success(executed);
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       return Result.failure(e.toString());
+    } finally {
+      _acceptingPendingActionIds.remove(actionId);
     }
   }
 
@@ -1066,13 +1168,23 @@ class PlannerService {
 
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay, {bool recalculateDuration = false}) async {
     try {
+      if (newTargetMinutesPerDay <= 0) {
+        _logger.w('adjustPace rejected non-positive target: $newTargetMinutesPerDay');
+        return Result.failure('newTargetMinutesPerDay must be positive');
+      }
       await planRepo.init();
       final result = await planRepo.loadPlan(studentId);
       final plan = result.data;
-      if (plan == null) return Result.success(null);
+      if (plan == null) {
+        _logger.w('adjustPace found no plan for student $studentId; nothing was written');
+        return Result.failure('No plan found for student $studentId');
+      }
 
       final oldTarget = plan.targetMinutesPerDay;
-      if (oldTarget <= 0) return Result.success(null);
+      if (oldTarget <= 0) {
+        _logger.w('adjustPace found invalid target $oldTarget on plan ${plan.planId}; nothing was written');
+        return Result.failure('Plan ${plan.planId} has invalid targetMinutesPerDay $oldTarget');
+      }
 
       final ratio = newTargetMinutesPerDay / oldTarget;
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -54,6 +55,22 @@ class _FakeSessionRepository extends SessionRepository {
     sessions.removeWhere((s) => s.id == session.id);
     sessions.add(session);
     return Result.success(null);
+  }
+}
+
+/// Hand-written fake whose [save] future only completes when the test
+/// releases [saveGate], so a test can tap End twice while the session
+/// write is still in flight.
+class _GatedSaveSessionRepository extends _FakeSessionRepository {
+  int saveCalls = 0;
+  Completer<void>? saveGate;
+
+  @override
+  Future<Result<void>> save(String key, Session session) async {
+    saveCalls++;
+    final gate = saveGate;
+    if (gate != null) await gate.future;
+    return super.save(key, session);
   }
 }
 
@@ -503,6 +520,10 @@ void main() {
       expect(repo.sessions.length, 1);
       expect(repo.sessions.single.questionsAnswered, 0);
       expect(repo.sessions.single.correctAnswers, 0);
+      // #759: a finished manual session must not persist with the model
+      // defaults (planned / incomplete).
+      expect(repo.sessions.single.completed, isTrue);
+      expect(repo.sessions.single.status, SessionStatus.completed);
       await tester.pumpAndSettle();
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
@@ -690,6 +711,93 @@ void main() {
 
       expect(find.text('Ocurrió un error. Intente de nuevo.'), findsOneWidget);
       expect(find.text('An error occurred. Please try again.'), findsNothing);
+    });
+  });
+
+  group('SessionTrackerScreen - end session idempotency (#454)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('double tap on End persists exactly one session', (tester) async {
+      final repo = _GatedSaveSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Hold the save open: while it is in flight End is disabled.
+      repo.saveGate = Completer<void>();
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Questions Answered'), '5');
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Correct Answers'), '2');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final endButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'End'));
+      expect(endButton.onPressed, isNull);
+
+      // A second tap while saving does nothing: no new dialog, no new save.
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'),
+          warnIfMissed: false);
+      await tester.pump();
+      expect(find.text('Session Complete'), findsNothing);
+      expect(repo.saveCalls, 1);
+
+      repo.saveGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(repo.saveCalls, 1);
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.questionsAnswered, 5);
+      expect(repo.sessions.single.correctAnswers, 2);
+      expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
+    });
+
+    testWidgets('dismissing the end dialog re-enables End without saving',
+        (tester) async {
+      final repo = _GatedSaveSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Dismiss via the modal barrier: nothing is persisted and End is
+      // enabled again with tracking still active.
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Session Complete'), findsNothing);
+      expect(repo.sessions, isEmpty);
+      expect(repo.saveCalls, 0);
+      expect(find.text('Current Session'), findsOneWidget);
+      final endButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'End'));
+      expect(endButton.onPressed, isNotNull);
+
+      // The re-enabled End still completes the session normally.
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(repo.sessions, hasLength(1));
+      expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
     });
   });
 }

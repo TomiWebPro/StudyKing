@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -155,6 +156,8 @@ class SettingsRepository {
         return Result.success(UserProfile(
           id: 'default_profile',
           name: '',
+          // Unset language: main.dart detects and persists the device locale.
+          language: '',
         ));
       }
 
@@ -213,6 +216,7 @@ class SettingsRepository {
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
         firstFocusVisit: box.get('firstFocusVisit', defaultValue: true),
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
+        ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
       );
       await box.put(_settingsKey, legacy.toJson());
       return Result.success(legacy);
@@ -275,6 +279,7 @@ class SettingsRepository {
         dailyReminderMinute: update.dailyReminderMinute,
         firstFocusVisit: update.firstFocusVisit,
         dailyReminderEnabled: update.dailyReminderEnabled,
+        ocrMode: update.ocrMode,
       );
 
       await box.put(_settingsKey, updated.toJson());
