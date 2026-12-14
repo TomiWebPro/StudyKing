@@ -560,6 +560,28 @@ void main() {
       expect(container.read(apiBaseUrlProvider), 'https://models.example');
     });
 
+    test(
+        'switching provider without a model applies the provider default '
+        'model (#960)', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      // Stale model from the previous (ollama) provider.
+      container.read(selectedModelProvider.notifier).state = 'llama3';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-openai-key',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], 'gpt-4o-mini');
+      expect(container.read(selectedModelProvider), 'gpt-4o-mini',
+          reason: 'the previous provider\'s model must not stay selected; '
+              'the reported default model must actually be applied');
+      expect(container.read(selectedModelProvider), result['model']);
+    });
+
     test('insecure baseUrl aborts the switch without mutating state',
         () async {
       final container = _createContainer(apiKey: 'old-key');

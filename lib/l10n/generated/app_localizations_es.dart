@@ -5505,7 +5505,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorContextPlanAdherence(String percent) {
-    return 'Adherencia al plan: $percent%';
+    return 'Adherencia al plan: $percent';
   }
 
   @override

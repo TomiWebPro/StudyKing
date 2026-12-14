@@ -7132,7 +7132,7 @@
       "totalDays": { "type": "int" }
     }
   },
-  "mentorContextPlanAdherence": "Plan adherence: {percent}%",
+  "mentorContextPlanAdherence": "Plan adherence: {percent}",
   "@mentorContextPlanAdherence": {
     "description": "Label for plan adherence in mentor context",
     "placeholders": {

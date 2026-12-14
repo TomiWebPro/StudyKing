@@ -504,6 +504,10 @@ void main() {
         final result = await builder.buildContextPrompt();
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Plan adherence'));
+        // averageAdherence is a 0-1 ratio: 0.65 must render as the true
+        // percentage (65.0%), not the ratio with a literal % (0.7%).
+        expect(result.data, contains('Plan adherence: 65.0%'));
+        expect(result.data, isNot(contains('Plan adherence: 0.7%')));
       });
 
       test('includes active roadmaps when present', () async {
