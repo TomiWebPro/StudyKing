@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -233,6 +234,87 @@ class ChunkedContentProcessor {
       topicId: winningTopic,
       confidence: confidence,
     );
+  }
+
+  /// Multi-topic variant of [classifyChunks]: aggregates per-chunk votes and
+  /// returns ALL matched topics sorted by vote share (descending), capped at
+  /// [maxTopics]. Each chunk still votes once (single-label LLM call), but the
+  /// source links every topic with chunk support instead of winner-takes-all.
+  /// Raw LLM answers are canonicalized to [possibleTopics] via normalized
+  /// substring matching so casing/whitespace variants collapse to the same
+  /// canonical topic (fixes normalized-substring single-topic brittleness).
+  Future<MultiClassificationResult> classifyChunksMulti({
+    required List<SourceChunk> chunks,
+    required List<String> possibleTopics,
+    required String modelId,
+    required String subjectId,
+    int maxTopics = 3,
+  }) async {
+    if (chunks.isEmpty) {
+      return MultiClassificationResult(topicNames: const [], confidences: const {});
+    }
+    if (possibleTopics.isEmpty) {
+      return MultiClassificationResult(topicNames: const [], confidences: const {});
+    }
+
+    final votes = <String, int>{};
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+
+    for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
+      if (_cancelled) break;
+      final batchEnd = (i + _parallelBatchSize).clamp(0, chunks.length);
+      final batch = chunks.sublist(i, batchEnd);
+
+      final results = await Future.wait(
+        batch.map((chunk) => _classifyChunk(
+              chunk: chunk,
+              possibleTopics: possibleTopics,
+              modelId: modelId,
+              l10n: l10n,
+            )),
+      );
+
+      for (final raw in results) {
+        if (raw.isEmpty) continue;
+        final canonical = _canonicalTopicMatch(raw, possibleTopics);
+        if (canonical.isEmpty) continue;
+        votes[canonical] = (votes[canonical] ?? 0) + 1;
+      }
+
+      if (batchEnd < chunks.length) {
+        await Future.delayed(_delayBetweenBatches);
+      }
+    }
+
+    if (votes.isEmpty) {
+      return MultiClassificationResult(topicNames: const [], confidences: const {});
+    }
+
+    final total = votes.values.reduce((a, b) => a + b);
+    final sorted = votes.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final capped = sorted.take(maxTopics).toList();
+    final confidences = <String, double>{
+      for (final e in capped) e.key: e.value / total,
+    };
+    return MultiClassificationResult(
+      topicNames: [for (final e in capped) e.key],
+      confidences: confidences,
+    );
+  }
+
+  /// Canonicalizes a raw LLM topic answer to the matching entry in
+  /// [possibleTopics] via normalized substring matching (either direction).
+  /// Returns '' when nothing matches.
+  String _canonicalTopicMatch(String raw, List<String> possibleTopics) {
+    final needle = raw.normalized;
+    if (needle.isEmpty) return '';
+    for (final candidate in possibleTopics) {
+      final hay = candidate.normalized;
+      if (hay.isEmpty) continue;
+      if (needle.contains(hay) || hay.contains(needle)) return candidate;
+    }
+    return '';
   }
 
   Future<String> _classifyChunk({
@@ -514,6 +596,19 @@ class ClassificationResult {
   ClassificationResult({
     required this.topicId,
     required this.confidence,
+  });
+}
+
+/// Multi-topic classification result: all canonical topic names with chunk
+/// support, sorted by vote share descending, plus per-topic confidences
+/// (vote share in 0.0–1.0). Empty when no chunk produced a match.
+class MultiClassificationResult {
+  final List<String> topicNames;
+  final Map<String, double> confidences;
+
+  MultiClassificationResult({
+    required this.topicNames,
+    required this.confidences,
   });
 }
 

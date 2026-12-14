@@ -40,6 +40,7 @@ class LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     final effectiveTaskType = taskType ?? LlmTaskType.fromFeature(feature)?.name;
     final taskId = _taskManager?.createTask(
@@ -71,6 +72,9 @@ class LessonAgentService {
         // AI-generated lessons are not yet reviewed — flag for validation
         // until a human/validator approves (vision_next_term.md §4.3).
         validationStatus: ValidationStatus.pending,
+        // Traceability edge lesson→source. Empty for ad-hoc lessons with no
+        // originating source.
+        sourceId: sourceId,
       );
 
       final createResult = await _lessonRepository.create(lesson);
@@ -344,6 +348,7 @@ class LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     final prompt = lookupAppLocalizations(Locale(localeName)).lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
 
@@ -371,6 +376,9 @@ class LessonAgentService {
       // Source-grounded lessons are AI-generated and unreviewed until
       // validated (vision_next_term.md §4.3).
       validationStatus: ValidationStatus.pending,
+      // Traceability edge lesson→source so the lesson can be traced back
+      // to the originating ingested source.
+      sourceId: sourceId,
     );
 
     final createResult = await _lessonRepository.create(lesson);

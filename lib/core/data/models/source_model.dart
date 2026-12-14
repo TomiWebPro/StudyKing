@@ -94,6 +94,21 @@ class Source extends HiveObject {
   @HiveField(24, defaultValue: '')
   final String topicConfidence;
 
+  /// Full multi-topic assignment for this source. [topicId] remains the
+  /// primary link for back-compat (first element of [topicIds] when non-empty).
+  /// Populated by multi-topic classification (`matchTopicNames` +
+  /// `resolveClassifiedTopics`) and by syllabus extraction (all extracted
+  /// topics). Empty when no classification has run.
+  @HiveField(25, defaultValue: [])
+  final List<String> topicIds;
+
+  /// Syllabus→topic edges: when [type] is `SourceType.syllabus`, the topic ids
+  /// extracted from the syllabus content. Mirrors the [topicIds] for syllabus
+  /// sources so syllabus→topic links are explicit and queryable without
+  /// scanning all topics. Empty for non-syllabus sources.
+  @HiveField(26, defaultValue: [])
+  final List<String> syllabusTopicIds;
+
   Source({
     required this.id,
     required this.title,
@@ -120,6 +135,8 @@ class Source extends HiveObject {
     this.generatedConceptMapId = '',
     this.figuresJson = '',
     this.topicConfidence = '',
+    this.topicIds = const [],
+    this.syllabusTopicIds = const [],
   });
 
   ProcessingStatus get statusEnum => ProcessingStatus.values.firstWhere(
@@ -170,6 +187,8 @@ class Source extends HiveObject {
     'generatedConceptMapId': generatedConceptMapId,
     'figuresJson': figuresJson,
     'topicConfidence': topicConfidence,
+    'topicIds': topicIds,
+    'syllabusTopicIds': syllabusTopicIds,
   };
 
   factory Source.fromJson(Map<String, dynamic> json) => Source(
@@ -207,6 +226,11 @@ class Source extends HiveObject {
     generatedConceptMapId: json['generatedConceptMapId'] as String? ?? '',
     figuresJson: json['figuresJson'] as String? ?? '',
     topicConfidence: json['topicConfidence'] as String? ?? '',
+    topicIds: (json['topicIds'] as List<dynamic>?)?.map((e) => e as String).toList() ?? [],
+    syllabusTopicIds: (json['syllabusTopicIds'] as List<dynamic>?)
+            ?.map((e) => e as String)
+            .toList() ??
+        [],
   );
 
   Source copyWith({
@@ -235,6 +259,8 @@ class Source extends HiveObject {
     String? generatedConceptMapId,
     String? figuresJson,
     String? topicConfidence,
+    List<String>? topicIds,
+    List<String>? syllabusTopicIds,
   }) {
     return Source(
       id: id ?? this.id,
@@ -262,6 +288,8 @@ class Source extends HiveObject {
       generatedConceptMapId: generatedConceptMapId ?? this.generatedConceptMapId,
       figuresJson: figuresJson ?? this.figuresJson,
       topicConfidence: topicConfidence ?? this.topicConfidence,
+      topicIds: topicIds ?? this.topicIds,
+      syllabusTopicIds: syllabusTopicIds ?? this.syllabusTopicIds,
     );
   }
 }
