@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -1113,6 +1114,77 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('New test question'), findsOneWidget);
+    });
+
+    testWidgets(
+        'removing an option before a checked multi-choice option keeps the same correct text',
+        (tester) async {
+      final multiQuestion = Question(
+        id: 'q-multi',
+        text: 'Pick the vowel',
+        type: QuestionType.multiChoice,
+        difficulty: 1,
+        subjectId: 'sub1',
+        topicId: 't1',
+        options: const ['Option A', 'Option B', 'Option C'],
+        markscheme: Markscheme(correctAnswer: 'Option B'),
+        difficultyText: 'easy',
+        validationStatus: ValidationStatus.approved,
+        createdAt: DateTime(2024, 1, 15),
+        updatedAt: DateTime(2024, 1, 15),
+      );
+      final repo = _FakeQuestionRepo([multiQuestion]);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Pick the vowel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      final checkboxes = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Checkbox),
+      );
+      expect(checkboxes, findsNWidgets(3));
+      await tester.ensureVisible(checkboxes.at(1));
+      await tester.tap(checkboxes.at(1));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Checkbox>(checkboxes.at(1)).value, isTrue);
+
+      final deleteButtons = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byIcon(Icons.remove_circle_outline),
+      );
+      await tester.ensureVisible(deleteButtons.at(0));
+      await tester.tap(deleteButtons.at(0));
+      await tester.pumpAndSettle();
+
+      // Option B moved to index 0 and remains the checked option.
+      expect(tester.widget<Checkbox>(checkboxes.at(0)).value, isTrue);
+      final optionFields = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText != null,
+        ),
+      );
+      expect(tester.widget<TextField>(optionFields.at(0)).controller?.text,
+          'Option B');
+
+      final saveButton = find.widgetWithText(FilledButton, 'Save');
+      await tester.ensureVisible(saveButton);
+      await tester.tap(saveButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final saved = (await repo.getAll()).data!.single;
+      expect(saved.options, ['Option B', 'Option C']);
+      expect(saved.markscheme?.correctAnswer, 'Option B');
     });
 
     testWidgets('delete question confirmation cancel does not delete', (tester) async {

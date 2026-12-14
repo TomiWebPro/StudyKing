@@ -222,7 +222,11 @@ class MasteryRecorder {
         subjectId: subjectId,
       );
       if (masteryResult.isFailure) {
-        _logger.w('MasteryGraphService.recordAttempt failed: ${masteryResult.error}');
+        _logger.w(
+          'Failed to record mastery for question $questionId',
+          masteryResult.error,
+        );
+        return Result.failure(masteryResult.error);
       }
 
       final updatedQuestion = question.copyWith(
@@ -245,7 +249,14 @@ class MasteryRecorder {
         studentId,
         questionId,
       );
-      if (questionMasteryResult.isSuccess && questionMasteryResult.data != null) {
+      if (questionMasteryResult.isFailure) {
+        _logger.w(
+          'Failed to load question mastery state for question $questionId',
+          questionMasteryResult.error,
+        );
+        return Result.failure(questionMasteryResult.error);
+      }
+      if (questionMasteryResult.data != null) {
         final updatedQM = questionMasteryResult.data!.recordAttempt(
           isCorrect: isCorrect,
           confidence: confidence,

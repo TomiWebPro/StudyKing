@@ -674,6 +674,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                           setInnerState(() {
                                             controller.dispose();
                                             optionControllers.removeAt(i);
+                                            selectedCorrectOptions.remove(i);
+                                            final remappedCorrectOptions =
+                                                selectedCorrectOptions.map((x) => x > i ? x - 1 : x).toSet();
+                                            selectedCorrectOptions
+                                              ..clear()
+                                              ..addAll(remappedCorrectOptions);
                                             if (selectedCorrectOption == i) {
                                               selectedCorrectOption = null;
                                             } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
@@ -725,6 +731,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                       setInnerState(() {
                                         controller.dispose();
                                         optionControllers.removeAt(i);
+                                        selectedCorrectOptions.remove(i);
+                                        final remappedCorrectOptions =
+                                            selectedCorrectOptions.map((x) => x > i ? x - 1 : x).toSet();
+                                        selectedCorrectOptions
+                                          ..clear()
+                                          ..addAll(remappedCorrectOptions);
                                         if (selectedCorrectOption == i) {
                                           selectedCorrectOption = null;
                                         } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
@@ -1116,6 +1128,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                           setInnerState(() {
                                             controller.dispose();
                                             optionControllers.removeAt(i);
+                                            selectedCorrectOptions.remove(i);
+                                            final remappedCorrectOptions =
+                                                selectedCorrectOptions.map((x) => x > i ? x - 1 : x).toSet();
+                                            selectedCorrectOptions
+                                              ..clear()
+                                              ..addAll(remappedCorrectOptions);
                                             if (selectedCorrectOption == i) {
                                               selectedCorrectOption = null;
                                             } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
@@ -1167,6 +1185,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                       setInnerState(() {
                                         controller.dispose();
                                         optionControllers.removeAt(i);
+                                        selectedCorrectOptions.remove(i);
+                                        final remappedCorrectOptions =
+                                            selectedCorrectOptions.map((x) => x > i ? x - 1 : x).toSet();
+                                        selectedCorrectOptions
+                                          ..clear()
+                                          ..addAll(remappedCorrectOptions);
                                         if (selectedCorrectOption == i) {
                                           selectedCorrectOption = null;
                                         } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
