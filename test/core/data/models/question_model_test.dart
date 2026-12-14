@@ -302,6 +302,44 @@ void main() {
         expect(question.type, QuestionType.singleChoice);
       });
 
+      test('out-of-range type index falls back to singleChoice', () {
+        for (final raw in [QuestionType.values.length, 999, -1]) {
+          final json = {
+            'id': 'q-1',
+            'text': 'Text',
+            'type': raw,
+            'subjectId': 's1',
+            'topicId': 't1',
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          };
+          expect(
+            Question.fromJson(json).type,
+            QuestionType.singleChoice,
+            reason: 'raw=$raw',
+          );
+        }
+      });
+
+      test('non-int type value falls back to singleChoice', () {
+        for (final raw in <Object?>[2.5, true]) {
+          final json = {
+            'id': 'q-1',
+            'text': 'Text',
+            'type': raw,
+            'subjectId': 's1',
+            'topicId': 't1',
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          };
+          expect(
+            Question.fromJson(json).type,
+            QuestionType.singleChoice,
+            reason: 'raw=$raw',
+          );
+        }
+      });
+
       test('handles missing markscheme key', () {
         final json = {
           'id': 'q-1',
