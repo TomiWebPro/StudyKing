@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "lessonStatusesLoadFailed": "No se pudo cargar el progreso de las lecciones.",
+  "@lessonStatusesLoadFailed": {
+    "description": "Could not load lesson progress."
+  },
   "roadmapsEmptyHelp": "Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.",
   "@roadmapsEmptyHelp": {
     "description": "Create a learning roadmap to organize your goals and track milestones."

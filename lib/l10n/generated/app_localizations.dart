@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load lesson progress.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load lesson progress.'**
+  String get lessonStatusesLoadFailed;
+
   /// Create a learning roadmap to organize your goals and track milestones.
   ///
   /// In en, this message translates to:
