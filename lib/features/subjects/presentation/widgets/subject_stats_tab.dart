@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -41,13 +43,27 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
   @override
   void initState() {
     super.initState();
+    _startLoads();
+  }
+
+  void _startLoads() {
     _sessionsFuture = _loadSessions();
     _syllabusProgressFuture = _loadSyllabusProgress();
+    // The syllabus FutureBuilder is only built after the sessions future
+    // completes, so attach an early error handler: otherwise an early
+    // syllabus failure is unhandled before that builder subscribes. The
+    // error is still delivered to the FutureBuilder when it subscribes.
+    unawaited(_syllabusProgressFuture.then((_) {}, onError: (_) {}));
   }
 
   Future<List<Session>> _loadSessions() async {
     final sessionRepo = widget.sessionRepository ?? SessionRepository();
     final result = await sessionRepo.getAll();
+    if (result.isFailure) {
+      final error = Exception(result.error ?? 'Failed to load sessions');
+      _logger.w('Failed to load sessions', error);
+      throw error;
+    }
     final sessions = result.data ?? [];
     return sessions.where((s) => s.subjectId == widget.subjectId).toList();
   }
@@ -59,22 +75,33 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
         await topicRepo.init();
       }
       final topicsResult = await topicRepo.getBySubject(widget.subjectId);
+      if (topicsResult.isFailure) {
+        throw Exception(topicsResult.error ?? 'Failed to load topics');
+      }
       final allTopics = topicsResult.data ?? [];
 
-      if (allTopics.isEmpty) return const _SyllabusProgressData(totalTopics: 0, masteredCount: 0);
+      if (allTopics.isEmpty) {
+        return const _SyllabusProgressData(totalTopics: 0, masteredCount: 0);
+      }
 
       final studentIdService = widget.studentIdService ?? StudentIdService.shared;
       if (widget.studentIdService == null) {
         await studentIdService.init();
       }
-      final studentId = studentIdService.getStudentId().data ?? '';
-      if (studentId.isEmpty) return _SyllabusProgressData(totalTopics: allTopics.length, masteredCount: 0);
+      final studentIdResult = studentIdService.getStudentId();
+      final studentId = studentIdResult.data ?? '';
+      if (studentIdResult.isFailure || studentId.isEmpty) {
+        throw Exception(studentIdResult.error ?? 'Student id unavailable');
+      }
 
       final masteryRepo = widget.masteryStateRepository ?? MasteryStateRepository();
       if (widget.masteryStateRepository == null) {
         await masteryRepo.init();
       }
       final masteryResult = await masteryRepo.getAllMasteryStates(studentId);
+      if (masteryResult.isFailure) {
+        throw Exception(masteryResult.error ?? 'Failed to load mastery states');
+      }
       final states = masteryResult.data ?? [];
 
       final subjectTopicIds = allTopics.map((t) => t.id).toSet();
@@ -90,15 +117,12 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
       return _SyllabusProgressData(totalTopics: allTopics.length, masteredCount: masteredCount);
     } catch (e) {
       _logger.w('Failed to load syllabus progress', e);
-      return const _SyllabusProgressData(totalTopics: 0, masteredCount: 0);
+      rethrow;
     }
   }
 
   void _retry() {
-    setState(() {
-      _sessionsFuture = _loadSessions();
-      _syllabusProgressFuture = _loadSyllabusProgress();
-    });
+    setState(_startLoads);
   }
 
   @override
@@ -277,6 +301,30 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const LoadingIndicator();
+        }
+        if (snapshot.hasError) {
+          return Semantics(
+            label: l10n.errorOccurred,
+            child: Card(
+              child: Padding(
+                padding: ResponsiveUtils.cardPadding(context),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.error_outline, size: 32, color: Theme.of(context).colorScheme.error),
+                    const SizedBox(height: 8),
+                    Text(l10n.errorOccurred, style: Theme.of(context).textTheme.bodyMedium),
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _retry,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(l10n.retry),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
         }
         final data = snapshot.data;
         if (data == null || data.totalTopics == 0) {
