@@ -514,6 +514,15 @@
   "@correctAnswers": {
     "description": "Label for correct answers stat in results"
   },
+  "questionNumber": "Pregunta {number}",
+  "@questionNumber": {
+    "description": "Review card header for a question, regardless of correctness",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
   "accuracy": "Exactitud",
   "@accuracy": {
     "description": "Label for accuracy stat"

@@ -162,7 +162,7 @@ class PracticeResultsScreen extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${l10n.correctAnswers} ${i + 1}',
+                              l10n.questionNumber(i + 1),
                               style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
                                 fontWeight: AppWeight.title,
                               ),

@@ -1014,7 +1014,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
               child: PracticeSessionStatsBar(
                 elapsedTime: _elapsedTimeFormatted ?? formatDurationFromContext(context, Duration.zero),
                 correctAnswers: _correctAnswers,
-                currentIndex: _currentIndex,
+                answeredCount: _answerRecords.length,
               ),
             ),
             Expanded(

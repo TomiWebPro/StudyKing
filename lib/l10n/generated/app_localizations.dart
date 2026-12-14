@@ -782,6 +782,12 @@ abstract class AppLocalizations {
   /// **'Correct Answers'**
   String get correctAnswers;
 
+  /// Review card header for a question, regardless of correctness
+  ///
+  /// In en, this message translates to:
+  /// **'Question {number}'**
+  String questionNumber(int number);
+
   /// Label for accuracy stat
   ///
   /// In en, this message translates to:
