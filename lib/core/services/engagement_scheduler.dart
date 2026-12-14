@@ -613,7 +613,15 @@ class EngagementScheduler {
       final now = DateTime.now();
       final cutoff = now.subtract(const Duration(hours: 24));
       for (final session in sessions) {
-        if (session.endTime == null && !session.completed && session.startTime.isBefore(cutoff)) {
+        // Only sessions that actually started are orphans. A planned
+        // lesson that was missed (`endTime == null`, never started) must
+        // be left for the missed-lessons workflow
+        // (`PlannerService.getMissedLessons` / `dismissAllMissed`), which
+        // requires `endTime == null` to surface it for rescheduling.
+        if (session.status == SessionStatus.inProgress &&
+            session.endTime == null &&
+            !session.completed &&
+            session.startTime.isBefore(cutoff)) {
           final finalized = session.copyWith(
             status: SessionStatus.cancelled,
             endTime: session.startTime.add(
@@ -732,16 +740,40 @@ class EngagementScheduler {
   Future<Result<String>> getWeeklyDigest(String studentId) async {
     try {
       final statsResult = await _tracker.getOverallStats(studentId);
-      final stats = statsResult.data ?? <String, dynamic>{};
+      if (statsResult.isFailure || statsResult.data == null) {
+        _logger.w(
+          'Failed to load overall stats for weekly digest: ${statsResult.error ?? 'missing stats'}',
+        );
+        return Result.failure(
+          statsResult.error ?? 'Failed to load overall stats for weekly digest',
+        );
+      }
+      final stats = statsResult.data!;
       final accuracy = stats['accuracy'] as int? ?? 0;
       final rawHours = (stats['totalStudyTimeHours'] as num?)?.toDouble() ?? 0.0;
       final localeName = _l10n.localeName;
       final totalHours = formatDecimal(rawHours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
       final weeklyActivity = stats['weeklyActivity'] as int? ?? 0;
       final badgesResult = await _tracker.getBadges(studentId);
-      final badges = badgesResult.data ?? [];
+      if (badgesResult.isFailure || badgesResult.data == null) {
+        _logger.w(
+          'Failed to load badges for weekly digest: ${badgesResult.error ?? 'missing badges'}',
+        );
+        return Result.failure(
+          badgesResult.error ?? 'Failed to load badges for weekly digest',
+        );
+      }
+      final badges = badgesResult.data!;
       final weakResult = await _masteryService.getWeakTopics(studentId);
-      final weakCount = weakResult.isSuccess ? weakResult.data!.length : 0;
+      if (weakResult.isFailure || weakResult.data == null) {
+        _logger.w(
+          'Failed to load weak topics for weekly digest: ${weakResult.error ?? 'missing weak topics'}',
+        );
+        return Result.failure(
+          weakResult.error ?? 'Failed to load weak topics for weekly digest',
+        );
+      }
+      final weakCount = weakResult.data!.length;
       return Result.success(_l10n.nudgeWeeklyDigest(
         weeklyActivity,
         accuracy,
