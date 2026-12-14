@@ -158,6 +158,11 @@ class StudyTimerService {
         type: type,
         startTime: now,
         plannedDurationMinutes: plannedDurationMinutes,
+        // Persist as in-progress (not the planned default) so repository
+        // reads can tell a running session from a merely booked lesson:
+        // getTodayDurationMs counts its elapsed time toward today, and
+        // stale-session finalization can find it if the app dies mid-run.
+        status: SessionStatus.inProgress,
       );
 
       _elapsedMs = 0;
@@ -229,6 +234,7 @@ class StudyTimerService {
       endTime: now,
       actualDurationMs: _elapsedMs,
       completed: true,
+      status: SessionStatus.completed,
     );
 
     final saveResult =
@@ -276,6 +282,7 @@ class StudyTimerService {
       endTime: now,
       actualDurationMs: _elapsedMs,
       completed: false,
+      status: SessionStatus.cancelled,
     );
 
     final saveResult =

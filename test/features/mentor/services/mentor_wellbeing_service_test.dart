@@ -117,6 +117,18 @@ MentorWellbeingService _createService({
   );
 }
 
+/// A late-night session that actually happened (completed, with a recorded
+/// duration) — the only kind the late-night check may count (#880).
+Session completedLateSession(String id, DateTime startTime) => Session(
+      id: id,
+      studentId: 'test-student',
+      startTime: startTime,
+      endTime: startTime.add(const Duration(hours: 1)),
+      actualDurationMs: 3600000,
+      completed: true,
+      status: SessionStatus.completed,
+    );
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting();
@@ -155,10 +167,9 @@ void main() {
 
       test('creates wellbeing nudge for late-night sessions', () async {
         final now = DateTime.now();
-        final lateNightSession = Session(
-          id: 'late-1',
-          studentId: 'test-student',
-          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+        final lateNightSession = completedLateSession(
+          'late-1',
+          DateTime(now.year, now.month, now.day, 23, 0),
         );
         final sessionRepo = _FakeSessionRepo();
         sessionRepo.setTodaySessions([lateNightSession]);
@@ -181,10 +192,9 @@ void main() {
         // 09:00 automatic check would miss it if only today's sessions
         // were evaluated.
         final yesterday = DateTime.now().subtract(const Duration(days: 1));
-        final lateNightSession = Session(
-          id: 'late-yesterday',
-          studentId: 'test-student',
-          startTime: DateTime(
+        final lateNightSession = completedLateSession(
+          'late-yesterday',
+          DateTime(
             yesterday.year,
             yesterday.month,
             yesterday.day,
@@ -215,10 +225,9 @@ void main() {
         // A date-agnostic repository returns the same late session for
         // both the today and yesterday queries; it must still count once.
         final now = DateTime.now();
-        final lateNightSession = Session(
-          id: 'late-1',
-          studentId: 'test-student',
-          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+        final lateNightSession = completedLateSession(
+          'late-1',
+          DateTime(now.year, now.month, now.day, 23, 0),
         );
         final sessionRepo = _FakeSessionRepo();
         sessionRepo.setTodaySessions([lateNightSession]);
@@ -236,6 +245,61 @@ void main() {
           nudgeRepo.createdNudges.first.message,
           contains('1 late-night study session'),
         );
+      });
+
+      test('does not warn for a planned lesson booked later tonight', () async {
+        // Regression (#880): a lesson merely booked for 23:00 (planned, no
+        // recorded duration, no endTime) has not happened yet — the morning
+        // check must not warn about "late-night study sessions" for it.
+        final now = DateTime.now();
+        final plannedSession = Session(
+          id: 'planned-late',
+          studentId: 'test-student',
+          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          status: SessionStatus.planned,
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([plannedSession]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          result.data!.where((m) => m.contains('late-night')),
+          isEmpty,
+        );
+        expect(nudgeRepo.createdNudges, isEmpty);
+      });
+
+      test('does not warn for a cancelled late-night session', () async {
+        // Regression (#880): a cancelled session never happened as booked,
+        // so it must not count toward the late-night warning either.
+        final now = DateTime.now();
+        final cancelledSession = Session(
+          id: 'cancelled-late',
+          studentId: 'test-student',
+          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          status: SessionStatus.cancelled,
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([cancelledSession]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          result.data!.where((m) => m.contains('late-night')),
+          isEmpty,
+        );
+        expect(nudgeRepo.createdNudges, isEmpty);
       });
 
       test('creates revision nudge when 3+ at-risk questions', () async {
@@ -378,10 +442,9 @@ void main() {
           final now = DateTime.now();
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([
-            Session(
-              id: 'late-1',
-              studentId: 'test-student',
-              startTime: DateTime(now.year, now.month, now.day, 23, 0),
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
             ),
           ]);
 
@@ -409,10 +472,9 @@ void main() {
           final now = DateTime.now();
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([
-            Session(
-              id: 'late-1',
-              studentId: 'test-student',
-              startTime: DateTime(now.year, now.month, now.day, 23, 0),
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
             ),
           ]);
 
@@ -568,10 +630,9 @@ void main() {
       group('create failure handling', () {
         test('excludes late-night nudge message when create fails', () async {
           final now = DateTime.now();
-          final lateNightSession = Session(
-            id: 'late-1',
-            studentId: 'test-student',
-            startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          final lateNightSession = completedLateSession(
+            'late-1',
+            DateTime(now.year, now.month, now.day, 23, 0),
           );
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([lateNightSession]);
@@ -631,10 +692,9 @@ void main() {
 
         test('still includes nudge message when create succeeds', () async {
           final now = DateTime.now();
-          final lateNightSession = Session(
-            id: 'late-1',
-            studentId: 'test-student',
-            startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          final lateNightSession = completedLateSession(
+            'late-1',
+            DateTime(now.year, now.month, now.day, 23, 0),
           );
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([lateNightSession]);
