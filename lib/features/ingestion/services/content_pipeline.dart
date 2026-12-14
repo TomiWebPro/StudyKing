@@ -13,6 +13,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
@@ -42,6 +43,7 @@ class ContentPipeline {
   final DocumentExtractor _documentExtractor;
   final WebScraper _webScraper;
   final ChunkedContentProcessor _chunkedProcessor;
+  final SemanticChunkIndex? _semanticIndex;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -63,6 +65,7 @@ class ContentPipeline {
     required String localeName,
     AsrEngine? asrEngine,
     String feature = 'pdf_ingestion',
+    SemanticChunkIndex? semanticIndex,
   })  : _llmService = llmService,
         _sourceRepository = sourceRepository,
         _topicRepository = topicRepository,
@@ -75,6 +78,7 @@ class ContentPipeline {
         _webScraper = webScraper ?? WebScraper(),
         _chunkedProcessor = chunkedProcessor ??
             ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
+        _semanticIndex = semanticIndex,
         _localeName = localeName,
         _feature = feature;
 
@@ -299,6 +303,7 @@ class ContentPipeline {
       if (extractionSave.isFailure) {
         return Result.failure(extractionSave.error);
       }
+      await _indexChunksBestEffort(updated);
       _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
 
       final textToClassify = extractionResult.text.isNotEmpty
@@ -649,6 +654,28 @@ class ContentPipeline {
       _logger.w('Failed to save source ${source.id}', result.error);
     }
     return result;
+  }
+
+  /// Chunked-at-ingest embedding: embeds [source]'s chunks and persists the
+  /// vectors. Best-effort — a missing index or embed failure only logs (never
+  /// fails ingestion) so substring search still works as the fallback.
+  Future<void> _indexChunksBestEffort(Source source) async {
+    final index = _semanticIndex ?? _sourceRepository.semanticIndex;
+    if (index == null) return;
+    try {
+      final result = await index.indexSourceChunks(source);
+      if (result.isFailure) {
+        _logger.w(
+          'Chunk embedding index skipped for source ${source.id}',
+          result.error,
+        );
+      }
+    } catch (e) {
+      _logger.w(
+        'Chunk embedding index failed for source ${source.id}',
+        e,
+      );
+    }
   }
 
   Future<String> _resolveClassifiedTopic(

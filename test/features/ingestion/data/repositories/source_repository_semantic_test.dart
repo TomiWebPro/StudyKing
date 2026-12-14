@@ -1,0 +1,268 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
+
+/// Hand-written fake embedding service (no mockito/mocktail) — AGENTS.md.
+class FakeEmbeddingService extends EmbeddingService {
+  final Map<String, List<double>> vectorsByText;
+  final bool alwaysFail;
+
+  FakeEmbeddingService({
+    this.vectorsByText = const {},
+    this.alwaysFail = false,
+  }) : super(apiKey: 'test-key');
+
+  @override
+  Future<Result<List<double>>> embed({
+    required String text,
+    required String modelId,
+  }) async {
+    if (alwaysFail) return Result.failure('simulated embed failure');
+    final hit = vectorsByText[text];
+    if (hit != null) return Result.success(hit);
+    return Result.success(const [1.0, 0.0]);
+  }
+}
+
+/// In-memory [SourceRepository] with an injectable semantic index.
+class TestSourceRepository extends SourceRepository {
+  final Map<String, Source> _store = {};
+
+  TestSourceRepository({super.semanticIndex});
+
+  void add(Source source) => _store[source.id] = source;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> create(Source source) async {
+    _store[source.id] = source;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async =>
+      Result.success(
+        _store.values.where((s) => s.studentId == studentId).toList(),
+      );
+
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.success(_store.values.toList());
+}
+
+String _chunksJson(List<Map<String, dynamic>> chunks) =>
+    jsonEncode(chunks);
+
+void main() {
+  group('SourceRepository semantic retrieval', () {
+    test('substring fallback works when no semantic index is wired',
+        () async {
+      final repo = TestSourceRepository();
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        subjectId: 'chem',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+        ]),
+      ));
+      final result = await repo.searchChunks('aldol', 'stu-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.length, 1);
+      expect(result.data![0].sourceId, 's1');
+    });
+
+    test('semantic ranking wins over substring ordering', () async {
+      // Chunk 0 contains the query substring; chunk 1 does not — but the
+      // query vector is close to chunk 1. Semantic-first must return chunk 1
+      // on top, proving cosine ranking (not substring) drives the order.
+      final service = FakeEmbeddingService(vectorsByText: {
+        'query about carbonyls': [0.0, 1.0],
+        'aldol condensation intro': [1.0, 0.0],
+        'carbonyl reactivity deep dive': [0.0, 1.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      await index.putEmbedding('s1', 0, const [1.0, 0.0]);
+      await index.putEmbedding('s1', 1, const [0.0, 1.0]);
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'aldol condensation intro'},
+          {'chunkIndex': 1, 'text': 'carbonyl reactivity deep dive'},
+        ]),
+      ));
+      final result = await repo.searchChunks(
+        'query about carbonyls',
+        'stu-1',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotEmpty);
+      // Behavioral: top hit is the semantically closest chunk (index 1),
+      // even though only chunk 0 contains a substring overlap.
+      expect(result.data![0].chunkIndex, 1);
+    });
+
+    test('falls back to substring when embeddings are unavailable', () async {
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(),
+      );
+      // No vectors stored → semantic cannot run → substring fallback.
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'aldol condensation here'},
+        ]),
+      ));
+      final result = await repo.searchChunks('aldol', 'stu-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.length, 1);
+      expect(result.data![0].chunkIndex, 0);
+    });
+
+    test('falls back to substring when query embed fails', () async {
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(alwaysFail: true),
+        initialEmbeddings: {
+          's1:0': [1.0, 0.0],
+        },
+      );
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'aldol condensation here'},
+        ]),
+      ));
+      final result = await repo.searchChunks('aldol', 'stu-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.length, 1);
+    });
+
+    test('semantic search respects subject filter and limit', () async {
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(),
+        initialEmbeddings: {
+          'a:0': [1.0, 0.0],
+          'b:0': [1.0, 0.0],
+        },
+      );
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 'a',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        subjectId: 'chem',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'chunk a'},
+        ]),
+      ));
+      repo.add(Source(
+        id: 'b',
+        title: 'Bio',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        subjectId: 'bio',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'chunk b'},
+        ]),
+      ));
+      final filtered =
+          await repo.searchChunks('anything', 'stu-1', subjectId: 'bio');
+      expect(filtered.isSuccess, isTrue);
+      expect(filtered.data!.length, 1);
+      expect(filtered.data![0].sourceId, 'b');
+
+      final limited = await repo.searchChunks('anything', 'stu-1', limit: 1);
+      expect(limited.data!.length, 1);
+    });
+
+    test('query embedding spend is metered via task manager and usage meter',
+        () async {
+      final tasks = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final index = SemanticChunkIndex(
+        embeddingService: FakeEmbeddingService(),
+        taskManager: tasks,
+        usageMeter: meter,
+        initialEmbeddings: {
+          's1:0': [1.0, 0.0],
+        },
+      );
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'aldol condensation here'},
+        ]),
+      ));
+      await repo.searchChunks('aldol', 'stu-1');
+      expect(tasks.tasks.any((t) => t.feature == 'embeddings'), isTrue);
+      expect(meter.getTotalTokensPerTaskType()['embeddings'] ?? 0,
+          greaterThan(0));
+    });
+
+    test('indexChunkEmbeddings fails when no semantic index is wired',
+        () async {
+      final repo = TestSourceRepository();
+      final result = await repo.indexChunkEmbeddings(Source(
+        id: 's1',
+        title: 'T',
+        type: SourceType.pdf,
+      ));
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
+    });
+
+    test('indexChunkEmbeddings delegates chunked indexing to the index',
+        () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'chunk one': [1.0, 0.0],
+        'chunk two': [0.0, 1.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      final repo = TestSourceRepository(semanticIndex: index);
+      final source = Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'chunk one'},
+          {'chunkIndex': 1, 'text': 'chunk two'},
+        ]),
+      );
+      final result = await repo.indexChunkEmbeddings(source);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+      expect(index.embeddingFor('s1', 0), [1.0, 0.0]);
+      expect(index.embeddingFor('s1', 1), [0.0, 1.0]);
+    });
+  });
+}
