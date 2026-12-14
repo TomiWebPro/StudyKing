@@ -93,23 +93,28 @@ class _FakeMasteryForScheduler extends MasteryGraphService {
 }
 
 class _FakeNudgeRepository extends EngagementNudgeRepository {
-  final List<EngagementNudgeModel> _nudges = [];
+  // Keyed by nudge id, mirroring the real Hive box (`box.put(id, nudge)`):
+  // two nudges sharing an id overwrite each other instead of accumulating
+  // in a list, so id collisions are visible to tests.
+  final Map<String, EngagementNudgeModel> _nudgesById = {};
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel model) async {
-    _nudges.add(model);
+    _nudgesById[model.id] = model;
     return Result.success(null);
   }
 
   @override
   Future<Result<List<EngagementNudgeModel>>> getByStudent(String studentId) async {
-    return Result.success(_nudges.where((n) => n.studentId == studentId).toList());
+    return Result.success(
+      _nudgesById.values.where((n) => n.studentId == studentId).toList(),
+    );
   }
 
-  List<EngagementNudgeModel> get storedNudges => _nudges;
+  List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
 }
 
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
@@ -366,6 +371,30 @@ class _LessonReminderRecordingNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    lessonReminders.add(
+      (id: id, lessonTitle: lessonTitle, startTime: startTime),
+    );
+    return Result.success(null);
+  }
+}
+
+/// Notification service stub whose lesson reminders are delayed, used to
+/// verify overlapping lesson checks cannot both remind for one lesson:
+/// the delay holds the first check inside `showLessonReminder` while a
+/// second concurrent check runs.
+class _DelayedLessonReminderNotificationService extends NotificationService {
+  final List<({int id, String lessonTitle, DateTime startTime})>
+      lessonReminders = [];
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> showLessonReminder({
+    required int id,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    attempts++;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
     lessonReminders.add(
       (id: id, lessonTitle: lessonTitle, startTime: startTime),
     );
@@ -911,6 +940,39 @@ void main() {
         final result = await scheduler.getRevisionNudges('test-student');
         expect(result.isSuccess, true);
         expect(result.data, isEmpty);
+      });
+
+      test('two stale topics in one run get distinct ids and both survive '
+          'keyed persistence', () async {
+        // Regression (#722): ids were millisecond + studentId only, so
+        // topics processed in the same millisecond shared an id and the
+        // id-keyed Hive box kept only the last nudge. The keyed fake
+        // mirrors that overwrite, so a collision drops a nudge here too.
+        for (final topicId in ['topic-a', 'topic-b']) {
+          masteryService.topicsNeedingReview.add(MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          ));
+        }
+
+        final result = await scheduler.getRevisionNudges('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, hasLength(2));
+        expect(result.data!.map((n) => n.id).toSet(), hasLength(2));
+
+        for (final nudge in result.data!) {
+          final createResult = await nudgeRepo.create(nudge);
+          expect(createResult.isSuccess, true);
+        }
+        final stored = await nudgeRepo.getByStudent('test-student');
+        expect(stored.data, hasLength(2));
+        expect(
+          stored.data!.map((n) => n.topicId).toSet(),
+          {'topic-a', 'topic-b'},
+        );
       });
     });
 
@@ -1596,6 +1658,79 @@ void main() {
         await scheduler.runDailyChecksNow();
 
         expect(notif.lessonReminders, isEmpty);
+      });
+
+      test('a rescheduled lesson is reminded again when its new window '
+          'arrives', () async {
+        // Regression (#723): the dedupe key was the bare lesson id and
+        // was never dropped when the lesson left the window, so a
+        // rescheduled lesson was suppressed for the rest of the process.
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-resched'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Repeated ticks inside the same window still notify only once.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Reschedule 2h out (same id, new start): outside the window.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Re-enter the window at the new start: reminded again.
+        final newStart =
+            DateTime.now().add(const Duration(minutes: 20));
+        planner.lessons[0] =
+            planner.lessons.single.copyWith(startTime: newStart);
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
+        expect(notif.lessonReminders.last.startTime, newStart);
+
+        // …and deduped again within the new window.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
+      });
+
+      test('overlapping lesson checks produce one reminder', () async {
+        // Regression (#726): the timer does not await its async callback
+        // and runDailyChecksNow invokes the same check, so two checks
+        // could both pass the dedupe test during the notification await.
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-overlap'));
+        final notif = _DelayedLessonReminderNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await Future.wait([
+          scheduler.runDailyChecksNow(),
+          scheduler.runDailyChecksNow(),
+        ]);
+
+        expect(notif.attempts, 1);
+        expect(notif.lessonReminders, hasLength(1));
+
+        // The in-flight guard clears after completion: a rescheduled
+        // lesson in a fresh window is still checked and reminded.
+        final newStart =
+            DateTime.now().add(const Duration(minutes: 15));
+        planner.lessons[0] =
+            planner.lessons.single.copyWith(startTime: newStart);
+        await scheduler.runDailyChecksNow();
+        expect(notif.attempts, 2);
+        expect(notif.lessonReminders, hasLength(2));
+        expect(notif.lessonReminders.last.startTime, newStart);
       });
 
       test('a completed lesson is never notified', () async {
