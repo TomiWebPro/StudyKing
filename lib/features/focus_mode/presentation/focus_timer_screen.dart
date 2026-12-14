@@ -24,7 +24,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
@@ -226,7 +226,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _checkBadges(Session session) async {
     try {
-      final studentId = ref.read(studentIdValueProvider);
+      // The sync id is empty until the async load resolves; awaiting the
+      // provider guarantees the badge is stored under the real student id,
+      // never under ''.
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
+      if (studentId.isEmpty) {
+        _logger.w('Badge check skipped: student id not resolved');
+        return;
+      }
       final badgeService = ref.read(badgeServiceProvider);
       await badgeService.checkAndUnlockBadges(studentId);
     } catch (e) {
