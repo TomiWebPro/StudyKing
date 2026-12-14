@@ -109,83 +109,84 @@ class AgentLoop {
         }
 
         final response = result.data!;
-        final parsed = _parseResponse(response);
+        final parsedCalls = _parseAllResponses(response);
 
-        if (parsed == null || parsed.toolName.isEmpty) {
+        if (parsedCalls.isEmpty) {
           finalContent = response;
           break;
         }
 
-        final tool = _toolRegistry.get(parsed.toolName);
-        if (tool == null) {
-          finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
-          break;
+        for (final parsed in parsedCalls) {
+          final tool = _toolRegistry.get(parsed.toolName);
+          if (tool == null) {
+            finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
+            break;
+          }
+
+          final toolArgs = _decodeToolArguments(parsed, messages);
+          if (toolArgs == null) {
+            // Unparseable arguments: the tool was NOT executed; a parse-error
+            // observation was fed back to the model above so it can retry.
+            continue;
+          }
+
+          final toolCallId = const Uuid().v4();
+          toolCalls.add(AgentToolCall(
+            id: toolCallId,
+            toolName: parsed.toolName,
+            arguments: toolArgs,
+          ));
+
+          // Vision Next-Term §4.1–§4.2: PrepTools (PDF ingestion, question
+          // variant generation, lesson pre-generation, mastery refresh) are
+          // off-period work. When an IdleExecutor is wired, defer them so live
+          // conversations never stall on prep LLM calls — the work executes during
+          // idle/away time, not during the live turn.
+          if (tool is PrepTool && _idleExecutor != null) {
+            await _deferPrepTool(
+              tool,
+              toolArgs,
+              parsed.toolName,
+            );
+            finalContent = _prepDeferredMessage;
+            toolCalls.last.result = _prepDeferredMessage;
+            break;
+          }
+
+          dynamic toolResult;
+          try {
+            toolResult = await tool.execute(toolArgs);
+          } catch (e) {
+            _logger.w('Tool execution failed: $e');
+            toolResult = {'error': e.toString()};
+          }
+
+          var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+          var recordArguments = parsed.toolArguments;
+          if (parsed.toolName == 'switch_provider') {
+            // The new provider's key travels in this tool's arguments. It must
+            // reach the secure credential store via the tool callback, but it
+            // must never be echoed to the (previous) provider's model in the
+            // follow-up turn, so redact it from every recorded copy.
+            resultStr = redactApiKeyValues(resultStr);
+            recordArguments = redactApiKeyValues(recordArguments);
+            redactApiKeyInArgs(toolArgs);
+          }
+          messages.add({'role': 'assistant', 'content': jsonEncode({
+            'tool_call': parsed.toolName,
+            'tool_call_id': toolCallId,
+            'arguments': recordArguments,
+          })});
+          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+
+          toolCalls.last.result = resultStr;
         }
 
-        Map<String, dynamic> toolArgs = {};
-        try {
-          toolArgs = parsed.toolArguments.isNotEmpty
-              ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
-              : {};
-        } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
-          toolArgs = {};
-        }
-
-        final toolCallId = const Uuid().v4();
-        toolCalls.add(AgentToolCall(
-          id: toolCallId,
-          toolName: parsed.toolName,
-          arguments: toolArgs,
-        ));
-
-        // Vision Next-Term §4.1–§4.2: PrepTools (PDF ingestion, question
-        // variant generation, lesson pre-generation, mastery refresh) are
-        // off-period work. When an IdleExecutor is wired, defer them so live
-        // conversations never stall on prep LLM calls — the work executes during
-        // idle/away time, not during the live turn.
-        if (tool is PrepTool && _idleExecutor != null) {
-          await _deferPrepTool(
-            tool,
-            toolArgs,
-            parsed.toolName,
-          );
-          finalContent = _prepDeferredMessage;
-          toolCalls.last.result = _prepDeferredMessage;
-          break;
-        }
-
-        dynamic toolResult;
-        try {
-          toolResult = await tool.execute(toolArgs);
-        } catch (e) {
-          _logger.w('Tool execution failed: $e');
-          toolResult = {'error': e.toString()};
-        }
-
-        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
-        var recordArguments = parsed.toolArguments;
-        if (parsed.toolName == 'switch_provider') {
-          // The new provider's key travels in this tool's arguments. It must
-          // reach the secure credential store via the tool callback, but it
-          // must never be echoed to the (previous) provider's model in the
-          // follow-up turn, so redact it from every recorded copy.
-          resultStr = redactApiKeyValues(resultStr);
-          recordArguments = redactApiKeyValues(recordArguments);
-          redactApiKeyInArgs(toolArgs);
-        }
-        messages.add({'role': 'assistant', 'content': jsonEncode({
-          'tool_call': parsed.toolName,
-          'tool_call_id': toolCallId,
-          'arguments': recordArguments,
-        })});
-        messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
-
-        toolCalls.last.result = resultStr;
+        if (finalContent.isNotEmpty) break;
       }
 
       if (iteration >= _maxIterations && finalContent.isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = _iterationLimitMessage(toolCalls.length);
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -273,6 +274,10 @@ class AgentLoop {
         iteration++;
 
         // ---- Stream one LLM turn, yielding text progressively ----
+        // The full turn is buffered before any tool executes: a response may
+        // carry several sequential tool calls, and breaking on the first
+        // complete call would misread a still-streaming second call as
+        // truncated (#395).
         final buffer = StringBuffer();
         var yieldedCount = 0; // chars of [buffer] already emitted to caller
 
@@ -290,37 +295,20 @@ class AgentLoop {
           // Detect the bare `TOOL_CALL:` marker first. A partial marker may
           // appear before the tool name and ARGUMENTS arrive, so we hold back
           // any text from the marker onward to avoid leaking tool-call syntax
-          // to the UI.
+          // to the UI. Tool-call completeness is judged on the full buffered
+          // turn after the stream closes (brace-balanced, never greedy).
           final markerMatch = RegExp(r'TOOL_CALL:').firstMatch(current);
 
           if (markerMatch != null) {
-            final toolMatch = RegExp(r'TOOL_CALL:\s*(\S+)').firstMatch(current);
-            final argsMatch = toolMatch != null
-                ? RegExp(r'ARGUMENTS:\s*(\{.*\})', dotAll: true).firstMatch(current)
-                : null;
-
-            if (toolMatch != null && argsMatch != null) {
-              // Complete tool call — yield only text before the marker, then
-              // break to execute the tool.
-              final textBeforeTool = current.substring(0, markerMatch.start);
-              final remaining = textBeforeTool.substring(yieldedCount);
-              if (remaining.isNotEmpty) {
-                yield remaining;
-                finalContent += remaining;
-              }
-              yieldedCount = current.length;
-              break;
-            } else {
-              // Partial tool call (marker seen but ARGUMENTS incomplete or no
-              // tool name yet). Yield text up to the marker, hold the rest.
-              final textBeforeMarker = current.substring(0, markerMatch.start);
-              final remaining = textBeforeMarker.substring(yieldedCount);
-              if (remaining.isNotEmpty) {
-                yield remaining;
-                finalContent += remaining;
-              }
-              yieldedCount = markerMatch.start;
+            // Partial or complete tool call: yield text up to the marker,
+            // hold the rest.
+            final textBeforeMarker = current.substring(0, markerMatch.start);
+            final remaining = textBeforeMarker.substring(yieldedCount);
+            if (remaining.isNotEmpty) {
+              yield remaining;
+              finalContent += remaining;
             }
+            yieldedCount = markerMatch.start;
           } else {
             // No tool call marker — yield the new text.
             final remaining = current.substring(yieldedCount);
@@ -333,89 +321,92 @@ class AgentLoop {
         }
 
         final response = buffer.toString();
-        final parsed = _parseResponse(response);
+        final parsedCalls = _parseAllResponses(response);
 
-        if (parsed == null || parsed.toolName.isEmpty) {
+        if (parsedCalls.isEmpty) {
           // No tool call in this turn — streaming is complete.
           break;
         }
 
-        final tool = _toolRegistry.get(parsed.toolName);
-        if (tool == null) {
-          finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
-          yield finalContent;
-          break;
-        }
+        var turnComplete = false;
+        for (final parsed in parsedCalls) {
+          final tool = _toolRegistry.get(parsed.toolName);
+          if (tool == null) {
+            finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
+            yield finalContent;
+            turnComplete = true;
+            break;
+          }
 
-        Map<String, dynamic> toolArgs = {};
-        try {
-          toolArgs = parsed.toolArguments.isNotEmpty
-              ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
-              : {};
-        } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
-          toolArgs = {};
-        }
+          final toolArgs = _decodeToolArguments(parsed, messages);
+          if (toolArgs == null) {
+            // Unparseable arguments: the tool was NOT executed; a parse-error
+            // observation was fed back to the model above so it can retry.
+            continue;
+          }
 
-        final toolCallId = const Uuid().v4();
-        final toolCall = AgentToolCall(
-          id: toolCallId,
-          toolName: parsed.toolName,
-          arguments: toolArgs,
-        );
+          final toolCallId = const Uuid().v4();
+          final toolCall = AgentToolCall(
+            id: toolCallId,
+            toolName: parsed.toolName,
+            arguments: toolArgs,
+          );
 
-        // Vision Next-Term §4.1–§4.2: defer PrepTools to off-period execution.
-        if (tool is PrepTool && _idleExecutor != null) {
-          final confirmation = _prepDeferredMessage;
-          toolCall.result = confirmation;
+          // Vision Next-Term §4.1–§4.2: defer PrepTools to off-period execution.
+          if (tool is PrepTool && _idleExecutor != null) {
+            final confirmation = _prepDeferredMessage;
+            toolCall.result = confirmation;
+            toolCalls.add(toolCall);
+
+            // Notify caller that the tool was invoked (even though deferred).
+            await onToolCall?.call(toolCall);
+
+            await _deferPrepTool(
+              tool,
+              toolArgs,
+              parsed.toolName,
+            );
+            finalContent += confirmation;
+            yield confirmation;
+            turnComplete = true;
+            break;
+          }
+
+          dynamic toolResult;
+          try {
+            toolResult = await tool.execute(toolArgs);
+          } catch (e) {
+            _logger.w('Tool execution failed: $e');
+            toolResult = {'error': e.toString()};
+          }
+
+          var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+          var recordArguments = parsed.toolArguments;
+          if (parsed.toolName == 'switch_provider') {
+            // Same redaction as [run]: never echo the new provider's key to
+            // the previous provider's model or persist it via [onToolCall].
+            resultStr = redactApiKeyValues(resultStr);
+            recordArguments = redactApiKeyValues(recordArguments);
+            redactApiKeyInArgs(toolArgs);
+          }
+          toolCall.result = resultStr;
           toolCalls.add(toolCall);
 
-          // Notify caller that the tool was invoked (even though deferred).
+          // Notify caller (e.g. MentorService records a system message).
           await onToolCall?.call(toolCall);
 
-          await _deferPrepTool(
-            tool,
-            toolArgs,
-            parsed.toolName,
-          );
-          finalContent += confirmation;
-          yield confirmation;
-          break;
+          messages.add({'role': 'assistant', 'content': jsonEncode({
+            'tool_call': parsed.toolName,
+            'tool_call_id': toolCallId,
+            'arguments': recordArguments,
+          })});
+          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
         }
-
-        dynamic toolResult;
-        try {
-          toolResult = await tool.execute(toolArgs);
-        } catch (e) {
-          _logger.w('Tool execution failed: $e');
-          toolResult = {'error': e.toString()};
-        }
-
-        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
-        var recordArguments = parsed.toolArguments;
-        if (parsed.toolName == 'switch_provider') {
-          // Same redaction as [run]: never echo the new provider's key to
-          // the previous provider's model or persist it via [onToolCall].
-          resultStr = redactApiKeyValues(resultStr);
-          recordArguments = redactApiKeyValues(recordArguments);
-          redactApiKeyInArgs(toolArgs);
-        }
-        toolCall.result = resultStr;
-        toolCalls.add(toolCall);
-
-        // Notify caller (e.g. MentorService records a system message).
-        await onToolCall?.call(toolCall);
-
-        messages.add({'role': 'assistant', 'content': jsonEncode({
-          'tool_call': parsed.toolName,
-          'tool_call_id': toolCallId,
-          'arguments': recordArguments,
-        })});
-        messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+        if (turnComplete) break;
       }
 
       if (iteration >= _maxIterations && finalContent.isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = _iterationLimitMessage(toolCalls.length);
         yield finalContent;
       }
 
@@ -451,6 +442,51 @@ class AgentLoop {
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
 
+  /// Message reported when the think→act→observe loop exhausts
+  /// [maxIterations] without producing a final answer. It must never claim
+  /// completion: the last tool result was appended to the conversation but no
+  /// further LLM turn consumed it, so the stop is reported explicitly (#397).
+  String _iterationLimitMessage(int toolCallCount) {
+    final plural = toolCallCount == 1 ? '' : 's';
+    return 'I stopped after $_maxIterations tool steps without finishing '
+        '($toolCallCount tool call$plural made). '
+        'Please try again with a simpler request.';
+  }
+
+  /// Scans [text] for the first brace-balanced JSON object at or after
+  /// [fromIndex] (honouring string literals and escapes) and returns it, or
+  /// null when no `{` exists there or the braces never balance (truncated
+  /// output). A greedy `.*` match would swallow a following tool call (#395);
+  /// a lazy `.*?` match would stop at the first inner closing brace of nested
+  /// objects — only a balanced scan is correct.
+  static String? _extractBalancedJson(String text, int fromIndex) {
+    final openIndex = text.indexOf('{', fromIndex);
+    if (openIndex < 0) return null;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = openIndex; i < text.length; i++) {
+      final c = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == '"') {
+          inString = false;
+        }
+      } else if (c == '"') {
+        inString = true;
+      } else if (c == '{') {
+        depth++;
+      } else if (c == '}') {
+        depth--;
+        if (depth == 0) return text.substring(openIndex, i + 1);
+      }
+    }
+    return null;
+  }
+
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
   /// so the budget scheduler can gate and attribute the work correctly.
@@ -460,7 +496,14 @@ class AgentLoop {
     String toolName,
   ) async {
     assert(_idleExecutor != null, 'IdleExecutor must be wired to defer prep tools');
-    final subjectId = args['subjectId'] as String?;
+    // LLM output is untrusted: subjectId may arrive as a number, bool, or any
+    // other JSON value, so coerce with toString() instead of downcasting with
+    // `as String?`, which throws a TypeError and aborts the turn (#398).
+    final rawSubjectId = args['subjectId'];
+    final trimmedSubjectId = rawSubjectId?.toString().trim();
+    final subjectId = (trimmedSubjectId == null || trimmedSubjectId.isEmpty)
+        ? null
+        : trimmedSubjectId;
     await _idleExecutor!.enqueuePrepTool(
       '$toolName (preparation)',
       () async {
@@ -485,21 +528,102 @@ class AgentLoop {
     return '$basePrompt\n\nYou have access to the following tools. When you need to use a tool, respond with exactly:\nTOOL_CALL: tool_name\nARGUMENTS: {"key": "value"}\n\nAvailable tools:\n$toolsJson\n\nIf no tool is needed, respond normally. You can call multiple tools sequentially.';
   }
 
-  _ParsedResponse? _parseResponse(String response) {
-    final toolMatch = RegExp(r'TOOL_CALL:\s*(\S+)').firstMatch(response);
-    if (toolMatch != null) {
-      final toolName = toolMatch.group(1)!.trim();
-      final argsMatch = RegExp(r'ARGUMENTS:\s*(\{.*\})', dotAll: true).firstMatch(response);
-      final args = argsMatch != null ? argsMatch.group(1)!.trim() : '{}';
-      return _ParsedResponse(toolName: toolName, toolArguments: args);
+  /// Parses every `TOOL_CALL:` / `ARGUMENTS:` pair in [response], anchoring
+  /// each call's arguments to its own block with a brace-balanced scan so one
+  /// call's arguments can never swallow the next tool call (#395).
+  ///
+  /// A call whose arguments are missing yields `'{}'`; a call whose arguments
+  /// are truncated (unbalanced braces) still yields an entry carrying the raw
+  /// remainder, which fails `jsonDecode` downstream and is fed back to the
+  /// model as a parse-error observation instead of executing (#396).
+  /// Responses without any `TOOL_CALL:` marker fall back to the single
+  /// inline-JSON form.
+  List<_ParsedResponse> _parseAllResponses(String response) {
+    final toolPattern = RegExp(r'TOOL_CALL:\s*(\S+)');
+    final toolMatches = toolPattern.allMatches(response).toList();
+    if (toolMatches.isEmpty) {
+      final inline = _parseInlineJsonResponse(response);
+      return inline == null ? const [] : [inline];
     }
+    final parsed = <_ParsedResponse>[];
+    for (var i = 0; i < toolMatches.length; i++) {
+      final match = toolMatches[i];
+      final toolName = match.group(1)!.trim();
+      final segmentEnd = i + 1 < toolMatches.length
+          ? toolMatches[i + 1].start
+          : response.length;
+      final segment = response.substring(match.end, segmentEnd);
+      final argsIndex = segment.indexOf('ARGUMENTS:');
+      if (argsIndex < 0) {
+        parsed.add(_ParsedResponse(toolName: toolName, toolArguments: '{}'));
+        continue;
+      }
+      final balanced = _extractBalancedJson(segment, argsIndex);
+      if (balanced != null) {
+        parsed.add(_ParsedResponse(toolName: toolName, toolArguments: balanced));
+        continue;
+      }
+      final openIndex = segment.indexOf('{', argsIndex);
+      final raw = openIndex >= 0
+          ? segment.substring(openIndex).trim()
+          : segment.substring(argsIndex + 'ARGUMENTS:'.length).trim();
+      parsed.add(_ParsedResponse(toolName: toolName, toolArguments: raw));
+    }
+    return parsed;
+  }
 
+  /// Decodes [parsed.toolArguments] as a JSON object.
+  ///
+  /// Returns null when the arguments are unparseable or not an object. In
+  /// that case the tool is NOT executed: a parse-error observation is
+  /// appended to [messages] so the model can retry with corrected JSON
+  /// (#396). An empty argument string decodes to an empty map.
+  Map<String, dynamic>? _decodeToolArguments(
+    _ParsedResponse parsed,
+    List<Map<String, String>> messages,
+  ) {
+    Map<String, dynamic>? decodedArgs;
+    String? failure;
+    if (parsed.toolArguments.isEmpty) {
+      decodedArgs = <String, dynamic>{};
+    } else {
+      try {
+        final decoded = jsonDecode(parsed.toolArguments);
+        if (decoded is Map<String, dynamic>) {
+          decodedArgs = decoded;
+        } else if (decoded is Map) {
+          decodedArgs = Map<String, dynamic>.from(decoded);
+        } else {
+          failure = 'arguments JSON was not an object';
+        }
+      } catch (e) {
+        failure = e.toString();
+      }
+    }
+    if (decodedArgs != null) return decodedArgs;
+    _logger.w(
+        'Tool arguments for "${parsed.toolName}" were not valid JSON '
+        'and the tool was not executed: $failure');
+    messages.add({'role': 'assistant', 'content': jsonEncode({
+      'tool_call': parsed.toolName,
+      'arguments': parsed.toolArguments,
+      'status': 'arguments_parse_error',
+    })});
+    messages.add({'role': 'user', 'content':
+        'Tool result for ${parsed.toolName}: ERROR: the supplied arguments '
+        'were not valid JSON, so the tool was not executed ($failure). '
+        'Reply with the same tool call using corrected JSON in ARGUMENTS.'});
+    return null;
+  }
+
+  _ParsedResponse? _parseInlineJsonResponse(String response) {
     try {
       final jsonMatch = RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true).firstMatch(response);
       final jsonStr = jsonMatch != null ? jsonMatch.group(1)!.trim() : response.trim();
       final parsed = jsonDecode(jsonStr);
       if (parsed is Map<String, dynamic>) {
-        final toolName = parsed['tool'] as String? ?? parsed['tool_call'] as String? ?? '';
+        final toolName =
+            parsed['tool']?.toString() ?? parsed['tool_call']?.toString() ?? '';
         final args = parsed['arguments'] ?? parsed['args'] ?? <String, dynamic>{};
         final argsStr = args is String ? args : jsonEncode(args);
         if (toolName.isNotEmpty) {

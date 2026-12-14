@@ -304,6 +304,32 @@ class _FakeSwitchProviderTool extends AgentTool {
   }
 }
 
+/// Hand-written fake that records every invocation's arguments and echoes
+/// them back, so tests can assert each sequential tool call ran with its
+/// own arguments.
+class _EchoTool extends AgentTool {
+  int executeCount = 0;
+  final List<Map<String, dynamic>> receivedArgs = [];
+
+  @override
+  String get name => 'echo';
+
+  @override
+  String get description => 'Echoes its arguments back';
+
+  @override
+  Map<String, dynamic> get parameters => {
+        'type': 'object',
+      };
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async {
+    executeCount++;
+    receivedArgs.add(Map<String, dynamic>.from(args));
+    return {'echo': args};
+  }
+}
+
 void main() {
   group('ToolRegistry integration', () {
     test('searchQuestions tool executes', () async {
@@ -882,6 +908,216 @@ void main() {
 
       // The conversation continues after the tool result.
       expect(response.content, 'Done preparing.');
+    });
+  });
+
+  group('AgentLoop argument parsing and iteration cap (#395-398)', () {
+    test('run executes two sequential tool calls with their own arguments', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: echo\n'
+            'ARGUMENTS: {"outer": {"inner": [1, 2]}}\n'
+            'TOOL_CALL: echo\n'
+            'ARGUMENTS: {"y": 2}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()..register(echo);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run two tools',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(response.toolCalls, hasLength(2));
+      expect(echo.executeCount, 2);
+      // Nested braces in the first call must not leak into the second call.
+      expect(echo.receivedArgs[0], {
+        'outer': {
+          'inner': [1, 2]
+        }
+      });
+      expect(echo.receivedArgs[1], {'y': 2});
+    });
+
+    test('runStream executes two sequential tool calls without leaking syntax', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: echo\nARGUMENTS: {"x": 1}\nTOOL_CALL: echo\nARGUMENTS: {"y": 2}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()..register(echo);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Run two tools',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(echo.executeCount, 2);
+      expect(echo.receivedArgs, [
+        {'x': 1},
+        {'y': 2}
+      ]);
+      expect(calls, ['echo', 'echo']);
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.join(), contains('Done.'));
+    });
+
+    test('run never executes a tool with malformed arguments', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: echo\nARGUMENTS: {"x":',
+        'Recovered.',
+      ]);
+      final registry = ToolRegistry()..register(echo);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(echo.executeCount, 0);
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, 'Recovered.');
+      // The model receives a parse-error observation for the retry turn.
+      expect(fakeLlm.messageCalls[1], startsWith('Tool result for echo:'));
+      expect(fakeLlm.messageCalls[1], contains('not valid JSON'));
+      expect(fakeLlm.messageCalls[1], contains('not executed'));
+    });
+
+    test('run never executes a tool with truncated arguments', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: echo\nARGUMENTS: {"action": "adj',
+        'Recovered.',
+      ]);
+      final registry = ToolRegistry()..register(echo);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(echo.executeCount, 0);
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, 'Recovered.');
+      expect(fakeLlm.messageCalls[1], contains('not valid JSON'));
+    });
+
+    test('run reports the iteration limit instead of fabricated success', () async {
+      final fakeLlm = _FakeLlmService(
+        List<String>.generate(
+          20,
+          (_) => 'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
+        ),
+      );
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Keep searching',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, hasLength(AgentLoop.maxIterations));
+      expect(response.content, contains('stopped after 10'));
+      expect(response.content, contains('without finishing'));
+      expect(response.content, isNot(contains('completed')));
+    });
+
+    test('runStream reports the iteration limit instead of fabricated success', () async {
+      final fakeLlm = _StreamingFakeLlmService(
+        List<String>.generate(
+          20,
+          (_) => 'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
+        ),
+      );
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Keep searching',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, hasLength(AgentLoop.maxIterations));
+      expect(chunks.join(), contains('stopped after 10'));
+      expect(chunks.join(), contains('without finishing'));
+      expect(chunks.join(), isNot(contains('completed')));
+    });
+
+    test('run coerces a numeric subjectId instead of aborting the turn', () async {
+      final prepTool = _FakePrepTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": 42}',
+      ]);
+      final registry = ToolRegistry()..register(prepTool);
+      final idleExecutor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: idleExecutor,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Prepare knowledge chunks',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      // The turn completes with a deferral confirmation — no abort.
+      expect(response.content, contains("I'll prepare this while you're away"));
+      expect(response.toolCalls, hasLength(1));
+      expect(prepTool.executeCalled, isFalse);
+      expect(idleExecutor.queue, isNotEmpty);
+      expect(idleExecutor.queue.first.subjectId, '42');
     });
   });
 }
