@@ -10,12 +10,17 @@ class TopicEditDialog extends StatefulWidget {
   final List<Topic> existingTopics;
   final List<TopicDependency> existingDependencies;
 
+  /// Owning subject used for newly created topics. Edit mode keeps the
+  /// existing topic's subjectId. When null, new topics default to ''.
+  final String? subjectId;
+
   const TopicEditDialog({
     super.key,
     required this.title,
     this.topic,
     required this.existingTopics,
     required this.existingDependencies,
+    this.subjectId,
   });
 
   @override
@@ -52,7 +57,8 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   Topic _buildTopic() {
     return Topic(
       id: _isEditing ? widget.topic!.id : IdGenerator.generate('topic'),
-      subjectId: _isEditing ? widget.topic!.subjectId : '',
+      subjectId:
+          _isEditing ? widget.topic!.subjectId : (widget.subjectId ?? ''),
       title: _titleController.text.trim(),
       description: _descriptionController.text.trim(),
       syllabusText: _syllabusController.text.trim(),

@@ -71,6 +71,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       context: context,
       builder: (ctx) => TopicEditDialog(
         title: l10n.addTopicTitle,
+        subjectId: widget.subjectId,
         existingTopics: _topics,
         existingDependencies: _dependencies,
       ),
@@ -78,8 +79,13 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     if (result == null || !mounted) return;
 
     try {
+      // The tab is subject-scoped: the persisted topic must carry the
+      // owning subjectId or getBySubject will never list it after reload.
+      final topicToCreate = result.subjectId.isEmpty
+          ? result.copyWith(subjectId: widget.subjectId)
+          : result;
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(result);
+      final createResult = await topicRepo.create(topicToCreate);
       if (createResult.isFailure) {
         _logger.w('Topic creation failed: ${createResult.error}');
         if (mounted) {
@@ -93,12 +99,24 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       }
 
       final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
-      await subjectRepoResult.addTopicToSubject(widget.subjectId, result.id);
+      final linkResult = await subjectRepoResult.addTopicToSubject(
+          widget.subjectId, topicToCreate.id);
+      if (linkResult.isFailure) {
+        _logger.w('Topic link failed: ${linkResult.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.topicCreateFailed(l10n.somethingWentWrong)),
+            ),
+          );
+        }
+        return;
+      }
 
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.topicCreated(result.title))),
+          SnackBar(content: Text(l10n.topicCreated(topicToCreate.title))),
         );
       }
     } catch (e) {

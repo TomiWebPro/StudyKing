@@ -422,7 +422,45 @@ void main() {
       expect(result!.id, startsWith('topic_'));
     });
 
-    testWidgets('new topic has empty subjectId and null parentId', (tester) async {
+    testWidgets('new topic uses provided subjectId', (tester) async {
+      Topic? result;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<Topic>(
+                context: context,
+                builder: (_) => TopicEditDialog(
+                  title: 'Add Topic',
+                  subjectId: 'sub-1',
+                  existingTopics: [existingTopics.first],
+                  existingDependencies: const [],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Calculus');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.subjectId, 'sub-1');
+      expect(result!.parentId, isNull);
+    });
+
+    testWidgets('new topic defaults to empty subjectId when none provided',
+        (tester) async {
       Topic? result;
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
