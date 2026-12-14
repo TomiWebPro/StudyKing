@@ -168,7 +168,66 @@ void main() {
       final result = await closed.getByVariantGroupId('g1');
       expect(result.isFailure, isTrue);
     });
+
+    test('linkVariant leaves the base unchanged when the variant write fails',
+        () async {
+      final failing = _FailingPutQuestionBox({'v1'});
+      final repo = QuestionRepository()..attachBox(failing);
+      await failing.seed(_q('base'));
+      await failing.seed(_q('v1'));
+
+      final result = await repo.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g-new',
+      );
+      expect(result.isFailure, isTrue);
+
+      final base = (await repo.get('base')).data!;
+      expect(base.variantGroupId, isEmpty);
+      expect(base.variantIds, isEmpty);
+    });
+
+    test('linkVariant rolls back the variant when the base write fails',
+        () async {
+      final failing = _FailingPutQuestionBox({'base'});
+      final repo = QuestionRepository()..attachBox(failing);
+      await failing.seed(_q('base'));
+      await failing.seed(_q('v1'));
+
+      final result = await repo.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g-new',
+      );
+      expect(result.isFailure, isTrue);
+
+      final base = (await repo.get('base')).data!;
+      expect(base.variantGroupId, isEmpty);
+      expect(base.variantIds, isEmpty);
+      final variant = (await repo.get('v1')).data!;
+      expect(variant.variantGroupId, isEmpty);
+      expect(variant.variantIds, isEmpty);
+    });
   });
+}
+
+/// In-memory [Box] that throws on [put] for the keys in [failKeys], so
+/// partial-write paths (first write succeeds, second fails) can be exercised.
+class _FailingPutQuestionBox extends _FakeQuestionBox {
+  final Set<String> failKeys;
+  _FailingPutQuestionBox(this.failKeys);
+
+  /// Seeds a record without tripping the failure injection.
+  Future<void> seed(Question value) => super.put(value.id, value);
+
+  @override
+  Future<void> put(dynamic key, Question value) async {
+    if (failKeys.contains(key.toString())) {
+      throw Exception('Simulated write failure for $key');
+    }
+    await super.put(key, value);
+  }
 }
 
 class _ClosedBox implements Box<Question> {

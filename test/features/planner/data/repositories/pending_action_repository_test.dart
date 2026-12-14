@@ -273,6 +273,13 @@ void main() {
       final result = await repo.hasPending('test');
       expect(result.isFailure, isTrue);
     });
+
+    test('resetStaleExecutingActions returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isFailure, isTrue);
+    });
   });
 
   group('write failure propagation', () {
@@ -307,6 +314,25 @@ void main() {
       final repo = PendingActionRepository();
       final result = await repo.markCompleted('a1');
       expect(result.isFailure, isTrue);
+    });
+
+    test('resetStaleExecutingActions returns failure when a reset write fails',
+        () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isFailure, isTrue);
+    });
+
+    test('resetStaleExecutingActions succeeds when nothing is stale', () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isSuccess, isTrue);
     });
   });
 
@@ -378,6 +404,28 @@ void main() {
       await repository.create(createTestAction(id: 'hp2', studentId: 's1', status: 'completed'));
       expect((await repository.hasPending('s1')).data, isFalse);
     });
+
+    test('init resets a stale executing action to pending (crash recovery)',
+        () async {
+      await repository.create(
+          createTestAction(id: 'stuck-1', studentId: 's1', status: 'executing'));
+      expect((await repository.getPending('s1')).data, isEmpty);
+      // Simulate a restart: opening the box again sweeps stale claims.
+      final restart = await repository.init();
+      expect(restart.isSuccess, isTrue);
+      final pending = await repository.getPending('s1');
+      expect(pending.isSuccess, isTrue);
+      expect(pending.data!.map((a) => a.id), contains('stuck-1'));
+    });
+
+    test('resetStaleExecutingActions leaves completed rows untouched', () async {
+      await repository.create(
+          createTestAction(id: 'done-1', studentId: 's1', status: 'completed'));
+      final result = await repository.resetStaleExecutingActions();
+      expect(result.isSuccess, isTrue);
+      expect((await repository.get('done-1')).data?.status, 'completed');
+      expect((await repository.getPending('s1')).data, isEmpty);
+    });
   });
 }
 
@@ -395,6 +443,9 @@ class _WriteFailingPendingActionBox implements Box<PendingActionModel> {
   final Map<String, PendingActionModel> _storage = {};
 
   void seed(PendingActionModel action) => _storage[action.id] = action;
+
+  @override
+  bool get isOpen => true;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

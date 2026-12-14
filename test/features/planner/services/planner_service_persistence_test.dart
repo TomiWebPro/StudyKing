@@ -1,0 +1,170 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'planner_service_test_helpers.dart';
+
+PersonalLearningPlan _planWithDay({String planId = 'test-student'}) {
+  final day = DateTime(2026, 1, 10);
+  return PersonalLearningPlan(
+    studentId: 'test-student',
+    planId: planId,
+    generatedAt: day,
+    dailyPlans: [
+      DailyPlan(
+        date: day,
+        dayNumber: 1,
+        priorityTopics: const [],
+        reviewQuestionIds: const [],
+        stretchGoalQuestionIds: const [],
+        targetQuestions: 10,
+        targetMinutes: 60,
+      ),
+    ],
+    summary: PlanSummary(
+      totalQuestions: 10,
+      totalMinutes: 60,
+      newTopics: 1,
+      reviewTopics: 0,
+      estimatedCoverage: 1.0,
+      focusAreas: const [],
+    ),
+    recommendations: const [],
+  );
+}
+
+class _FailingDeletePlanRepository extends FakePlanRepository {
+  @override
+  Future<Result<void>> deletePlanById(String planId) async =>
+      Result.failure('simulated delete failure');
+}
+
+class _StubGenerationPlanService extends PersonalLearningPlanService {
+  _StubGenerationPlanService()
+      : super(
+          masteryService: MasteryGraphService(),
+          repository: FakeMasteryGraphRepository(),
+          topicRepository: FakeTopicRepository(),
+          planRepository: FakePlanRepository(),
+          adherenceRepository: FakeAdherenceRepo(),
+          roadmapRepository: FakeRoadmapRepository(),
+        );
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlan(
+    String studentId, {
+    String courseName = '',
+  }) async {
+    return Result.success(_planWithDay(planId: 'generated'));
+  }
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlanFromSyllabus({
+    required String studentId,
+    required List<SyllabusGoal> syllabusGoals,
+  }) async {
+    return Result.success(_planWithDay(planId: 'generated'));
+  }
+}
+
+void main() {
+  late FakePlanRepository planRepo;
+  late FakePlanContextRepository contextRepo;
+  late PlannerService service;
+
+  setUp(() {
+    planRepo = FakePlanRepository();
+    contextRepo = FakePlanContextRepository();
+    service = createPlannerService(
+      planRepo: planRepo,
+      planContextRepo: contextRepo,
+      planService: _StubGenerationPlanService(),
+      roadmapRepo: FakeRoadmapRepository(),
+      sessionRepo: FakeSessionRepository(),
+      pendingActionRepo: FakePendingActionRepository(),
+      adherenceRepo: FakeAdherenceRepo(),
+      planOrchestrator: FakePlanAdherenceOrchestrator(),
+    );
+  });
+
+  group('markRestDay result propagation', () {
+    test('returns failure and leaves the plan unchanged when save fails',
+        () async {
+      await planRepo.savePlan(_planWithDay());
+      planRepo.throwOnSave = true;
+
+      final result = await service.markRestDay(
+        DateTime(2026, 1, 10),
+        l10n: AppLocalizationsEn(),
+      );
+      expect(result.isFailure, isTrue);
+
+      planRepo.throwOnSave = false;
+      final day = (await service.loadExistingPlan()).data!.dailyPlans.single;
+      expect(day.isRestDay, isFalse);
+      expect(day.targetMinutes, 60);
+    });
+  });
+
+  group('generatePlan result propagation', () {
+    test('returns failure and does not set the active id when save fails',
+        () async {
+      planRepo.throwOnSave = true;
+
+      final result = await service.generatePlan(
+        course: 'Math',
+        daysValue: 7,
+        hoursValue: 2,
+      );
+      expect(result.isFailure, isTrue);
+      expect((await service.getActivePlanId()).data, isNull);
+    });
+  });
+
+  group('addSubjectToPlan result propagation', () {
+    test('returns failure when the plan save fails', () async {
+      planRepo.throwOnSave = true;
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'physics',
+          subjectTitle: 'Physics',
+          syllabusCode: 'IB',
+          targetDays: 30,
+          targetHoursPerDay: 2,
+        ),
+        existingPlan: _planWithDay(),
+      );
+      expect(result.isFailure, isTrue);
+      expect((await service.getActivePlanId()).data, isNull);
+    });
+  });
+
+  group('deletePlan result propagation', () {
+    test('returns failure and keeps the plan and active id when delete fails',
+        () async {
+      final failingRepo = _FailingDeletePlanRepository();
+      await failingRepo.savePlan(_planWithDay(planId: 'plan-a'));
+      final failingContext = FakePlanContextRepository();
+      await failingContext.setActivePlanId('test-student', 'plan-a');
+      final failingService = createPlannerService(
+        planRepo: failingRepo,
+        planContextRepo: failingContext,
+        planService: _StubGenerationPlanService(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
+
+      final result = await failingService.deletePlan('plan-a');
+      expect(result.isFailure, isTrue);
+      expect((await failingService.getPlans()).data, hasLength(1));
+      expect((await failingService.getActivePlanId()).data, 'plan-a');
+    });
+  });
+}

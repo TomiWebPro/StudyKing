@@ -46,15 +46,29 @@ class TopicRepository extends Repository<Topic> {
   }
 
   Future<Result<void>> addParent(Topic topic, String parentId) async {
-    return Result.capture(() async {
+    try {
       final getResult = await get(parentId);
-      final parent = getResult.data;
-      if (parent != null) {
-        final updated =
-            topic.copyWith(parentId: parentId, subjectId: parent.subjectId);
-        await create(updated);
+      if (getResult.isFailure) {
+        _logger.w('Failed to load parent topic $parentId', getResult.error);
+        return Result.failure(getResult.error);
       }
-    }, context: 'addParent');
+      final parent = getResult.data;
+      if (parent == null) {
+        return Result.failure('Parent topic not found: $parentId');
+      }
+      final updated =
+          topic.copyWith(parentId: parentId, subjectId: parent.subjectId);
+      final createResult = await create(updated);
+      if (createResult.isFailure) {
+        _logger.w('Failed to link topic ${topic.id} to parent $parentId',
+            createResult.error);
+        return Result.failure(createResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to add parent $parentId to topic ${topic.id}', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<Map<String, List<String>>>> getDependencyGraph(

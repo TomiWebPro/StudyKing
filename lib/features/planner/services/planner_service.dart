@@ -220,11 +220,20 @@ class PlannerService {
       if (target == null) {
         return Result.failure('Plan $planId does not belong to student');
       }
-      await planRepo.deletePlanById(planId);
+      final deleteResult = await planRepo.deletePlanById(planId);
+      if (deleteResult.isFailure) {
+        _logger.w('Failed to delete plan $planId', deleteResult.error);
+        return Result.failure(deleteResult.error);
+      }
       final activeIdResult = await planContextRepo.getActivePlanId(studentId);
       final activeId = activeIdResult.isSuccess ? activeIdResult.data : null;
       if (activeId == planId) {
-        await planContextRepo.clearActivePlanId(studentId);
+        final clearResult = await planContextRepo.clearActivePlanId(studentId);
+        if (clearResult.isFailure) {
+          _logger.w('Failed to clear active plan id for $studentId',
+              clearResult.error);
+          return Result.failure(clearResult.error);
+        }
       }
       return Result.success(null);
     } catch (e) {
@@ -245,7 +254,11 @@ class PlannerService {
         planId: planId,
         name: name?.isNotEmpty == true ? name! : plan.name,
       );
-      await planRepo.savePlan(namedPlan);
+      final saveResult = await planRepo.savePlan(namedPlan);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist generated plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       final activeResult = await planContextRepo.setActivePlanId(studentId, planId);
       if (activeResult.isFailure) {
         _logger.w('Failed to persist active plan id: ${activeResult.error}');
@@ -342,7 +355,12 @@ class PlannerService {
           planId: existingPlanId,
           name: existing?.name.isNotEmpty == true ? existing!.name : (name ?? ''),
         );
-        await planRepo.savePlan(preserved);
+        final saveResult = await planRepo.savePlan(preserved);
+        if (saveResult.isFailure) {
+          _logger.w('Failed to persist regenerated plan $existingPlanId',
+              saveResult.error);
+          return Result.failure(saveResult.error);
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlanId);
         if (activeResult.isFailure) {
@@ -409,7 +427,12 @@ class PlannerService {
           dailyPlans: mergedDailyPlans,
           metadata: updatedMetadata,
         );
-        await planRepo.savePlan(preservedNewPlan);
+        final saveResult = await planRepo.savePlan(preservedNewPlan);
+        if (saveResult.isFailure) {
+          _logger.w('Failed to persist plan with added subject',
+              saveResult.error);
+          return Result.failure(saveResult.error);
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlan.planId);
         if (activeResult.isFailure) {
@@ -1249,7 +1272,12 @@ class PlannerService {
         return d;
       }).toList();
 
-      await planRepo.savePlan(plan.copyWith(dailyPlans: updatedPlans));
+      final saveResult =
+          await planRepo.savePlan(plan.copyWith(dailyPlans: updatedPlans));
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist rest day for $target', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(true);
     } catch (e) {
       _logger.w('markRestDay failed', e);

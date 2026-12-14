@@ -240,10 +240,20 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
           ..removeWhere((id) => id == variantId),
       );
 
-      final baseSave = await save(updatedBase.id, updatedBase);
-      if (baseSave.isFailure) return Result.failure(baseSave.error);
+      // Persist the variant first so a variant write failure leaves the base
+      // record untouched. If the base write then fails, roll the variant back
+      // to its previous snapshot so neither half of the link survives alone.
       final variantSave = await save(updatedVariant.id, updatedVariant);
       if (variantSave.isFailure) return Result.failure(variantSave.error);
+      final baseSave = await save(updatedBase.id, updatedBase);
+      if (baseSave.isFailure) {
+        final rollback = await save(variant.id, variant);
+        if (rollback.isFailure) {
+          _logger.w('Failed to roll back variant ${variant.id} after base link failure',
+              rollback.error);
+        }
+        return Result.failure(baseSave.error);
+      }
 
       return Result.success(null);
     } catch (e) {
