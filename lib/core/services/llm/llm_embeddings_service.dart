@@ -32,8 +32,10 @@ class EmbeddingService {
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
         return '$url/embeddings';
       case LlmProvider.custom:
-        final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
-        return '$url/embeddings';
+        // No safe default exists for a custom endpoint: never substitute
+        // another provider's host, which would leak the custom key (#985).
+        // embed() fails closed on an empty custom base URL before this.
+        return '$baseUrl/embeddings';
     }
   }
 
@@ -55,7 +57,9 @@ class EmbeddingService {
       case LlmProvider.custom:
         return {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          // Keyless local custom endpoints need no Authorization (#1030).
+          if (apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
         };
     }
   }
@@ -65,7 +69,13 @@ class EmbeddingService {
     required String modelId,
   }) async {
     try {
-      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama)){
+      // Fail closed: a custom provider without a base URL performs no
+      // request, so its key can never reach another provider's host (#985).
+      if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
+        _logger.w('Custom provider without base URL; refusing embeddings request');
+        return Result.failure('Base URL required for custom provider');
+      }
+      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama,local:provider==LlmProvider.custom)){
         return Result.failure('Insecure or invalid provider endpoint');
       }
       final response = await _httpClient.post(

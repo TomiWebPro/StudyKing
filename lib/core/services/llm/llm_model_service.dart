@@ -136,7 +136,7 @@ class ModelListingService {
       return Result.failure('Base URL required for custom provider');
     }
     try {
-      if(!isAllowedEndpoint(_effectiveBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
+      if(!isAllowedEndpoint(_effectiveBaseUrl,ollama:activeProvider==LlmProvider.ollama,local:activeProvider==LlmProvider.custom)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
       switch (activeProvider) {
@@ -193,7 +193,9 @@ class ModelListingService {
     final response = await _httpClient.get(
       Uri.parse('$_effectiveBaseUrl/models'),
       headers: {
-        'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
+        // Keyless local custom endpoints need no Authorization (#1030).
+        if (_apiKey.isNotEmpty)
+          'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
       },
     );
 

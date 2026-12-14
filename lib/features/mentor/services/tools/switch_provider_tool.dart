@@ -1,3 +1,4 @@
+import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/llm_defaults.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -106,9 +107,27 @@ class SwitchProviderTool extends AgentTool {
     final baseUrl = args['baseUrl'] as String?;
     final model = args['model'] as String?;
 
-    // Ollama is local and does not require an API key.
+    // A custom provider without a base URL has nowhere safe to send its
+    // key: reject before the callback so no other host is ever paired
+    // with the custom credential (#985).
+    if (provider == LlmProvider.custom &&
+        (baseUrl == null || baseUrl.trim().isEmpty)) {
+      _logger.w('Provider switch to custom rejected: base URL required');
+      return {
+        'success': false,
+        'error': 'Base URL required for custom provider',
+        'provider': providerName,
+      };
+    }
+
+    // Ollama is local and does not require an API key; a custom provider
+    // at a loopback/LAN endpoint is likewise keyless-capable (#1030).
     // All other providers require a non-empty API key.
-    if (provider != LlmProvider.ollama) {
+    final isKeylessLocal = provider == LlmProvider.ollama ||
+        (provider == LlmProvider.custom &&
+            baseUrl != null &&
+            isLoopbackOrLanEndpoint(baseUrl));
+    if (!isKeylessLocal) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: API key required');
         return {

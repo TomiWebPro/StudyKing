@@ -77,8 +77,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  static bool _requiresApiKey(LlmProvider provider) =>
-      provider != LlmProvider.ollama;
+  static bool _requiresApiKey(LlmProvider provider, [String baseUrl = '']) =>
+      // Ollama and loopback/LAN custom endpoints (LM Studio, vLLM,
+      // llama.cpp) run keyless locally (#1030).
+      provider != LlmProvider.ollama &&
+      !(provider == LlmProvider.custom &&
+          isLoopbackOrLanEndpoint(baseUrl));
 
   static String _defaultUrlFor(LlmProvider provider) {
     switch (provider) {
@@ -214,7 +218,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
     final successColor = Theme.of(context).colorScheme.primary;
-    if (_apiKeyController.text.trim().isEmpty && _requiresApiKey(_selectedProvider)) {
+    if (_apiKeyController.text.trim().isEmpty &&
+        _requiresApiKey(_selectedProvider, _baseUrlController.text.trim())) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeyCannotBeEmpty),
@@ -229,6 +234,33 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.selectModelWarning),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
+    // A custom provider has no safe default host: saving it without a
+    // base URL would later send its key to another provider's endpoint,
+    // so reject the save with a visible error (#985). The backup custom
+    // provider is held to the same rule.
+    if (_selectedProvider == LlmProvider.custom &&
+        _baseUrlController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Base URL is required for a custom provider.'),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+    if (_selectedBackupProvider == LlmProvider.custom &&
+        _backupBaseUrlController.text.trim().isEmpty) {
+      _logger.w('Save rejected: custom backup provider without base URL');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+              'Base URL is required for a custom backup provider.'),
           backgroundColor: errorColor,
         ),
       );
@@ -314,9 +346,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     final provider = _selectedProvider;
     final isOllama = provider == LlmProvider.ollama;
-    if (apiKey.isEmpty && _requiresApiKey(provider)) {
+    if (apiKey.isEmpty && _requiresApiKey(provider, baseUrl)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
+      );
+      return;
+    }
+    // Never test a custom provider against another provider's host (#985).
+    if (provider == LlmProvider.custom && baseUrl.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Base URL is required for a custom provider.'),
+          backgroundColor: errorColor,
+        ),
       );
       return;
     }
@@ -328,7 +370,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final defaultUrl = switch (provider) {
         LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
         LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
+        LlmProvider.openAI => ApiConfig.openAIDefaultUrl,
+        // Custom has no default host; the empty-baseUrl guard above runs
+        // before this point, so a custom endpoint is always explicit.
+        LlmProvider.custom => '',
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
@@ -337,7 +382,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
         headers: {
           'Content-Type': 'application/json',
-          if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (!isOllama && apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
         },
         body: jsonEncode({
           'model': model.isNotEmpty ? model : defaultModelForProvider(provider),

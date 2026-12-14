@@ -59,6 +59,21 @@ class LlmConfiguration {
       (backupProvider == LlmProvider.ollama ||
           backupApiKey?.isNotEmpty == true);
 
+  /// Custom providers have no safe default host: with an empty base URL
+  /// there is nowhere safe to send the key, so callers must fail closed
+  /// instead of substituting another provider's endpoint (#985).
+  bool get isCustomWithoutBaseUrl =>
+      provider == LlmProvider.custom && baseUrl.trim().isEmpty;
+
+  /// Whether this configuration can run without an API key: Ollama, or a
+  /// custom provider pointed at a loopback/LAN endpoint (LM Studio,
+  /// vLLM, llama.cpp typically run keyless locally) (#1030).
+  bool get isKeylessCapable =>
+      provider == LlmProvider.ollama ||
+      (provider == LlmProvider.custom && isLoopbackOrLanEndpoint(baseUrl));
+
+  bool get requiresApiKey => !isKeylessCapable;
+
   LlmConfiguration copyWithBackup({
     LlmProvider? backupProvider,
     String? backupApiKey,
@@ -286,8 +301,15 @@ class LlmService {
   }
 
   String _baseUrl(String defaultUrl) {
+    // Fail closed: a custom provider without a base URL must never fall
+    // back to another provider's host (e.g. OpenAI), which would send the
+    // custom provider's key to that host (#985). Backup services built
+    // from a custom backup config hit the same guard via their config.
+    if (config.isCustomWithoutBaseUrl) {
+      throw const FormatException('Base URL required for custom provider');
+    }
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
+    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama,local:config.provider==LlmProvider.custom)){
       throw const FormatException('Insecure or invalid provider endpoint');
     }
     return url.replaceFirst(RegExp(r'/+$'),'');
@@ -738,11 +760,15 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
   }) async {
-    // Keyless local providers (Ollama) need no API key: _callOllama sends
-    // no Authorization header, so the fail-fast below applies only to cloud
-    // providers (agent_must_read.md local-first + offline support;
-    // dry-run scenario_new_user_learn_chemistry step 3).
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    // Custom without a base URL: fail closed before any request so the
+    // custom key is never sent to another provider's host (#985).
+    if (config.isCustomWithoutBaseUrl) {
+      _logger.w('Custom provider without base URL; refusing to send request');
+      return Result.failure('Base URL required for custom provider');
+    }
+    // Keyless local providers (Ollama, loopback/LAN custom) need no API
+    // key (agent_must_read.md local-first + offline support; #1030).
+    if (config.apiKey.isEmpty && config.requiresApiKey) {
       return Result.failure('API key is empty');
     }
     if (modelId.isEmpty) {
@@ -867,9 +893,16 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    // Mirrors chat(): keyless local providers (Ollama) stay usable without
-    // a key; cloud providers still surface the setup prompt.
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    // Mirrors chat(): custom without a base URL fails closed with no
+    // request (#985); keyless local providers (Ollama, loopback/LAN
+    // custom) stay usable without a key (#1030); cloud providers still
+    // surface the setup prompt.
+    if (config.isCustomWithoutBaseUrl) {
+      _logger.w('Custom provider without base URL; refusing to stream');
+      yield 'Base URL required for custom provider';
+      return;
+    }
+    if (config.apiKey.isEmpty && config.requiresApiKey) {
       yield 'API key not configured. Please set up an API key in Settings to use AI features.';
       return;
     }
@@ -1783,7 +1816,10 @@ class LlmService {
               Uri.parse('$baseUrl/chat/completions'),
               headers: {
                 'Content-Type': 'application/json',
-                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+                // Keyless local custom endpoints need no Authorization
+                // header (#1030); cloud providers always carry a key here.
+                if (config.apiKey.isNotEmpty)
+                  'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
               },
               body: jsonEncode({'model': modelId, 'messages': messages}),
             )
@@ -1856,7 +1892,8 @@ class LlmService {
     );
     request.headers.addAll({
       'Content-Type': 'application/json',
-      'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+      if (config.apiKey.isNotEmpty)
+        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
     });
     request.body = jsonEncode({
       'model': modelId,

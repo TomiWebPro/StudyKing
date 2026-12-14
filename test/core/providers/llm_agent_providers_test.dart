@@ -527,10 +527,12 @@ void main() {
       expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
     });
 
-    test('switching to custom without baseUrl clears the previous endpoint',
+    test('switching to custom without baseUrl fails without mutation (#985)',
         () async {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
       container.read(apiBaseUrlProvider.notifier).state =
           ApiConfig.openAIDefaultUrl;
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
@@ -540,10 +542,29 @@ void main() {
         'apiKey': 'sk-new-custom-key',
       });
 
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Base URL required'));
+      // Atomicity: the rejected switch leaves the previous config intact,
+      // so the new key is never paired with the previous endpoint.
+      expect(container.read(llmProviderProvider), LlmProvider.openAI);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl);
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
+    });
+
+    test('switching to a keyless local custom endpoint succeeds (#1030)',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+        'baseUrl': 'http://localhost:1234/v1',
+      });
+
       expect(result['success'], isTrue);
       expect(container.read(llmProviderProvider), LlmProvider.custom);
-      expect(container.read(apiBaseUrlProvider), isEmpty,
-          reason: 'No stale host may be kept for a custom endpoint');
+      expect(container.read(apiBaseUrlProvider), 'http://localhost:1234/v1');
+      expect(container.read(apiKeyProvider).reveal(), isEmpty);
     });
 
     test('explicit baseUrl is honored on switch', () async {
