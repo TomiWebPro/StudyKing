@@ -41,6 +41,7 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
+import 'package:studyking/features/planner/presentation/widgets/plan_auto_adaptation_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
@@ -365,6 +366,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 ),
                 SizedBox(height: vs),
                 _buildRemainingLessonsCard(context, studentId),
+                SizedBox(height: vs),
+                PlanAutoAdaptationCard(studentId: studentId),
                 if (syllabusGoalsAsync.isLoading ||
                     syllabusGoals.isNotEmpty) ...[
                   SizedBox(height: vs),

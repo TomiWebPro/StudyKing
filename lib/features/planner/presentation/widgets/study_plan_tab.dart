@@ -17,6 +17,7 @@ import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'adherence_banner.dart';
+import 'plan_auto_adaptation_card.dart';
 import 'daily_plans_section.dart';
 import 'missed_lessons_section.dart';
 import 'multi_syllabus_input.dart';
@@ -315,6 +316,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           const AdherenceBanner(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
+        PlanAutoAdaptationCard(
+          studentId: widget.fixedStudentId ??
+              ref.watch(plannerServiceProvider).studentId,
+        ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         if (state.plan != null) ...[
           _PlanProgressSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),

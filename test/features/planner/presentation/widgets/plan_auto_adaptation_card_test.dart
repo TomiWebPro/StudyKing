@@ -1,0 +1,143 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/features/planner/presentation/widgets/plan_auto_adaptation_card.dart';
+import 'package:studyking/features/planner/providers/plan_auto_adaptation_providers.dart';
+import 'package:studyking/features/planner/services/plan_auto_adaptation_service.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _EmptyMasteryService extends MasteryGraphService {
+  _EmptyMasteryService() : super();
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async {
+    return Result.success(const []);
+  }
+}
+
+class _EmptySpacedRepetitionService extends SpacedRepetitionService {
+  _EmptySpacedRepetitionService()
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({
+    DateTime? asOf,
+  }) async {
+    return Result.success(const []);
+  }
+}
+
+class _EmptyTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success(const []);
+}
+
+class _AlwaysProposeService extends PlanAutoAdaptationService {
+  _AlwaysProposeService() : super();
+
+  @override
+  Future<Result<PlanAutoProposal?>> buildProposal({
+    deviation,
+    int missedMinutes = 0,
+    int missedLessonsCount = 0,
+    int? daysSinceLastActivity,
+  }) async {
+    return Result.success(const PlanAutoProposal(
+      kind: PlanAutoProposalKind.redistribute,
+      missedMinutes: 60,
+      missedDays: 0,
+      strategy: 'days:3',
+      reasonCode: 'missedWorkload',
+    ));
+  }
+}
+
+Widget _buildApp(Widget child, List<Override> overrides) {
+  return ProviderScope(
+    overrides: overrides,
+    child: const MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: Locale('en'),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: _TestBody(),
+        ),
+      ),
+    ),
+  );
+}
+
+class _TestBody extends ConsumerWidget {
+  const _TestBody();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return const PlanAutoAdaptationCard(studentId: 'student-1');
+  }
+}
+
+List<Override> _baseOverrides() => [
+      masteryGraphServiceProvider.overrideWithValue(_EmptyMasteryService()),
+      spacedRepetitionServiceProvider
+          .overrideWithValue(_EmptySpacedRepetitionService()),
+      topicRepositoryProvider.overrideWithValue(_EmptyTopicRepository()),
+    ];
+
+void main() {
+  group('PlanAutoAdaptationCard', () {
+    testWidgets('surfaces remaining-lessons estimate', (tester) async {
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        _baseOverrides(),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lessons to Mastery'), findsOneWidget);
+      expect(
+        find.textContaining('No lessons left to reach mastery'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Mastery progress'), findsOneWidget);
+    });
+
+    testWidgets('surfaces staged auto-proposal with confirm/dismiss',
+        (tester) async {
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_AlwaysProposeService()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      // Behavioral: the staged proposal from the overridden service is
+      // rendered with user-confirm actions (never auto-committed).
+      expect(find.text('How would you like to catch up?'), findsOneWidget);
+      expect(find.text('Confirm'), findsOneWidget);
+      expect(find.text('Dismiss'), findsOneWidget);
+    });
+  });
+}
