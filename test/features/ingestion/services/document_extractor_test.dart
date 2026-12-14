@@ -131,6 +131,20 @@ DocumentExtractor buildExtractorWithTranscription(
   );
 }
 
+DocumentExtractor buildExtractorWithRealPdf() {
+  // Real PdfExtractor (no fake) so binary/scanned-PDF behaviour is exercised
+  // end to end; OCR/transcription stay faked because those paths are not
+  // reached for pdf/document inputs.
+  return DocumentExtractor(
+    modelId: 'm',
+    localeName: 'en',
+    ocrExtractor: FakeOcrExtractor(
+      const OcrExtractionResult(text: '', extractionMethod: 'x'),
+    ),
+    transcriptionExtractor: FakeTranscriptionExtractor(),
+  );
+}
+
 void main() {
   group('DocumentExtractor.extractText', () {
     test('returns direct text for lecture notes', () async {
@@ -1041,6 +1055,165 @@ void main() {
         expect(result.figures.length, 1);
         expect(result.figures[0].pageNumber, 1);
         expect(result.figures[0].source, 'office');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  // --- Binary-container fallback (issue: failed PDF extraction persists
+  // raw binary as text) ---
+  // A failed/empty PDF or ZIP/office extraction must surface an explicit
+  // error with empty text — never `utf8.decode`d binary — so the pipeline
+  // halts instead of running LLM stages on binary garbage. Plain `.txt`/`.md`
+  // uploads keep working through the UTF-8 fallback.
+  group('DocumentExtractor binary containers never decoded as text', () {
+    test('scanned/image-only PDF returns an error with empty text', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_scan_pdf');
+      try {
+        final path = '${dir.path}/scan.pdf';
+        // PDF header + binary payload with NUL bytes (no text layer), well
+        // over 50 chars so the old `file_read` fallback would have fired.
+        final bytes = <int>[
+          ...utf8.encode('%PDF-1.4\n'),
+          ...List<int>.filled(200, 0),
+          ...List<int>.filled(200, 0xFF),
+        ];
+        await File(path).writeAsBytes(bytes);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, isNotNull);
+        expect(result.extractionMethod, 'pdf_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('empty-text DOCX returns an error instead of ZIP bytes', () async {
+      final docXml = utf8.encode(
+        '<w:document xmlns:w="w"><w:body></w:body></w:document>',
+      );
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/document.xml', docXml.length, docXml));
+
+      final dir = await Directory.systemTemp.createTemp('sk_empty_docx');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/empty.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, isNotNull);
+        expect(result.extractionMethod, 'docx_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('empty-text EPUB returns an error instead of ZIP bytes', () async {
+      final containerXml = utf8.encode(
+        '<container version="1.0" '
+        'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</rootfiles></container>',
+      );
+      final opfXml = utf8.encode(
+        '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+        '<manifest></manifest><spine></spine></package>',
+      );
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'META-INF/container.xml',
+          containerXml.length,
+          containerXml,
+        ))
+        ..addFile(ArchiveFile(
+          'OEBPS/content.opf',
+          opfXml.length,
+          opfXml,
+        ));
+
+      final dir = await Directory.systemTemp.createTemp('sk_empty_epub');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/empty.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.textbook,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, isNotNull);
+        expect(result.extractionMethod, 'epub_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('plain .txt file still extracts via the UTF-8 fallback', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_fallback');
+      try {
+        final content = 'These are my study notes on cell biology. ' * 10;
+        final path = '${dir.path}/notes.txt';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse);
+        expect(result.text, content);
+        expect(result.extractionMethod, 'file_read');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('plain .md file still extracts via the UTF-8 fallback', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_md_fallback');
+      try {
+        final content =
+            '# Study Notes\n\nCell biology covers cells, tissues, and organs. '
+                '* 20';
+        final path = '${dir.path}/notes.md';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse);
+        expect(result.text, content);
+        expect(result.extractionMethod, 'file_read');
       } finally {
         await dir.delete(recursive: true);
       }

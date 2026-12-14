@@ -257,6 +257,48 @@ class DocumentExtractor {
     return cleaned.trim();
   }
 
+  /// Extensions that are genuinely plain text, so the UTF-8 fallback decode
+  /// below is safe for them. Binary containers (pdf/ZIP/office) must never
+  /// be decoded as text — that would persist raw binary as `extractedText`.
+  static const _plainTextExtensions = {
+    'txt',
+    'md',
+    'markdown',
+    'mdown',
+    'csv',
+    'tsv',
+    'json',
+    'jsonl',
+    'tex',
+    'log',
+    'srt',
+    'vtt',
+    'yaml',
+    'yml',
+    'rtf',
+  };
+
+  /// Heuristic: true when [bytes] look like human-readable text rather than
+  /// a binary container. Any NUL byte disqualifies; otherwise a high
+  /// printable ratio over a prefix sample is required.
+  static bool _looksLikeText(Uint8List bytes) {
+    final sampleLen = bytes.length < 4096 ? bytes.length : 4096;
+    if (sampleLen == 0) return false;
+    var printable = 0;
+    for (var i = 0; i < sampleLen; i++) {
+      final b = bytes[i];
+      if (b == 0) return false;
+      if (b == 0x09 ||
+          b == 0x0A ||
+          b == 0x0D ||
+          (b >= 0x20 && b <= 0x7E) ||
+          b >= 0x80) {
+        printable++;
+      }
+    }
+    return printable / sampleLen >= 0.85;
+  }
+
   Future<ExtractionResult> _extractPdfOrDocument(
     String rawContent,
     SourceType sourceType,
@@ -296,6 +338,17 @@ class DocumentExtractor {
                   figures: figures,
                 );
               }
+              // Structured extraction found no readable text (e.g. an
+              // empty or image-only DOCX/EPUB). Never decode the ZIP bytes
+              // as text: that would persist binary as `extractedText` for
+              // downstream LLM stages.
+              _logger.w('No readable text in $extension archive: $filePath');
+              return ExtractionResult(
+                text: '',
+                extractionMethod: '${extension}_no_text',
+                errorMessage: 'No readable text could be extracted from this '
+                    '$extension file. It may be empty or contain only images.',
+              );
             } catch (e) {
               _logger.w('Failed to parse $extension archive: $e');
               return ExtractionResult(
@@ -342,6 +395,25 @@ class DocumentExtractor {
               (_) => null,
             );
             if (extracted != null) return extracted;
+          }
+
+          // Structured extraction (PDF text layer) yielded nothing. Never
+          // decode binary containers as text: for a scanned/image-only PDF
+          // that would persist raw binary as `extractedText` and feed it to
+          // every downstream LLM stage. Only genuinely text formats (or bytes
+          // passing the printable-text heuristic) may use the UTF-8 fallback.
+          if (!_plainTextExtensions.contains(extension) &&
+              !_looksLikeText(bytes)) {
+            final label = extension.isEmpty ? 'file' : '$extension file';
+            _logger.w('No readable text in binary $label: $filePath');
+            return ExtractionResult(
+              text: '',
+              extractionMethod:
+                  '${extension.isEmpty ? 'file' : extension}_no_text',
+              errorMessage: 'No readable text could be extracted from this '
+                  '$label. It may be a scanned or image-only document. Try a '
+                  'text-based file or a clearer scan.',
+            );
           }
 
           final content = utf8.decode(bytes, allowMalformed: true);
