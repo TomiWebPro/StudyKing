@@ -1625,7 +1625,7 @@ void main() {
         // the tool executes) a follow-up reply. This exercises the full
         // think→act→observe loop during a live teaching turn.
         final llm = _ToolCallFakeLlmService([
-          'Let me think. TOOL_CALL: explain_differently\nARGUMENTS: {"concept": "fractions"}',
+          'Let me think.\nTOOL_CALL: explain_differently\nARGUMENTS: {"concept": "fractions"}',
           'Imagine fractions as slices of a pizza, like cutting a pie.',
         ]);
         final tool = _ExplainDifferentlyFakeTool();
