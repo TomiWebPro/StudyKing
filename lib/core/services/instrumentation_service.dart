@@ -204,7 +204,7 @@ class InstrumentationService {
               ? snapshotResult.data!['masteredTopics']
               : 0,
         },
-        'generatedAt': DateTime.now().toIso8601String(),
+        'generatedAt': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {
       _logger.w('getInstrumentationDashboard failed for $studentId', e);
@@ -251,7 +251,7 @@ class InstrumentationService {
 
       final data = {
         'studentId': studentId,
-        'exportedAt': DateTime.now().toIso8601String(),
+        'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'adherenceMetrics': adherenceData,
         'improvementMetrics': improvements.map((m) => m.toJson()).toList(),
       };

@@ -267,7 +267,12 @@ class StudyProgressTracker {
         final isGap = weekAttempts.isEmpty && hasPriorData;
 
         trend.add({
-          'week': weekStart.year,
+          // ISO week-year, not the calendar year of weekStart:
+          // ISO week 1 can start in December of the previous
+          // calendar year (e.g. Monday 2025-12-29 is ISO
+          // 2026-W01), so pairing weekStart.year with the ISO
+          // week number mislabels the week at every year boundary.
+          'week': _isoWeekYear(weekStart),
           'month': weekStart.month,
           'weekNumber': _isoWeekNumber(weekStart),
           'attempts': weekAttempts.length,
@@ -449,6 +454,19 @@ class StudyProgressTracker {
     return 1 + thursday.difference(firstThursday).inDays ~/ 7;
   }
 
+  /// ISO 8601 week-year (the year of the Thursday of the week
+  /// containing [date]).
+  ///
+  /// The ISO year of a week is the calendar year of its Thursday,
+  /// so a week starting Monday 2025-12-29 belongs to ISO year
+  /// 2026 even though its Monday is in calendar year 2025.
+  int _isoWeekYear(DateTime date) {
+    final utcDate = DateTime.utc(date.year, date.month, date.day);
+    final thursday =
+        utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
+    return thursday.year;
+  }
+
   Future<Result<List<Map<String, dynamic>>>> getRecommendations(String studentId) async {
     try {
       final statsResult = await getOverallStats(studentId);
@@ -536,7 +554,7 @@ class StudyProgressTracker {
         'id': b.id,
         'name': badgeName(b.id, l10n),
         'description': badgeDescription(b.id, l10n),
-        'unlockedAt': b.unlockedAt.toIso8601String(),
+        'unlockedAt': b.unlockedAt.toUtc().toIso8601String(),
       }).toList();
       return Result.success(result);
     } catch (e) {
@@ -638,7 +656,7 @@ class StudyProgressTracker {
 
       csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId",${item['week']}-W${item['weekNumber']},"${item['attempts']}" ,"${item['accuracy']}%"');
+        csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}" ,"${item['accuracy']}%"');
       }
 
       csvLines.add('"Badges","Badge Name","Date Unlocked"');
@@ -666,7 +684,7 @@ class StudyProgressTracker {
       csvLines.add('"Question ID","Student ID","Correct","Time (s)","Timestamp"');
 
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toUtc().toIso8601String()}"');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -697,14 +715,14 @@ class StudyProgressTracker {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabel(ms.masteryLevel);
         final topicId = ms.topicId;
-        csvLines.add('"$topicId","${ms.totalAttempts}","${ms.correctAttempts}","${(ms.accuracy * 100).toStringAsFixed(1)}%","$level","${ms.lastAttempt.toIso8601String()}","${(ms.reviewUrgency * 100).toStringAsFixed(0)}%"');
+        csvLines.add('"$topicId","${ms.totalAttempts}","${ms.correctAttempts}","${(ms.accuracy * 100).toStringAsFixed(1)}%","$level","${ms.lastAttempt.toUtc().toIso8601String()}","${(ms.reviewUrgency * 100).toStringAsFixed(0)}%"');
       }
 
       csvLines.add('');
       csvLines.add('"All Attempts (${attempts.length} total):","","","","","",""');
       csvLines.add('"Question ID","Correct","Time (s)","Subject ID","Timestamp"');
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","${attempt.isCorrect}","${attempt.timeSpentMs ~/ 1000}","${attempt.subjectId}","${attempt.timestamp.toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","${attempt.isCorrect}","${attempt.timeSpentMs ~/ 1000}","${attempt.subjectId}","${attempt.timestamp.toUtc().toIso8601String()}"');
       }
 
       return Result.success(csvLines.join('\n'));

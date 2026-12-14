@@ -44,8 +44,8 @@ class SessionExportService {
         'Duration (min),Planned Duration (min),Questions Answered,Correct,Accuracy (%)');
 
     for (final s in sessions) {
-      final startStr = s.startTime.toIso8601String();
-      final endStr = s.endTime?.toIso8601String() ?? '';
+      final startStr = s.startTime.toUtc().toIso8601String();
+      final endStr = s.endTime?.toUtc().toIso8601String() ?? '';
       final durationMin = (s.actualDurationMs / msPerMinute).toStringAsFixed(1);
       final accuracy = s.questionsAnswered > 0
           ? ((s.correctAnswers / s.questionsAnswered) * 100).toStringAsFixed(1)

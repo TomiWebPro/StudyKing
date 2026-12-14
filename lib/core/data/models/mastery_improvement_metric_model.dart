@@ -30,7 +30,7 @@ class MasteryImprovementMetric {
   bool get leveledUp => currentLevel.index > previousLevel.index;
 
   Map<String, dynamic> toJson() => {
-    'date': date.toIso8601String(),
+    'date': date.toUtc().toIso8601String(),
     'studentId': studentId,
     'topicId': topicId,
     'previousAccuracy': previousAccuracy,

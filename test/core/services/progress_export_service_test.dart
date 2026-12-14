@@ -20,6 +20,9 @@ import 'package:studyking/features/practice/data/repositories/question_evaluatio
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 
 class _FakeMasteryGraphService implements MasteryGraphService {
   List<MasteryState> states = [];
@@ -149,6 +152,14 @@ class _FakeAttemptRepository implements AttemptRepository {
   @override
   Box<StudentAttempt> get box => _box!;
   Box<StudentAttempt>? _box;
+}
+
+class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> topics = {};
+
+  @override
+  Future<Result<Topic?>> get(String key) async =>
+      Result.success(topics[key]);
 }
 
 class _FakeStudyProgressTracker implements StudyProgressTracker {
@@ -582,6 +593,236 @@ void main() {
         expect(rendered, contains('Total'));
         expect(rendered, contains('Attempts'));
         expect(rendered, contains('0'));
+      });
+    });
+
+    group('PDF topic names and locale badge dates', () {
+      const topicId = 'topic_1700000000000_1';
+      final unlockedAt = DateTime(2026, 1, 15, 10, 30);
+
+      ProgressExportService serviceWithTopics(Map<String, Topic> topics) {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockMastery.states = [
+          MasteryState(
+            studentId: 'student1',
+            topicId: topicId,
+            lastAttempt: DateTime(2026, 1, 10),
+            lastUpdated: DateTime(2026, 1, 10),
+            masteryLevel: MasteryLevel.developing,
+            accuracy: 0.6,
+          ),
+        ];
+        mockTracker.badges = [
+          {
+            'name': 'First Steps',
+            'description': 'Earned a first badge',
+            'unlockedAt': unlockedAt.toIso8601String(),
+          },
+        ];
+        return ProgressExportService(
+          tracker: mockTracker,
+          masteryService: mockMastery,
+          attemptRepo: mockAttemptRepo,
+          topicRepository: _FakeTopicRepository()
+            ..topics.addAll(topics),
+        );
+      }
+
+      test('Topic column shows the topic name, not the raw topic id',
+          () async {
+        final svc = serviceWithTopics({
+          topicId: Topic(
+            id: topicId,
+            subjectId: 'subject-1',
+            title: 'Algebra Basics',
+            description: '',
+            syllabusText: '',
+          ),
+        });
+        final bytes = await svc.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        // The pdf package splits cell text into per-word operands.
+        expect(rendered.join(' '), contains('Algebra Basics'));
+        expect(rendered.any((s) => s.contains(topicId)), isFalse);
+      });
+
+      test('Topic column falls back to the raw id only when the lookup '
+          'misses', () async {
+        final svc = serviceWithTopics({});
+        final bytes = await svc.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        expect(rendered.any((s) => s.contains(topicId)), isTrue);
+      });
+
+      test('Date Unlocked is formatted for the locale, not ISO-8601',
+          () async {
+        final svc = serviceWithTopics({});
+        final bytes = await svc.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        // Cell text is split into per-word operands by the pdf
+        // package, so compare against the rejoined stream text.
+        expect(
+          rendered.join(' '),
+          contains(localizedDateTime(unlockedAt, l10n.localeName)),
+        );
+        expect(rendered.any((s) => s.contains('2026-01-15T10:30')), isFalse);
+      });
+
+      test('Date Unlocked follows the es locale in the PDF', () async {
+        final svc = serviceWithTopics({});
+        final bytes = await svc.exportComprehensivePDF('student1', esL10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        expect(
+          rendered.join(' '),
+          contains(localizedDateTime(unlockedAt, esL10n.localeName)),
+        );
+        expect(rendered.any((s) => s.contains('2026-01-15T10:30')), isFalse);
+      });
+
+      test('masteryTableRows prefers the resolved title over the id', () {
+        final state = MasteryState(
+          studentId: 'student1',
+          topicId: 't1',
+          lastAttempt: DateTime(2026, 1, 10),
+          lastUpdated: DateTime(2026, 1, 10),
+          masteryLevel: MasteryLevel.novice,
+        );
+        final rows = ProgressExportService.masteryTableRows(
+            [state], {'t1': 'Algebra Basics'}, l10n);
+        expect(rows.single.first, 'Algebra Basics');
+        final fallback =
+            ProgressExportService.masteryTableRows([state], {}, l10n);
+        expect(fallback.single.first, 't1');
+      });
+
+      test('badgeDateCell formats ISO strings and passes through '
+          'unparseable values', () {
+        final iso = '2026-01-15T10:30:00.000Z';
+        expect(
+          ProgressExportService.badgeDateCell(iso, l10n),
+          localizedDateTime(DateTime.parse(iso), l10n.localeName),
+        );
+        expect(
+          ProgressExportService.badgeDateCell('not-a-date', l10n),
+          'not-a-date',
+        );
+      });
+    });
+
+    group('UTC timestamps and ISO week-year in data exports', () {
+      final localTs = DateTime(2026, 1, 15, 10, 30);
+
+      void seedStats() {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+      }
+
+      test('JSON export carries UTC offsets that round-trip to the '
+          'same instant', () async {
+        seedStats();
+        mockAttemptRepo.attempts = [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'student1',
+            questionId: 'q1',
+            subjectId: 's1',
+            timestamp: localTs,
+          ),
+        ];
+        mockMastery.states = [
+          MasteryState(
+            studentId: 'student1',
+            topicId: 'topic-1',
+            lastAttempt: localTs,
+            lastUpdated: localTs,
+            masteryLevel: MasteryLevel.novice,
+          ),
+        ];
+        final result = await service.exportComprehensiveJSON('student1', l10n);
+        expect(result.isSuccess, isTrue);
+        final decoded = jsonDecode(result.data!) as Map<String, dynamic>;
+        expect((decoded['exportDate'] as String).endsWith('Z'), isTrue);
+        final attempts = decoded['attempts'] as List;
+        final attemptTs = attempts.single['timestamp'] as String;
+        expect(attemptTs.endsWith('Z'), isTrue);
+        expect(
+          DateTime.parse(attemptTs).millisecondsSinceEpoch,
+          localTs.millisecondsSinceEpoch,
+        );
+        final mastery = decoded['topicMastery'] as List;
+        expect((mastery.single['lastAttempt'] as String).endsWith('Z'),
+            isTrue);
+        expect((mastery.single['lastUpdated'] as String).endsWith('Z'),
+            isTrue);
+      });
+
+      test('CSV export carries UTC offsets for attempts, mastery and '
+          'badges', () async {
+        seedStats();
+        mockAttemptRepo.attempts = [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'student1',
+            questionId: 'q1',
+            subjectId: 's1',
+            timestamp: localTs,
+          ),
+        ];
+        mockMastery.states = [
+          MasteryState(
+            studentId: 'student1',
+            topicId: 'topic-1',
+            lastAttempt: localTs,
+            lastUpdated: localTs,
+            masteryLevel: MasteryLevel.novice,
+          ),
+        ];
+        mockTracker.badges = [
+          {
+            'name': 'First Steps',
+            'description': 'Earned a first badge',
+            'unlockedAt': localTs.toIso8601String(),
+          },
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final utc = localTs.toUtc().toIso8601String();
+        expect(utc.endsWith('Z'), isTrue);
+        // Attempt + mastery Last Practiced columns.
+        expect(csv.data, contains(utc));
+        // Badge Date Unlocked is normalized to UTC as well.
+        expect(csv.data, contains('"$utc"'));
+      });
+
+      test('weekly trend row for the week starting 2025-12-29 reads '
+          '2026-W01, never 2025-W01', () async {
+        seedStats();
+        mockTracker.trend = [
+          {
+            'week': 2026,
+            'month': 12,
+            'weekNumber': 1,
+            'attempts': 3,
+            'accuracy': 90,
+            'improvement': 0.0,
+            'isGap': false,
+          },
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        expect(csv.data, contains('2026-W01'));
+        expect(csv.data, isNot(contains('2025-W01')));
       });
     });
 

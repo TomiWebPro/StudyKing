@@ -10,6 +10,8 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 final _dashboardProvidersLogger = const Logger('DashboardProviders');
@@ -49,5 +51,6 @@ final dashboardExportServiceProvider = Provider<ProgressExportService>((ref) {
     tracker: ref.read(dashboardStudyProgressTrackerProvider),
     masteryService: ref.read(masteryGraphServiceProvider),
     attemptRepo: ref.read(attemptRepositoryProvider),
+    topicRepository: ref.read(topicRepositoryProvider),
   );
 });

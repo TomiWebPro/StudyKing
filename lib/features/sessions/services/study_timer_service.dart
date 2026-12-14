@@ -6,6 +6,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
@@ -14,6 +15,7 @@ class StudyTimerService {
   final SessionRepository _repository;
   final NotificationService? _notificationService;
   final Clock _clock;
+  final StudentIdService? _studentIdService;
   Timer? _timer;
   Session? _currentSession;
   int _elapsedMs = 0;
@@ -26,9 +28,11 @@ class StudyTimerService {
     required SessionRepository repository,
     NotificationService? notificationService,
     Clock? clock,
+    StudentIdService? studentIdService,
   })  : _repository = repository,
         _notificationService = notificationService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock(),
+        _studentIdService = studentIdService;
 
   SessionRepository get repository => _repository;
   Session? get currentSession => _currentSession;
@@ -237,6 +241,11 @@ class StudyTimerService {
       _logger.w('Failed to persist completed session', saveResult.error);
       return Result.failure(saveResult.error);
     }
+
+    // A completed session is real activity: refresh lastActivityAt
+    // so absence gates reflect this session, not the app launch.
+    await (_studentIdService ?? StudentIdService.shared)
+        .updateLastActivity();
 
     final completed = _currentSession!;
     final elapsedMs = _elapsedMs;

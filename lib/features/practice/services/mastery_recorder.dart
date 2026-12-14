@@ -11,6 +11,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 
 class RichAttemptOutcome {
   final bool isCorrect;
@@ -34,6 +35,7 @@ class MasteryRecorder {
   final QuestionMasteryStateRepository _questionMasteryRepo;
   final QuestionRepository _questionRepo;
   final LlmAnswerEvaluator? _evaluator;
+  final StudentIdService? _studentIdService;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -42,12 +44,14 @@ class MasteryRecorder {
     required QuestionMasteryStateRepository questionMasteryRepo,
     required QuestionRepository questionRepo,
     LlmAnswerEvaluator? evaluator,
+    StudentIdService? studentIdService,
   })  : _masteryGraphService = masteryGraphService,
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionMasteryRepo = questionMasteryRepo,
         _questionRepo = questionRepo,
-        _evaluator = evaluator;
+        _evaluator = evaluator,
+        _studentIdService = studentIdService;
 
   Future<Result<void>> recordAttempt({
     required String studentId,
@@ -211,6 +215,12 @@ class MasteryRecorder {
         );
         return Result.failure(attemptResult.error);
       }
+
+      // Answering a question is studying: refresh lastActivityAt
+      // so absence gates measure real activity in a long-running
+      // session instead of the app launch instant.
+      await (_studentIdService ?? StudentIdService.shared)
+          .updateLastActivity();
 
       final masteryResult = await _masteryGraphService.recordAttempt(
         studentId: studentId,

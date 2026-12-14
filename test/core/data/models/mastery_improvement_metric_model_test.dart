@@ -96,7 +96,7 @@ void main() {
 
       final json = metric.toJson();
 
-      expect(json['date'], baseDate.toIso8601String());
+      expect(json['date'], baseDate.toUtc().toIso8601String());
       expect(json['studentId'], 'stu1');
       expect(json['topicId'], 'topic1');
       expect(json['previousAccuracy'], 0.5);
