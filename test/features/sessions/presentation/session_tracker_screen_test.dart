@@ -520,6 +520,10 @@ void main() {
       expect(repo.sessions.length, 1);
       expect(repo.sessions.single.questionsAnswered, 0);
       expect(repo.sessions.single.correctAnswers, 0);
+      // #759: a finished manual session must not persist with the model
+      // defaults (planned / incomplete).
+      expect(repo.sessions.single.completed, isTrue);
+      expect(repo.sessions.single.status, SessionStatus.completed);
       await tester.pumpAndSettle();
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
