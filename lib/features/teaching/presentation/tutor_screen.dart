@@ -156,8 +156,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _startLesson() async {
     try {
-      final studentId = ref.read(studentIdValueProvider);
       final l10n = AppLocalizations.of(context)!;
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final manager = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,

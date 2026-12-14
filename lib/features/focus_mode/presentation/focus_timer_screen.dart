@@ -255,8 +255,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final planAdapter = ref.read(planOrchestratorProvider);
       final elapsedSeconds = session.actualDurationMs ~/ msPerSecond;
       final actualMinutes = (elapsedSeconds / 60).ceil().clamp(1, 480);
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       await planAdapter.recordActivity(
-        studentId: ref.read(studentIdValueProvider),
+        studentId: studentId,
         actualMinutes: actualMinutes,
       );
     } catch (e) {
@@ -445,7 +452,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _captureMasteryBefore() async {
     try {
-      final studentId = ref.read(studentIdValueProvider);
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess && weakResult.data != null) {
@@ -469,9 +479,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _startWeakAreasPractice() async {
     if (_subjects.isEmpty) return;
-    final studentId = ref.read(studentIdValueProvider);
     final l10n = AppLocalizations.of(context)!;
+    var studentId = ref.read(studentIdValueProvider);
     try {
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
@@ -1133,7 +1146,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
-    final studentId = ref.read(studentIdValueProvider);
+    var studentId = ref.read(studentIdValueProvider);
     final now = DateTime.now();
     final accuracy = total > 0 ? correct / total : 0.0;
 
@@ -1141,6 +1154,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     Map<String, TopicPerformance> topicBreakdown = {};
 
     try {
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final masteryService = ref.read(masteryGraphServiceProvider);
 
       for (final entry in perTopic.entries) {

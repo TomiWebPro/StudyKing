@@ -7,7 +7,7 @@ import '../../../core/data/models/session_model.dart';
 import '../../../core/routes/app_router.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdValueProvider;
+    show studentIdProvider, studentIdValueProvider;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/responsive.dart';
 import '../../../core/widgets/widgets.dart';
@@ -77,7 +77,13 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   Future<void> _loadTutorSessionStatuses() async {
     try {
       final repo = ref.read(sessionRepositoryProvider);
-      final studentId = ref.read(studentIdValueProvider);
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final result = await repo.getByStudent(studentId);
       if (result.isFailure) {
         _logger.w('Failed to load tutor session statuses', result.error);

@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider;
+import 'package:studyking/core/errors/result.dart' show Result;
+import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
@@ -535,8 +538,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           FilledButton(
             onPressed: () async {
-              final clearResult = await ref.read(settingsRepositoryProvider).clearProfile();
-              if (clearResult.isFailure) return;
+              // Match the confirmation copy: purge the same data the
+              // sign-out flow purges (study data, secure API keys, the
+              // settings box) plus the profile, before reporting success.
+              final settingsRepository = ref.read(settingsRepositoryProvider);
+              final purgeSteps = <String, Future<Result<void>> Function()>{
+                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+                'settings': settingsRepository.clearSettings,
+                'profile': settingsRepository.clearProfile,
+              };
+              for (final step in purgeSteps.entries) {
+                final result = await step.value();
+                if (result.isFailure) {
+                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+                  if (!context.mounted) return;
+                  // Keep the dialog open so the user can retry or cancel.
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  );
+                  return;
+                }
+              }
               if (!context.mounted) return;
               Navigator.of(context).pop();
               if (!context.mounted) return;
