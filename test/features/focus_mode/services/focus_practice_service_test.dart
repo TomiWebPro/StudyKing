@@ -328,6 +328,8 @@ void main() {
         expect(session.studentId, 'student-1');
         expect(session.type, SessionType.focus);
         expect(session.plannedDurationMinutes, 25);
+        // Started marker for the stale-session sweep (#1029).
+        expect(session.status, SessionStatus.inProgress);
       });
 
       test('creates session with default duration when not specified', () async {
