@@ -50,6 +50,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   ExamConfig? _config;
   List<Question> _questions = [];
+  List<Question> _pool = [];
   int _currentIndex = 0;
   String? _currentAnswer;
   bool _isSubmitted = false;
@@ -119,16 +120,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
         _totalAvailableQuestions = result.data!.length;
-        _config = ExamConfig(
-          durationMinutes: _durationMinutes,
-          questionCount: _questionCount,
-          subjectId: widget.subjectId,
-          easyCount: _easyCount > 0 ? _easyCount : null,
-          mediumCount: _mediumCount > 0 ? _mediumCount : null,
-          hardCount: _hardCount > 0 ? _hardCount : null,
-        );
+        _pool = result.data!;
+        _config = _buildConfig();
         final selected = _examService.selectQuestions(
-          pool: result.data!,
+          pool: _pool,
           config: _config!,
         );
         setState(() {
@@ -138,6 +133,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         });
       } else {
         _totalAvailableQuestions = 0;
+        _pool = [];
         setState(() {
           _isLoadingConfig = false;
           _isReloadingQuestions = false;
@@ -148,6 +144,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _logger.w('Failed to load exam questions', e);
       if (!mounted) return;
       _totalAvailableQuestions = 0;
+      _pool = [];
       setState(() {
         _isLoadingConfig = false;
         _isReloadingQuestions = false;
@@ -198,8 +195,28 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
   }
 
+  /// Builds the exam config from the current field values so duration,
+  /// question-count and difficulty choices made on the config screen reach
+  /// the timer, the question selection and the persisted result. Called both
+  /// when the pool loads (initial selection) and when the exam starts
+  /// (authoritative snapshot) so later field edits are never ignored.
+  ExamConfig _buildConfig() => ExamConfig(
+        durationMinutes: _durationMinutes,
+        questionCount: _questionCount,
+        subjectId: widget.subjectId,
+        easyCount: _easyCount > 0 ? _easyCount : null,
+        mediumCount: _mediumCount > 0 ? _mediumCount : null,
+        hardCount: _hardCount > 0 ? _hardCount : null,
+      );
+
   void _startExam() {
-    if (_config == null || _questions.isEmpty) return;
+    if (_pool.isEmpty) return;
+    // Rebuild from the live fields: duration chips and difficulty sliders
+    // only mutate the fields, so reusing the load-time snapshot would run
+    // the exam with stale duration/questions.
+    _config = _buildConfig();
+    _questions = _examService.selectQuestions(pool: _pool, config: _config!);
+    if (_questions.isEmpty) return;
     _examService.startExam(_config!);
     setState(() {
       _isExamActive = true;

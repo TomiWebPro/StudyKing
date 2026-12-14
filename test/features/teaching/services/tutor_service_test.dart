@@ -514,6 +514,87 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   }
 }
 
+/// Hand-written in-memory [QuestionRepository] that serves created questions
+/// from a map so priority-review tests can seed and inspect `nextReview`
+/// without Hive I/O.
+class InMemoryPriorityQuestionRepository extends QuestionRepository {
+  final Map<String, Question> store = {};
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    store[question.id] = question;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    store[key] = item;
+    return Result.success(null);
+  }
+}
+
+/// Hand-written [SpacedRepetitionService] that serves topic questions from an
+/// in-memory store — mirroring production, where the SM-2 service and the
+/// question repository read the same Hive box.
+class StoreBackedSpacedRepetitionService extends SpacedRepetitionService {
+  StoreBackedSpacedRepetitionService(this.store)
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  final Map<String, Question> store;
+
+  @override
+  Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
+    return Result.success(
+      store.values.where((q) => q.topicId == topicId).toList(),
+    );
+  }
+}
+
+/// Hand-written [FakeMasteryRecorder] that mimics the real SM-2
+/// write-through: every recorded attempt reschedules its question a day out,
+/// so tests can prove priority review preserves fresh schedules and
+/// re-marks only the missed exercises.
+class Sm2LikeMasteryRecorder extends FakeMasteryRecorder {
+  Sm2LikeMasteryRecorder(this.store);
+
+  final Map<String, Question> store;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    await super.recordAttempt(
+      studentId: studentId,
+      questionId: questionId,
+      subjectId: subjectId,
+      topicId: topicId,
+      isCorrect: isCorrect,
+      timeSpentMs: timeSpentMs,
+      confidence: confidence,
+      userAnswer: userAnswer,
+      timestamp: timestamp,
+    );
+    final existing = store[questionId];
+    if (existing != null) {
+      store[questionId] = existing.copyWith(
+        nextReview: DateTime.now().add(const Duration(days: 1)),
+      );
+    }
+    return Result.success(null);
+  }
+}
+
 class _TestLessonAdapter extends TypeAdapter<Lesson> {
   @override
   final int typeId = 7;
@@ -1561,6 +1642,146 @@ void main() {
         expect(masteryService.recordedAttempts.first['studentId'], equals('student-1'));
         expect(masteryService.recordedAttempts.first['topicId'], equals('topic-1'));
         expect(masteryService.recordedAttempts.first['isCorrect'], isTrue);
+      });
+
+      test(
+          'priority review preserves future nextReview and marks only due questions',
+          () async {
+        final questionStore = InMemoryPriorityQuestionRepository();
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: questionStore,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: tutorSessionRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService:
+              StoreBackedSpacedRepetitionService(questionStore.store),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: FakeMasteryRecorder(),
+          learningAnalytics: learningAnalytics,
+        );
+
+        final now = DateTime.now();
+        final futureReview = now.add(const Duration(days: 30));
+        questionStore.store['future-q'] = Question(
+          id: 'future-q',
+          text: 'Scheduled weeks out',
+          type: QuestionType.typedAnswer,
+          subjectId: 'math',
+          topicId: 'topic-1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: futureReview,
+        );
+        questionStore.store['due-q'] = Question(
+          id: 'due-q',
+          text: 'Long overdue',
+          type: QuestionType.typedAnswer,
+          subjectId: 'math',
+          topicId: 'topic-1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: now.subtract(const Duration(days: 2)),
+        );
+
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+
+        await service.endLesson();
+
+        // A question scheduled weeks out keeps its SM-2 schedule untouched.
+        expect(
+          questionStore.store['future-q']!.nextReview,
+          equals(futureReview),
+        );
+        // Only the actually-due question is pulled back for priority review.
+        expect(
+          questionStore.store['due-q']!.nextReview!.isBefore(now),
+          isTrue,
+        );
+      });
+
+      test(
+          'priority review marks missed lesson exercises but preserves correct ones',
+          () async {
+        final questionStore = InMemoryPriorityQuestionRepository();
+        final recorder = Sm2LikeMasteryRecorder(questionStore.store);
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: questionStore,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: tutorSessionRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService:
+              StoreBackedSpacedRepetitionService(questionStore.store),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: recorder,
+          learningAnalytics: learningAnalytics,
+        );
+
+        exerciseEvaluator.score = 0.9;
+        final manager = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        exerciseEvaluator.score = 0.2;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+
+        await service.endLesson();
+
+        final attempts = recorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        final missedId =
+            attempts.firstWhere((a) => !a.isCorrect).questionId;
+        final correctId = attempts.firstWhere((a) => a.isCorrect).questionId;
+        // The missed exercise is pulled back for priority review even though
+        // the SM-2 engine rescheduled it a day out.
+        expect(
+          questionStore.store[missedId]!.nextReview!
+              .isBefore(DateTime.now()),
+          isTrue,
+        );
+        // The correctly answered exercise keeps its fresh SM-2 schedule.
+        expect(
+          questionStore.store[correctId]!.nextReview!
+              .isAfter(DateTime.now()),
+          isTrue,
+        );
       });
 
       test(

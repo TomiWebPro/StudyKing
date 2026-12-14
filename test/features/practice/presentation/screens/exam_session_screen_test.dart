@@ -281,6 +281,60 @@ class _CapturingExamSessionService extends _DeterministicExamSessionService {
   }
 }
 
+/// Deterministic service that captures the [ExamConfig] handed to
+/// `startExam`, so tests can assert the config screen's duration and
+/// difficulty choices reach the running exam (not a stale load-time
+/// snapshot).
+class _StartCapturingExamSessionService extends _DeterministicExamSessionService {
+  ExamConfig? capturedStartConfig;
+
+  _StartCapturingExamSessionService({
+    required super.sessionRepo,
+    required super.studentIdService,
+    super.clock,
+  });
+
+  @override
+  void startExam(ExamConfig config) {
+    capturedStartConfig = config;
+    super.startExam(config);
+  }
+}
+
+Widget _buildStartCaptureApp({
+  required List<Question> questions,
+  required _StartCapturingExamSessionService examService,
+}) {
+  final fakeQuestionRepo = _FakeQuestionRepository(questions);
+  final fakeSessionRepo = _FakeSessionRepository();
+
+  return ProviderScope(
+    overrides: [
+      questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
+      examSessionServiceProvider.overrideWithValue(examService),
+      sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
+      masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+      studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: const ExamSessionScreen(
+        subjectId: 'sub1',
+        subjectName: 'Mathematics',
+      ),
+    ),
+  );
+}
+
+_StartCapturingExamSessionService _captureService() =>
+    _StartCapturingExamSessionService(
+      sessionRepo: _FakeSessionRepository(),
+      studentIdService: _FakeStudentIdService(),
+      clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+    );
+
 Widget _buildTestApp({
   required List<Question> questions,
   NavigatorObserver? observer,
@@ -428,6 +482,61 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('5'));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('changing duration before starting changes the exam timer',
+        (tester) async {
+      final examService = _captureService();
+      await tester.pumpWidget(_buildStartCaptureApp(
+        questions: [_createQuestion(id: 'q1'), _createQuestion(id: 'q2')],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('15m'));
+      await tester.pump();
+      await tester.tap(find.text('15m'));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The exam runs with the freshly chosen duration, not the 30-minute
+      // load-time default.
+      expect(examService.capturedStartConfig, isNotNull);
+      expect(examService.capturedStartConfig!.durationMinutes, equals(15));
+      expect(examService.timeRemainingNotifier.value,
+          equals(const Duration(minutes: 15)));
+    });
+
+    testWidgets(
+        'changing difficulty counts before starting changes the selection',
+        (tester) async {
+      final examService = _captureService();
+      await tester.pumpWidget(_buildStartCaptureApp(
+        questions: [
+          _createQuestion(id: 'easy-1', difficulty: 1),
+          _createQuestion(id: 'easy-2', difficulty: 1),
+          _createQuestion(id: 'med-1', difficulty: 3),
+          _createQuestion(id: 'hard-1', difficulty: 4),
+        ],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(3));
+      await tester.drag(sliders.at(0), const Offset(200, 0));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The difficulty choice reaches the exam: the start-time config
+      // carries a non-zero easy quota instead of the load-time null.
+      expect(examService.capturedStartConfig, isNotNull);
+      expect(examService.capturedStartConfig!.easyCount, isNotNull);
+      expect(examService.capturedStartConfig!.easyCount, greaterThan(0));
     });
 
     testWidgets('starts exam when Start Exam is tapped', (tester) async {
