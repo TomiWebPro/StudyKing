@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -6,16 +8,108 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
 
-class _QuestionTypeAdapter extends TypeAdapter<QuestionType> {
-  @override
-  final int typeId = 200;
+/// Feeds pre-decoded field values to [QuestionAdapter.read] without Hive
+/// encoding, so int-index frames and legacy raw-enum frames can both be
+/// exercised with only production adapters registered.
+class _MapBinaryReader extends BinaryReader {
+  final List<dynamic> _values;
+  int _index = 0;
+
+  _MapBinaryReader(Map<int, dynamic> fields)
+    : _values = [
+        fields.length,
+        for (final MapEntry<int, dynamic> entry in fields.entries) ...[
+          entry.key,
+          entry.value,
+        ],
+      ];
 
   @override
-  QuestionType read(BinaryReader reader) =>
-      QuestionType.values[reader.readByte()];
+  int readByte() => _values[_index++] as int;
 
   @override
-  void write(BinaryWriter writer, QuestionType obj) => writer.writeByte(obj.index);
+  dynamic read([int? typeId]) => _values[_index++];
+
+  @override
+  int get availableBytes => _values.length - _index;
+
+  @override
+  int get usedBytes => _index;
+
+  @override
+  void skip(int bytes) => _index += bytes;
+
+  @override
+  Uint8List viewBytes(int bytes) => throw UnimplementedError();
+
+  @override
+  Uint8List peekBytes(int bytes) => throw UnimplementedError();
+
+  @override
+  int readWord() => throw UnimplementedError();
+
+  @override
+  int readInt32() => throw UnimplementedError();
+
+  @override
+  int readUint32() => throw UnimplementedError();
+
+  @override
+  int readInt() => throw UnimplementedError();
+
+  @override
+  double readDouble() => throw UnimplementedError();
+
+  @override
+  bool readBool() => throw UnimplementedError();
+
+  @override
+  String readString([
+    int? byteCount,
+    Converter<List<int>, String> decoder = BinaryReader.utf8Decoder,
+  ]) => throw UnimplementedError();
+
+  @override
+  Uint8List readByteList([int? length]) => throw UnimplementedError();
+
+  @override
+  List<int> readIntList([int? length]) => throw UnimplementedError();
+
+  @override
+  List<double> readDoubleList([int? length]) => throw UnimplementedError();
+
+  @override
+  List<bool> readBoolList([int? length]) => throw UnimplementedError();
+
+  @override
+  List<String> readStringList([
+    int? length,
+    Converter<List<int>, String> decoder = BinaryReader.utf8Decoder,
+  ]) => throw UnimplementedError();
+
+  @override
+  List readList([int? length]) => throw UnimplementedError();
+
+  @override
+  Map readMap([int? length]) => throw UnimplementedError();
+
+  @override
+  // ignore: experimental_member_use
+  HiveList readHiveList([int? length]) => throw UnimplementedError();
+}
+
+Map<int, dynamic> _questionFields({required dynamic typeField}) {
+  final created = DateTime(2026, 5, 12);
+  return {
+    0: 'q-frame',
+    1: 'Frame question?',
+    2: typeField,
+    3: 2,
+    4: 'sub',
+    5: 'top',
+    16: created,
+    17: created,
+  };
 }
 
 late String _hivePath;
@@ -26,7 +120,8 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('q_adapter_test_');
     _hivePath = dir.path;
     Hive.init(_hivePath);
-    Hive.registerAdapter(_QuestionTypeAdapter());
+    // Only the production adapter is registered: the round-trips below
+    // prove a Question persists with no QuestionType adapter present.
     Hive.registerAdapter(QuestionAdapter());
   });
 
@@ -189,24 +284,57 @@ void main() {
       await box.close();
     });
 
-    test('write/read round-trip defaults to pending when field absent', () async {
-      final box = await Hive.openBox<Question>('questions_val_default');
-      final created = DateTime(2026, 5, 12);
-      final question = Question(
-        id: 'q6',
-        text: 'Explain photosynthesis.',
-        type: QuestionType.essay,
-        subjectId: 'sub6',
-        topicId: 'top6',
-        createdAt: created,
-        updatedAt: created,
+    test(
+      'write/read round-trip defaults to pending when field absent',
+      () async {
+        final box = await Hive.openBox<Question>('questions_val_default');
+        final created = DateTime(2026, 5, 12);
+        final question = Question(
+          id: 'q6',
+          text: 'Explain photosynthesis.',
+          type: QuestionType.essay,
+          subjectId: 'sub6',
+          topicId: 'top6',
+          createdAt: created,
+          updatedAt: created,
+        );
+
+        await box.put('q6', question);
+        final restored = box.get('q6')!;
+
+        expect(restored.validationStatus, ValidationStatus.pending);
+        await box.close();
+      },
+    );
+
+    test('read decodes an int type index', () {
+      final question = QuestionAdapter().read(
+        _MapBinaryReader(
+          _questionFields(typeField: QuestionType.multiChoice.index),
+        ),
       );
 
-      await box.put('q6', question);
-      final restored = box.get('q6')!;
+      expect(question.type, QuestionType.multiChoice);
+    });
 
-      expect(restored.validationStatus, ValidationStatus.pending);
-      await box.close();
+    test('read decodes a legacy raw-enum type frame', () {
+      final question = QuestionAdapter().read(
+        _MapBinaryReader(_questionFields(typeField: QuestionType.essay)),
+      );
+
+      expect(question.type, QuestionType.essay);
+    });
+
+    test('read clamps out-of-range and null type indexes', () {
+      final high = QuestionAdapter().read(
+        _MapBinaryReader(_questionFields(typeField: 999)),
+      );
+      expect(high.type, QuestionType.values.last);
+
+      final missing = QuestionAdapter().read(
+        _MapBinaryReader(_questionFields(typeField: null)),
+      );
+      expect(missing.type, QuestionType.values.first);
     });
   });
 }

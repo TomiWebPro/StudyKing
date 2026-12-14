@@ -12,10 +12,16 @@ class QuestionAdapter extends TypeAdapter<Question> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
+    final dynamic rawType = fields[2];
+    final int typeIndex = rawType is QuestionType
+        ? rawType.index
+        : ((rawType as int?) ?? 0)
+              .clamp(0, QuestionType.values.length - 1)
+              .toInt();
     return Question(
       id: fields[0] as String,
       text: fields[1] as String,
-      type: fields[2] as QuestionType,
+      type: QuestionType.values[typeIndex],
       difficulty: fields[3] as int? ?? 1,
       subjectId: fields[4] as String,
       topicId: fields[5] as String,
@@ -49,7 +55,7 @@ class QuestionAdapter extends TypeAdapter<Question> {
       ..writeByte(1)
       ..write(obj.text)
       ..writeByte(2)
-      ..write(obj.type)
+      ..write(obj.type.index)
       ..writeByte(3)
       ..write(obj.difficulty)
       ..writeByte(4)
