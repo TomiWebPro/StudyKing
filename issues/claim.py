@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """
+DEPRECATED 2026-12-14: GitHub Issues (TomiWebPro/StudyKing) is now the
+single source of truth. Do not use this script. Claim with
+`gh issue edit <n> --add-assignee @me --add-label claimed`, close with
+`gh issue close`. Local issues/open/*.md files were migrated to GitHub
+issues #205-304 and deleted. Kept only as a historical reference.
+
 StudyKing issue claim locks — open → claimed → done.
 
 The issue .md file itself is the single source of truth: a `Status:` line

@@ -344,7 +344,7 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box;
-  _FakeSettingsRepository({SettingsBox? box}) : _box = box ?? SettingsBox();
+  _FakeSettingsRepository({SettingsBox? box}) : _box = box ?? SettingsBox(sessionDurationMinutes: 25);
 
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
@@ -454,8 +454,8 @@ Widget _buildTestApp(
   );
 }
 
-Future<void> _pumpAndSwitchToTimer(WidgetTester tester, Widget widget, {TestNavigatorObserver? navigatorObserver}) async {
-  await tester.pumpWidget(_buildTestApp(widget, navigatorObserver: navigatorObserver));
+Future<void> _pumpAndSwitchToTimer(WidgetTester tester, Widget widget, {TestNavigatorObserver? navigatorObserver, SettingsRepository? settingsRepo}) async {
+  await tester.pumpWidget(_buildTestApp(widget, navigatorObserver: navigatorObserver, settingsRepo: settingsRepo));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
   // The screen defaults to study hub mode; switch to timer mode
@@ -538,6 +538,31 @@ void main() {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 
       expect(find.text('Focus for 25 minutes'), findsOneWidget);
+    });
+
+    testWidgets('uses configured session duration as the default duration', (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(),
+        settingsRepo: _FakeSettingsRepository(
+          box: SettingsBox(sessionDurationMinutes: 45, firstFocusVisit: false),
+        ),
+      );
+
+      expect(find.text('Focus for 45 minutes'), findsOneWidget);
+      expect(find.text('Focus for 25 minutes'), findsNothing);
+    });
+
+    testWidgets('route defaultDurationMinutes overrides configured session duration', (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(defaultDurationMinutes: 60),
+        settingsRepo: _FakeSettingsRepository(
+          box: SettingsBox(sessionDurationMinutes: 45, firstFocusVisit: false),
+        ),
+      );
+
+      expect(find.text('Focus for 60 minutes'), findsOneWidget);
     });
 
     testWidgets('changes selected duration when chip is tapped', (tester) async {

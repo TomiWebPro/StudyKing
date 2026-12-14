@@ -9,6 +9,8 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
@@ -79,7 +81,7 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   final requestTimeoutSeconds = ref.watch(
     settingsProvider.select((settings) => settings.requestTimeoutSeconds),
   );
-  return LlmService(
+  final service = LlmService(
     config: LlmConfiguration(
       provider: llmProvider,
       credential: apiKey,
@@ -94,5 +96,12 @@ final llmServiceProvider = Provider<LlmService>((ref) {
     usageMeter: usageMeter,
     cache: cache,
   );
+  // Populate the per-user token bucket from the app's student id so the
+  // rate limiter actually engages (#386). Rebuilds once the id loads.
+  final studentId = ref.watch(studentIdValueProvider);
+  if (studentId.isNotEmpty) {
+    service.setStudentId(studentId);
+  }
+  return service;
 });
 

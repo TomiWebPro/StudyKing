@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
@@ -138,6 +140,30 @@ void main() {
       expect(llm.config.provider, equals(LlmProvider.ollama));
       expect(llm.config.baseUrl, equals('http://localhost:11434'));
       expect(llm.config.apiKey, equals('ollama-key'));
+    });
+
+    test('populates the rate-limit bucket from studentIdValueProvider', () {
+      expect(
+        LlmService.debugBucketFor('provider-wiring-student'),
+        isNull,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          studentIdValueProvider.overrideWith(
+            (ref) => 'provider-wiring-student',
+          ),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      container.read(llmServiceProvider);
+
+      // Behavioural assertion: the provider passes the app's student id into
+      // the service, so the per-user token bucket engages (#386).
+      expect(
+        LlmService.debugBucketFor('provider-wiring-student'),
+        isNotNull,
+      );
     });
   });
 

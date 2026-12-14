@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -22,6 +23,7 @@ void main() {
     AddSubjectToPlanTool buildTool() {
       fake.recordedAddSubjectGoals.clear();
       fake.addSubjectToPlanShouldFail = false;
+      fake.addSubjectToPlanReturnNull = false;
       return AddSubjectToPlanTool(
         onAddSubject: ({required SyllabusGoal newGoal}) async {
           // Mirrors the production wiring (load existing plan -> addSubjectToPlan)
@@ -244,6 +246,42 @@ void main() {
       expect(result['success'], isFalse);
       expect(result['error'], contains('targetHoursPerDay'));
       expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('reports failure when planner returns Result.success(null)', () async {
+      final tool = buildTool();
+      fake.addSubjectToPlanReturnNull = true;
+
+      final result = await proposeAndConfirm(tool, {
+        'subjectId': 'biology',
+        'subjectTitle': 'Biology',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'],
+          contains('Plan could not be generated; nothing was saved'));
+      expect(result.containsKey('planId'), isFalse);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('reports failure when planner returns a plan with an empty id',
+        () async {
+      final emptyIdPlan = sampleLearningPlan(studentId: '');
+      final tool = AddSubjectToPlanTool(
+        onAddSubject: ({required SyllabusGoal newGoal}) async =>
+            // Result.success wrapping a non-null plan whose planId is ''.
+            Result<PersonalLearningPlan?>.success(emptyIdPlan),
+      );
+
+      final proposal = await tool.execute({'subjectId': 'biology'});
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'],
+          contains('Plan could not be generated; nothing was saved'));
     });
 
     test('reports failure when addSubjectToPlan callback fails', () async {

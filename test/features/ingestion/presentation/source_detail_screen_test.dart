@@ -12,6 +12,10 @@ import 'package:studyking/features/ingestion/presentation/source_detail_screen.d
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show contentPipelineProvider;
+import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -21,11 +25,13 @@ class _FakeSourceRepo extends SourceRepository {
   bool _shouldThrow = false;
   bool _failOnSave = false;
   bool _createShouldFail = false;
+  bool _failOnDelete = false;
 
   _FakeSourceRepo(this._sources);
 
   void setThrowOnGet(bool shouldThrow) => _shouldThrow = shouldThrow;
   void setFailOnSave(bool fail) => _failOnSave = fail;
+  void setFailOnDelete(bool fail) => _failOnDelete = fail;
   set createShouldFail(bool v) => _createShouldFail = v;
 
   @override
@@ -56,8 +62,92 @@ class _FakeSourceRepo extends SourceRepository {
 
   @override
   Future<Result<void>> delete(String key) async {
+    if (_failOnDelete) return Result.failure('Hive write failed');
     _sources.remove(key);
     return Result.success(null);
+  }
+}
+
+class _FakeLlmService extends LlmService {
+  _FakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('');
+  }
+}
+
+/// Pipeline fake for #700: mirroring the real pipeline, a failure first
+/// persists the failed status/error onto the stored source, then returns
+/// [Result.failure]; a success persists the reprocessed source.
+class _FakeReprocessPipeline extends ContentPipeline {
+  final Map<String, Source> _store;
+  bool shouldFail = false;
+  int reprocessCalls = 0;
+
+  _FakeReprocessPipeline(this._store)
+      : super(
+          llmService: _FakeLlmService(),
+          sourceRepository: _FakeSourceRepo({}),
+          topicRepository: _FakeTopicRepo(),
+          questionRepository: _FakeQuestionRepo(),
+          transcriptionModelId: 'test-model',
+          localeName: 'en',
+        );
+
+  @override
+  Future<Result<Source>> reprocessSource(
+    Source source, {
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionValidator? validator,
+    List<String> allowedQuestionTypes = const [
+      'singleChoice',
+      'multiChoice',
+      'typedAnswer',
+      'mathExpression',
+      'essay',
+    ],
+    ProcessingProgressCallback? onProgress,
+    List<String>? oldQuestionIds,
+  }) async {
+    reprocessCalls++;
+    if (shouldFail) {
+      final failed = source.copyWith(
+        processingStatus: 'failed',
+        errorMessage: 'LLM exploded',
+      );
+      _store[failed.id] = failed;
+      return Result.failure('LLM exploded');
+    }
+    final done = source.copyWith(
+      processingStatus: 'completed',
+      summary: 'Reprocessed summary',
+    );
+    _store[done.id] = done;
+    return Result.success(done);
   }
 }
 
@@ -109,8 +199,12 @@ Widget _buildWidget({
   TopicRepository? topicRepo,
   QuestionRepository? questionRepo,
   TestNavigatorObserver? navigatorObserver,
+  ContentPipeline? pipeline,
 }) {
   return ProviderScope(
+    overrides: pipeline != null
+        ? [contentPipelineProvider.overrideWithValue(pipeline)]
+        : const [],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -785,6 +879,166 @@ void main() {
       expect(find.text('Chart B'), findsOneWidget);
       expect(find.text('p. 1'), findsOneWidget);
       expect(find.text('p. 3'), findsOneWidget);
+    });
+  });
+
+  group('SourceDetailScreen - search in text (#699)', () {
+    Source searchableSource() {
+      const chunksJson =
+          '[{"chunkIndex":0,"text":"Intro content about motion","heading":"Introduction"},'
+          '{"chunkIndex":1,"text":"Algebra content about equations","heading":"Algebra"}]';
+      return Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        chunks: chunksJson,
+        extractedText: 'Newton motion and ALGEBRA basics',
+      );
+    }
+
+    testWidgets('typing a matching term narrows chunks and highlights text',
+        (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': searchableSource()}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Source Content (2)'), findsOneWidget);
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'algebra');
+      await tester.pump();
+
+      // Chunk cards are filtered to the matching chunk only.
+      expect(find.text('Source Content (1)'), findsOneWidget);
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.text('Introduction'), findsNothing);
+      // The extracted-text pane highlights matches instead of plain text.
+      expect(find.byType(RichText), findsWidgets);
+      expect(find.text('Newton motion and ALGEBRA basics'), findsNothing);
+      expect(find.text('No matches found in this source'), findsNothing);
+    });
+
+    testWidgets('typing an absent term shows the no-match state',
+        (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': searchableSource()}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'zzzzabsent');
+      await tester.pump();
+
+      expect(find.text('Source Content (0)'), findsOneWidget);
+      expect(find.text('Introduction'), findsNothing);
+      expect(find.text('Algebra'), findsNothing);
+      // No-match placeholder appears in both the extracted-text pane and
+      // the (now empty) chunk list.
+      expect(find.text('No matches found in this source'), findsWidgets);
+    });
+  });
+
+  group('SourceDetailScreen - reprocess feedback (#700)', () {
+    Future<void> reprocessViaBottomButton(WidgetTester tester) async {
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('failure shows an error and reloads the failed status',
+        (tester) async {
+      final store = {'src1': mockSource};
+      final sourceRepo = _FakeSourceRepo(store);
+      final pipeline = _FakeReprocessPipeline(store)..shouldFail = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await reprocessViaBottomButton(tester);
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // _load() after the failure surfaces the persisted failed status.
+      expect(find.text('LLM exploded'), findsOneWidget);
+      expect(store['src1']!.statusEnum, ProcessingStatus.failed);
+    });
+
+    testWidgets('success still reloads and shows the new content',
+        (tester) async {
+      final store = {'src1': mockSource};
+      final sourceRepo = _FakeSourceRepo(store);
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await reprocessViaBottomButton(tester);
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(find.text('Reprocessed summary'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
+    });
+  });
+
+  group('SourceDetailScreen - delete failure (#701)', () {
+    testWidgets(
+        'delete failure shows an error snackbar and does not pop the screen',
+        (tester) async {
+      final navigatorObserver = TestNavigatorObserver();
+      final sourceRepo = _FakeSourceRepo({'src1': mockSource});
+      sourceRepo.setFailOnDelete(true);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        navigatorObserver: navigatorObserver,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await _deleteSourceViaMenu(tester);
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      // The popup menu and confirm dialog pop normally; the detail page
+      // route itself must not.
+      expect(
+        navigatorObserver.poppedRoutes.whereType<MaterialPageRoute<dynamic>>(),
+        isEmpty,
+      );
+      final stored = await sourceRepo.get('src1');
+      expect(stored.data, isNotNull);
     });
   });
 }

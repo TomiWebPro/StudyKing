@@ -256,9 +256,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
                   selected: {ref.watch(ocrModeProvider)},
-                  onSelectionChanged: (selected) {
-                    if (selected.isNotEmpty) {
-                      ref.read(ocrModeProvider.notifier).state = selected.first;
+                  onSelectionChanged: (selected) async {
+                    if (selected.isEmpty) return;
+                    final mode = selected.first;
+                    final scaffoldMessenger = ScaffoldMessenger.of(context);
+                    final result = await ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(SettingsUpdate(ocrMode: mode.name));
+                    if (!mounted) return;
+                    if (result.isFailure) {
+                      _logger.w('Failed to persist OCR mode', result.error);
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(content: Text(l10n.somethingWentWrong)),
+                      );
                     }
                   },
                   segments: [
@@ -1455,6 +1465,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
 
+      // Storage keys derived from the previous student id (availability and
+      // plan-context entries, agent-memory keys). Passed to applyRestore so
+      // restored records land under the current id instead of becoming
+      // invisible under the old one.
+      ({String previousId, String currentId})? studentIdRemap;
+      if (idMismatch) {
+        studentIdRemap =
+            (previousId: backupStudentId, currentId: currentStudentId);
+      }
+
       if (idMismatch) {
         final reconcileStudentId = await showDialog<bool>(
           context: context,
@@ -1494,6 +1514,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         filteredData,
         merge: restoreMethod == 'merge',
         deserialize: _deserializeRecord,
+        studentIdRemap: studentIdRemap,
       );
       if (restore.isFailure) {
         if (mounted) {

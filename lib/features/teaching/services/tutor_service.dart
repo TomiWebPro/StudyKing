@@ -177,7 +177,7 @@ class TutorService {
   /// that originally enqueued the task — without the original `TutorSession`,
   /// which cannot survive process termination.
   void _registerPrepTaskReconstructor(LlmAgent agent) {
-    agent.idleExecutor.setTaskReconstructor((IdleTask task) {
+    agent.idleExecutor.addTaskReconstructor((IdleTask task) {
       final payload = task.payload;
       if (payload == null) return null;
 
@@ -255,7 +255,14 @@ class TutorService {
       startTime: _clock.now(),
       plannedDurationMinutes: actualDuration,
     );
-    await _database.tutorSessionRepository.saveSession(session);
+    final initialSaveResult =
+        await _database.tutorSessionRepository.saveSession(session);
+    if (initialSaveResult.isFailure) {
+      _logger.w(
+        'Failed to persist tutor session ${session.id} at lesson start',
+        initialSaveResult.error,
+      );
+    }
 
     // Capture the scheduled session so startLesson can check whether a
     // pre-generated lesson is ready to consume (Vision Next-Term §4.3).
@@ -268,7 +275,14 @@ class TutorService {
           final updatedSession = scheduledSession!.copyWith(
             status: SessionStatus.inProgress,
           );
-          await _database.sessionRepository.save(updatedSession.id, updatedSession);
+          final scheduledSaveResult = await _database.sessionRepository
+              .save(updatedSession.id, updatedSession);
+          if (scheduledSaveResult.isFailure) {
+            _logger.w(
+              'Failed to update scheduled session $scheduledSessionId to inProgress',
+              scheduledSaveResult.error,
+            );
+          }
         }
       } catch (e) {
         _logger.w('Failed to update scheduled session to inProgress', e);
@@ -363,9 +377,16 @@ class TutorService {
         } else {
           final lessonPlan = lessonPlanResult.data!;
 
-          await _database.tutorSessionRepository.saveSession(
+          final planSaveResult =
+              await _database.tutorSessionRepository.saveSession(
             session.copyWith(lessonPlanJson: lessonPlan.toJsonString()),
           );
+          if (planSaveResult.isFailure) {
+            _logger.w(
+              'Failed to persist lesson plan JSON for session ${session.id}',
+              planSaveResult.error,
+            );
+          }
 
           await _lessonRepository.init();
           final lesson = Lesson(
@@ -463,9 +484,15 @@ class TutorService {
     Object error,
   ) async {
     _logger.w('Lesson initialization failed, rolling back session', error);
-    await _database.tutorSessionRepository.saveSession(
+    final rollbackResult = await _database.tutorSessionRepository.saveSession(
       session.copyWith(status: SessionStatus.cancelled),
     );
+    if (rollbackResult.isFailure) {
+      _logger.w(
+        'Failed to persist cancelled status for session ${session.id} during rollback',
+        rollbackResult.error,
+      );
+    }
     if (scheduledSessionId != null) {
       try {
         final existingResult = await _database.sessionRepository.get(scheduledSessionId);
@@ -474,7 +501,14 @@ class TutorService {
             status: SessionStatus.planned,
             completed: false,
           );
-          await _database.sessionRepository.save(restored.id, restored);
+          final restoreResult = await _database.sessionRepository
+              .save(restored.id, restored);
+          if (restoreResult.isFailure) {
+            _logger.w(
+              'Failed to restore scheduled session $scheduledSessionId after rollback',
+              restoreResult.error,
+            );
+          }
         }
       } catch (restoreErr) {
         _logger.w('Failed to restore scheduled session after rollback', restoreErr);
@@ -482,14 +516,21 @@ class TutorService {
     }
   }
 
-  Future<void> endLesson() async {
-    if (_currentManager == null) return;
+  /// Ends the active lesson and persists its outcome.
+  ///
+  /// Returns a failure when the final tutor-session save does not persist —
+  /// otherwise the lesson would silently stay `inProgress` (and keep showing
+  /// up in `getActiveSession`) while the lesson flow proceeds as if saved.
+  /// Best-effort teardown (mastery, recap, scheduled updates) still runs so a
+  /// single failing write does not lose the rest of the lesson outcome.
+  Future<Result<void>> endLesson() async {
+    if (_currentManager == null) return Result.success(null);
 
     final session = _currentManager!.toSession().copyWith(
       lessonId: _currentLessonId,
     );
 
-    await _saveCurrentSession(session);
+    final saveResult = await _saveCurrentSession(session);
     final recordedPerExercise =
         await _persistAndRecordExerciseAttempts(session);
     if (!recordedPerExercise) {
@@ -507,17 +548,24 @@ class TutorService {
     await _generateAndStoreSessionSummary(session);
     await _generateAndStoreLessonRecap(session);
     _resetState();
+    return saveResult;
   }
 
   Future<void> _generateAndStoreLessonRecap(TutorSession session) async {
     final manager = _currentManager;
     if (manager == null) return;
     try {
-      await _lessonRecapService.generateAndStoreRecap(
+      final recapResult = await _lessonRecapService.generateAndStoreRecap(
         session: session,
         messages: manager.messages,
         localeName: _localeName,
       );
+      if (recapResult.isFailure) {
+        _logger.w(
+          'Failed to generate and store lesson recap for session ${session.id}',
+          recapResult.error,
+        );
+      }
     } catch (e) {
       _logger.w('Failed to generate lesson recap', e);
     }
@@ -608,8 +656,19 @@ class TutorService {
     return (total / exercises.length).clamp(0.0, 1.0).toDouble();
   }
 
-  Future<void> _saveCurrentSession(TutorSession session) async {
-    await _database.tutorSessionRepository.saveSession(session);
+  Future<Result<void>> _saveCurrentSession(TutorSession session) async {
+    final result =
+        await _database.tutorSessionRepository.saveSession(session);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to persist final tutor session ${session.id}',
+        result.error,
+      );
+      return Result.failure(
+        result.error ?? 'Failed to save tutor session ${session.id}',
+      );
+    }
+    return Result.success(null);
   }
 
   Future<void> _recordMasteryAttempt(TutorSession session) async {
@@ -683,7 +742,14 @@ class TutorService {
           totalTokensUsed: session.totalTokensUsed,
         ),
       );
-      await _database.sessionRepository.save(sessionToSave.id, sessionToSave);
+      final saveAsResult = await _database.sessionRepository
+          .save(sessionToSave.id, sessionToSave);
+      if (saveAsResult.isFailure) {
+        _logger.w(
+          'Failed to save tutor session ${session.id} as Session',
+          saveAsResult.error,
+        );
+      }
     } catch (e) {
       _logger.w('Failed to save tutor session as Session', e);
     }
@@ -700,7 +766,14 @@ class TutorService {
           endTime: session.endTime ?? _clock.now(),
           tutorSessionId: session.id,
         );
-        await _database.sessionRepository.save(completedSession.id, completedSession);
+        final completedSaveResult = await _database.sessionRepository
+            .save(completedSession.id, completedSession);
+        if (completedSaveResult.isFailure) {
+          _logger.w(
+            'Failed to mark scheduled session ${completedSession.id} completed',
+            completedSaveResult.error,
+          );
+        }
       }
     } catch (e) {
       _logger.w('Failed to update scheduled session to completed', e);
@@ -728,7 +801,13 @@ class TutorService {
         final updated = existing.copyWith(
           blocks: [...existing.blocks, notesBlock],
         );
-        await _lessonRepository.create(updated);
+        final createResult = await _lessonRepository.create(updated);
+        if (createResult.isFailure) {
+          _logger.w(
+            'Failed to update lesson record $_currentLessonId after tutor session',
+            createResult.error,
+          );
+        }
       }
     } catch (e) {
       _logger.w('Failed to update lesson record after tutor session', e);
@@ -1014,6 +1093,9 @@ class TutorService {
     final manager = _currentManager;
     if (ltm == null || manager == null) return;
     try {
+      // TutorService never initialized LongTermMemory (only MentorService did),
+      // so lesson summaries were silently discarded. init() is idempotent.
+      await ltm.init();
       final messages = ConversationMemory.fromConversationMessages(
         manager.messages,
       );
@@ -1072,53 +1154,57 @@ class TutorService {
     }
   }
 
+  /// Converts a generated [LessonPlan] into persistable [LessonBlock]s without
+  /// round-tripping through JSON: one block per plan section carrying its
+  /// title, duration and mapped type, preceded by a goals-overview block when
+  /// the plan has goals. Falls back to a placeholder only for genuinely empty
+  /// plans (no goals and no sections).
   List<LessonBlock> _lessonPlanToBlocks(LessonPlan lessonPlan, String subjectId, String topicId) {
     try {
-      final planJson = lessonPlan.toJsonString();
-      if (planJson.isEmpty) return _fallbackBlocks(subjectId, topicId);
-      return _parseBlocks(planJson, subjectId, topicId);
+      final l10n = lookupAppLocalizations(Locale(_localeName));
+      final blocks = <LessonBlock>[];
+      if (lessonPlan.goals.isNotEmpty) {
+        blocks.add(LessonBlock(
+          id: const Uuid().v4(),
+          subjectId: subjectId,
+          lessonId: topicId,
+          type: LessonBlockType.text,
+          content: lessonPlan.goals.join('\n'),
+          order: blocks.length,
+        ));
+      }
+      for (final section in lessonPlan.sections) {
+        blocks.add(LessonBlock(
+          id: const Uuid().v4(),
+          subjectId: subjectId,
+          lessonId: topicId,
+          type: _blockTypeForSection(section.type),
+          content:
+              '${section.title}\n${l10n.durationMinutes(section.durationMinutes)}',
+          order: blocks.length,
+          sectionTitle: section.title,
+        ));
+      }
+      if (blocks.isEmpty) return _fallbackBlocks(subjectId, topicId);
+      return blocks;
     } catch (e) {
       _logger.w('Failed to convert lesson plan to blocks', e);
       return _fallbackBlocks(subjectId, topicId);
     }
   }
 
-  List<LessonBlock> _parseBlocks(String json, String subjectId, String topicId) {
-    try {
-      final data = jsonDecode(json);
-      if (data is List) {
-        return data.asMap().entries.map((entry) {
-          final map = entry.value as Map<String, dynamic>;
-          return _blockFromJson(map, entry.key, subjectId, topicId);
-        }).toList();
-      }
-      if (data is Map && data.containsKey('blocks')) {
-        final blocks = data['blocks'] as List;
-        return blocks.asMap().entries.map((entry) {
-          final map = entry.value as Map<String, dynamic>;
-          return _blockFromJson(map, entry.key, subjectId, topicId);
-        }).toList();
-      }
-    } catch (e) {
-      _logger.w('Failed to parse lesson plan JSON', e);
+  LessonBlockType _blockTypeForSection(LessonSectionType type) {
+    switch (type) {
+      case LessonSectionType.exercise:
+        return LessonBlockType.exercise;
+      case LessonSectionType.quiz:
+        return LessonBlockType.quiz;
+      case LessonSectionType.review:
+      case LessonSectionType.summary:
+        return LessonBlockType.summary;
+      case LessonSectionType.explanation:
+        return LessonBlockType.text;
     }
-    return _fallbackBlocks(subjectId, topicId);
-  }
-
-  LessonBlock _blockFromJson(Map<String, dynamic> map, int index, String subjectId, String topicId) {
-    final typeStr = map['type'] as String? ?? 'text';
-    final type = LessonBlockType.values.firstWhere(
-      (t) => t.name == typeStr,
-      orElse: () => LessonBlockType.text,
-    );
-    return LessonBlock(
-      id: const Uuid().v4(),
-      subjectId: subjectId,
-      lessonId: topicId,
-      type: type,
-      content: map['content'] as String? ?? '',
-      order: index,
-    );
   }
 
   List<LessonBlock> _fallbackBlocks(String subjectId, String topicId) {
@@ -1145,15 +1231,42 @@ class TutorService {
   /// answers update SM-2 next review, per-question mastery, and topic mastery
   /// exactly like practice-screen answers (agent_must_read.md §14, §86-96).
   ///
-  /// Returns true when at least one attempt was recorded. False means the
-  /// caller should keep the legacy session-level aggregate attempt.
+  /// Exercises the evaluator could not grade ([EvaluatedExercise.evaluable]
+  /// false) are skipped entirely: no bank question is created and no attempt
+  /// is recorded, so an evaluator/LLM infrastructure failure never mutates
+  /// SM-2 or mastery. Their neutral placeholder score still drives pacing and
+  /// the in-lesson UI via the session counters.
+  ///
+  /// Returns true when at least one attempt was recorded, or when exercises
+  /// exist but none were gradable (handled — the caller must not fall back to
+  /// the legacy session-level aggregate, which would record the unevaluable
+  /// answers as incorrect). False means the caller should keep the legacy
+  /// session-level aggregate attempt.
   Future<bool> _persistAndRecordExerciseAttempts(TutorSession session) async {
     final manager = _currentManager;
     if (manager == null || manager.exerciseCount == 0) return false;
 
     final recorder = _masteryRecorder;
     final exercises = manager.evaluatedExercises;
-    if (recorder == null || exercises.isEmpty) {
+    final gradable =
+        exercises.where((exercise) => exercise.evaluable).toList();
+    if (gradable.isEmpty) {
+      // Every answered exercise failed evaluation: nothing may reach the
+      // mastery pipeline, and the legacy single-question path must not run
+      // either — report handled so the aggregate fallback is skipped.
+      if (exercises.isNotEmpty) {
+        _logger.w(
+          'Skipping mastery write-through for ${exercises.length} '
+          'unevaluable exercise(s) in session ${session.id}',
+        );
+        return true;
+      }
+      // Legacy path: keep at least the last exercise in the bank even when we
+      // cannot record attempts for it.
+      await _persistLastExerciseAsQuestion(session);
+      return false;
+    }
+    if (recorder == null) {
       // Legacy path: keep at least the last exercise in the bank even when we
       // cannot record attempts for it.
       await _persistLastExerciseAsQuestion(session);
@@ -1162,10 +1275,10 @@ class TutorService {
 
     final elapsedMs = _elapsedMinutes(session).clamp(1, 480) * msPerMinute;
     final perExerciseMs =
-        (elapsedMs ~/ exercises.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
+        (elapsedMs ~/ gradable.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
 
     var recorded = 0;
-    for (final exercise in exercises) {
+    for (final exercise in gradable) {
       final questionText = exercise.questionText.isNotEmpty
           ? exercise.questionText
           : _findExerciseQuestionFromMessages(manager, session.topicTitle);
@@ -1211,9 +1324,21 @@ class TutorService {
   }
 
   /// Legacy fallback: persists only the most recent evaluated exercise.
+  ///
+  /// Skips exercises the evaluator could not grade so an infrastructure
+  /// failure is not persisted as a bank question either.
   Future<void> _persistLastExerciseAsQuestion(TutorSession session) async {
     final manager = _currentManager;
     if (manager == null || manager.exerciseCount == 0) return;
+
+    final exercises = manager.evaluatedExercises;
+    if (exercises.isEmpty) return;
+    if (!exercises.last.evaluable) {
+      _logger.w(
+        'Skipping bank persistence for unevaluable exercise in session ${session.id}',
+      );
+      return;
+    }
 
     final evalResult = manager.lastEvaluationResult;
     if (evalResult == null) return;
@@ -1351,7 +1476,14 @@ class TutorService {
     final cancelled = session.copyWith(
       status: SessionStatus.cancelled,
     );
-    await _database.tutorSessionRepository.saveSession(cancelled);
+    final cancelResult =
+        await _database.tutorSessionRepository.saveSession(cancelled);
+    if (cancelResult.isFailure) {
+      _logger.w(
+        'Failed to persist cancelled status for session ${session.id}',
+        cancelResult.error,
+      );
+    }
 
     if (_scheduledSessionId != null) {
       try {
@@ -1361,7 +1493,14 @@ class TutorService {
             status: SessionStatus.planned,
             completed: false,
           );
-          await _database.sessionRepository.save(restored.id, restored);
+          final restoreResult = await _database.sessionRepository
+              .save(restored.id, restored);
+          if (restoreResult.isFailure) {
+            _logger.w(
+              'Failed to restore scheduled session $_scheduledSessionId after discard',
+              restoreResult.error,
+            );
+          }
         }
       } catch (e) {
         _logger.w('Failed to restore scheduled session after discard', e);

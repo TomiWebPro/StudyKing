@@ -234,23 +234,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   Future<void> _submitAnswer() async {
     if (_currentAnswer == null || _questions.isEmpty || _isSubmitting) return;
-    // The submit button stays enabled until the awaited mastery write
+    // The submit button stays disabled until the awaited mastery write
     // completes, so guard the async window: a fast second tap must not
     // append the result and record the attempt a second time.
     _isSubmitting = true;
     final question = _questions[_currentIndex];
     final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _computeTimeSpent();
+    final userAnswer = _currentAnswer!;
 
-    _results.add(ExamQuestionResult(
-      question: question,
-      userAnswer: _currentAnswer,
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      wasSkipped: false,
-    ));
-
-    await _masteryRecorder.recordAttempt(
+    final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
       questionId: question.id,
       subjectId: question.subjectId,
@@ -258,7 +251,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       confidence: _currentConfidence,
-      userAnswer: _currentAnswer!,
+      userAnswer: userAnswer,
     );
 
     // The mastery write performs several sequential repository
@@ -266,6 +259,25 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     // navigation) while it is in flight. Guard the post-await
     // UI mutation like the other async paths do.
     if (!mounted) return;
+
+    if (recordResult.isFailure) {
+      // The attempt was never persisted: do not record the result, do
+      // not show feedback, and re-enable Submit so the student can retry.
+      _logger.w('Failed to record mastery attempt', recordResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      setState(() => _isSubmitting = false);
+      return;
+    }
+
+    _results.add(ExamQuestionResult(
+      question: question,
+      userAnswer: userAnswer,
+      isCorrect: isCorrect,
+      timeSpentMs: timeSpentMs,
+      wasSkipped: false,
+    ));
 
     setState(() {
       _isSubmitted = true;

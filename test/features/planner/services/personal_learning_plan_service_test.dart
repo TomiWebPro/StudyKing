@@ -291,7 +291,16 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     if (failOnCreate) {
       return Result.failure(createError ?? 'adherence write failed');
     }
+    // Mirror Hive `put` semantics: same-id writes overwrite instead of
+    // duplicating, so the service's day-record upsert keeps one row.
+    _records.removeWhere((m) => m.id == model.id);
     _records.add(model);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    _records.removeWhere((m) => m.id == key);
     return Result.success(null);
   }
 
@@ -1158,6 +1167,166 @@ void main() {
           expect(result.isSuccess, isTrue);
           expect(adherenceRepo.records, hasLength(1));
           expect(adherenceRepo.records.first.adherenceScore, lessThan(0.3));
+        });
+
+        test('upserts one day record across sessions summing to the day target',
+            () async {
+          PersonalLearningPlan threeDayPlan(DateTime now) => PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (final i in const <int>[0, 1, 2])
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 180,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+          final now = DateTime.now();
+          await planRepo.savePlan(threeDayPlan(now));
+
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 5,
+            actualMinutes: 20,
+          );
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 2,
+            actualMinutes: 10,
+          );
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 8,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          // One record per day, not one per session.
+          expect(adherenceRepo.records, hasLength(1));
+          final record = adherenceRepo.records.first;
+          expect(record.actualQuestions, equals(15));
+          expect(record.actualMinutes, equals(60));
+          expect(record.plannedQuestions, equals(15));
+          expect(record.plannedMinutes, equals(60));
+          // Day total matches the day target: full score, not ~0.33.
+          expect(record.adherenceScore, closeTo(1.0, 0.001));
+        });
+
+        test('does not redistribute while the day aggregate is on track',
+            () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (final i in const <int>[0, 1, 2])
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 180,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 5,
+            actualMinutes: 20,
+          );
+          // Scored alone this session is ~0.15 (< 0.3) and would have
+          // redistributed pre-fix; the day aggregate is ~0.48, so no-op.
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 2,
+            actualMinutes: 10,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, equals(60));
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, equals(60));
+          expect(
+            planRepo.storedPlan!.metadata?['lastRedistributionDate'],
+            isNull,
+          );
+        });
+
+        test('merges legacy same-day rows into a single record', () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 60,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-1', studentId: 'student1', date: now,
+            plannedQuestions: 15, actualQuestions: 5,
+            plannedMinutes: 60, actualMinutes: 20,
+            adherenceScore: 0.33,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-2', studentId: 'student1', date: now,
+            plannedQuestions: 15, actualQuestions: 2,
+            plannedMinutes: 60, actualMinutes: 10,
+            adherenceScore: 0.15,
+          ));
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 8,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          final record = adherenceRepo.records.first;
+          expect(record.actualQuestions, equals(15));
+          expect(record.actualMinutes, equals(60));
+          expect(record.adherenceScore, closeTo(1.0, 0.001));
         });
 
         test('returns failure when error occurs', () async {

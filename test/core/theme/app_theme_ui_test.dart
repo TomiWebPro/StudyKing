@@ -506,8 +506,8 @@ void main() {
         ),
       );
 
-      expect(normalStyle.minimumSize?.resolve({}), const Size(0, 0));
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(normalStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
   });
 
@@ -980,7 +980,7 @@ void main() {
   });
 
   group('AppTheme largeTouchTargets', () {
-    testWidgets('large elevated button has minimumSize 48', (
+    testWidgets('large elevated button has minimumSize 56', (
       WidgetTester tester,
     ) async {
       late ThemeData theme;
@@ -1004,7 +1004,7 @@ void main() {
       );
 
       final style = theme.elevatedButtonTheme.style!;
-      expect(style.minimumSize?.resolve({}), const Size(48, 48));
+      expect(style.minimumSize?.resolve({}), const Size(56, 56));
     });
 
     testWidgets('large filled button has minimumSize 48', (

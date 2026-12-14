@@ -350,7 +350,7 @@ Widget _buildApp({
         focusPracticeServiceProvider.overrideWithValue(focusPracticeService),
       studentIdValueProvider.overrideWithValue('test-student'),
       planOrchestratorProvider.overrideWithValue(planOrchestrator ?? _FakePlanAdherenceOrchestrator()),
-      settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepo(settings ?? SettingsBox()))),
+      settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepo(settings ?? SettingsBox(sessionDurationMinutes: 25)))),
       notificationServiceProvider.overrideWithValue(NotificationService()),
       focusSessionRepositoryProvider.overrideWith((ref) async => focusSessionRepo ?? _FakeFocusSessionRepository()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
@@ -431,6 +431,28 @@ class _FakeBadgeService extends BadgeService {
   Future<Result<List<BadgeModel>>> checkAndUnlockBadges(String studentId) async {
     return Result.success([]);
   }
+}
+
+class _FailingCompleteTimerService extends _FakeStudyTimerService {
+  @override
+  Future<Result<Session>> completeSession() async =>
+      Result.failure('Disk full');
+}
+
+class _FailingCancelTimerService extends _FakeStudyTimerService {
+  @override
+  Future<Result<Session>> cancelSession() async =>
+      Result.failure('Disk full');
+}
+
+class _GrowingSubjectRepository extends SubjectRepository {
+  final List<Subject> _subjects = [];
+
+  void add(Subject subject) => _subjects.add(subject);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.success(List.from(_subjects));
 }
 
 void main() {
@@ -1038,6 +1060,140 @@ void main() {
       // per-topic ids the breakdown was built from.
       expect(session.subjectIds, ['s1']);
       expect(session.subjectIds, isNot(contains('t1')));
+    });
+  });
+
+  group('FocusTimerScreen - timer load/cap/teardown/list (#425, #427, #429, #430)', () {
+    testWidgets('#425 due counts load on first open without interaction',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _FakeSpacedRepetitionService(
+            [_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1')]),
+      ));
+
+      final srButton = find.widgetWithText(OutlinedButton, 'Spaced Repetition');
+      expect(srButton, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(srButton).onPressed, isNotNull);
+      expect(find.text('Review due questions'), findsOneWidget);
+    });
+
+    testWidgets('#427 daily-cap warning shows exactly at the cap',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: _FakeStudyTimerService(
+            dailyCapMinutes: 120, remainingCapMinutes: 0),
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Cap Warning'), findsOneWidget);
+    });
+
+    testWidgets('#427 no warning dialog when no cap is set', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Cap Warning'), findsNothing);
+      expect(find.text('Mark Complete'), findsOneWidget);
+    });
+
+    testWidgets('#429 failed completion shows error and keeps active view',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: _FailingCompleteTimerService(),
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Mark Complete'), findsOneWidget);
+
+      await tester.tap(find.text('Mark Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Failed to save session: Disk full'), findsOneWidget);
+      expect(find.text('Mark Complete'), findsOneWidget);
+    });
+
+    testWidgets('#429 failed cancel keeps the route on back navigation',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: _FailingCancelTimerService(),
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Mark Complete'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('End focus session?'), findsOneWidget);
+
+      await tester.tap(find.text('End Session'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Failed to save session: Disk full'), findsOneWidget);
+      expect(find.text('Mark Complete'), findsOneWidget);
+    });
+
+    testWidgets('#430 subject created from hub appears after returning',
+        (tester) async {
+      final repo = _GrowingSubjectRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: repo,
+      ));
+      expect(find.text('No subjects yet'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Add Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Routed'), findsOneWidget);
+
+      repo.add(Subject(id: 's1', name: 'Biology'));
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Biology'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
     });
   });
 }
