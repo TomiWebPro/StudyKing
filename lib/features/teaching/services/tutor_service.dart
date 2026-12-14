@@ -1014,6 +1014,9 @@ class TutorService {
     final manager = _currentManager;
     if (ltm == null || manager == null) return;
     try {
+      // TutorService never initialized LongTermMemory (only MentorService did),
+      // so lesson summaries were silently discarded. init() is idempotent.
+      await ltm.init();
       final messages = ConversationMemory.fromConversationMessages(
         manager.messages,
       );

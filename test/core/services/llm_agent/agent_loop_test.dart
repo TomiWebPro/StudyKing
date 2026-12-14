@@ -166,6 +166,42 @@ class _StreamingFakeLlmService extends LlmService {
   }
 }
 
+/// Hand-written fake that yields pre-scripted raw chunks verbatim (no
+/// word-splitting), so tests can script token-level splits of `TOOL_CALL:`
+/// across SSE deltas. One entry per LLM turn.
+class _RawChunkStreamingFakeLlmService extends LlmService {
+  final List<List<String>> _scriptedTurns;
+  var _turn = 0;
+
+  _RawChunkStreamingFakeLlmService(this._scriptedTurns)
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    final chunks = _turn < _scriptedTurns.length
+        ? _scriptedTurns[_turn++]
+        : <String>['Done.'];
+    for (final chunk in chunks) {
+      yield chunk;
+    }
+  }
+}
+
 /// Streaming fake that also records per-call task token usage on a shared
 /// [LlmTaskManager], so [AgentLoop.runStream] token aggregation can be tested.
 class _TaskTrackingStreamingFakeLlmService extends _StreamingFakeLlmService {
@@ -591,6 +627,68 @@ void main() {
       expect(chunks.join(), contains('Here are the results.'));
       // Progressive: more than one chunk.
       expect(chunks.length, greaterThan(1));
+    });
+
+    test('split TOOL_CALL marker across chunks executes the tool without throwing', () async {
+      // Reproduces issue #382: the first SSE delta ends mid-marker ("TOOL")
+      // and the second completes it. The turn must not throw RangeError and
+      // the tool must run.
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL', '_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}'],
+        ['Here are the results.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, ['searchQuestions']);
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.join(), contains('Here are the results.'));
+      expect(chunks.join(), isNot(contains('An error occurred')));
+    });
+
+    test('marker split after visible text yields the text once and hides the marker', () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check. TO', 'OL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}'],
+        ['Here are the results.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, ['searchQuestions']);
+      expect(chunks.join(), contains('Let me check.'));
+      // The pre-marker text is yielded exactly once, never duplicated by the
+      // clamp that guards the already-yielded prefix.
+      expect(' ${chunks.join()} '.split('Let me check.').length - 1, 1);
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
     });
 
     test('invokes onToolCall callback for each executed tool', () async {
