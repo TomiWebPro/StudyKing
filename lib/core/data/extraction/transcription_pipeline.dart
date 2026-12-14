@@ -335,11 +335,26 @@ class TranscriptionPipeline {
     );
   }
 
+  /// Streams the audio at [url] to a temp file, aborting as soon as the
+  /// accumulated bytes exceed [maxFileSizeBytes]. Returns `null` when the
+  /// download fails or the ceiling is breached, so an oversized payload is
+  /// rejected before/while downloading — never buffered fully in memory and
+  /// only then compared. Mirrors the bounded pattern in
+  /// `WebScraper.fetchPageContent`.
   Future<String?> _downloadToTempFile(String url) async {
+    File? file;
     try {
-      final response = await _httpClient.get(Uri.parse(url));
+      final request = http.Request('GET', Uri.parse(url));
+      final response = await _httpClient.send(request);
       if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
         _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
+        return null;
+      }
+      if ((response.contentLength ?? 0) > maxFileSizeBytes) {
+        await response.stream.listen(null).cancel();
+        _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
+            'ceiling (content-length); aborting before buffering $url');
         return null;
       }
 
@@ -347,15 +362,39 @@ class TranscriptionPipeline {
       final ext = _extensionFromContentType(contentType, url);
 
       final tempDir = Directory.systemTemp;
-      final fileName = 'downloaded_audio_$ext';
+      final fileName =
+          'downloaded_audio_${DateTime.now().millisecondsSinceEpoch}$ext';
       final filePath = '${tempDir.path}/$fileName';
-      final file = File(filePath);
-      await file.writeAsBytes(response.bodyBytes);
+      file = File(filePath);
+      final sink = file.openWrite();
+      try {
+        var total = 0;
+        await for (final chunk in response.stream) {
+          total += chunk.length;
+          if (total > maxFileSizeBytes) {
+            _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
+                'ceiling while streaming; aborting $url');
+            await sink.close();
+            file = null;
+            await File(filePath).delete();
+            return null;
+          }
+          sink.add(chunk);
+        }
+        await sink.close();
+      } catch (e) {
+        await sink.close();
+        rethrow;
+      }
 
-      _logger.d('Pipeline: downloaded URL to $filePath (${response.bodyBytes.length} bytes)');
+      _logger.d('Pipeline: downloaded URL to $filePath');
+      file = null;
       return filePath;
     } catch (e) {
       _logger.w('Pipeline: failed to download URL', e);
+      if (file != null && file.existsSync()) {
+        await file.delete();
+      }
       return null;
     }
   }

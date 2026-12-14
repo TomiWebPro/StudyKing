@@ -633,6 +633,41 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.feedback));
       });
 
+      test('marks the recorded exercise unevaluable on evaluator failure',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        exerciseEvaluator.shouldReturnFailure = true;
+
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+        expect(manager.evaluatedExercises.last.result.score, equals(0.5));
+      });
+
+      test('marks the recorded exercise unevaluable on evaluator throw',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        exerciseEvaluator.shouldThrow = true;
+
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+      });
+
+      test('marks graded exercises evaluable', () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isTrue);
+      });
+
       test('preserves exercise count after evaluator error during exercise', () async {
         await manager.sendMessage('Hello').toList();
         manager.phase = ConversationPhase.exercise;

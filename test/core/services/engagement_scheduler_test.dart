@@ -498,6 +498,44 @@ class _RecordingNotificationService extends NotificationService {
   }
 }
 
+/// Notification service stub whose daily-reminder arm/cancel fails until
+/// released, used to verify a failed sync is retried on the next update
+/// instead of being cached as applied.
+class _FlakyDailyReminderNotificationService extends NotificationService {
+  final List<({int id, int hour, int minute, String? payload})>
+      dailyReminders = [];
+  final List<int> cancelledIds = [];
+  bool failArms = true;
+  bool failCancels = true;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) async {
+    if (failArms) return Result.failure('simulated arm failure');
+    dailyReminders.add(
+      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
+    );
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async {
+    if (failCancels) return Result.failure('simulated cancel failure');
+    cancelledIds.add(id);
+    return Result.success(null);
+  }
+}
+
 /// Clock stub returning a fixed instant, used to pin the
 /// scheduler's day-count arithmetic to dates around a DST
 /// transition without depending on the test process timezone.
@@ -1629,6 +1667,209 @@ void main() {
 
         expect(notif.cancelledIds, isEmpty);
         expect(notif.dailyReminders, isEmpty);
+      });
+
+      test('master switch off cancels the armed alarm instead of leaving it armed',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+        expect(notif.dailyReminders, hasLength(1));
+
+        // The master switch only hides the sub-toggles; dailyReminderEnabled
+        // stays persisted true. The sync must still disarm the alarm.
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+      });
+
+      test('master switch off at startup does not arm the alarm', () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        expect(notif.dailyReminders, isEmpty);
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+      });
+
+      test('master switch on with daily reminder on arms the alarm', () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.hour, 7);
+        expect(notif.dailyReminders.single.minute, 30);
+        expect(notif.cancelledIds, isEmpty);
+      });
+
+      test('a failed arm is retried on the next update with an unchanged spec',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        );
+
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, isEmpty);
+
+        notif.failArms = false;
+        await scheduler.updateSettings(settings);
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.hour, 8);
+        expect(notif.cancelledIds, isEmpty);
+      });
+
+      test('a failed cancel is retried on the next update with an unchanged spec',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService()
+          ..failArms = false;
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+        expect(notif.dailyReminders, hasLength(1));
+
+        final offSettings = SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: false,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        );
+        await scheduler.updateSettings(offSettings);
+        expect(notif.cancelledIds, isEmpty);
+
+        notif.failCancels = false;
+        await scheduler.updateSettings(offSettings);
+
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+        expect(notif.dailyReminders, hasLength(1));
+      });
+    });
+
+    group('evening checks', () {
+      EngagementScheduler eveningScheduler({
+        required NotificationService notificationService,
+        required SessionRepository sessionRepository,
+        MentorService? mentorService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: sessionRepository,
+          mentorService: mentorService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            eveningCheckHour: 21,
+            eveningCheckMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('evening check sends the overwork warning for a 5h study day',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        final result = await scheduler.runEveningChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, [5.0]);
+      });
+
+      test('evening check stays silent when today is under the threshold',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          sessionRepository: _TodayDurationSessionRepo(0),
+        );
+
+        final result = await scheduler.runEveningChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('morning and evening checks do not double-notify for the same day',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          mentorService: _FakeMentorService(
+            nudges: ['Wellbeing check: take a study break'],
+          ),
+        );
+
+        await scheduler.runMorningChecksNow();
+        await scheduler.runEveningChecksNow();
+
+        // The morning check owns revision/plan/weak-topic/adherence/mentor
+        // signals and the evening check owns only overwork, so both checks
+        // running yields exactly one notification per signal.
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(notif.mentorMessages, hasLength(1));
+      });
+
+      test('evening check delay lands within the next 24h', () async {
+        const config = EngagementSchedulerConfig(
+          checkHour: 9,
+          checkMinute: 0,
+          eveningCheckHour: 21,
+          eveningCheckMinute: 0,
+        );
+
+        expect(config.nextEveningCheckDelay.inSeconds, greaterThan(0));
+        expect(
+          config.nextEveningCheckDelay,
+          lessThanOrEqualTo(const Duration(days: 1)),
+        );
       });
     });
 

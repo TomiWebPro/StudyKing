@@ -120,12 +120,21 @@ class ModelListingService {
       case LlmProvider.openRouter:
         return _openRouterBaseUrl.toString().replaceAll('/v1', '');
       case LlmProvider.custom:
-        return _openRouterBaseUrl.toString().replaceAll('/v1', '');
+        // No safe default exists for a custom endpoint: returning another
+        // provider's host here would send the custom provider's key there.
+        // Callers fail closed via the guard in [fetchAvailableModels].
+        return _baseUrl;
     }
   }
 
   Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
     final activeProvider = provider ?? _provider ?? LlmProvider.openRouter;
+    // A custom provider without an explicit base URL has nowhere safe to
+    // send the request: fail without performing any HTTP call so the custom
+    // key is never transmitted to another provider's host.
+    if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
+      return Result.failure('Base URL required for custom provider');
+    }
     try {
       if(!isAllowedEndpoint(_effectiveBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
         return Result.failure('Insecure or invalid provider endpoint');
