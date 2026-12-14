@@ -31,17 +31,39 @@ class EngagementSchedulerConfig {
 
   final int checkHour;
   final int checkMinute;
+  final int eveningCheckHour;
+  final int eveningCheckMinute;
   final String studentId;
 
   const EngagementSchedulerConfig({
     this.checkHour = 9,
     this.checkMinute = 0,
+    this.eveningCheckHour = 21,
+    this.eveningCheckMinute = 0,
     this.studentId = fallbackStudentId,
   });
 
   Duration get nextCheckDelay {
     final now = DateTime.now();
     final nextCheck = DateTime(now.year, now.month, now.day, checkHour, checkMinute);
+    return nextCheck.isAfter(now)
+        ? nextCheck.difference(now)
+        : nextCheck.add(Timeouts.day).difference(now);
+  }
+
+  /// Delay until the next end-of-day check. At 21:00 today's study
+  /// duration is meaningful, so the overwork signal — which cannot fire
+  /// at the 09:00 morning check when today's total is still ~0 — is
+  /// evaluated there instead.
+  Duration get nextEveningCheckDelay {
+    final now = DateTime.now();
+    final nextCheck = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      eveningCheckHour,
+      eveningCheckMinute,
+    );
     return nextCheck.isAfter(now)
         ? nextCheck.difference(now)
         : nextCheck.add(Timeouts.day).difference(now);
@@ -76,6 +98,7 @@ class EngagementScheduler {
   final Clock _clock;
 
   Timer? _dailyTimer;
+  Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
   bool _isInitialized = false;
   int _notificationIdCounter = 1000;
@@ -134,21 +157,30 @@ class EngagementScheduler {
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
   ///
+  /// The master "study reminders" switch is part of the armed spec: it
+  /// only hides the sub-toggles in the settings UI while
+  /// [SettingsBox.dailyReminderEnabled] stays persisted `true`, so the
+  /// spec must AND the two together — otherwise flipping the master
+  /// switch off leaves a stale armed alarm behind.
+  ///
   /// Settings flow through [updateSettings] both at app startup
   /// (re-registering the alarm after a reboot cleared it) and on every
   /// settings change (so flipping the toggle on or off takes effect
   /// immediately). The last-applied reminder spec is tracked so
-  /// unrelated settings updates do not re-register the alarm.
+  /// unrelated settings updates do not re-register the alarm. The spec
+  /// is recorded only after the arm/cancel succeeds: a transient
+  /// failure leaves the previous value (or null) in place so the next
+  /// [updateSettings] with an unchanged spec retries instead of
+  /// treating the failed sync as applied.
   Future<void> _syncDailyReminderSchedule() async {
     final settings = _settingsBox;
     if (settings == null) return;
     final spec = (
-      enabled: settings.dailyReminderEnabled,
+      enabled: settings.studyRemindersEnabled && settings.dailyReminderEnabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
     );
     if (spec == _lastAppliedDailyReminder) return;
-    _lastAppliedDailyReminder = spec;
     try {
       _notificationService.setAppLocalizations(_l10n);
       final initResult = await _notificationService.init();
@@ -168,6 +200,7 @@ class EngagementScheduler {
           _logger.w(
             'Failed to schedule daily reminder: ${scheduleResult.error}',
           );
+          return;
         }
       } else {
         final cancelResult = await _notificationService.cancelNotification(
@@ -177,8 +210,10 @@ class EngagementScheduler {
           _logger.w(
             'Failed to cancel daily reminder: ${cancelResult.error}',
           );
+          return;
         }
       }
+      _lastAppliedDailyReminder = spec;
     } catch (e) {
       _logger.w('Failed to sync daily reminder schedule', e);
     }
@@ -207,6 +242,7 @@ class EngagementScheduler {
       // app starts, instead of waiting for the next daily check.
       await _sendWeeklyDigestIfDue();
       _scheduleDailyCheck();
+      _scheduleEveningCheck();
       _startLessonCheckTimer();
       return Result.success(null);
     } catch (e) {
@@ -262,14 +298,28 @@ class EngagementScheduler {
   }
 
   void _scheduleDailyCheck() {
+    _dailyTimer?.cancel();
     _dailyTimer = Timer(_config.nextCheckDelay, _runDailyChecks);
+  }
+
+  /// Arms the end-of-day timer. At 21:00 today's study duration is
+  /// meaningful, so the today-based overwork signal — which cannot fire
+  /// at the 09:00 morning check when today's total is still ~0 — is
+  /// evaluated here. The morning and evening checks evaluate disjoint
+  /// signal sets, so running both never double-notifies for one signal.
+  void _scheduleEveningCheck() {
+    _eveningTimer?.cancel();
+    _eveningTimer = Timer(_config.nextEveningCheckDelay, _runEveningChecks);
   }
 
   Future<void> _runDailyChecks() async {
     _scheduleDailyCheck();
-    await _sendNudgeNotifications(_config.studentId);
-    await _sendMentorNudges();
-    await _sendWeeklyDigestIfDue();
+    await runMorningChecksNow();
+  }
+
+  Future<void> _runEveningChecks() async {
+    _scheduleEveningCheck();
+    await runEveningChecksNow();
   }
 
   Future<void> _sendMentorNudges() async {
@@ -307,12 +357,45 @@ class EngagementScheduler {
     }
   }
 
+  /// Morning automatic check (default 09:00): revision, plan-adjustment,
+  /// weak-topic, adherence, mentor-wellbeing and weekly-digest signals.
+  /// The today-based overwork signal is intentionally excluded — at 09:00
+  /// today's study total is still ~0, so it is evaluated by the evening
+  /// check instead. Also invoked by the morning timer.
+  Future<Result<void>> runMorningChecksNow() async {
+    try {
+      await _sendRevisionNudges(_config.studentId);
+      await _sendPlanAdjustmentNudges(_config.studentId);
+      await _sendWeakTopicNudges(_config.studentId);
+      await _sendAdherenceNudges(_config.studentId);
+      await _sendMentorNudges();
+      await _sendWeeklyDigestIfDue();
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('runMorningChecksNow failed: $e');
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// End-of-day automatic check (default 21:00): evaluates the
+  /// today-based overwork signal, whose daily study total is only
+  /// meaningful once the day's sessions have happened. Also invoked by
+  /// the evening timer.
+  Future<Result<void>> runEveningChecksNow() async {
+    try {
+      await _sendOverworkNudges(_config.studentId);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('runEveningChecksNow failed: $e');
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> runDailyChecksNow() async {
     try {
-      await _sendNudgeNotifications(_config.studentId);
-      await _sendMentorNudges();
+      await runMorningChecksNow();
+      await runEveningChecksNow();
       await _checkUpcomingLessons();
-      await _sendWeeklyDigestIfDue();
       return Result.success(null);
     } catch (e) {
       _logger.w('runDailyChecksNow failed: $e');
@@ -387,14 +470,6 @@ class EngagementScheduler {
     } catch (e) {
       _logger.w('Failed to check upcoming lessons: $e');
     }
-  }
-
-  Future<void> _sendNudgeNotifications(String studentId) async {
-    await _sendOverworkNudges(studentId);
-    await _sendRevisionNudges(studentId);
-    await _sendPlanAdjustmentNudges(studentId);
-    await _sendWeakTopicNudges(studentId);
-    await _sendAdherenceNudges(studentId);
   }
 
   Future<void> _sendOverworkNudges(String studentId) async {
@@ -762,6 +837,7 @@ class EngagementScheduler {
 
   void dispose() {
     _dailyTimer?.cancel();
+    _eveningTimer?.cancel();
     _lessonCheckTimer?.cancel();
   }
 }
