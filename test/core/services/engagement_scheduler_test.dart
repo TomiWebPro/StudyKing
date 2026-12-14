@@ -42,6 +42,9 @@ class _FakeAttemptRepo extends AttemptRepository {
 }
 
 class _FakeTracker extends StudyProgressTracker {
+  bool failStats = false;
+  bool failBadges = false;
+
   _FakeTracker() : super(
     attemptRepo: _FakeAttemptRepo(),
     l10n: lookupAppLocalizations(const Locale('en')),
@@ -49,6 +52,7 @@ class _FakeTracker extends StudyProgressTracker {
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (failStats) return Result.failure('simulated stats failure');
     return Result.success({
       'accuracy': 80,
       'totalStudyTimeHours': 3.5,
@@ -66,6 +70,7 @@ class _FakeTracker extends StudyProgressTracker {
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
+    if (failBadges) return Result.failure('simulated badges failure');
     return Result.success([]);
   }
 }
@@ -73,9 +78,11 @@ class _FakeTracker extends StudyProgressTracker {
 class _FakeMasteryForScheduler extends MasteryGraphService {
   final List<MasteryState> weakTopics = [];
   final List<MasteryState> topicsNeedingReview = [];
+  bool failWeakTopics = false;
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    if (failWeakTopics) return Result.failure('simulated weak topics failure');
     return Result.success(weakTopics);
   }
 
@@ -199,6 +206,9 @@ class _RecordingSessionRepo extends SessionRepository {
   final List<Session> _saved = [];
 
   _RecordingSessionRepo(this._sessions);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
@@ -1068,6 +1078,50 @@ void main() {
         expect(result.data, contains('Weekly Digest'));
         expect(result.data, contains('questions answered'));
       });
+
+      EngagementScheduler digestScheduler({
+        required _FakeTracker tracker,
+        _FakeMasteryForScheduler? mastery,
+      }) {
+        return EngagementScheduler(
+          tracker: tracker,
+          masteryService: mastery ?? _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('returns failure when getOverallStats fails instead of an all-zero digest', () async {
+        final result = await digestScheduler(tracker: _FakeTracker()..failStats = true)
+            .getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('returns failure when getBadges fails', () async {
+        final result = await digestScheduler(tracker: _FakeTracker()..failBadges = true)
+            .getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('returns failure when getWeakTopics fails', () async {
+        final result = await digestScheduler(
+          tracker: _FakeTracker(),
+          mastery: _FakeMasteryForScheduler()..failWeakTopics = true,
+        ).getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
     });
 
     group('weekly digest delivery', () {
@@ -1086,9 +1140,10 @@ void main() {
         required NotificationService notificationService,
         required Clock clock,
         SettingsBox? settingsBox,
+        StudyProgressTracker? tracker,
       }) {
         return EngagementScheduler(
-          tracker: _FakeTracker(),
+          tracker: tracker ?? _FakeTracker(),
           masteryService: _FakeMasteryForScheduler(),
           notificationService: notificationService,
           nudgeRepository: _FakeNudgeRepository(),
@@ -1196,6 +1251,30 @@ void main() {
         await weeklyScheduler.runDailyChecksNow();
         expect(notif.attempts, 2);
       });
+
+      test('a tracker failure sends no digest, leaves the baseline unchanged, and retries', () async {
+        final failingTracker = _FakeTracker()..failStats = true;
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+          tracker: failingTracker,
+        );
+
+        // Establish the baseline, then come due while stats still fail.
+        await weeklyScheduler.runDailyChecksNow();
+        clock.advance(const Duration(days: 7));
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, isEmpty);
+
+        // Baseline was not advanced, so once the tracker recovers the very
+        // next check delivers the digest instead of waiting another week.
+        failingTracker.failStats = false;
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.weeklyDigests.single.body, contains('questions answered'));
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -1286,6 +1365,57 @@ void main() {
         expect(finalized.completed, false);
         expect(finalized.endTime, isNotNull);
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
+      });
+
+      test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {
+        final plannedMissed = Session(
+          id: 'planned-missed',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.planned,
+        );
+        final orphaned = Session(
+          id: 'orphaned-started',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.inProgress,
+        );
+        final sessionRepo = _RecordingSessionRepo([plannedMissed, orphaned]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        // Only the started orphan is finalized; the planned lesson is not
+        // saved (so it keeps `endTime == null` in storage)…
+        expect(sessionRepo.savedSessions.map((s) => s.id), ['orphaned-started']);
+        expect(sessionRepo.savedSessions.single.status, SessionStatus.cancelled);
+        expect(sessionRepo.savedSessions.single.completed, false);
+
+        // …and therefore still surfaces through the missed-lessons workflow.
+        final planner = PlannerService(sessionRepo: sessionRepo, fixedStudentId: 'test-student');
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), contains('planned-missed'));
+        final surfaced = missed.data!.singleWhere((s) => s.id == 'planned-missed');
+        expect(surfaced.status, SessionStatus.planned);
+        expect(surfaced.endTime, isNull);
       });
 
       test('leaves recent open sessions and already-finished sessions untouched', () async {
