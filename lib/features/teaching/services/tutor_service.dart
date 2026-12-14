@@ -32,6 +32,7 @@ import 'package:studyking/features/mentor/services/tools/pre_generate_lesson_too
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
+import 'package:studyking/core/data/repositories/student_profile_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -82,6 +83,7 @@ class TutorService {
   /// prompt so teaching style adapts across lessons
   /// (agent_must_read.md §7 "what learning methods work best for them").
   final LearningMethodAnalyticsService? _learningAnalytics;
+  final StudentProfileRepository? _studentProfileRepository;
   late final FeedbackAnalyzer _feedbackAnalyzer;
   LlmAgent? _llmAgent;
   ConversationManager? _currentManager;
@@ -110,6 +112,7 @@ class TutorService {
     MasteryRecorder? masteryRecorder,
     LearningMethodAnalyticsService? learningAnalytics,
     TopicRepository? topicRepository,
+    StudentProfileRepository? studentProfileRepository,
     Clock? clock,
   })  : _database = database,
         _llmService = llmService,
@@ -135,6 +138,7 @@ class TutorService {
         _masteryRecorder = masteryRecorder,
         _learningAnalytics = learningAnalytics,
         _topicRepository = topicRepository ?? TopicRepository(),
+        _studentProfileRepository = studentProfileRepository,
         _clock = clock ?? SystemClock() {
     _attachLlmAgent(llmAgent);
     _feedbackAnalyzer = FeedbackAnalyzer(_feedbackRepository);
@@ -334,6 +338,10 @@ class TutorService {
       // so the context is set before the lesson is handed off to the tutor UI.
       await _injectMasteryContext(manager, studentId, subjectId);
 
+      // Inject the evolving structured student profile (goals, methods,
+      // limits, commitments) so the tutor adapts to stated preferences.
+      await _injectStudentProfileContext(manager, studentId);
+
       // Vision Next-Term §4.3: live lessons consume pre-built plans, blocks,
       // and knowledge — not raw reasoning from scratch. When the scheduled
       // session already carries a pre-generated lesson (lessonReady +
@@ -434,6 +442,48 @@ class TutorService {
     );
     if (context != null && context.isNotEmpty) {
       manager.masteryContext = context;
+    }
+  }
+
+  /// Injects the evolving structured student profile (goals, preferred
+  /// methods, workload limits, commitments) into the tutor prompt so the
+  /// tutor adapts beyond the single `wellbeing_fatigue_level` recall used
+  /// by the mentor. Best-effort: an absent repository or a failed read
+  /// leaves the prompt unchanged.
+  Future<void> _injectStudentProfileContext(
+    ConversationManager manager,
+    String studentId,
+  ) async {
+    final repo = _studentProfileRepository;
+    if (repo == null) {
+      // Fall back to the LongTermMemory structured profile when no direct
+      // repository is wired (e.g. production path via LTM summaries).
+      final ltm = _longTermMemory;
+      if (ltm == null) return;
+      try {
+        final promptResult = await ltm.getStructuredProfilePrompt(studentId);
+        final block = promptResult.data;
+        if (block != null && block.isNotEmpty) {
+          manager.studentProfileContext = block;
+        }
+      } catch (e) {
+        _logger.w('Failed to load structured student profile for tutor', e);
+      }
+      return;
+    }
+    try {
+      final result = await repo.getProfile(studentId);
+      if (result.isFailure) {
+        _logger.w('Failed to load structured student profile for tutor',
+            result.error);
+        return;
+      }
+      final block = result.data?.toPromptBlock();
+      if (block != null && block.isNotEmpty) {
+        manager.studentProfileContext = block;
+      }
+    } catch (e) {
+      _logger.w('Failed to load structured student profile for tutor', e);
     }
   }
 

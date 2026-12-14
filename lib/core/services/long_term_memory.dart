@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:studyking/core/data/models/student_profile_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/student_profile_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -10,19 +12,30 @@ class LongTermMemory {
   static final Logger _logger = const Logger('LongTermMemory');
   final AgentMemoryStore _store;
   final PendingActionRepository _pendingActionRepo;
+  final StudentProfileService? _profileService;
   bool _initialized = false;
 
   LongTermMemory({
     AgentMemoryStore? store,
     PendingActionRepository? pendingActionRepo,
+    StudentProfileService? profileService,
   })  : _store = store ?? AgentMemoryStore(),
-        _pendingActionRepo = pendingActionRepo ?? PendingActionRepository();
+        _pendingActionRepo = pendingActionRepo ?? PendingActionRepository(),
+        _profileService = profileService;
 
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
     await _store.init();
     await _pendingActionRepo.init();
+    final service = _profileService;
+    if (service != null) {
+      try {
+        await service.init();
+      } catch (e) {
+        _logger.w('StudentProfileService.init failed during LongTermMemory.init', e);
+      }
+    }
   }
 
   Result<String?> recallFact(String studentId, String key) {
@@ -50,6 +63,7 @@ class LongTermMemory {
   Future<void> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
     await _store.storeSessionSummary(studentId, sessionId, summary);
+    await _evolveStructuredProfile(studentId, summary);
   }
 
   String? getSessionSummary(String studentId, String sessionId) {
@@ -90,6 +104,78 @@ class LongTermMemory {
     final summary = result.data!;
     await storeSessionSummary(studentId, sessionId, summary);
     return summary;
+  }
+
+  /// Evolves the structured student profile from a turn/session [summary].
+  ///
+  /// Best-effort: a missing service or a persistence failure is logged and
+  /// ignored so summary storage never fails because the profile did.
+  Future<void> _evolveStructuredProfile(String studentId, String summary) async {
+    final service = _profileService;
+    if (service == null) return;
+    if (summary.trim().isEmpty) return;
+    try {
+      final update = await service.updateFromSummary(
+        studentId: studentId,
+        summary: summary,
+      );
+      if (update.isFailure) {
+        _logger.w('Failed to evolve structured student profile for $studentId',
+            update.error);
+      }
+    } catch (e) {
+      _logger.w('Failed to evolve structured student profile for $studentId', e);
+    }
+  }
+
+  /// Derives/updates the structured profile from a free-text turn summary.
+  ///
+  /// Used by lesson and mentor flows after a summary is stored, and directly
+  /// in tests to assert the writer merges goals, methods, limits,
+  /// commitments and fatigue without an LLM round-trip.
+  Future<Result<StudentProfileModel>> updateStudentProfileFromSummary({
+    required String studentId,
+    required String summary,
+  }) async {
+    final service = _profileService;
+    if (service == null) {
+      return Result.failure('Student profile service not wired');
+    }
+    try {
+      return await service.updateFromSummary(
+        studentId: studentId,
+        summary: summary,
+      );
+    } catch (e) {
+      _logger.w('Failed to update structured student profile', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Reads the structured profile, or success with null when absent.
+  Future<Result<StudentProfileModel?>> getStructuredProfile(
+      String studentId) async {
+    final service = _profileService;
+    if (service == null) {
+      return Result.success(null);
+    }
+    try {
+      return await service.getProfile(studentId);
+    } catch (e) {
+      _logger.w('Failed to load structured student profile', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Builds the LLM-facing structured-profile prompt block, or success with
+  /// null when the profile is absent/empty.
+  Future<Result<String?>> getStructuredProfilePrompt(String studentId) async {
+    final profileResult = await getStructuredProfile(studentId);
+    if (profileResult.isFailure) {
+      return Result.failure(profileResult.error);
+    }
+    return _profileService?.buildPromptBlock(profileResult.data) ??
+        Result.success(null);
   }
 
   String _buildSummaryPrompt({
@@ -217,5 +303,16 @@ class LongTermMemory {
 
   Future<void> clearStudentMemory(String studentId) async {
     await _store.clearStudentMemory(studentId);
+    final service = _profileService;
+    if (service != null) {
+      try {
+        final clearResult = await service.clearProfile(studentId);
+        if (clearResult.isFailure) {
+          _logger.w('Failed to clear structured student profile', clearResult.error);
+        }
+      } catch (e) {
+        _logger.w('Failed to clear structured student profile', e);
+      }
+    }
   }
 }

@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
+import 'package:studyking/core/data/adapters/student_profile_adapter.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
 import 'package:studyking/features/flashcards/data/adapters/flashcard_adapters.dart';
@@ -64,6 +65,7 @@ class _CompatibleMetricAdapter extends TypeAdapter<LegacyType30> {
 /// Preserve the concrete generic argument when passing adapters to Hive.
 void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(LearningPreferenceAdapter());
+  visit(StudentProfileAdapter());
   visit(StudentAttemptAdapter());
   visit(BadgeModelAdapter());
   visit(FlashcardAdapter());

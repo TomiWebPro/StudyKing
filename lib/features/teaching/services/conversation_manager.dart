@@ -127,6 +127,13 @@ class ConversationManager {
   /// Null/empty means no pre-built lesson is loaded, so nothing is injected.
   String? lessonPlanContext;
 
+  /// Optional structured student-profile block (goals, preferred methods,
+  /// workload limits, commitments) evolved from LongTermMemory summaries.
+  /// Injected into the tutor system prompt so the tutor adapts beyond the
+  /// single `wellbeing_fatigue_level` recall used by the mentor.
+  /// Null/empty means no profile signals yet, so nothing is injected.
+  String? studentProfileContext;
+
   ConversationPhase phase = ConversationPhase.greeting;
   int exerciseCount = 0;
   int correctCount = 0;
@@ -441,6 +448,7 @@ class ConversationManager {
       confusionCount: max(_consecutiveIncorrect, _consecutiveConfusionSignals),
       masteryContext: masteryContext,
       lessonPlanContext: lessonPlanContext,
+      studentProfileContext: studentProfileContext,
       paceFeedback: paceFeedback,
       remainingMinutes: remainingMinutes,
       totalMinutes: plannedDurationMinutes,

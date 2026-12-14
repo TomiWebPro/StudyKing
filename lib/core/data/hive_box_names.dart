@@ -49,6 +49,7 @@ class HiveBoxNames {
   static const String lessonRecaps = 'lesson_recaps';
   static const String idleTasks = 'idle_tasks';
   static const String bulkIngestionJobs = 'bulk_ingestion_jobs';
+  static const String studentProfiles = 'student_profiles';
 
   /// All boxes included in a full backup (all boxes except those excluded).
   static List<String> get allBackupBoxes => [
@@ -96,6 +97,7 @@ class HiveBoxNames {
         learningPreferences,
         lessonRecaps,
         lessonFeedback,
+        studentProfiles,
       ];
 
   /// All boxes containing study data (excluding settings, profile, and internal metadata).
@@ -143,5 +145,6 @@ class HiveBoxNames {
         lessonFeedback,
         lessonRecaps,
         llmResponseCache,
+        studentProfiles,
       ];
 }

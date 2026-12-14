@@ -31,6 +31,7 @@ import 'mentor_wellbeing_service.dart';
 import 'mentor_schedule_handler.dart';
 import 'syllabus_focus_service.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/core/data/repositories/student_profile_repository.dart';
 
 class PlanProposal {
   final int days;
@@ -61,6 +62,7 @@ class MentorService {
   final LongTermMemory? _longTermMemory;
   final SyllabusFocusService? _focusService;
   final ReadinessScorer? _readinessScorer;
+  final StudentProfileRepository? _studentProfileRepository;
 
   late final MentorContextBuilder _contextBuilder;
   late final MentorWellbeingService _wellbeingService;
@@ -92,6 +94,7 @@ class MentorService {
     ReadinessScorer? readinessScorer,
     LessonRecapRepository? lessonRecapRepository,
     LearningMethodAnalyticsService? learningAnalyticsService,
+    StudentProfileRepository? studentProfileRepository,
   })  : _database = database,
         _llmService = llmService,
         _masteryService = masteryService,
@@ -109,6 +112,7 @@ class MentorService {
         _longTermMemory = longTermMemory,
         _focusService = focusService,
         _readinessScorer = readinessScorer,
+        _studentProfileRepository = studentProfileRepository,
         _memory = ConversationMemory(
           maxTurns: 50,
           sessionId: 'mentor_$studentId',
@@ -130,6 +134,7 @@ class MentorService {
       agentMemoryStore: _agent?.memory,
       lessonRecapRepository: lessonRecapRepository,
       learningAnalyticsService: learningAnalyticsService,
+      studentProfileRepository: _studentProfileRepository,
     );
     _wellbeingService = MentorWellbeingService(
       sessionRepository: _sessionRepository,

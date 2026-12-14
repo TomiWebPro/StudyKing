@@ -17,6 +17,8 @@ import 'package:studyking/features/teaching/data/repositories/lesson_recap_repos
 import 'package:studyking/features/mentor/services/tools/pre_generate_lesson_tool.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart' show topicRepositoryProvider;
+import 'package:studyking/core/providers/student_profile_providers.dart'
+    show studentProfileRepositoryProvider;
 
 final teachingModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.tutor);
@@ -82,6 +84,7 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     masteryRecorder: ref.watch(masteryRecorderProvider),
     learningAnalytics: ref.watch(learningMethodAnalyticsServiceProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
+    studentProfileRepository: ref.watch(studentProfileRepositoryProvider),
   );
 });
 

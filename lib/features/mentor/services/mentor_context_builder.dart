@@ -30,6 +30,7 @@ import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
+import 'package:studyking/core/data/repositories/student_profile_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class MentorContextBuilder {
@@ -95,6 +96,14 @@ class MentorContextBuilder {
   /// store is wired — the prompt is left unchanged (existing behaviour).
   final AgentMemoryStore? _agentMemoryStore;
 
+  /// Evolving structured student profile (goals, preferred methods, workload
+  /// limits, commitments) persisted from LongTermMemory summaries. When
+  /// present, a bounded profile block is injected alongside the single
+  /// `wellbeing_fatigue_level` recall so the mentor reasons from the full
+  /// profile rather than one fact. Null when unavailable — the prompt is
+  /// left unchanged (existing behaviour).
+  final StudentProfileRepository? _studentProfileRepository;
+
   /// Human-readable summary of the student's active syllabi, so the mentor can
   /// understand which syllabus the student is referring to when they chat.
   String get currentSyllabusContext => _currentSyllabusContext;
@@ -115,6 +124,7 @@ class MentorContextBuilder {
     ReadinessScorer? readinessScorer,
     AgentMemoryStore? agentMemoryStore,
     LessonRecapRepository? lessonRecapRepository,
+    StudentProfileRepository? studentProfileRepository,
   })  : _progressTracker = progressTracker,
         _masteryService = masteryService,
         _plannerService = plannerService,
@@ -128,6 +138,7 @@ class MentorContextBuilder {
         _readinessScorer = readinessScorer,
         _systemMonitor = systemMonitor,
         _agentMemoryStore = agentMemoryStore,
+        _studentProfileRepository = studentProfileRepository,
         _lessonRecapRepository = lessonRecapRepository;
 
   /// Upper bound on the number of per-topic readiness lines injected into the
@@ -451,6 +462,16 @@ class MentorContextBuilder {
     final wellbeingLine = _buildWellbeingLine(l10n);
     if (wellbeingLine != null) {
       buffer.writeln('$bullet$wellbeingLine');
+    }
+
+    // Structured student profile (goals, preferred methods, workload limits,
+    // commitments) evolved from LongTermMemory summaries. Extends the single
+    // fatigue recall above so the mentor reasons from the full profile.
+    // Best-effort: an absent repository or failed read leaves the prompt
+    // unchanged. LLM-facing: invariant English per AGENTS.md.
+    final profileBlock = await _loadStudentProfileBlock();
+    if (profileBlock != null && profileBlock.isNotEmpty) {
+      buffer.writeln('$bullet$profileBlock');
     }
 
     final recentResult = await _sessionRepository.getByDate(DateTime.now());
@@ -813,6 +834,28 @@ class MentorContextBuilder {
     );
     if (fatigueLevel == null || fatigueLevel.isEmpty) return null;
     return l10n.mentorContextWellbeing(fatigueLevel);
+  }
+
+  /// Loads the evolving structured student profile and formats it as a
+  /// single LLM-facing block (goals, preferred methods, workload limits,
+  /// commitments). Returns null when no repository is wired, the profile
+  /// is absent/empty, or the read fails — so the caller leaves the prompt
+  /// unchanged. Never throws.
+  Future<String?> _loadStudentProfileBlock() async {
+    final repo = _studentProfileRepository;
+    if (repo == null) return null;
+    try {
+      final result = await repo.getProfile(_plannerService.studentId);
+      if (result.isFailure) {
+        _logger.w('Failed to load student profile for mentor context',
+            result.error);
+        return null;
+      }
+      return result.data?.toPromptBlock();
+    } catch (e) {
+      _logger.w('Failed to load student profile for mentor context', e);
+      return null;
+    }
   }
 
   Future<Result<int>> _getConsecutiveStudyDays() async {

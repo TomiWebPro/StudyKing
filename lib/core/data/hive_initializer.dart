@@ -52,6 +52,8 @@ import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart'
     show LessonRecapModel;
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart'
     show TutorSession;
+import 'package:studyking/core/data/models/student_profile_model.dart'
+    show StudentProfileModel;
 
 import 'package:hive_flutter/hive_flutter.dart';
 import 'models/mastery_improvement_metric_model.dart';
@@ -114,6 +116,7 @@ class HiveInitializer {
     visit<Map>(HiveBoxNames.llmResponseCache);
     visit<LessonFeedbackModel>(HiveBoxNames.lessonFeedback);
     visit<LessonRecapModel>(HiveBoxNames.lessonRecaps);
+    visit<StudentProfileModel>(HiveBoxNames.studentProfiles);
     visit<dynamic>(HiveBoxNames.idleTasks);
     visit<dynamic>(HiveBoxNames.bulkIngestionJobs);
   }

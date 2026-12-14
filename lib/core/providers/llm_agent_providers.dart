@@ -11,6 +11,8 @@ import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
+import 'package:studyking/core/providers/student_profile_providers.dart'
+    show studentProfileServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -389,5 +391,6 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
 });
 
 final longTermMemoryProvider = Provider<LongTermMemory>((ref) {
-  return LongTermMemory();
+  final profileService = ref.watch(studentProfileServiceProvider);
+  return LongTermMemory(profileService: profileService);
 });

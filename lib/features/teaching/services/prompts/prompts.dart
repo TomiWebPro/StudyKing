@@ -82,6 +82,7 @@ class ConversationPromptSet {
     int confusionCount = 0,
     String? masteryContext,
     String? lessonPlanContext,
+    String? studentProfileContext,
     PaceFeedback? paceFeedback,
     int? remainingMinutes,
     int? totalMinutes,
@@ -138,6 +139,14 @@ class ConversationPromptSet {
     // (capped to avoid prompt bloat). LLM-facing: invariant English OK.
     if (lessonPlanContext != null && lessonPlanContext.isNotEmpty) {
       systemPrompt = '$systemPrompt\n\n$lessonPlanContext';
+    }
+    // Structured student profile (goals, preferred methods, workload limits,
+    // commitments) evolved from LongTermMemory summaries. Extends the single
+    // `wellbeing_fatigue_level` recall used by the mentor so the tutor also
+    // adapts to the student's stated goals and limits. LLM-facing: invariant
+    // English OK.
+    if (studentProfileContext != null && studentProfileContext.isNotEmpty) {
+      systemPrompt = '$systemPrompt\n\n$studentProfileContext';
     }
     // Tell the tutor how much of the student-requested class hour is left on
     // every live turn, so it paces explanations/practice to the budget instead
