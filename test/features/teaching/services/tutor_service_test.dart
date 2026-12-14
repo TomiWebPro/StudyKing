@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/database_service.dart';
@@ -212,6 +213,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> weakTopicsToReturn = [];
   int getWeakTopicsCallCount = 0;
   String? lastGetWeakTopicsStudentId;
+  bool shouldFailRecordAttempt = false;
 
   FakeMasteryGraphService();
 
@@ -244,6 +246,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
       'confidence': confidence,
       'timeSpentMs': timeSpentMs,
     });
+    if (shouldFailRecordAttempt) {
+      return Result.failure('Simulated mastery write failure');
+    }
     return Result.success(null);
   }
 }
@@ -2460,6 +2465,40 @@ void main() {
 
         expect(masteryService.recordedAttempts.length, equals(1));
         expect(masteryService.recordedAttempts.first['isCorrect'], isFalse);
+      });
+
+      test('logs a warning when the lesson mastery write fails', () async {
+        masteryService.shouldFailRecordAttempt = true;
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final manager = await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            localeName: 'en',
+          );
+          await manager.sendMessage('Hello').toList();
+
+          manager.recordCorrectAnswer();
+
+          final result = await tutorService.endLesson();
+
+          // Best-effort teardown: lesson end still succeeds, but the failed
+          // mastery write must be logged rather than silently discarded.
+          expect(result.isSuccess, isTrue);
+          expect(masteryService.recordedAttempts.length, equals(1));
+          final joined = logs.join('\n');
+          expect(joined,
+              contains('Failed to record lesson mastery attempt'));
+          expect(joined, contains('Simulated mastery write failure'));
+        } finally {
+          debugPrint = originalDebugPrint;
+        }
       });
     });
 
