@@ -512,46 +512,25 @@ class IdleExecutor {
   @visibleForTesting
   Future<void> processNext() => _tryExecuteNext();
 
-  Future<void> _tryExecuteNext() async {
-    if (_isExecuting) return;
-    final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
-    if (next == null) return;
-
-    // Vision Next-Term §4.2 quiet-hours: defer ALL off-period prep tasks when
-    // the student has configured a quiet-hours window and the current time is
-    // within it. This prevents notifications, network traffic, and CPU use
-    // during sleep hours - not just heavy tasks (a light task at 2am is still
-    // disruptive). The check is delegated to the injected callback so tests
-    // can supply a fake clock deterministically.
-    if (_shouldDeferForQuietHours != null &&
-        _shouldDeferForQuietHours(DateTime.now())) {
-      _logger.d(
-        'Deferring task "${next.description}" - within quiet hours',
-      );
-      _markDeferred(next, PrepDeferralReason.quietHours);
-      return;
-    }
-
+  /// Per-task deferral gate: returns why [task] must wait, or `null` when it
+  /// may run now. Quiet hours is deliberately NOT part of this helper — it is
+  /// a global gate evaluated once for the whole queue in [_tryExecuteNext].
+  PrepDeferralReason? _deferralReasonFor(IdleTask task) {
     // Vision Next-Term §4.3: heavy off-period prep must defer when the device
     // is stressed (CPU > 80%, battery < 20%, battery-saver on). The task is
     // left in the queue and retried on the next poll / enqueue.
-    if (next.requiresHeavy && _systemMonitor != null && !_systemMonitor.canRunHeavyPrepNow) {
-      _logger.w(
-        'Deferring heavy prep task "${next.description}" - system under load',
-      );
-      _markDeferred(next, PrepDeferralReason.systemLoad);
-      return;
+    if (task.requiresHeavy &&
+        _systemMonitor != null &&
+        !_systemMonitor.canRunHeavyPrepNow) {
+      return PrepDeferralReason.systemLoad;
     }
 
     // Vision Next-Term §4.2: per-subject opt-in. A student may disable prep for
     // a specific syllabus in Settings; such tasks are deferred (never executed,
-    // no tokens spent) and logged so they surface as "subject disabled by
-    // student" instead of silently burning budget. The check happens before the
-    // task is registered on [LlmTaskManager], so a disabled-subject task never
-    // appears as a running/failed prep job. Uses the reactive preparation gate
-    // when present (fresh predicates from async-loaded budget), falling back
-    // to the injection-time callback for deterministic test fakes.
-    final subjectId = next.subjectId;
+    // no tokens spent). Uses the reactive preparation gate when present (fresh
+    // predicates from async-loaded budget), falling back to the injection-time
+    // callback for deterministic test fakes.
+    final subjectId = task.subjectId;
     bool? subjectBlocked;
     if (subjectId != null) {
       PreparationGate? effectiveGate = _preparationGate;
@@ -559,73 +538,141 @@ class IdleExecutor {
       // gate via PreparationGate.current will have it picked up here.
       effectiveGate ??= PreparationGate.current;
       if (effectiveGate != null) {
-        subjectBlocked = !effectiveGate.currentState.isPrepEnabledForSubject(subjectId);
-      } else {
         subjectBlocked =
-            _isPrepEnabledForSubject != null && !_isPrepEnabledForSubject(subjectId);
+            !effectiveGate.currentState.isPrepEnabledForSubject(subjectId);
+      } else {
+        subjectBlocked = _isPrepEnabledForSubject != null &&
+            !_isPrepEnabledForSubject(subjectId);
       }
     }
-    if (subjectBlocked == true) {
-      _logger.d(
-        'Deferring task "${next.description}" - subject "$subjectId" prep disabled by student',
-      );
-      _markDeferred(next, PrepDeferralReason.subjectDisabled);
-      return;
-    }
+    if (subjectBlocked == true) return PrepDeferralReason.subjectDisabled;
 
     // Vision Next-Term §4.2/§4.4: prep-budget gate. Before creating the parent
     // [LlmTask] on [LlmTaskManager], consult [PrepBudgetService.canSpend] with
-    // the task's pre-run token estimate. When the category cap is exhausted the
-    // task is left in the queue (status `queued`, never `running`/`failed`) and
-    // retried on the next poll - so the student sees a deferred task that
-    // resumes when the budget window resets, rather than a failure that
-    // requires manual retry. Only applies when the task's [IdleTask.taskType]
-    // maps to a recognised [PrepCategory]; non-prep background tasks skip this
-    // gate entirely (they carry `taskType: 'background'` which maps to
-    // [PrepCategory.background], so they are still covered by the cap).
-    if (_prepBudgetService != null && next.taskType != null) {
+    // the task's pre-run token estimate. Only applies when the task's
+    // [IdleTask.taskType] maps to a recognised [PrepCategory]; tasks that carry
+    // no estimate skip the gate (legacy/background callers).
+    if (_prepBudgetService != null && task.taskType != null) {
       final category = PrepCategory.values.firstWhere(
-        (c) => c.taskTypeKey == next.taskType,
+        (c) => c.taskTypeKey == task.taskType,
         orElse: () => PrepCategory.background,
       );
-      final estimatedTokens = next.estimatedInputTokens + next.estimatedOutputTokens;
+      final estimatedTokens =
+          task.estimatedInputTokens + task.estimatedOutputTokens;
       if (estimatedTokens > 0 &&
           !_prepBudgetService.canSpend(category, estimatedTokens)) {
-        _logger.d(
-          'Deferring task "${next.description}" - ${category.taskTypeKey} budget exhausted '
-          '(${_prepBudgetService.remainingFor(category)} tokens remaining; '
-          'estimated $estimatedTokens needed, will retry on next poll)',
-        );
-        _markDeferred(next, PrepDeferralReason.budgetExhausted);
-        return;
+        return PrepDeferralReason.budgetExhausted;
       }
     }
+    return null;
+  }
 
-    // Vision Next-Term §4.1: the executable closure cannot be serialised to
-    // Hive, so tasks restored from persistence arrive here with `taskFn == null`.
-    // Consult the optional [TaskReconstructor] to rebuild the closure from the
-    // task's taskType/feature (+ jobId/payload). When no reconstructor can
-    // reattach a closure the task is drained as a no-op (logged at `d`) so it
-    // does not clog the queue; an owning service that can reconstruct the
-    // closure keeps the task runnable across restarts.
-    if (next.taskFn == null) {
-      final closure = _taskReconstructor?.call(next);
-      if (closure == null) {
-        _logger.d(
-          'Idle task "${next.description}" has no reconstructable closure '
-          '(feature=${next.feature}, taskType=${next.taskType}, '
-          'jobId=${next.jobId}); draining as no-op',
-        );
-        next.isCompleted = true;
-        _persist();
-        _notify();
-        return;
+  /// Re-attaches the executable closure for a task restored from persistence
+  /// (Vision Next-Term §4.1: the closure must be rebuilt from taskType/feature,
+  /// never serialised). Returns true when [task] is executable afterwards.
+  /// When no reconstructor can rebuild the closure the task is drained as a
+  /// completed no-op (logged at `d`) so it never clogs the queue, and false is
+  /// returned so the caller can keep scanning for runnable work.
+  bool _attachClosure(IdleTask task) {
+    if (task.taskFn != null) return true;
+    final closure = _taskReconstructor?.call(task);
+    if (closure == null) {
+      _logger.d(
+        'Idle task "${task.description}" has no reconstructable closure '
+        '(feature=${task.feature}, taskType=${task.taskType}, '
+        'jobId=${task.jobId}); draining as no-op',
+      );
+      task.isCompleted = true;
+      _persist();
+      _notify();
+      return false;
+    }
+    // The reconstructor returns the closure directly (a pure lookup); attach
+    // it so the normal execution path below runs the restored task.
+    task.taskFn = closure;
+    return true;
+  }
+
+  Future<void> _tryExecuteNext() async {
+    if (_isExecuting) return;
+    // Snapshot: execution mutates task flags, so iterate over a copy.
+    final waiting =
+        _queue.where((t) => !t.isCompleted && !t.isRunning).toList();
+    if (waiting.isEmpty) return;
+
+    // Vision Next-Term §4.2 quiet-hours: defer ALL off-period prep tasks when
+    // the student has configured a quiet-hours window and the current time is
+    // within it. This prevents notifications, network traffic, and CPU use
+    // during sleep hours - not just heavy tasks (a light task at 2am is still
+    // disruptive). The check is delegated to the injected callback so tests
+    // can supply a fake clock deterministically. Global: no per-task gate can
+    // clear while the window is active, so every waiting task is marked and
+    // the poll exits.
+    if (_shouldDeferForQuietHours != null &&
+        _shouldDeferForQuietHours(DateTime.now())) {
+      _logger.d(
+        'Deferring ${waiting.length} task(s) - within quiet hours',
+      );
+      for (final task in waiting) {
+        _markDeferred(task, PrepDeferralReason.quietHours);
       }
-      // The reconstructor returns the closure directly (a pure lookup); attach
-      // it so the normal execution path below runs the restored task.
-      next.taskFn = closure;
+      return;
     }
 
+    // Head-of-line fix: a deferred task must not starve the rest of the
+    // shared queue (every producer shares one IdleExecutor). Evaluate the
+    // per-task gates for each waiting task in order; record the reason and
+    // continue on deferral, and execute the first runnable task.
+    for (final candidate in waiting) {
+      final reason = _deferralReasonFor(candidate);
+      if (reason != null) {
+        final message =
+            'Deferring task "${candidate.description}" (${reason.name})';
+        if (reason == PrepDeferralReason.systemLoad) {
+          _logger.w(message);
+        } else {
+          _logger.d(message);
+        }
+        _markDeferred(candidate, reason);
+        continue;
+      }
+      if (!_attachClosure(candidate)) continue;
+      await _executeTask(candidate);
+      return;
+    }
+  }
+
+  /// Runs one specific waiting task immediately — the portal's per-card
+  /// "try now" action for a student who wants to resume one deferred prep job
+  /// instead of waiting for the polling timer to fire. Gates still apply:
+  /// while a gate defers the task it stays queued with its reason. No-op for
+  /// an unknown, running or completed id, and while another task is executing
+  /// (the poll will pick the task up).
+  Future<void> retryTaskNow(String taskId) async {
+    if (_isExecuting) return;
+    IdleTask? target;
+    for (final task in _queue) {
+      if (task.id == taskId) {
+        target = task;
+        break;
+      }
+    }
+    if (target == null || target.isCompleted || target.isRunning) return;
+    if (_shouldDeferForQuietHours != null &&
+        _shouldDeferForQuietHours(DateTime.now())) {
+      _markDeferred(target, PrepDeferralReason.quietHours);
+      return;
+    }
+    final reason = _deferralReasonFor(target);
+    if (reason != null) {
+      _markDeferred(target, reason);
+      return;
+    }
+    if (!_attachClosure(target)) return;
+    await _executeTask(target);
+  }
+
+  Future<void> _executeTask(IdleTask next) async {
     _isExecuting = true;
     next.isRunning = true;
     // Every gate passed: the task is no longer deferred, so the portal must

@@ -538,7 +538,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 children: [
                   if (task.deferredReason != null)
                     TextButton.icon(
-                      onPressed: queue.retryNow,
+                      onPressed: () => queue.retryNow(task.id),
                       icon: const Icon(Icons.play_arrow, size: 18),
                       label: Text(l10n.prepTryNow),
                     ),

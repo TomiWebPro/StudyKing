@@ -107,6 +107,36 @@ void main() {
           reason: 'a running task leaves the queued section');
     });
 
+    test('try now with a task id runs only the requested card', () async {
+      var quietHours = true;
+      var headRan = false;
+      var secondRan = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      await executor.enqueue('head job', () async {
+        headRan = true;
+      });
+      await executor.enqueue('second job', () async {
+        secondRan = true;
+      });
+      expect(service.queuedTasks, hasLength(2));
+      final secondId = service.queuedTasks[1].id;
+
+      quietHours = false;
+      await service.retryNow(secondId);
+
+      expect(secondRan, isTrue);
+      expect(headRan, isFalse,
+          reason: 'per-card try now must not run the head instead');
+      expect(service.queuedTasks, hasLength(1));
+      expect(service.queuedTasks.single.description, 'head job');
+    });
+
     test('dispose stops listening to the executors', () async {
       final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
       addTearDown(executor.dispose);
