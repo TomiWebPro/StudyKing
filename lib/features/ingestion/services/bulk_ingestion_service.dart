@@ -244,6 +244,14 @@ class BulkIngestionService extends ChangeNotifier {
   /// Base delay (seconds) for exponential backoff on retry.
   static const int retryBaseDelaySeconds = 1;
 
+  /// Pre-run token estimates stamped on every enqueued `pdf_ingestion`
+  /// idle task so the executor's prep-budget gate can check the category
+  /// cap before work starts (issue #884). Aligned with
+  /// `IngestPdfToKbTool`'s estimates (10k input / 2k output) for the same
+  /// pipeline work.
+  static const int estimatedIngestionInputTokens = 10000;
+  static const int estimatedIngestionOutputTokens = 2000;
+
   final List<BulkIngestionJob> _jobs = [];
 
   List<BulkIngestionJob> get jobs => List.unmodifiable(_jobs);
@@ -402,6 +410,8 @@ class BulkIngestionService extends ChangeNotifier {
         feature: PrepCategory.pdfIngestion.taskTypeKey,
         taskType: PrepCategory.pdfIngestion.taskTypeKey,
         subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+        estimatedInputTokens: estimatedIngestionInputTokens,
+        estimatedOutputTokens: estimatedIngestionOutputTokens,
         jobId: job.id,
       );
     }
@@ -512,6 +522,8 @@ class BulkIngestionService extends ChangeNotifier {
             feature: PrepCategory.pdfIngestion.taskTypeKey,
             taskType: PrepCategory.pdfIngestion.taskTypeKey,
             subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+            estimatedInputTokens: estimatedIngestionInputTokens,
+            estimatedOutputTokens: estimatedIngestionOutputTokens,
             jobId: job.id,
           );
         },
@@ -544,6 +556,8 @@ class BulkIngestionService extends ChangeNotifier {
       feature: PrepCategory.pdfIngestion.taskTypeKey,
       taskType: PrepCategory.pdfIngestion.taskTypeKey,
       subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+      estimatedInputTokens: estimatedIngestionInputTokens,
+      estimatedOutputTokens: estimatedIngestionOutputTokens,
       jobId: job.id,
     );
     _persistJobs();

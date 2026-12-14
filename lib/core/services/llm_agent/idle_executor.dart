@@ -140,9 +140,11 @@ class IdleTask {
   /// Pre-run token estimate supplied by the enqueuing [PrepTool] so the
   /// [IdleExecutor] budget gate can consult
   /// [PrepBudgetService.canSpend] *before* creating the parent
-  /// [LlmTask] on [LlmTaskManager]. When both are zero (the default)
-  /// the gate is skipped - tasks that carry no estimate are assumed to
-  /// be non-prep background work.
+  /// [LlmTask] on [LlmTaskManager]. When both are zero (the default) the
+  /// estimate-based category-cap check is skipped, but the prep-budget
+  /// master switch ("Prepare while I'm away") is still enforced: a
+  /// zero-estimate prep task defers whenever the switch is off
+  /// (issue #884).
   final int estimatedInputTokens;
   final int estimatedOutputTokens;
 
@@ -293,6 +295,11 @@ class IdleExecutor {
   // In-flight init future: lets tests await the fire-and-forget init() that
   // owning providers/factories invoke. Null until the first init() call.
   Future<void>? _initFuture;
+  // True once the in-flight init has finished (successfully or not).
+  // enqueue/execution only await the init future while it is still pending
+  // (issue #894), so the common no-init / init-done paths keep their
+  // synchronous behaviour.
+  bool _initDone = false;
   // Trailing save future: serialises box writes so overlapping mutations
   // cannot interleave their clear/put sequences (mirrors LlmTaskManager).
   Future<void> _saveChain = Future<void>.value();
@@ -365,6 +372,8 @@ class IdleExecutor {
         'persistence disabled for this instance',
         e,
       );
+    } finally {
+      _initDone = true;
     }
   }
 
@@ -405,28 +414,48 @@ class IdleExecutor {
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    _queue.clear();
+    // Merge restored tasks by id instead of clearing the live queue
+    // (issue #894): init() is fire-and-forget, so tasks may already have
+    // been enqueued — or be running — while the box was opening. Those
+    // live tasks must survive the restore. A live task wins over a
+    // persisted snapshot with the same id because it carries the
+    // executable closure (and may currently be running).
+    final knownIds = {for (final task in _queue) task.id};
+    var restoredCount = 0;
     for (final entry in box.values) {
       if (entry is Map) {
         try {
-          _queue.add(IdleTask.fromPersistJson(Map<String, dynamic>.from(entry)));
+          final restored =
+              IdleTask.fromPersistJson(Map<String, dynamic>.from(entry));
+          if (knownIds.contains(restored.id)) continue;
+          _queue.add(restored);
+          knownIds.add(restored.id);
+          restoredCount++;
         } catch (e) {
           _logger.w('Failed to restore an idle task from box', e);
         }
       }
     }
-    if (_queue.isNotEmpty) {
-      _logger.d('Restored ${_queue.length} idle task(s) from persistence');
+    if (restoredCount > 0) {
+      // Oldest first, so work persisted by a previous process runs before
+      // tasks enqueued while the box was opening (FIFO by enqueue time).
+      _queue.sort((a, b) {
+        final byCreatedAt = a.createdAt.compareTo(b.createdAt);
+        return byCreatedAt != 0 ? byCreatedAt : a.id.compareTo(b.id);
+      });
+      _logger.d('Restored $restoredCount idle task(s) from persistence');
     }
     // Restore the monotonic counter from the highest stored id so newly
     // generated ids never collide with restored ones across a restart
-    // (mirrors LlmTaskManager._loadFromBox).
+    // (mirrors LlmTaskManager._loadFromBox). Never move the counter
+    // backwards: tasks enqueued before/during init may already have used
+    // higher ids.
     if (_queue.isNotEmpty) {
       final maxId = _queue.map((t) {
         final parts = t.id.split('_');
         return parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
       }).fold(0, (a, b) => a > b ? a : b);
-      _counter = maxId;
+      if (maxId > _counter) _counter = maxId;
     }
   }
 
@@ -518,6 +547,12 @@ class IdleExecutor {
     String? jobId,
     String? payload,
   }) async {
+    // If the fire-and-forget init() is still opening the box, wait for the
+    // restore before touching the queue so this task cannot be wiped (or
+    // overtaken) by it (issue #894). No-op when init was never called or
+    // has already finished.
+    final pendingInit = _initFuture;
+    if (pendingInit != null && !_initDone) await pendingInit;
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -547,6 +582,10 @@ class IdleExecutor {
     String? jobId,
     String? payload,
   }) async {
+    // Same init-pending guard as [enqueue] (issue #894): never touch the
+    // queue while the restore is still in flight.
+    final pendingInit = _initFuture;
+    if (pendingInit != null && !_initDone) await pendingInit;
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -575,6 +614,13 @@ class IdleExecutor {
   Future<void> processNext() => _tryExecuteNext();
 
   Future<void> _tryExecuteNext() async {
+    if (_disposed || _isExecuting) return;
+    // Never pick work while the init restore is still in flight: restored
+    // (older) tasks must enter the queue before anything is picked, so
+    // FIFO order is preserved (issue #894). No-op once init has finished
+    // or was never called.
+    final pendingInit = _initFuture;
+    if (pendingInit != null && !_initDone) await pendingInit;
     if (_disposed || _isExecuting) return;
     final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
     if (next == null) return;
@@ -646,6 +692,13 @@ class IdleExecutor {
     // maps to a recognised [PrepCategory]; non-prep background tasks skip this
     // gate entirely (they carry `taskType: 'background'` which maps to
     // [PrepCategory.background], so they are still covered by the cap).
+    //
+    // The master switch ("Prepare while I'm away") is enforced independently
+    // of the estimate (issue #884): when it is off the task defers even if it
+    // carries no token estimate, instead of spending unbudgeted tokens. The
+    // estimate-based cap check still only applies when an estimate was
+    // supplied, so a zero-estimate task on an enabled budget is not blocked
+    // by an exhausted cap it never declared against.
     if (_prepBudgetService != null && next.taskType != null) {
       final prepBudgetService = _prepBudgetService!;
       final category = PrepCategory.values.firstWhere(
@@ -653,13 +706,16 @@ class IdleExecutor {
         orElse: () => PrepCategory.background,
       );
       final estimatedTokens = next.estimatedInputTokens + next.estimatedOutputTokens;
-      if (estimatedTokens > 0 &&
-          !prepBudgetService.canSpend(category, estimatedTokens)) {
-        _logger.d(
-          'Deferring task "${next.description}" - ${category.taskTypeKey} budget exhausted '
-          '(${prepBudgetService.remainingFor(category)} tokens remaining; '
-          'estimated $estimatedTokens needed, will retry on next poll)',
-        );
+      if (!prepBudgetService.isEnabled ||
+          (estimatedTokens > 0 &&
+              !prepBudgetService.canSpend(category, estimatedTokens))) {
+        final reason = prepBudgetService.isEnabled
+            ? '${category.taskTypeKey} budget exhausted '
+                '(${prepBudgetService.remainingFor(category)} tokens remaining; '
+                'estimated $estimatedTokens needed, will retry on next poll)'
+            : 'prep master switch off (Prepare while I\'m away disabled; '
+                'estimated $estimatedTokens tokens, will retry on next poll)';
+        _logger.d('Deferring task "${next.description}" - $reason');
         _markDeferred(next, PrepDeferralReason.budgetExhausted);
         return;
       }
