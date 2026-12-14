@@ -23,6 +23,7 @@ import 'package:studyking/features/dashboard/presentation/widgets/export_section
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:studyking/features/planner/presentation/widgets/plan_auto_adaptation_card.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -685,6 +686,19 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Study Dashboard'), findsOneWidget);
+      });
+
+      testWidgets('shows the plan auto-adaptation card', (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: FakeTopicRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(PlanAutoAdaptationCard), findsOneWidget);
       });
     });
 

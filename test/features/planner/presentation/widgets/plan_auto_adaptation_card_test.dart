@@ -74,11 +74,14 @@ class _AlwaysProposeService extends PlanAutoAdaptationService {
   }
 }
 
-/// Records redistribute calls instead of touching Hive-backed plan storage.
+/// Records primitive calls instead of touching Hive-backed plan storage.
 class _RecordingPlannerNotifier extends PlannerNotifier {
   int redistributeCalls = 0;
   int? lastMissedMinutes;
   String? lastStrategy;
+  int regenerateCalls = 0;
+  int extendCalls = 0;
+  int? lastExtendDays;
 
   _RecordingPlannerNotifier()
       : super(PlannerService(fixedStudentId: 'student-1'));
@@ -92,6 +95,47 @@ class _RecordingPlannerNotifier extends PlannerNotifier {
     redistributeCalls++;
     lastMissedMinutes = missedMinutes;
     lastStrategy = strategy;
+  }
+
+  @override
+  Future<void> regenerateFromAdherence(AppLocalizations l10n) async {
+    regenerateCalls++;
+  }
+
+  @override
+  Future<void> extendPlan(int extraDays, AppLocalizations l10n) async {
+    extendCalls++;
+    lastExtendDays = extraDays;
+  }
+}
+
+class _AlwaysRegenerateService extends PlanAutoAdaptationService {
+  _AlwaysRegenerateService() : super();
+
+  @override
+  Future<Result<PlanAutoProposal?>> buildProposal({
+    deviation,
+    int missedMinutes = 0,
+    int missedLessonsCount = 0,
+    int? daysSinceLastActivity,
+  }) async {
+    return Result.success(const PlanAutoProposal(
+      kind: PlanAutoProposalKind.regenerate,
+      missedMinutes: 0,
+      missedDays: 0,
+      strategy: 'regenerate',
+      reasonCode: 'lowAdherence',
+    ));
+  }
+}
+
+class _ThrowingConfirmService extends _AlwaysProposeService {
+  @override
+  Future<Result<bool>> confirmProposal(
+    String token,
+    PlanAutoProposal proposal,
+  ) async {
+    throw Exception('confirm exploded');
   }
 }
 
@@ -256,6 +300,73 @@ void main() {
       await tester.pump();
 
       expect(find.byType(SnackBar), findsOneWidget);
+    });
+
+    testWidgets('confirming a regenerate proposal runs regenerate primitive',
+        (tester) async {
+      final notifier = _RecordingPlannerNotifier();
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_AlwaysRegenerateService()),
+          plannerProvider.overrideWith((ref) => notifier),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Regenerate Plan'), findsOneWidget);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      expect(notifier.regenerateCalls, 1);
+      expect(find.text('Confirm'), findsNothing);
+    });
+
+    testWidgets('confirming an extend proposal runs extend primitive',
+        (tester) async {
+      final notifier = _RecordingPlannerNotifier();
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_AlwaysExtendService()),
+          plannerProvider.overrideWith((ref) => notifier),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      expect(notifier.extendCalls, 1);
+      expect(notifier.lastExtendDays, 9);
+      expect(find.text('Confirm'), findsNothing);
+    });
+
+    testWidgets('a throwing confirm is caught and proposal stays actionable',
+        (tester) async {
+      await tester.pumpWidget(_buildApp(
+        const SizedBox.shrink(),
+        [
+          ..._baseOverrides(),
+          planAutoAdaptationServiceProvider
+              .overrideWithValue(_ThrowingConfirmService()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      // Behavioral: the failure is logged/caught in _confirm, the proposal
+      // is not dismissed, and the button is re-enabled for a retry.
+      expect(find.text('Confirm'), findsOneWidget);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm'), findsOneWidget);
     });
 
     testWidgets('shows extend label for absence proposals', (tester) async {

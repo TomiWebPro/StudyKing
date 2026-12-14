@@ -1,9 +1,19 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/features/planner/presentation/planner_screen.dart';
+import 'package:studyking/features/planner/presentation/widgets/plan_auto_adaptation_card.dart';
+import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'planner_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
@@ -697,6 +707,79 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.smart_toy_outlined).evaluate().length, greaterThanOrEqualTo(0));
+    });
+
+    testWidgets(
+        'mounts auto-adaptation card with service studentId when no fixed id',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final planRepo = FakePlanRepository();
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime.now(),
+        dailyPlans: [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        planDurationDays: 30,
+        targetMinutesPerDay: 60.0,
+        targetQuestionsPerDay: 10,
+      );
+      await planRepo.savePlan(existingPlan);
+
+      final svc = PlannerService(
+        planRepo: planRepo,
+        masteryService: MasteryGraphService(),
+        repository: FakeMasteryGraphRepository(),
+        topicRepository: FakeTopicRepository(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planContextRepo: FakePlanContextRepository(),
+        planService: PersonalLearningPlanService(
+          repository: FakeMasteryGraphRepository(),
+          topicRepository: FakeTopicRepository(),
+          planRepository: planRepo,
+        ),
+        fixedStudentId: 'test-student',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            plannerServiceProvider.overrideWith((ref) => svc),
+            subjectRepositoryProvider
+                .overrideWith((ref) => FakeSubjectRepository()),
+            topicRepositoryProvider
+                .overrideWith((ref) => FakeTopicRepository()),
+          ],
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: Locale('en'),
+            home: PlannerScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The tab receives no fixedStudentId, so the card's studentId must
+      // come from plannerServiceProvider (the fallback branch).
+      expect(find.byType(PlanAutoAdaptationCard), findsOneWidget);
     });
   });
 }
