@@ -1071,6 +1071,26 @@ void main() {
         expect(result.error, 'save failed');
       });
 
+      test('startSession aborts when cancelling the previous session fails',
+          () async {
+        final first = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(1000);
+        failingSaveRepo.failOnSave = true;
+
+        final result = await failingSaveService.startSession(
+          plannedDurationMinutes: 30,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'save failed');
+        // The old session stays current with its elapsed time intact;
+        // the new session must not overwrite it.
+        expect(failingSaveService.currentSession!.id, first.id);
+        expect(failingSaveService.elapsedMs, 1000);
+      });
+
       test('completeSession does not fire onSessionComplete callbacks when save fails',
           () async {
         final calls = <Session>[];
