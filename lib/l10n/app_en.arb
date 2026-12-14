@@ -993,6 +993,10 @@
   "@retry": {
     "description": "Button label to retry an operation"
   },
+  "retryNotAllowed": "Cannot retry this task — only failed tasks can be retried",
+  "@retryNotAllowed": {
+    "description": "Message shown when a task retry is refused because the task did not fail"
+  },
   "signOutConfirmation": "Are you sure you want to sign out?",
   "@signOutConfirmation": {
     "description": "Confirmation text for sign out"

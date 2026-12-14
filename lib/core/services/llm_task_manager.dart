@@ -138,10 +138,28 @@ class LlmTaskManager {
     final box = _box;
     if (box == null || !box.isOpen) return;
     _tasks.clear();
+    var reconciled = 0;
     for (final entry in box.values) {
       if (entry is Map) {
-        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+        var task = LlmTask.fromJson(Map<String, dynamic>.from(entry));
+        if (task.status == LlmTaskStatus.running) {
+          // No in-process work can still be running after a restart: the
+          // persisted state is stale, so mark it failed instead of leaving
+          // it active forever. Queued tasks stay queued - they are still
+          // legitimate pending work.
+          task = task.copyWith(
+            status: LlmTaskStatus.failed,
+            endTime: DateTime.now(),
+            error: 'interrupted by restart',
+          );
+          reconciled++;
+        }
+        _tasks.add(task);
       }
+    }
+    if (reconciled > 0) {
+      _logger.w('Reconciled $reconciled task(s) left running at shutdown; marked as failed');
+      _persist();
     }
     if (_tasks.isNotEmpty) {
       final maxId = _tasks.map((t) {
@@ -264,10 +282,19 @@ class LlmTaskManager {
     return completer;
   }
 
+  /// Requeues the work described by [taskId] as a new queued task and returns
+  /// the new task id. Only failed tasks can be retried: the manager is a
+  /// ledger with no handle on the original operation, so re-running other
+  /// states would duplicate live work. Returns '' when the task does not
+  /// exist or is not failed.
   String retryTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return '';
     final oldTask = _tasks[idx];
+    if (oldTask.status != LlmTaskStatus.failed) {
+      _logger.w('Cannot retry task ${oldTask.id} with status ${oldTask.status.name}; only failed tasks can be retried');
+      return '';
+    }
     return createTask(
       feature: oldTask.feature,
       modelId: oldTask.modelId,

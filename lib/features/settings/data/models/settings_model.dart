@@ -161,6 +161,13 @@ class LLMSettingsModel extends ChangeNotifier {
 
   void setModelPricing(String modelId, ModelPrice pricing) {
     _modelPricing[modelId] = pricing;
+    // Keep usage metering honest: the meter resolves cost per model id,
+    // so every learned price must also reach the shared resolver.
+    ModelCostResolver.registerRate(
+      modelId,
+      inputPerMillion: pricing.inputPrice,
+      outputPerMillion: pricing.outputPrice,
+    );
     _lastCost = pricing.toString();
     notifyListeners();
   }

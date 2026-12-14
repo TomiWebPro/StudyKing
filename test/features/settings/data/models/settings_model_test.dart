@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -487,6 +488,15 @@ void main() {
         model.setModelPricing('test-model', updatedPricing);
         expect(model.modelPricing.length, 1);
         expect(model.modelPricing['test-model'], updatedPricing);
+      });
+
+      test('setModelPricing registers the rate for usage cost resolution', () {
+        final model = LLMSettingsModel();
+        model.setModelPricing('wired-model', testPricing);
+
+        expect(ModelCostResolver.hasRate('wired-model'), isTrue);
+        expect(ModelCostResolver.costFor('wired-model', 1000000, 0), closeTo(testPricing.inputPrice, 1e-9));
+        ModelCostResolver.clearRates();
       });
     });
 
