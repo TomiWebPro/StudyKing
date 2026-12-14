@@ -122,6 +122,50 @@ void main() {
       expect(result.error, contains('l10n not initialized'));
     });
 
+    test(
+        'setAppLocalizations after a localization-less init creates channels '
+        'and unblocks show calls (startup ordering regression)', () async {
+      final methods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          methods.add(methodCall.method);
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      // Startup order on master: init() runs before l10n is available, so no
+      // channels are created.
+      final service = NotificationService();
+      await service.init();
+      expect(
+        methods.any((m) => m.contains('Channel')),
+        isFalse,
+        reason: 'no channels without l10n',
+      );
+
+      // Late l10n arrival must retry channel creation and unblock shows.
+      service.setAppLocalizations(AppLocalizationsEn());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(
+        methods,
+        contains('createNotificationChannel'),
+        reason: 'channels created once l10n arrives',
+      );
+      final result = await service.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
     group('showDailyReminder scheduling semantics', () {
       final List<MethodCall> notificationCalls = [];
 

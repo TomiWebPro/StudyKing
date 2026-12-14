@@ -313,11 +313,11 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
       );
+      if (settings != null) {
+        await schedulerRef.updateSettings(settings);
+      }
       await schedulerRef.init();
       _engagementScheduler = schedulerRef;
-      if (settings != null) {
-        schedulerRef.updateSettings(settings);
-      }
     } catch (e) {
       _mainLogger.w('Failed to init EngagementScheduler: $e');
     }
