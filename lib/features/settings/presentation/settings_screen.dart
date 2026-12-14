@@ -41,6 +41,7 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/models/task_model.dart';
+import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -1673,8 +1674,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // ok: stored as raw Map<String, dynamic> — metric aggregates
         return json;
       case HiveBoxNames.masteryImprovementMetrics:
-        // ok: stored as raw Map<String, dynamic> — metric aggregates
-        return json;
+        return MasteryImprovementMetric.fromJson(json);
       case HiveBoxNames.conversations:
         return ConversationMessage.fromJson(json);
       case HiveBoxNames.tutorSessions:
