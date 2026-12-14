@@ -1773,6 +1773,47 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Low adherence for 3 consecutive days'));
       });
+
+      test('absence deviation shows 0% adherence, no low-day line (#1057)',
+          () async {
+        final orchestrator = _FakePlanAdherenceOrchestrator();
+        orchestrator.setAdherenceDeviation(
+            const AbsenceDeviation(daysSinceLastActivity: 4));
+
+        final planner = _FakePlannerService(planOrchestrator: orchestrator);
+        planner.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [
+            DailyPlan(
+              date: DateTime.now(),
+              dayNumber: 5,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 30,
+            totalMinutes: 90,
+            newTopics: 2,
+            reviewTopics: 1,
+            estimatedCoverage: 0.7,
+            focusAreas: const ['Math'],
+          ),
+          recommendations: const [],
+        ));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Plan adherence: 0.0%'));
+        expect(result.data, isNot(contains('Plan adherence: 1.0%')));
+        expect(result.data,
+            isNot(contains('Low adherence for 4 consecutive days')));
+      });
     });
 
     group('loadUpcomingLessons', () {
