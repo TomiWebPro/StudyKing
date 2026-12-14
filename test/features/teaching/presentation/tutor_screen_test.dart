@@ -295,18 +295,39 @@ class _FakeStudentIdService extends StudentIdService {
 }
 
 class _FakeVoiceService extends VoiceService {
+  final StreamController<String> _transcriptionCtrl =
+      StreamController<String>.broadcast();
+  bool _listening = false;
+
   @override
   bool get isAvailable => true;
   @override
-  bool get isListening => false;
+  bool get isListening => _listening;
   @override
-  Stream<String> get transcribedText => const Stream.empty();
+  Stream<String> get transcribedText => _transcriptionCtrl.stream;
   @override
-  Future<Result<void>> startListening({String? localeName}) async => Result.success(null);
+  Future<Result<void>> startListening({String? localeName}) async {
+    _listening = true;
+    return Result.success(null);
+  }
+
   @override
-  Future<void> stopListening() async {}
+  Future<void> stopListening() async {
+    _listening = false;
+  }
+
   @override
   Future<bool> requestPermission() async => true;
+
+  void emitTranscription(String text) {
+    _transcriptionCtrl.add(text);
+  }
+
+  @override
+  void dispose() {
+    _transcriptionCtrl.close();
+    super.dispose();
+  }
 }
 
 class _FakeTutorService extends TutorService {
@@ -509,13 +530,14 @@ Widget _wrapApp(
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
+  VoiceService? voiceService,
 }) {
   return ProviderScope(
     overrides: [
       studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
-      voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+      voiceServiceProvider.overrideWithValue(voiceService ?? _FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
     ],
     child: MaterialApp(
@@ -1281,5 +1303,46 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('voice transcript is trimmed and sent as a tutor message', (tester) async {
+      final voiceService = _FakeVoiceService();
+      addTearDown(voiceService.dispose);
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        voiceService: voiceService,
+      ));
+      await tester.pump();
+      // Lesson start + greeting stream.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Start listening via the mic button, emit a padded partial,
+      // then stop: after the 2s review overlay the trimmed text must
+      // enter the tutor conversation (`_onTranscriptionSubmitted`).
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      voiceService.emitTranscription('  hello tutor voice  ');
+      await tester.pump();
+
+      await tester.tap(find.byIcon(Icons.mic));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(
+        find.textContaining('Mock tutor response for: hello tutor voice'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

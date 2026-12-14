@@ -18,6 +18,10 @@ class FakeVoiceService extends VoiceService {
   bool requestPermissionCalled = false;
   String? lastLocaleName;
   bool _fakePermissionResult = true;
+  Result<void>? startListeningResult;
+  bool stopThrows = false;
+  bool permissionThrows = false;
+  bool permissionSetsListening = false;
 
   @override
   bool get isListening => _fakeIsListening;
@@ -36,19 +40,24 @@ class FakeVoiceService extends VoiceService {
 
   @override
   Future<Result<void>> startListening({String? localeName}) async {
-    _fakeIsListening = true;
     lastLocaleName = localeName;
+    final injected = startListeningResult;
+    if (injected != null) return injected;
+    _fakeIsListening = true;
     return Result.success(null);
   }
 
   @override
   Future<void> stopListening() async {
+    if (stopThrows) throw StateError('stop failed');
     _fakeIsListening = false;
   }
 
   @override
   Future<bool> requestPermission() async {
     requestPermissionCalled = true;
+    if (permissionThrows) throw StateError('permission check failed');
+    if (permissionSetsListening) _fakeIsListening = true;
     return _fakePermissionResult;
   }
 
@@ -836,6 +845,145 @@ void main() {
       await tester.pump();
 
       expect(submitted, isEmpty);
+    });
+
+    testWidgets('engine listening=true syncs mic icon and waveform', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      controller.emitListening(true);
+      await tester.pump();
+
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+
+      controller.emitListening(false);
+      await tester.pump();
+
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(submitted, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('startListening failure surfaces the engine error', (tester) async {
+      controller.startListeningResult =
+          Result<void>.failure('Speech recognition still warming up');
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        find.text('Speech recognition still warming up'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(submitted, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('startListening failure with null error falls back to l10n', (tester) async {
+      controller.startListeningResult = Result<void>.failure(null);
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        find.text(
+          'Microphone access denied. Please enable it in Settings to use voice input.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('permission check throwing shows a voice error', (tester) async {
+      controller.permissionThrows = true;
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        find.text(
+          'Microphone access denied. Please enable it in Settings to use voice input.',
+        ),
+        findsOneWidget,
+      );
+      expect(submitted, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('stopListening throwing still stops the mic icon', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+
+      controller.stopThrows = true;
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(submitted, isEmpty);
+      expect(tester.takeException(), isNull);
+
+      // Reset so tearDown's dispose()->stopAll() does not re-throw.
+      controller.stopThrows = false;
+    });
+
+    testWidgets('engine starting during permission blocks the start gate', (tester) async {
+      controller.permissionSetsListening = true;
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Gate reports already_listening: logged, nothing submitted, and
+      // no error snackbar (only `unavailable` surfaces one).
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(submitted, isEmpty);
+      expect(tester.takeException(), isNull);
     });
   });
 }
