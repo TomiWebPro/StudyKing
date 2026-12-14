@@ -16,6 +16,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 DatabaseService? _databaseService;
@@ -85,21 +86,27 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<void> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
-      return;
+      return Result.failure(updateResult.error ?? 'Failed to update settings');
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error ?? 'Failed to save provider');
+      }
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
-    } else {
-      _logger.w('Error loading settings after update: ${settingsResult.error}');
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after update: ${settingsResult.error}');
+    return Result.failure(
+        settingsResult.error ?? 'Failed to load settings after update');
   }
 
   Future<void> saveApiKey(String key) async {

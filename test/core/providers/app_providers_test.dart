@@ -228,6 +228,17 @@ void main() {
         await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
         expect(controller.currentState.apiKey, isEmpty);
       });
+
+      test('returns success result on update', () async {
+        final result = await controller.updateSettings(SettingsUpdate(apiKey: 'new-key'));
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('returns failure result when repository update fails', () async {
+        fakeRepo.shouldThrow = true;
+        final result = await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
+        expect(result.isFailure, isTrue);
+      });
     });
 
     group('saveApiKey', () {

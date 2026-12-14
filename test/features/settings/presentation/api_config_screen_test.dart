@@ -22,9 +22,19 @@ import '../../../helpers/navigator_observer_helper.dart';
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
   bool _shouldThrowOnSave = false;
+  bool _failUpdateWithResult = false;
+
+  /// When set, [updateSettings] routes key persistence through this service
+  /// first (mirroring the real repository), so secure-storage failures
+  /// propagate as `Result.failure` instead of thrown exceptions.
+  SecureApiKeyService? keysService;
 
   void setThrowOnSave(bool shouldThrow) {
     _shouldThrowOnSave = shouldThrow;
+  }
+
+  void setFailUpdateWithResult(bool shouldFail) {
+    _failUpdateWithResult = shouldFail;
   }
 
   @override
@@ -34,6 +44,21 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
+    }
+    if (_failUpdateWithResult) {
+      return Result.failure('Simulated persistence failure');
+    }
+    if (keysService != null) {
+      if (update.apiKey != null) {
+        final saved = await keysService!.saveApiKey(update.apiKey!);
+        if (saved.isFailure) return Result.failure(saved.error ?? 'Failed to save API key');
+      }
+      if (update.backupApiKey != null) {
+        final saved = await keysService!.saveBackupApiKey(update.backupApiKey!);
+        if (saved.isFailure) {
+          return Result.failure(saved.error ?? 'Failed to save backup API key');
+        }
+      }
     }
     _settings = SettingsBox(
       apiKey: update.apiKey ?? _settings.apiKey,
@@ -94,12 +119,15 @@ final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   FakeSecureApiKeyService() : super();
+  bool failSave = false;
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async =>
+      failSave ? Result.failure('Simulated secure storage failure') : Result.success(null);
   @override
   Future<Result<String>> getApiKey() async => Result.success('');
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async =>
+      failSave ? Result.failure('Simulated secure storage failure') : Result.success(null);
   @override
   Future<Result<String>> getBackupApiKey() async => Result.success('');
   @override
@@ -110,9 +138,15 @@ class _TestSettingsNotifier extends SettingsController {
   _TestSettingsNotifier() : super(fakeApiRepo);
 
   @override
-  Future<void> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
-    await fakeApiRepo.updateSettings(update);
-    state = fakeApiRepo._settings;
+  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+    try {
+      final result = await fakeApiRepo.updateSettings(update);
+      if (result.isFailure) return result;
+      state = fakeApiRepo._settings;
+      return Result.success(null);
+    } catch (e) {
+      return Result.failure('Test failed to update settings: $e');
+    }
   }
 }
 
@@ -126,10 +160,14 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  SettingsRepository? settingsRepository,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
+      if (settingsRepository != null)
+        settingsProvider.overrideWith((ref) => SettingsController(settingsRepository))
+      else
+        settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
       apiKeyProvider.overrideWith((ref) => ApiCredential(initialApiKey)),
       apiBaseUrlProvider.overrideWith((ref) => initialBaseUrl),
       llmProviderProvider.overrideWith((ref) => initialProvider),
@@ -160,6 +198,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  SettingsRepository? settingsRepository,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -173,6 +212,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    settingsRepository: settingsRepository,
   ));
   await tester.pumpAndSettle();
 }
@@ -770,6 +810,8 @@ void main() {
   setUp(() {
     fakeApiRepo._settings = SettingsBox();
     fakeApiRepo.setThrowOnSave(false);
+    fakeApiRepo.setFailUpdateWithResult(false);
+    fakeApiRepo.keysService = null;
   });
 
   group('ApiConfigScreen', () {
@@ -1252,6 +1294,85 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.byType(SnackBar), findsOneWidget);
+      });
+    });
+
+    group('Persistence Failures', () {
+      testWidgets('secure-storage save failure shows error, no pop, providers unchanged', (tester) async {
+        final repo = FakeSettingsRepository();
+        repo.keysService = FakeSecureApiKeyService()..failSave = true;
+        final navigatorObserver = TestNavigatorObserver();
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-initial',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialSelectedModel: 'gpt-4o-mini',
+          navigatorObserver: navigatorObserver,
+          settingsRepository: repo,
+        ));
+        await tester.pumpAndSettle();
+
+        final apiKeyField = find.byType(TextField).first;
+        await tester.enterText(apiKeyField, 'sk-new-key');
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Unable to save API configuration. Please try again.'), findsOneWidget);
+        expect(find.text('API keys saved successfully'), findsNothing);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(navigatorObserver.poppedRoutes, isEmpty);
+
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+        expect(scope.read(apiKeyProvider).reveal(), 'sk-initial');
+        expect(scope.read(apiBaseUrlProvider), 'https://openrouter.ai/api/v1');
+        expect(scope.read(selectedModelProvider), 'gpt-4o-mini');
+        expect(scope.read(llmProviderProvider), LlmProvider.openRouter);
+      });
+
+      testWidgets('repository update failure shows error, no pop, providers unchanged', (tester) async {
+        final repo = FakeSettingsRepository()..setFailUpdateWithResult(true);
+        final navigatorObserver = TestNavigatorObserver();
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-initial',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialSelectedModel: 'gpt-4o-mini',
+          navigatorObserver: navigatorObserver,
+          settingsRepository: repo,
+        ));
+        await tester.pumpAndSettle();
+
+        final apiKeyField = find.byType(TextField).first;
+        await tester.enterText(apiKeyField, 'sk-new-key');
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Unable to save API configuration. Please try again.'), findsOneWidget);
+        expect(find.text('API keys saved successfully'), findsNothing);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(navigatorObserver.poppedRoutes, isEmpty);
+
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+        expect(scope.read(apiKeyProvider).reveal(), 'sk-initial');
+        expect(scope.read(apiBaseUrlProvider), 'https://openrouter.ai/api/v1');
+        expect(scope.read(selectedModelProvider), 'gpt-4o-mini');
+        expect(scope.read(llmProviderProvider), LlmProvider.openRouter);
       });
     });
 
