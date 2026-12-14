@@ -2295,8 +2295,8 @@ void main() {
       });
 
       test(
-          'restored task with no recognisable payload is drained gracefully '
-          '(no crash)', () async {
+          'restored task with no recognisable payload is left queued '
+          '(no silent completion)', () async {
         var shouldDefer = true;
         final taskManager = LlmTaskManager();
         final executor = IdleExecutor(
@@ -2345,11 +2345,13 @@ void main() {
         await executor.processNext();
         await Future.delayed(Duration.zero);
 
-        // Unknown task → reconstructor returns null → drained as no-op
-        // (graceful, not a crash).
+        // Unknown task → no reconstructor matches → left queued (not
+        // silently marked completed) so a later-registered owner can still
+        // resume it (issue #573).
         final task = executor.queue.first;
-        expect(task.isCompleted, isTrue);
+        expect(task.isCompleted, isFalse);
         expect(task.error, isNull);
+        expect(executor.hasPendingTasks, isTrue);
 
         executor.dispose();
       });
