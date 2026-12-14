@@ -90,6 +90,48 @@ void main() {
       expect(topics[0]['subjectId'], equals('math'));
     });
 
+    test('normalizes padded/case-variant subjectId before filtering (#1047)',
+        () async {
+      final mathState = MasteryState.initial(
+        studentId: 'student-1',
+        topicId: 't1',
+        subjectId: 'math',
+      ).copyWith(accuracy: 0.4, reviewUrgency: 0.8, readinessScore: 0.3);
+      final chemState = MasteryState.initial(
+        studentId: 'student-1',
+        topicId: 't2',
+        subjectId: 'chem',
+      ).copyWith(accuracy: 0.2, reviewUrgency: 0.9, readinessScore: 0.1);
+      final mastery = FakeMasteryGraphService(
+        weakTopics: [mathState, chemState],
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      for (final value in [' math ', 'MATH', ' Math ']) {
+        final result = await tool.execute({'subjectId': value});
+        expect(result['weakTopicCount'], equals(1),
+            reason: 'subjectId="$value" must scope like "math"');
+        expect(
+            ((result['weakTopics'] as List).first
+                as Map<String, dynamic>)['topicId'],
+            equals('t1'),
+            reason: 'subjectId="$value"');
+      }
+
+      // Empty/omitted still means all subjects.
+      for (final args in <Map<String, dynamic>>[
+        {},
+        {'subjectId': ''},
+        {'subjectId': '   '},
+      ]) {
+        final result = await tool.execute(args);
+        expect(result['weakTopicCount'], equals(2), reason: 'args=$args');
+      }
+    });
+
     test('declares subjectId in parameter schema', () {
       final mastery = FakeMasteryGraphService();
       final tool = GetWeakTopicsTool(
