@@ -49,19 +49,29 @@ class FocusSession {
     studentId: json['studentId'],
     startTime: DateTime.parse(json['startTime']),
     endTime: json['endTime'] != null ? DateTime.parse(json['endTime']) : null,
-    durationMinutes: json['durationMinutes'] ?? 25,
-    questionsAnswered: json['questionsAnswered'] ?? 0,
-    correctAnswers: json['correctAnswers'] ?? 0,
+    durationMinutes: (json['durationMinutes'] as num?)?.toInt() ?? 25,
+    questionsAnswered: (json['questionsAnswered'] as num?)?.toInt() ?? 0,
+    correctAnswers: (json['correctAnswers'] as num?)?.toInt() ?? 0,
     accuracy: (json['accuracy'] as num?)?.toDouble() ?? 0.0,
     subjectIds: List<String>.from(json['subjectIds'] ?? []),
-    masteryChanges: Map<String, double>.from(json['masteryChanges'] ?? {}),
+    // JSON decodes whole numbers as int, not double: coerce via num so a
+    // legacy record like {"t1": 1} decodes instead of throwing and being
+    // silently dropped by FocusSessionRepository.getAll.
+    masteryChanges: (json['masteryChanges'] as Map?)?.map(
+          (k, v) => MapEntry(k.toString(), (v as num).toDouble()),
+        ) ??
+        {},
     sessionType: FocusSessionType.values.firstWhere(
       (t) => t.name == json['sessionType'],
       orElse: () => FocusSessionType.spacedRepetition,
     ),
-    topicBreakdown: (json['topicBreakdown'] as Map<String, dynamic>?)?.map(
-      (k, v) => MapEntry(k, TopicPerformance.fromJson(v as Map<String, dynamic>)),
-    ) ?? {},
+    topicBreakdown: (json['topicBreakdown'] as Map?)?.map(
+          (k, v) => MapEntry(
+            k.toString(),
+            TopicPerformance.fromJson((v as Map).cast<String, dynamic>()),
+          ),
+        ) ??
+        {},
   );
 
   FocusSession copyWith({
@@ -119,10 +129,12 @@ class TopicPerformance {
   };
 
   factory TopicPerformance.fromJson(Map<String, dynamic> json) => TopicPerformance(
-    topicId: json['topicId'],
-    correct: json['correct'],
-    total: json['total'],
-    accuracyPercent: (json['accuracyPercent'] as num).toDouble(),
+    topicId: json['topicId'] as String? ?? '',
+    correct: (json['correct'] as num?)?.toInt() ?? 0,
+    total: (json['total'] as num?)?.toInt() ?? 0,
+    // Legacy/partial records may omit accuracyPercent; default to 0.0
+    // instead of throwing and losing the whole session.
+    accuracyPercent: (json['accuracyPercent'] as num?)?.toDouble() ?? 0.0,
     masteryDelta: (json['masteryDelta'] as num?)?.toDouble() ?? 0.0,
   );
 }

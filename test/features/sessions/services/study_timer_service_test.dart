@@ -159,6 +159,11 @@ void main() {
         expect(session.startTime, isNotNull);
         expect(session.isActive, isTrue);
         expect(service.currentSession!.id, session.id);
+        // Started marker for the stale-session sweep (#1029): the
+        // persisted record must be inProgress, not the planned default.
+        expect(session.status, SessionStatus.inProgress);
+        final stored = (await repository.get(session.id)).data!;
+        expect(stored.status, SessionStatus.inProgress);
       });
 
       test('creates and saves a new session of type practice', () async {
@@ -264,6 +269,7 @@ void main() {
         expect(result.isSuccess, true);
         final completed = result.data!;
         expect(completed.completed, isTrue);
+        expect(completed.status, SessionStatus.completed);
         expect(completed.endTime, isNotNull);
         expect(service.hasActiveSession, isFalse);
         expect(service.currentSession, isNull);
@@ -368,6 +374,7 @@ void main() {
         expect(result.isSuccess, true);
         final cancelled = result.data!;
         expect(cancelled.completed, isFalse);
+        expect(cancelled.status, SessionStatus.cancelled);
         expect(cancelled.endTime, isNotNull);
         expect(service.hasActiveSession, isFalse);
       });

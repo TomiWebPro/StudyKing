@@ -158,6 +158,10 @@ class StudyTimerService {
         type: type,
         startTime: now,
         plannedDurationMinutes: plannedDurationMinutes,
+        // Persist the started marker: EngagementScheduler's stale-session
+        // sweep only finalizes inProgress sessions, so a planned-status
+        // record orphaned by a process kill would never be finalized.
+        status: SessionStatus.inProgress,
       );
 
       _elapsedMs = 0;
@@ -229,6 +233,7 @@ class StudyTimerService {
       endTime: now,
       actualDurationMs: _elapsedMs,
       completed: true,
+      status: SessionStatus.completed,
     );
 
     final saveResult =
@@ -276,6 +281,7 @@ class StudyTimerService {
       endTime: now,
       actualDurationMs: _elapsedMs,
       completed: false,
+      status: SessionStatus.cancelled,
     );
 
     final saveResult =

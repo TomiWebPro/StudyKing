@@ -158,6 +158,9 @@ class FocusPracticeService {
         startTime: DateTime.now(),
         plannedDurationMinutes: durationMinutes,
         subjectId: subjectIds?.firstOrNull,
+        // Started marker for EngagementScheduler's stale-session sweep
+        // (see StudyTimerService.startSession).
+        status: SessionStatus.inProgress,
       );
       final saveResult = await _sessionRepository.save(session.id, session);
       if (saveResult.isFailure) {

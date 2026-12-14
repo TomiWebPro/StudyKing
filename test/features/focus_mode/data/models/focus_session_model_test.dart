@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 
@@ -138,6 +140,49 @@ void main() {
         };
         final restored = FocusSession.fromJson(json);
         expect(restored.accuracy, 5.0);
+      });
+
+      test('decodes int-valued masteryChanges from JSON as doubles (#1061)', () {
+        // Real persisted records go through jsonDecode, which yields int
+        // (not double) for whole numbers such as {"t1": 1}.
+        final json = jsonDecode(
+          '{"id":"$id","studentId":"$studentId",'
+          '"startTime":"${now.toIso8601String()}",'
+          '"masteryChanges":{"t1":1,"t2":0.5}}',
+        ) as Map<String, dynamic>;
+        final restored = FocusSession.fromJson(json);
+        expect(restored.masteryChanges, {'t1': 1.0, 't2': 0.5});
+      });
+
+      test('defaults missing accuracyPercent in topicBreakdown to 0.0 instead of dropping the session (#1061)', () {
+        final json = jsonDecode(
+          '{"id":"$id","studentId":"$studentId",'
+          '"startTime":"${now.toIso8601String()}",'
+          '"topicBreakdown":{"t1":{"topicId":"t1","correct":3,"total":4}}}',
+        ) as Map<String, dynamic>;
+        final restored = FocusSession.fromJson(json);
+        expect(restored.id, id);
+        expect(restored.topicBreakdown['t1']!.accuracyPercent, 0.0);
+        expect(restored.topicBreakdown['t1']!.correct, 3);
+        expect(restored.topicBreakdown['t1']!.total, 4);
+      });
+
+      test('decodes int-valued accuracyPercent in topicBreakdown (#1061)', () {
+        final json = {
+          'id': id,
+          'studentId': studentId,
+          'startTime': now.toIso8601String(),
+          'topicBreakdown': {
+            't1': {
+              'topicId': 't1',
+              'correct': 4,
+              'total': 5,
+              'accuracyPercent': 80,
+            },
+          },
+        };
+        final restored = FocusSession.fromJson(json);
+        expect(restored.topicBreakdown['t1']!.accuracyPercent, 80.0);
       });
 
       test('deserializes subjectIds and masteryChanges when present', () {
