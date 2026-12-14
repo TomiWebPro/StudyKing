@@ -12,7 +12,6 @@ import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
-import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -23,7 +22,6 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
-import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_nav_buttons.dart';
 
 class ExamSessionScreen extends ConsumerStatefulWidget {
@@ -72,6 +70,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   int _hardCount = 0;
 
   int _currentConfidence = 3;
+
+  /// Guards the exam-completion paths ([_finishExam], [_autoSubmitExam] and
+  /// [_onWillPop]): it is claimed synchronously before any await so a
+  /// concurrent trigger (timer expiry while the exit dialog is open, or a
+  /// double finish) cannot append the remaining questions twice.
+  bool _isFinishing = false;
 
   @override
   void initState() {
@@ -302,31 +306,54 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _finishExam() async {
-    if (_config == null) return;
+    if (_config == null || _examFinished || _isFinishing) return;
+    _isFinishing = true;
+    await _completeFinish(
+      autoSubmitted: false,
+      resultsSnapshotLength: _results.length,
+    );
+  }
+
+  /// Runs `finishExam` and applies the shared completion handling. The
+  /// caller must have claimed [_isFinishing] and pass the [_results]
+  /// length from before it appended anything: on failure the appended
+  /// entries are truncated back so a retry starts from a clean snapshot
+  /// and the flag is released. Returns true on success.
+  Future<bool> _completeFinish({
+    required bool autoSubmitted,
+    required int resultsSnapshotLength,
+  }) async {
     final finishResult = await _examService.finishExam(
       config: _config!,
       questionResults: _results,
-      autoSubmitted: false,
+      autoSubmitted: autoSubmitted,
     );
-    if (!mounted) return;
+    if (!mounted) return false;
     if (finishResult.isFailure) {
-      _logger.w('Failed to finish exam', finishResult.error);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
-        );
+      if (_results.length > resultsSnapshotLength) {
+        _results.removeRange(resultsSnapshotLength, _results.length);
       }
-      return;
+      _isFinishing = false;
+      _logger.w('Failed to finish exam', finishResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return false;
     }
     setState(() {
       _examResult = finishResult.data;
       _examFinished = true;
       _isExamActive = false;
     });
+    return true;
   }
 
   Future<void> _autoSubmitExam() async {
-    if (_config == null || !_isExamActive) return;
+    if (_config == null || !_isExamActive || _examFinished || _isFinishing) {
+      return;
+    }
+    _isFinishing = true;
+    final resultsSnapshotLength = _results.length;
 
     // Mirror _onWillPop's guard: when the timer expires while the
     // feedback of the just-submitted question is still showing
@@ -343,43 +370,37 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       ));
     }
 
-    final finishResult = await _examService.finishExam(
-      config: _config!,
-      questionResults: _results,
+    await _completeFinish(
       autoSubmitted: true,
+      resultsSnapshotLength: resultsSnapshotLength,
     );
-    if (!mounted) return;
-    if (finishResult.isFailure) {
-      _logger.w('Failed to auto-submit exam', finishResult.error);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
-        );
-      }
-      return;
-    }
-    setState(() {
-      _examResult = finishResult.data;
-      _examFinished = true;
-      _isExamActive = false;
-    });
   }
 
-  void _showMistakeReview() {
-    final mistakes = _results
-        .where((r) => !r.isCorrect && !r.wasSkipped)
-        .map((r) => MistakeEntry(
-              question: r.question,
-              correctAnswer: r.question.markscheme?.correctAnswer ?? '',
-              explanation: r.question.explanation,
-            ))
-        .toList();
-    if (mistakes.isEmpty) return;
-    MistakeReviewWidget.show(
-      context,
-      mistakes: mistakes,
-      onDismiss: () => Navigator.pop(context),
-    );
+  /// Restarts the exam from the results screen: clears the finished state
+  /// and all per-question progress, reloads the question pool and starts
+  /// a fresh exam with the current configuration.
+  Future<void> _restartExam() async {
+    _results.clear();
+    _isFinishing = false;
+    setState(() {
+      _examFinished = false;
+      _examResult = null;
+      _currentIndex = 0;
+      _currentAnswer = null;
+      _isSubmitted = false;
+      _isSubmitting = false;
+      _isFeedbackVisible = false;
+      _isCorrect = false;
+      _currentConfidence = 3;
+      _isExamActive = false;
+      _isReloadingQuestions = true;
+      _questionStartTime = null;
+    });
+    await _loadQuestions();
+    if (!mounted) return;
+    if (_questions.isNotEmpty && _config != null) {
+      _startExam();
+    }
   }
 
   @override
@@ -531,10 +552,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         ],
       ),
     );
+    if (!mounted) return false;
+    // The timer may have expired while the dialog was open: if the exam
+    // is already finishing/finished, there is nothing left to persist.
+    if (!_isExamActive || _examFinished || _isFinishing) return false;
     if (result == true) {
+      // Claim the finish synchronously: a timer expiry during the
+      // awaits below must not append the remaining questions twice.
+      _isFinishing = true;
+      final resultsSnapshotLength = _results.length;
       if (_currentAnswer != null && !_isSubmitted) {
         await _submitAnswer();
       }
+      if (!mounted) return false;
       for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
         _results.add(ExamQuestionResult(
           question: q,
@@ -544,7 +574,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           wasSkipped: true,
         ));
       }
-      await _finishExam();
+      await _completeFinish(
+        autoSubmitted: false,
+        resultsSnapshotLength: resultsSnapshotLength,
+      );
       return false;
     }
     return false;
@@ -711,6 +744,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     required Color color,
   }) {
     final l10n = AppLocalizations.of(context)!;
+    // The value is clamped defensively: shrinking the question count
+    // below a difficulty count must never trip the Slider range assert.
+    final clampedValue = value.clamp(0, _questionCount);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -721,7 +757,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           ),
           Expanded(
             child: Slider(
-              value: value.toDouble(),
+              value: clampedValue.toDouble(),
               min: 0,
               max: _questionCount.toDouble(),
               divisions: _questionCount,
@@ -755,6 +791,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             onSelected: (_) => {
               setState(() {
                 _questionCount = c;
+                // Keep every difficulty count within the new total so the
+                // sliders never exceed their max and assert on rebuild.
+                _easyCount = _easyCount.clamp(0, c).toInt();
+                _mediumCount = _mediumCount.clamp(0, c).toInt();
+                _hardCount = _hardCount.clamp(0, c).toInt();
                 _isReloadingQuestions = true;
               }),
               _loadQuestions(),
@@ -883,7 +924,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _showMistakeReview,
+                    onPressed: _restartExam,
                     icon: const Icon(Icons.refresh),
                     label: Text(l10n.practiceAgain),
                   ),

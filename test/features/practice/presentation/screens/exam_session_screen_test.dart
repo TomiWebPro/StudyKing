@@ -281,26 +281,62 @@ class _CapturingExamSessionService extends _DeterministicExamSessionService {
   }
 }
 
+/// Deterministic service that captures the [ExamQuestionResult] list and
+/// fails the first [finishExam] call, so a test can assert the screen
+/// rolls back appended results and a retry persists each question once.
+class _FlakyExamSessionService extends _DeterministicExamSessionService {
+  int finishCalls = 0;
+  List<ExamQuestionResult>? capturedResults;
+  bool failNextFinish = true;
+
+  _FlakyExamSessionService({
+    required super.sessionRepo,
+    required super.studentIdService,
+    super.clock,
+  });
+
+  @override
+  Future<Result<ExamResult>> finishExam({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    bool autoSubmitted = false,
+  }) async {
+    finishCalls++;
+    capturedResults = List<ExamQuestionResult>.from(questionResults);
+    if (failNextFinish) {
+      failNextFinish = false;
+      return Result.failure('finish failed');
+    }
+    return super.finishExam(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
+  }
+}
+
 Widget _buildTestApp({
   required List<Question> questions,
   NavigatorObserver? observer,
   QuestionRepository? questionRepository,
   MasteryRecorder? masteryRecorder,
+  ExamSessionService? examService,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
   final fakeSessionRepo = _FakeSessionRepository();
   final fixedClock = _FakeClock(DateTime(2024, 6, 15, 12, 0));
 
-  final examService = _DeterministicExamSessionService(
-    sessionRepo: fakeSessionRepo,
-    studentIdService: _FakeStudentIdService(),
-    clock: fixedClock,
-  );
+  final service = examService ??
+      _DeterministicExamSessionService(
+        sessionRepo: fakeSessionRepo,
+        studentIdService: _FakeStudentIdService(),
+        clock: fixedClock,
+      );
 
   return ProviderScope(
     overrides: [
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
-      examSessionServiceProvider.overrideWithValue(examService),
+      examSessionServiceProvider.overrideWithValue(service),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
       masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
@@ -706,6 +742,139 @@ void main() {
       expect(results, hasLength(2));
       expect(results.where((r) => r.wasSkipped), hasLength(2));
       expect(results.map((r) => r.question.id).toList(), ['q1', 'q2']);
+    });
+
+    testWidgets('timer expiry during the exit dialog persists one result per question (#749)',
+        (tester) async {
+      final examService = _CapturingExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+
+      // The user presses back: the exit dialog opens and stays open.
+      final popFuture = tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text('Stay'), findsOneWidget);
+      expect(find.text('Exit'), findsOneWidget);
+
+      // The timer expires while the dialog is open: auto-submit finishes
+      // the exam first.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(examService.capturedAutoSubmitted, isTrue);
+
+      // Confirming the stale dialog must not persist the exam again.
+      await tester.tap(find.text('Exit'));
+      await tester.pumpAndSettle();
+      await popFuture;
+
+      final results = examService.capturedResults!;
+      expect(results.map((r) => r.question.id).toList(), ['q1', 'q2']);
+      expect(results.where((r) => r.wasSkipped), hasLength(2));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('exam screen fixes (#639, #749, #750)', () {
+    testWidgets('shrinking the count below a difficulty count does not crash (#639)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(questions: [
+        _typedQuestion(id: 'q1'),
+        _typedQuestion(id: 'q2'),
+        _typedQuestion(id: 'q3'),
+      ]));
+      await tester.pumpAndSettle();
+
+      // Push the Hard slider to its max (10 with the default count).
+      final hardSlider = find.byType(Slider).at(2);
+      await tester.ensureVisible(hardSlider);
+      await tester.pump();
+      await tester.drag(hardSlider, const Offset(500, 0));
+      await tester.pumpAndSettle();
+
+      // Shrink the exam below the Hard count: without the clamp this
+      // trips the Slider range assert on rebuild.
+      await tester.ensureVisible(find.text('5'));
+      await tester.pump();
+      await tester.tap(find.text('5'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Exam Configuration'), findsOneWidget);
+      expect(find.textContaining('5 / 5'), findsOneWidget);
+    });
+
+    testWidgets('failed auto-submit rolls back so the retry persists each question once (#749)',
+        (tester) async {
+      final examService = _FlakyExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+
+      // First expiry: finishExam fails, so the appended skips are rolled
+      // back and the exam stays active for a retry.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(examService.finishCalls, 1);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Submit Answer'), findsOneWidget);
+
+      // Second expiry: the retry appends the skips fresh and succeeds.
+      examService.timeRemainingNotifier.value = const Duration(seconds: 1);
+      await tester.pump();
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(examService.finishCalls, 2);
+      final results = examService.capturedResults!;
+      expect(results.map((r) => r.question.id).toList(), ['q1', 'q2']);
+      expect(results, hasLength(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Practice Again restarts the exam from the first question (#750)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(questions: [
+        _typedQuestion(id: 'q1'),
+      ]));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await _answerQuestion(tester, 'Answer q1');
+      await _goNext(tester);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Session Results'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Practice Again'));
+      await tester.pump();
+      await tester.tap(find.text('Practice Again'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      // A fresh exam is running: first question, answer entry, progress.
+      expect(find.text('Submit Answer'), findsOneWidget);
+      expect(find.text('Text question q1?'), findsOneWidget);
+      expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
     });
   });
 
