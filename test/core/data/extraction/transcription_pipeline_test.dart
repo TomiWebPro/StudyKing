@@ -663,6 +663,101 @@ void main() {
       pipeline.dispose();
     });
 
+    test('chunked ASR flags an erroring middle chunk but keeps other segments',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_err_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(3444)); // ~90s -> 3 chunks
+
+      var callCount = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (filePath) async {
+          final index = ++callCount;
+          if (index == 2) {
+            return const TranscriptionResult(
+              text: '',
+              extractionMethod: 'whisper_api_error',
+              errorMessage: 'Whisper API error: 429',
+            );
+          }
+          return TranscriptionResult(
+            text: 'segment $index',
+            extractionMethod: 'whisper_api',
+            confidence: 0.90,
+          );
+        },
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      // Partial transcript is kept but explicitly flagged as error, not a
+      // clean chunked_asr success with a silent gap.
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_partial');
+      expect(result.errorMessage, contains('1 of 3'));
+      expect(result.errorMessage, contains('429'));
+      expect(result.segments, hasLength(2));
+      expect(result.text, contains('segment 1'));
+      expect(result.text, contains('segment 3'));
+      expect(result.segments![1].startSeconds, closeTo(60.0, 1.5));
+      pipeline.dispose();
+    });
+
+    test('chunked ASR all-chunks-failed is an error, not file-too-large',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_allfail_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(3444)); // ~90s -> 3 chunks
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (filePath) async => const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          errorMessage: 'Whisper API error: 429',
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_failed');
+      expect(result.extractionMethod, isNot('asr_file_too_large'));
+      expect(result.extractionMethod, isNot('chunked_asr_empty'));
+      expect(result.errorMessage, contains('429'));
+      pipeline.dispose();
+    });
+
     test('fails loud for an oversized unsupported format (no valid frames)',
         () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_unsupported_test_');
