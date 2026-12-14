@@ -92,9 +92,19 @@ class EngagementScheduler {
   /// restarted app does not re-send the same week's digest on every launch.
   static const String _weeklyDigestLastSentKey = 'weekly_digest_last_sent';
 
+  /// Settings-box key holding the ISO timestamp of the last completed daily
+  /// nudge batch. The 09:00 timer fires only while the app runs, so a launch
+  /// after the check time must catch the batch up once; persisting the date
+  /// keeps a same-day relaunch from duplicating it.
+  static const String _dailyCheckLastRunKey = 'daily_check_last_run';
+
   /// In-memory mirror of [_weeklyDigestLastSentKey], also used as the baseline
   /// when Hive is unavailable (e.g. unit tests without a settings box).
   DateTime? _lastWeeklyDigestSentAt;
+
+  /// In-memory mirror of [_dailyCheckLastRunKey], also used as the baseline
+  /// when Hive is unavailable (e.g. unit tests without a settings box).
+  DateTime? _lastDailyCheckRunAt;
 
   EngagementScheduler({
     required StudyProgressTracker tracker,
@@ -206,6 +216,10 @@ class EngagementScheduler {
       // Deliver a digest that came due while the app was closed as soon as the
       // app starts, instead of waiting for the next daily check.
       await _sendWeeklyDigestIfDue();
+      // Catch up the daily nudge batch when the app was not running at the
+      // check time (e.g. launched after 09:00). The persisted per-day guard
+      // keeps a same-day relaunch from duplicating it.
+      await _runDailyCheckCatchUpIfDue();
       _scheduleDailyCheck();
       _startLessonCheckTimer();
       return Result.success(null);
@@ -270,6 +284,53 @@ class EngagementScheduler {
     await _sendNudgeNotifications(_config.studentId);
     await _sendMentorNudges();
     await _sendWeeklyDigestIfDue();
+    await _persistDailyCheckLastRun(_clock.now());
+  }
+
+  /// The check time for [now] has passed once [now] reaches today's
+  /// configured check hour/minute. Compared with the injected [_clock] so
+  /// tests can pin the due check without waiting for wall-clock time.
+  bool _isDailyCheckDue(DateTime now) {
+    final checkTime = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      _config.checkHour,
+      _config.checkMinute,
+    );
+    return !now.isBefore(checkTime);
+  }
+
+  /// Runs the daily nudge batch once when today's check is due but has not
+  /// run yet (app launched or resumed after the check time). The per-day
+  /// persisted guard means a same-day relaunch does not duplicate the batch;
+  /// the 09:00 timer path is untouched and still fires while the app stays
+  /// open.
+  Future<void> _runDailyCheckCatchUpIfDue() async {
+    try {
+      final now = _clock.now();
+      if (!_isDailyCheckDue(now)) return;
+      final lastRun = await _readDailyCheckLastRun();
+      if (lastRun != null && _calendarDayDiff(now, lastRun) == 0) return;
+      await _sendNudgeNotifications(_config.studentId);
+      await _sendMentorNudges();
+      await _persistDailyCheckLastRun(now);
+    } catch (e) {
+      _logger.w('Failed to run daily check catch-up: $e');
+    }
+  }
+
+  /// Public entry point for the app-resume hook: catches the daily nudge
+  /// batch up when the app returns to the foreground after the check time
+  /// on a day the batch has not run yet.
+  Future<Result<void>> runDailyCheckCatchUpIfDue() async {
+    try {
+      await _runDailyCheckCatchUpIfDue();
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('runDailyCheckCatchUpIfDue failed: $e');
+      return Result.failure(e.toString());
+    }
   }
 
   Future<void> _sendMentorNudges() async {
@@ -313,6 +374,7 @@ class EngagementScheduler {
       await _sendMentorNudges();
       await _checkUpcomingLessons();
       await _sendWeeklyDigestIfDue();
+      await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
       _logger.w('runDailyChecksNow failed: $e');
@@ -757,6 +819,36 @@ class EngagementScheduler {
       // Hive unavailable (unit tests / storage failure): the in-memory
       // baseline still prevents duplicate digests for this app session.
       _logger.w('Failed to persist weekly digest baseline: $e');
+    }
+  }
+
+  Future<DateTime?> _readDailyCheckLastRun() async {
+    if (_lastDailyCheckRunAt != null) return _lastDailyCheckRunAt;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final raw = box.get(_dailyCheckLastRunKey) as String?;
+      final parsed = raw != null ? DateTime.tryParse(raw) : null;
+      _lastDailyCheckRunAt = parsed;
+      return parsed;
+    } catch (e) {
+      _logger.w('Failed to read daily check last-run baseline: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistDailyCheckLastRun(DateTime at) async {
+    _lastDailyCheckRunAt = at;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(_dailyCheckLastRunKey, at.toIso8601String());
+    } catch (e) {
+      // Hive unavailable (unit tests / storage failure): the in-memory
+      // baseline still prevents duplicate batches for this app session.
+      _logger.w('Failed to persist daily check last-run baseline: $e');
     }
   }
 
