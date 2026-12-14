@@ -205,9 +205,17 @@ class LlmTaskManager {
     return id;
   }
 
+  /// Whether [taskId] exists and is currently cancelled (#728).
+  bool isCancelled(String taskId) =>
+      _tasks.any((t) => t.id == taskId && t.status == LlmTaskStatus.cancelled);
+
   void startTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
+    if (_tasks[idx].status == LlmTaskStatus.cancelled) {
+      _logger.w('Refusing to start cancelled task $taskId (#728)');
+      return;
+    }
     _tasks[idx] = _tasks[idx].copyWith(
       status: LlmTaskStatus.running,
     );
@@ -218,7 +226,26 @@ class LlmTaskManager {
   void completeTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
-    _tasks[idx] = _tasks[idx].copyWith(
+    final task = _tasks[idx];
+    if (task.status == LlmTaskStatus.cancelled) {
+      // Late completion after a portal cancel (#728): never flip a
+      // cancelled task to done, but keep the usage actually spent
+      // metered on the cancelled record.
+      _logger.w(
+        'Refusing to mark cancelled task $taskId as done; '
+        'recording late usage instead',
+      );
+      _tasks[idx] = task.copyWith(
+        status: LlmTaskStatus.cancelled,
+        tokensUsed: tokensUsed > 0 ? tokensUsed : task.tokensUsed,
+        estimatedCost:
+            estimatedCost > 0 ? estimatedCost : task.estimatedCost,
+      );
+      _persist();
+      _notify();
+      return;
+    }
+    _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
       tokensUsed: tokensUsed,
@@ -231,7 +258,23 @@ class LlmTaskManager {
   void failTask(String taskId, String error) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
-    _tasks[idx] = _tasks[idx].copyWith(
+    final task = _tasks[idx];
+    if (task.status == LlmTaskStatus.cancelled) {
+      // A request aborted because of a portal cancel (#728) must not
+      // flip the task to failed (nor fire failure hooks); keep it
+      // cancelled and retain the abort reason for diagnostics.
+      _logger.w(
+        'Refusing to mark cancelled task $taskId as failed: $error',
+      );
+      _tasks[idx] = task.copyWith(
+        status: LlmTaskStatus.cancelled,
+        error: error,
+      );
+      _persist();
+      _notify();
+      return;
+    }
+    _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),
       error: error,
@@ -246,7 +289,10 @@ class LlmTaskManager {
     if (idx == -1) return;
     final task = _tasks[idx];
     if (task.status == LlmTaskStatus.running || task.status == LlmTaskStatus.queued) {
-      task.cancelCompleter?.complete();
+      final completer = task.cancelCompleter;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete();
+      }
       _tasks[idx] = task.copyWith(
         status: LlmTaskStatus.cancelled,
         endTime: DateTime.now(),
@@ -261,6 +307,11 @@ class LlmTaskManager {
     if (idx == -1) return null;
     final completer = Completer<void>();
     _tasks[idx] = _tasks[idx].copyWith(cancelCompleter: completer);
+    if (_tasks[idx].status == LlmTaskStatus.cancelled) {
+      // Registered after the portal already cancelled (#728): hand
+      // back an already-completed completer so racers abort at once.
+      completer.complete();
+    }
     return completer;
   }
 
