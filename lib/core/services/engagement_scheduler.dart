@@ -102,12 +102,27 @@ class EngagementScheduler {
   Timer? _lessonCheckTimer;
   bool _isInitialized = false;
   int _notificationIdCounter = 1000;
-  /// Lesson ids that already had an upcoming-lesson reminder shown for
-  /// the current 30-minute window. The 5-minute lesson check
-  /// re-evaluates the same window on every tick, so without this set
-  /// each tick would stack another notification for the same lesson.
-  /// Entries are cleared once the lesson starts or completes.
+  /// Keys of lessons that already had an upcoming-lesson reminder shown
+  /// for their current 30-minute window, as `lessonId|startTimeMillis`.
+  /// Keying by start time (not just lesson id) means a lesson rescheduled
+  /// to a later window gets a fresh key and is reminded again when it
+  /// re-enters the window. The 5-minute lesson check re-evaluates the
+  /// same window on every tick, so without this set each tick would stack
+  /// another notification for the same lesson. Entries are cleared once
+  /// the lesson starts, completes, leaves the window, or is OS-armed.
   final Set<String> _notifiedLessonKeys = {};
+
+  /// Future of the lesson check currently running, if any. The 5-minute
+  /// timer does not await its previous async callback and
+  /// [runDailyChecksNow] can invoke the same check, so without this
+  /// guard two overlapping checks could both pass the dedupe test before
+  /// either records the key and stack two reminders for one lesson.
+  Future<void>? _lessonCheckInFlight;
+
+  /// Drops every tracked key for [lessonId] (any previous start time).
+  void _forgetNotifiedLesson(String lessonId) {
+    _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
+  }
   ({bool enabled, int hour, int minute})? _lastAppliedDailyReminder;
 
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
@@ -417,7 +432,29 @@ class EngagementScheduler {
     };
   }
 
-  Future<void> _checkUpcomingLessons() async {
+  /// Runs [_checkUpcomingLessonsInner] unless a check is already in
+  /// flight; overlapping callers share that in-flight future instead of
+  /// racing its check-then-await-then-add dedupe.
+  Future<void> _checkUpcomingLessons() {
+    final inFlight = _lessonCheckInFlight;
+    if (inFlight != null) return inFlight;
+    final completer = Completer<void>();
+    _lessonCheckInFlight = completer.future;
+    _checkUpcomingLessonsInner().then((_) {
+      if (identical(_lessonCheckInFlight, completer.future)) {
+        _lessonCheckInFlight = null;
+      }
+      completer.complete();
+    }, onError: (Object error, StackTrace stackTrace) {
+      if (identical(_lessonCheckInFlight, completer.future)) {
+        _lessonCheckInFlight = null;
+      }
+      completer.completeError(error, stackTrace);
+    });
+    return completer.future;
+  }
+
+  Future<void> _checkUpcomingLessonsInner() async {
     final s = _settingsBox;
     if (s != null && (!s.studyRemindersEnabled || !s.lessonNotificationsEnabled)) return;
     if (_plannerService == null) return;
@@ -426,11 +463,14 @@ class EngagementScheduler {
       final lessons = lessonsResult.data ?? [];
       final now = DateTime.now();
       for (final lesson in lessons) {
-        final lessonKey = lesson.id;
+        // Dedupe is per window: the key carries the start time, so a
+        // rescheduled lesson (same id, new start) is a new key and can
+        // be reminded again when its new window arrives.
+        final lessonKey = '${lesson.id}|${lesson.startTime.millisecondsSinceEpoch}';
         if (lesson.completed || lesson.endTime != null) {
           // The lesson is over; stop tracking it so a lesson that is
           // rescheduled into a future window can be reminded about again.
-          _notifiedLessonKeys.remove(lessonKey);
+          _forgetNotifiedLesson(lesson.id);
           continue;
         }
         // Skip lessons whose upcoming-lesson reminder is already armed as
@@ -438,17 +478,24 @@ class EngagementScheduler {
         // The OS alarm fires while the app is backgrounded/terminated and
         // the foreground timer would otherwise double-fire.
         if (lesson.reminderScheduled) {
-          _notifiedLessonKeys.remove(lessonKey);
+          _forgetNotifiedLesson(lesson.id);
           continue;
         }
         final diff = lesson.startTime.difference(now);
         if (diff.inMinutes <= 0) {
           // The reminder window has passed; drop the key so the
           // tracked set does not grow without bound.
-          _notifiedLessonKeys.remove(lessonKey);
+          _forgetNotifiedLesson(lesson.id);
           continue;
         }
-        if (diff.inMinutes > 30) continue;
+        if (diff.inMinutes > 30) {
+          // Outside the window (e.g. just rescheduled hours ahead):
+          // drop any key from the previous window so the tracked set
+          // stays bounded and the lesson is reminded afresh when it
+          // re-enters the window.
+          _forgetNotifiedLesson(lesson.id);
+          continue;
+        }
         // Each lesson is reminded about at most once per window:
         // every 5-minute tick matches the same lesson for up to 30
         // minutes, so re-notifying would stack duplicates.
@@ -692,14 +739,19 @@ class EngagementScheduler {
       final now = _clock.now();
       final weakResult = await _masteryService.getTopicsNeedingReview(studentId);
       if (weakResult.isSuccess) {
-        for (final state in weakResult.data!) {
+        for (var i = 0; i < weakResult.data!.length; i++) {
+          final state = weakResult.data![i];
           // Calendar-day count: elapsed-time `difference().inDays`
           // truncates a 23h/25h DST day, so a 3-calendar-day gap
           // can compute as 2 days and suppress the revision nudge.
           final daysSince = _calendarDayDiff(now, state.lastAttempt);
           if (daysSince >= 3) {
             nudges.add(EngagementNudgeModel(
-              id: 'revision_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+              // The topic discriminator (and loop index, in case a topic
+              // repeats) keeps ids distinct within one synchronous run:
+              // millisecond + studentId alone collides, and the Hive
+              // box keyed by id would keep only the last nudge.
+              id: 'revision_${DateTime.now().millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
               studentId: studentId,
               nudgeType: NudgeType.revision.name,
               message: _l10n.nudgeRevision(daysSince, state.topicId),
