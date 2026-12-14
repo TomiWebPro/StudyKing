@@ -189,12 +189,17 @@ class SlideDeckGenerator {
         continue;
       }
 
+      // Blocks are built with placeholder owner ids; backfill the real
+      // lesson/subject ids now that the owning Lesson exists (#842).
+      final lessonId = const Uuid().v4();
       final lesson = Lesson(
-        id: const Uuid().v4(),
+        id: lessonId,
         subjectId: subjectId,
         title: chapter.title,
         topicId: topicId,
-        blocks: blocks,
+        blocks: blocks
+            .map((b) => b.copyWith(lessonId: lessonId, subjectId: subjectId))
+            .toList(),
         difficulty: 3,
         generatedBy: GeneratedBy.ai,
         createdAt: DateTime.now(),
@@ -471,10 +476,11 @@ class SlideDeckGenerator {
       tocContent.writeln();
     }
 
+    final tocLessonId = const Uuid().v4();
     final tocBlock = LessonBlock(
       id: const Uuid().v4(),
       subjectId: subjectId,
-      lessonId: topicId,
+      lessonId: tocLessonId,
       type: LessonBlockType.slide,
       content: tocContent.toString(),
       order: 0,
@@ -484,7 +490,7 @@ class SlideDeckGenerator {
     );
 
     return Lesson(
-      id: const Uuid().v4(),
+      id: tocLessonId,
       subjectId: subjectId,
       title: 'Table of Contents: $topicTitle',
       topicId: topicId,

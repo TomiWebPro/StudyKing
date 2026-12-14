@@ -223,6 +223,9 @@ void main() {
       });
 
       test('falls back when LLM returns empty data', () async {
+        // Scalar JSON (`null`) is unparseable as blocks (#947): the
+        // localized fallback blocks are used instead of a raw `null`
+        // text block.
         fakeLlm.setResult(Result.success('null'));
 
         final lesson = await service.generateLesson(
@@ -233,7 +236,9 @@ void main() {
         );
 
         expect(lesson, isNotNull);
-        expect(lesson!.blocks.length, 1);
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks.every((b) => b.content != 'null'), isTrue);
+        expect(lesson.blocks[0].content, contains('Physics'));
       });
 
       test('returns null when repository creation fails', () async {
@@ -577,6 +582,235 @@ void main() {
         expect(lesson.blocks[1].content, contains('flowchart LR'));
         expect(lesson.blocks[2].type, LessonBlockType.analogy);
         expect(lesson.blocks[2].content, 'Analogy text');
+      });
+    });
+    group('#947 prose-wrapped / scalar JSON parsing', () {
+      test('parses prose-wrapped fenced JSON into structured blocks', () async {
+        final json = jsonEncode([
+          {'type': 'text', 'content': 'Wrapped intro', 'order': 0},
+          {'type': 'slide', 'content': 'Wrapped slide', 'order': 1},
+        ]);
+        fakeLlm.setResult(
+          Result.success(
+            'Here are the blocks:\n```json\n$json\n```\nHope this helps!',
+          ),
+        );
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks[0].type, LessonBlockType.text);
+        expect(lesson.blocks[0].content, 'Wrapped intro');
+        expect(lesson.blocks[1].type, LessonBlockType.slide);
+        expect(lesson.blocks[1].content, 'Wrapped slide');
+        expect(
+          lesson.blocks.any((b) => b.content.contains('Here are the blocks')),
+          isFalse,
+          reason: 'prose must not be persisted as a raw-text block',
+        );
+      });
+
+      test('parses prose-wrapped markdown-fenced JSON', () async {
+        final json = jsonEncode([
+          {'type': 'slide', 'content': 'Markdown fenced', 'order': 0},
+        ]);
+        fakeLlm.setResult(
+          Result.success('Sure!\n```markdown\n$json\n```\nDone.'),
+        );
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        );
+
+        expect(lesson!.blocks.length, 1);
+        expect(lesson.blocks[0].content, 'Markdown fenced');
+      });
+
+      test(
+        'parses prose-wrapped unfenced JSON via balanced extraction',
+        () async {
+          final json = jsonEncode([
+            {'type': 'quiz', 'content': 'Unfenced quiz?', 'order': 0},
+          ]);
+          fakeLlm.setResult(Result.success('Here you go: $json Enjoy!'));
+
+          final lesson = await service.generateLesson(
+            subjectId: 'sub-1',
+            topicId: 'topic-1',
+            topicTitle: 'Topic',
+            localeName: 'en',
+          );
+
+          expect(lesson!.blocks.length, 1);
+          expect(lesson.blocks[0].type, LessonBlockType.quiz);
+          expect(lesson.blocks[0].content, 'Unfenced quiz?');
+        },
+      );
+
+      test('scalar JSON number uses fallback blocks, not a raw dump', () async {
+        fakeLlm.setResult(Result.success('42'));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Numbers',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks.every((b) => b.content != '42'), isTrue);
+        expect(lesson.blocks[0].content, contains('Numbers'));
+      });
+
+      test('fenced scalar JSON uses fallback blocks, not a raw dump', () async {
+        fakeLlm.setResult(Result.success('```json\n42\n```'));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Numbers',
+          localeName: 'en',
+        );
+
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks.every((b) => !b.content.contains('42')), isTrue);
+      });
+    });
+
+    group('#948 text fallback cleanliness', () {
+      test('fenced, indented response yields clean typed blocks', () async {
+        fakeLlm.setResult(
+          Result.success(
+            '\n\n```\n  #slide: Intro\n#quiz: What is 2+2?\n```\n',
+          ),
+        );
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks.every((b) => b.content.isNotEmpty), isTrue);
+        expect(lesson.blocks[0].type, LessonBlockType.slide);
+        expect(lesson.blocks[0].content, 'Intro');
+        expect(lesson.blocks[1].type, LessonBlockType.quiz);
+        expect(lesson.blocks[1].content, 'What is 2+2?');
+        expect(
+          lesson.blocks.any((b) => b.content.contains('```')),
+          isFalse,
+          reason: 'fence lines must not be glued to block content',
+        );
+      });
+
+      test('indented colon-less markers are stripped from content', () async {
+        fakeLlm.setResult(Result.success('  #slide Intro slide\n#quiz Q?'));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        );
+
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks[0].type, LessonBlockType.slide);
+        expect(lesson.blocks[0].content, 'Intro slide');
+        expect(lesson.blocks[1].type, LessonBlockType.quiz);
+        expect(lesson.blocks[1].content, 'Q?');
+      });
+
+      test('empty marker blocks are skipped', () async {
+        fakeLlm.setResult(Result.success('\n#slide:\n#quiz: Only quiz\n\n'));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        );
+
+        expect(lesson!.blocks.length, 1);
+        expect(lesson.blocks.every((b) => b.content.isNotEmpty), isTrue);
+        expect(lesson.blocks[0].type, LessonBlockType.quiz);
+        expect(lesson.blocks[0].content, 'Only quiz');
+        expect(lesson.blocks[0].order, 0);
+      });
+    });
+
+    group('#842 block owner ids', () {
+      test(
+        'generated blocks carry the owning lesson id, not the topic id',
+        () async {
+          final lesson = await service.generateLesson(
+            subjectId: 'sub-1',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            localeName: 'en',
+          );
+
+          expect(lesson, isNotNull);
+          expect(lesson!.blocks, isNotEmpty);
+          for (final block in lesson.blocks) {
+            expect(block.lessonId, lesson.id);
+            expect(block.lessonId, isNot('topic-1'));
+            expect(block.subjectId, 'sub-1');
+          }
+        },
+      );
+
+      test('fallback blocks carry the owning lesson id', () async {
+        fakeLlm.setResult(Result.failure('LLM error'));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Calculus',
+          localeName: 'en',
+        );
+
+        expect(lesson!.blocks, isNotEmpty);
+        for (final block in lesson.blocks) {
+          expect(block.lessonId, lesson.id);
+          expect(block.subjectId, 'sub-1');
+        }
+      });
+
+      test('source-generated blocks carry the owning lesson id', () async {
+        fakeLlm.setResult(
+          Result.success(
+            jsonEncode([
+              {'type': 'slide', 'content': 'Source slide', 'order': 0},
+            ]),
+          ),
+        );
+
+        final lesson = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'From Source',
+          sourceContent: 'Chapter 1',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        for (final block in lesson!.blocks) {
+          expect(block.lessonId, lesson.id);
+          expect(block.subjectId, 'sub-1');
+        }
       });
     });
   });
