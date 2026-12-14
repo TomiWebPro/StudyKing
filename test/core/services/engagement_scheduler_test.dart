@@ -498,6 +498,22 @@ class _RecordingNotificationService extends NotificationService {
   }
 }
 
+/// Notification service stub that simulates Windows (no OS-level
+/// scheduling) while keeping the real fallback retention/surfacing logic:
+/// only [init] is stubbed (unit tests have no WidgetsFlutterBinding for
+/// the plugin method channel), [showDailyReminder]/[scheduleLessonReminder]
+/// run the real in-app fallback path via [debugPlatformOverride].
+class _WindowsFallbackNotificationService extends NotificationService {
+  _WindowsFallbackNotificationService() {
+    debugPlatformOverride = TargetPlatform.windows;
+  }
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    return Result.success(null);
+  }
+}
+
 /// Clock stub returning a fixed instant, used to pin the
 /// scheduler's day-count arithmetic to dates around a DST
 /// transition without depending on the test process timezone.
@@ -1736,6 +1752,149 @@ void main() {
 
         expect(notif.mentorMessages, isNotEmpty);
         expect(notif.mentorMessages.first.body, contains('Streak'));
+      });
+    });
+
+    group('Windows reminder fallback wiring', () {
+      EngagementScheduler fallbackScheduler(NotificationService notif) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test(
+          'enabling daily reminders on Windows retains an in-app alarm with '
+          'visible fallback state', () async {
+        final notif = _WindowsFallbackNotificationService();
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        // The reminder is retained (not lost to UnimplementedError) ...
+        expect(notif.pendingFallbackReminders, hasLength(1));
+        // ... and the fallback is user-visible instead of only .w-logged.
+        expect(scheduler.isReminderFallbackActive, isTrue);
+        expect(
+          scheduler.reminderDeliveryMode,
+          ReminderDeliveryMode.inAppPolling,
+        );
+        expect(scheduler.reminderFallbackReason, isNotNull);
+        expect(
+          scheduler.reminderFallbackReason,
+          contains('System scheduling unavailable'),
+        );
+      });
+
+      test(
+          'due in-app reminders surface through the scheduler and stay '
+          'visible', () async {
+        final notif = _WindowsFallbackNotificationService();
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+        final fireTime = notif.pendingFallbackReminders.single.nextDue;
+
+        final surfaced = await scheduler.checkAndSurfaceDueReminders(
+          now: fireTime.add(const Duration(seconds: 1)),
+        );
+
+        expect(surfaced.isSuccess, isTrue);
+        expect(surfaced.data, hasLength(1));
+        // Visible state: the due reminder stays queryable even though the
+        // immediate show() has no native handler on Windows.
+        expect(scheduler.dueInAppReminders, hasLength(1));
+        expect(
+          scheduler.dueInAppReminders.single.id,
+          NotificationIds.dailyReminder,
+        );
+      });
+
+      test('runDailyChecksNow also surfaces due fallback reminders',
+          () async {
+        final notif = _WindowsFallbackNotificationService();
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+        final fireTime = notif.pendingFallbackReminders.single.nextDue;
+        // Move the scheduler clock past the fire time via the explicit
+        // `now` override (avoids waiting for the 1-minute poll timer).
+        await scheduler.checkAndSurfaceDueReminders(
+          now: fireTime.add(const Duration(seconds: 1)),
+        );
+        expect(scheduler.dueInAppReminders, hasLength(1));
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, isTrue);
+        // Already-consumed daily alarms only re-fire the next day.
+        expect(scheduler.dueInAppReminders, hasLength(1));
+      });
+
+      test('disabling daily reminders clears the retained fallback alarm',
+          () async {
+        final notif = _WindowsFallbackNotificationService();
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+        expect(notif.pendingFallbackReminders, hasLength(1));
+
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: false,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        expect(notif.pendingFallbackReminders, isEmpty);
+        expect(notif.dueFallbackReminders, isEmpty);
+      });
+
+      test('nothing is retained before any reminder is registered', () async {
+        final notif = _WindowsFallbackNotificationService();
+        final scheduler = fallbackScheduler(notif);
+        addTearDown(scheduler.dispose);
+
+        expect(scheduler.isReminderFallbackActive, isFalse);
+        expect(scheduler.reminderFallbackReason, isNull);
+        expect(scheduler.dueInAppReminders, isEmpty);
+
+        final surfaced = await scheduler.checkAndSurfaceDueReminders();
+
+        expect(surfaced.isSuccess, isTrue);
+        expect(surfaced.data, isEmpty);
       });
     });
   });

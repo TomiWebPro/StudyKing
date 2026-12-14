@@ -77,6 +77,7 @@ class EngagementScheduler {
 
   Timer? _dailyTimer;
   Timer? _lessonCheckTimer;
+  Timer? _fallbackPollTimer;
   bool _isInitialized = false;
   int _notificationIdCounter = 1000;
   /// Lesson ids that already had an upcoming-lesson reminder shown for
@@ -86,6 +87,12 @@ class EngagementScheduler {
   /// Entries are cleared once the lesson starts or completes.
   final Set<String> _notifiedLessonKeys = {};
   ({bool enabled, int hour, int minute})? _lastAppliedDailyReminder;
+
+  /// How often the in-app fallback poller checks for due reminders while
+  /// the app runs. Covers platforms without OS-level scheduling (Windows,
+  /// Linux, web), where daily/lesson reminders are retained as in-app
+  /// polling alarms by [NotificationService].
+  static const Duration fallbackPollInterval = Duration(minutes: 1);
 
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
   /// digest. Persisting it (rather than keeping a process-local field) means a
@@ -208,6 +215,7 @@ class EngagementScheduler {
       await _sendWeeklyDigestIfDue();
       _scheduleDailyCheck();
       _startLessonCheckTimer();
+      _startFallbackPolling();
       return Result.success(null);
     } catch (e) {
       _logger.w('EngagementScheduler.init failed: $e');
@@ -261,6 +269,82 @@ class EngagementScheduler {
     _checkUpcomingLessons();
   }
 
+  /// Starts the in-app fallback poller: while the app runs, retained
+  /// polling alarms (Windows/Linux/web, see [NotificationService]) are
+  /// checked every [fallbackPollInterval] and surfaced via
+  /// [checkAndSurfaceDueReminders]. Anything already due at startup is
+  /// surfaced immediately without waiting for the first tick.
+  void _startFallbackPolling() {
+    _fallbackPollTimer?.cancel();
+    _fallbackPollTimer = Timer.periodic(fallbackPollInterval, (_) async {
+      await checkAndSurfaceDueReminders();
+    });
+    checkAndSurfaceDueReminders();
+  }
+
+  /// Checks retained in-app alarms for due reminders and surfaces them.
+  ///
+  /// No-op on the system path (nothing is retained). On the fallback path
+  /// each newly-due reminder stays in [dueInAppReminders] (the
+  /// user-visible state, queryable even when an immediate `show()` has no
+  /// native handler) and an immediate `show()` is attempted best-effort so
+  /// platforms with immediate-notify support (e.g. Linux) still toast.
+  Future<Result<List<InAppReminder>>> checkAndSurfaceDueReminders({
+    DateTime? now,
+  }) async {
+    try {
+      _notificationService.setAppLocalizations(_l10n);
+      final dueResult = await _notificationService.checkDueFallbackReminders(
+        now: now ?? _clock.now(),
+      );
+      if (dueResult.isFailure) {
+        _logger.w(
+          'Failed to check due in-app reminders: ${dueResult.error}',
+        );
+        return Result.failure(dueResult.error ?? 'unknown error');
+      }
+      final due = dueResult.data ?? [];
+      for (final reminder in due) {
+        final showResult = await _notificationService.showNotification(
+          id: reminder.id,
+          title: reminder.title,
+          body: reminder.body,
+          payload: reminder.payload,
+        );
+        if (showResult.isFailure) {
+          // Expected on platforms without even immediate-notify support
+          // (Windows): the reminder stays in [dueInAppReminders] for UI.
+          _logger.w(
+            'In-app reminder ${reminder.id} due but immediate show failed: ${showResult.error}',
+          );
+        }
+      }
+      return Result.success(due);
+    } catch (e) {
+      _logger.w('Failed to surface due in-app reminders', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Current reminder delivery path (see [ReminderDeliveryMode]).
+  /// User-visible: settings UI can render the fallback state from this.
+  ReminderDeliveryMode get reminderDeliveryMode =>
+      _notificationService.deliveryMode;
+
+  /// True while reminders are delivered via the in-app polling fallback
+  /// (platforms without OS-level scheduling).
+  bool get isReminderFallbackActive =>
+      _notificationService.isUsingInAppFallback;
+
+  /// Why the in-app fallback is active (null on the system path).
+  String? get reminderFallbackReason => _notificationService.fallbackReason;
+
+  /// Due in-app reminders awaiting acknowledgement. This is the
+  /// user-visible fallback state: surfaced reminders stay queryable here
+  /// instead of being only `.w`-logged.
+  List<InAppReminder> get dueInAppReminders =>
+      _notificationService.dueFallbackReminders;
+
   void _scheduleDailyCheck() {
     _dailyTimer = Timer(_config.nextCheckDelay, _runDailyChecks);
   }
@@ -270,6 +354,7 @@ class EngagementScheduler {
     await _sendNudgeNotifications(_config.studentId);
     await _sendMentorNudges();
     await _sendWeeklyDigestIfDue();
+    await checkAndSurfaceDueReminders();
   }
 
   Future<void> _sendMentorNudges() async {
@@ -313,6 +398,7 @@ class EngagementScheduler {
       await _sendMentorNudges();
       await _checkUpcomingLessons();
       await _sendWeeklyDigestIfDue();
+      await checkAndSurfaceDueReminders();
       return Result.success(null);
     } catch (e) {
       _logger.w('runDailyChecksNow failed: $e');
@@ -763,6 +849,7 @@ class EngagementScheduler {
   void dispose() {
     _dailyTimer?.cancel();
     _lessonCheckTimer?.cancel();
+    _fallbackPollTimer?.cancel();
   }
 }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -12,6 +13,72 @@ import '../errors/result.dart';
 import '../utils/logger.dart';
 import '../utils/number_format_utils.dart';
 
+/// Which delivery path backs scheduled reminders (daily alarms, lesson alarms).
+///
+/// On platforms where `flutter_local_notifications` has no scheduling
+/// implementation (Windows, Linux, web) the plugin throws
+/// [UnimplementedError] for `zonedSchedule`, so daily reminders would
+/// silently never fire. [NotificationService] detects that gap up front
+/// (see [NotificationService.supportsSystemScheduling]) and retains those
+/// reminders as in-app polling alarms instead, surfaced through
+/// [NotificationService.dueFallbackReminders] and polled by
+/// `EngagementScheduler`. The mode is queryable so settings UI can render
+/// a "reminders use in-app fallback on this device" state instead of
+/// leaving the user with a toggle that does nothing.
+enum ReminderDeliveryMode {
+  /// OS-level scheduled alarms (`zonedSchedule` / `periodicallyShow`).
+  systemAlarm,
+
+  /// In-app polling alarms: retained in memory and surfaced via
+  /// [NotificationService.checkDueFallbackReminders] while the app runs.
+  inAppPolling,
+}
+
+/// A reminder retained as an in-app polling alarm on platforms without
+/// OS-level scheduling (see [ReminderDeliveryMode.inAppPolling]).
+///
+/// Daily reminders repeat every calendar day at the same wall-clock time
+/// ([repeatsDaily] with a non-null [dailyTime]); lesson reminders are
+/// one-shot ([repeatsDaily] is false).
+class InAppReminder {
+  final int id;
+  final String title;
+  final String body;
+  final String? payload;
+
+  /// Next local wall-clock fire time.
+  final DateTime nextDue;
+
+  /// Non-null for repeating daily reminders.
+  final TimeOfDay? dailyTime;
+
+  /// True for daily reminders (re-armed for the next calendar day after
+  /// firing), false for one-shot lesson reminders.
+  final bool repeatsDaily;
+
+  const InAppReminder({
+    required this.id,
+    required this.title,
+    required this.body,
+    this.payload,
+    required this.nextDue,
+    this.dailyTime,
+    required this.repeatsDaily,
+  });
+
+  InAppReminder copyWith({DateTime? nextDue}) {
+    return InAppReminder(
+      id: id,
+      title: title,
+      body: body,
+      payload: payload,
+      nextDue: nextDue ?? this.nextDue,
+      dailyTime: dailyTime,
+      repeatsDaily: repeatsDaily,
+    );
+  }
+}
+
 class NotificationService {
   static final _logger = const Logger('NotificationService');
 
@@ -24,9 +91,55 @@ class NotificationService {
   Function(String?)? _onNotificationTap;
   AppLocalizations? _l10n;
 
+  /// Instance-level platform override for tests (simulates running on
+  /// Windows/Linux without touching the global
+  /// `debugDefaultTargetPlatformOverride`).
+  @visibleForTesting
+  TargetPlatform? debugPlatformOverride;
+
+  ReminderDeliveryMode _deliveryMode = ReminderDeliveryMode.systemAlarm;
+  String? _fallbackReason;
+  final Map<int, InAppReminder> _pendingFallback = {};
+  final List<InAppReminder> _dueFallback = [];
+
   void setAppLocalizations(AppLocalizations l10n) {
     _l10n = l10n;
   }
+
+  /// Whether the current platform can arm OS-level scheduled alarms.
+  ///
+  /// Capability is detected up front per platform instead of relying on
+  /// catching [UnimplementedError] after the fact: only Android, iOS and
+  /// macOS have a `zonedSchedule` implementation; Windows, Linux and web
+  /// fall through to `throw UnimplementedError(...)` inside the plugin.
+  bool get supportsSystemScheduling {
+    if (kIsWeb) return false;
+    final platform = debugPlatformOverride ?? defaultTargetPlatform;
+    return platform == TargetPlatform.android ||
+        platform == TargetPlatform.iOS ||
+        platform == TargetPlatform.macOS;
+  }
+
+  /// Current delivery path (user-visible: UI can render the fallback state).
+  ReminderDeliveryMode get deliveryMode => _deliveryMode;
+
+  /// True once a reminder had to be retained as an in-app polling alarm.
+  bool get isUsingInAppFallback =>
+      _deliveryMode == ReminderDeliveryMode.inAppPolling;
+
+  /// Why the fallback is active (null while on the system path).
+  String? get fallbackReason => _fallbackReason;
+
+  /// Alarms retained for in-app polling delivery (not yet due).
+  List<InAppReminder> get pendingFallbackReminders =>
+      List.unmodifiable(_pendingFallback.values);
+
+  /// Reminders that became due via in-app polling and await user
+  /// acknowledgement. This is the user-visible fallback state: even when
+  /// an immediate `show()` also has no native handler (Windows), due
+  /// reminders stay queryable here instead of being only `.w`-logged.
+  List<InAppReminder> get dueFallbackReminders =>
+      List.unmodifiable(_dueFallback);
 
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
     if (_initialized) return Result.success(null);
@@ -145,6 +258,37 @@ class NotificationService {
     }
   }
 
+  /// Marks the in-app fallback active with a user-presentable reason.
+  /// Expected platform gaps log at `.w`, never `.e`.
+  void _activateFallback(String reason) {
+    _deliveryMode = ReminderDeliveryMode.inAppPolling;
+    _fallbackReason = reason;
+    _logger.w(reason);
+  }
+
+  /// Next local wall-clock fire time for a daily [remindAt], mirroring
+  /// [nextDailyOccurrence] with calendar-day arithmetic so the wall-clock
+  /// time stays stable across DST transitions (a calendar day is 23/25h).
+  static DateTime _nextDailyWallClock(DateTime now, TimeOfDay remindAt) {
+    final today = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      remindAt.hour,
+      remindAt.minute,
+    );
+    if (today.isBefore(now)) {
+      return DateTime(
+        now.year,
+        now.month,
+        now.day + 1,
+        remindAt.hour,
+        remindAt.minute,
+      );
+    }
+    return today;
+  }
+
   void _onNotificationResponse(NotificationResponse response) {
     _onNotificationTap?.call(response.payload);
   }
@@ -233,6 +377,27 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
+      if (!supportsSystemScheduling) {
+        // No OS scheduling implementation on this platform (Windows,
+        // Linux, web): retain the reminder as an in-app polling alarm
+        // instead of letting `zonedSchedule` throw UnimplementedError
+        // and silently losing the reminder.
+        final platform = debugPlatformOverride ?? defaultTargetPlatform;
+        _activateFallback(
+          'System scheduling unavailable on $platform; '
+          'daily reminder $id retained as in-app polling alarm',
+        );
+        _pendingFallback[id] = InAppReminder(
+          id: id,
+          title: title,
+          body: body,
+          payload: payload,
+          nextDue: _nextDailyWallClock(DateTime.now(), remindAt),
+          dailyTime: remindAt,
+          repeatsDaily: true,
+        );
+        return Result.success(null);
+      }
       final androidDetails = AndroidNotificationDetails(
         NotificationChannelIds.dailyReminder,
         l10n.notifChannelDailyReminder,
@@ -483,6 +648,12 @@ class NotificationService {
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
   /// can track or cancel it later with [cancelLessonReminder].
+  ///
+  /// On platforms without OS-level scheduling (Windows, Linux, web) the
+  /// reminder is retained as an in-app polling alarm instead (see
+  /// [ReminderDeliveryMode.inAppPolling]) and success is still returned:
+  /// the reminder is armed for foreground delivery via
+  /// [checkDueFallbackReminders] rather than silently lost.
   Future<Result<void>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
@@ -495,6 +666,29 @@ class NotificationService {
       final id = lessonNotificationId(sessionId);
       final lead = Timeouts.lessonReminderLeadMinutes;
       final targetTime = startTime.subtract(Duration(minutes: lead));
+
+      if (!supportsSystemScheduling) {
+        final platform = debugPlatformOverride ?? defaultTargetPlatform;
+        final nowDt = DateTime.now();
+        final fireDate = targetTime.isBefore(nowDt)
+            ? nowDt.add(const Duration(seconds: 1))
+            : targetTime;
+        final localeName = l10n.localeName;
+        final timeStr = DateFormat.jm(localeName).format(startTime);
+        _activateFallback(
+          'System scheduling unavailable on $platform; '
+          'lesson reminder $sessionId retained as in-app polling alarm',
+        );
+        _pendingFallback[id] = InAppReminder(
+          id: id,
+          title: l10n.notifTitleUpcomingLesson,
+          body: l10n.notificationUpcomingLessonBody(lessonTitle, timeStr),
+          payload: 'lesson_reminder_$sessionId',
+          nextDue: fireDate,
+          repeatsDaily: false,
+        );
+        return Result.success(null);
+      }
 
       final location = await _resolveLocalLocation();
       final scheduledDate = tz.TZDateTime.from(targetTime, location);
@@ -641,21 +835,108 @@ class NotificationService {
     }
   }
 
+  /// Moves newly-due in-app alarms to [dueFallbackReminders] and re-arms
+  /// repeating daily alarms for the next calendar day.
+  ///
+  /// Pure in-memory scan (no platform channel, no l10n required) so the
+  /// foreground polling timer can call it cheaply every minute. Returns
+  /// the reminders that became due on this call.
+  Future<Result<List<InAppReminder>>> checkDueFallbackReminders({
+    DateTime? now,
+  }) async {
+    try {
+      final current = now ?? DateTime.now();
+      final newlyDue = <InAppReminder>[];
+      for (final entry in _pendingFallback.entries.toList()) {
+        final reminder = entry.value;
+        if (reminder.nextDue.isAfter(current)) continue;
+        newlyDue.add(reminder);
+        _dueFallback.add(reminder);
+        if (reminder.repeatsDaily && reminder.dailyTime != null) {
+          final dailyTime = reminder.dailyTime!;
+          final rolled = DateTime(
+            reminder.nextDue.year,
+            reminder.nextDue.month,
+            reminder.nextDue.day + 1,
+            dailyTime.hour,
+            dailyTime.minute,
+          );
+          _pendingFallback[entry.key] = reminder.copyWith(nextDue: rolled);
+        } else {
+          _pendingFallback.remove(entry.key);
+        }
+      }
+      return Result.success(newlyDue);
+    } catch (e) {
+      _logger.w('Failed to check due in-app reminders', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Dismisses due in-app reminders for [id] after the UI surfaced them.
+  /// Pending future occurrences are kept; use [cancelNotification] to drop
+  /// those too.
+  Future<Result<void>> dismissDueFallbackReminder(int id) async {
+    try {
+      _dueFallback.removeWhere((r) => r.id == id);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to dismiss due in-app reminder $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Clears all surfaced due in-app reminders (e.g. after a digest UI pass).
+  Future<Result<void>> clearDueFallbackReminders() async {
+    try {
+      _dueFallback.clear();
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to clear due in-app reminders', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> cancelNotification(int id) async {
+    final hadPending = _pendingFallback.remove(id) != null;
+    final hadDue = _dueFallback.any((r) => r.id == id);
+    _dueFallback.removeWhere((r) => r.id == id);
     try {
       await plugin.cancel(id);
       return Result.success(null);
     } catch (e) {
+      if (hadPending || hadDue) {
+        // Expected on platforms without OS scheduling: there is no OS
+        // alarm to cancel; the retained in-app alarm above is already gone.
+        _logger.w(
+          'OS cancel unavailable for notification $id; in-app fallback entry cleared',
+          e,
+        );
+        return Result.success(null);
+      }
       _logger.w('Failed to cancel notification $id', e);
       return Result.failure(e.toString());
     }
   }
 
   Future<Result<void>> cancelAll() async {
+    final hadFallback =
+        _pendingFallback.isNotEmpty || _dueFallback.isNotEmpty;
+    _pendingFallback.clear();
+    _dueFallback.clear();
     try {
       await plugin.cancelAll();
       return Result.success(null);
     } catch (e) {
+      if (hadFallback) {
+        // Expected on platforms without OS scheduling: the retained
+        // in-app alarms above are already gone.
+        _logger.w(
+          'OS cancel-all unavailable; in-app fallback reminders cleared',
+          e,
+        );
+        return Result.success(null);
+      }
       _logger.w('Failed to cancel all notifications', e);
       return Result.failure(e.toString());
     }

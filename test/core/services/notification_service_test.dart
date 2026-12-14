@@ -965,5 +965,268 @@ void main() {
             NotificationService.lessonNotificationId('session-abc'));
       });
     });
+
+    group('supportsSystemScheduling capability detection', () {
+      test('reports supported on Android/iOS/macOS', () {
+        final service = NotificationService();
+        for (final platform in [
+          TargetPlatform.android,
+          TargetPlatform.iOS,
+          TargetPlatform.macOS,
+        ]) {
+          service.debugPlatformOverride = platform;
+          expect(
+            service.supportsSystemScheduling,
+            isTrue,
+            reason: 'expected system scheduling on $platform',
+          );
+        }
+      });
+
+      test('reports unsupported on Windows/Linux (no zonedSchedule impl)',
+          () {
+        final service = NotificationService();
+        for (final platform in [
+          TargetPlatform.windows,
+          TargetPlatform.linux,
+          TargetPlatform.fuchsia,
+        ]) {
+          service.debugPlatformOverride = platform;
+          expect(
+            service.supportsSystemScheduling,
+            isFalse,
+            reason: 'expected fallback path on $platform',
+          );
+        }
+      });
+
+      test('starts on the system path with no fallback state', () {
+        final service = NotificationService();
+        service.debugPlatformOverride = TargetPlatform.android;
+        expect(service.supportsSystemScheduling, isTrue);
+        expect(service.deliveryMode, ReminderDeliveryMode.systemAlarm);
+        expect(service.isUsingInAppFallback, isFalse);
+        expect(service.fallbackReason, isNull);
+        expect(service.pendingFallbackReminders, isEmpty);
+        expect(service.dueFallbackReminders, isEmpty);
+      });
+    });
+
+    group('Windows in-app fallback for daily reminders', () {
+      NotificationService windowsService() {
+        final service = NotificationService();
+        service.debugPlatformOverride = TargetPlatform.windows;
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      test('retains the reminder and reports fallback instead of throwing',
+          () async {
+        final service = windowsService();
+
+        final result = await service.showDailyReminder(
+          id: 42,
+          title: 'Study',
+          body: 'Time to study',
+          remindAt: const TimeOfDay(hour: 9, minute: 30),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(service.isUsingInAppFallback, isTrue);
+        expect(service.deliveryMode, ReminderDeliveryMode.inAppPolling);
+        expect(service.fallbackReason, isNotNull);
+        expect(service.fallbackReason, contains('System scheduling unavailable'));
+        final pending = service.pendingFallbackReminders;
+        expect(pending, hasLength(1));
+        expect(pending.single.id, 42);
+        expect(pending.single.title, 'Study');
+        expect(pending.single.dailyTime?.hour, 9);
+        expect(pending.single.dailyTime?.minute, 30);
+        expect(pending.single.repeatsDaily, isTrue);
+      });
+
+      test('makes no OS scheduling calls on the fallback path', () async {
+        final List<MethodCall> calls = [];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            calls.add(methodCall);
+            return methodCall.method == 'initialize' ? true : null;
+          },
+        );
+        final service = windowsService();
+
+        await service.showDailyReminder(
+          id: 7,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 8, minute: 0),
+        );
+
+        expect(calls.where((c) => c.method == 'zonedSchedule'), isEmpty);
+        expect(calls.where((c) => c.method == 'periodicallyShow'), isEmpty);
+      });
+
+      test(
+          'due daily reminders surface via checkDue and roll to the next '
+          'calendar day', () async {
+        final service = windowsService();
+        await service.showDailyReminder(
+          id: 11,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+        final scheduled = service.pendingFallbackReminders.single.nextDue;
+
+        // Before the fire time: nothing due, nothing surfaced.
+        final early = await service.checkDueFallbackReminders(
+          now: scheduled.subtract(const Duration(minutes: 1)),
+        );
+        expect(early.isSuccess, isTrue);
+        expect(early.data, isEmpty);
+        expect(service.dueFallbackReminders, isEmpty);
+
+        // At the fire time: the reminder surfaces and stays visible ...
+        final due = await service.checkDueFallbackReminders(now: scheduled);
+        expect(due.isSuccess, isTrue);
+        expect(due.data, hasLength(1));
+        expect(due.data!.single.id, 11);
+        expect(service.dueFallbackReminders, hasLength(1));
+
+        // ... while the pending alarm rolls to the same wall-clock time on
+        // the next calendar day (DST-safe calendar arithmetic).
+        final rolled = service.pendingFallbackReminders.single.nextDue;
+        expect(rolled.hour, scheduled.hour);
+        expect(rolled.minute, scheduled.minute);
+        final scheduledDay =
+            DateTime(scheduled.year, scheduled.month, scheduled.day);
+        final rolledDay = DateTime(rolled.year, rolled.month, rolled.day);
+        expect(rolledDay.difference(scheduledDay).inDays, 1);
+      });
+
+      test('due reminders can be dismissed without dropping the pending alarm',
+          () async {
+        final service = windowsService();
+        await service.showDailyReminder(
+          id: 12,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+        final scheduled = service.pendingFallbackReminders.single.nextDue;
+        await service.checkDueFallbackReminders(now: scheduled);
+        expect(service.dueFallbackReminders, hasLength(1));
+
+        final dismissed = await service.dismissDueFallbackReminder(12);
+
+        expect(dismissed.isSuccess, isTrue);
+        expect(service.dueFallbackReminders, isEmpty);
+        // The daily alarm keeps its rolled next-day occurrence.
+        expect(service.pendingFallbackReminders, hasLength(1));
+      });
+
+      test(
+          'cancel clears retained fallback entries even when the OS cancel '
+          'has no native handler', () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            if (methodCall.method == 'cancel') {
+              throw PlatformException(
+                code: 'no-native-handler',
+                message: 'no Windows implementation',
+              );
+            }
+            return null;
+          },
+        );
+        final service = windowsService();
+        await service.showDailyReminder(
+          id: 13,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+        expect(service.pendingFallbackReminders, hasLength(1));
+
+        final cancelled = await service.cancelNotification(13);
+
+        expect(cancelled.isSuccess, isTrue);
+        expect(service.pendingFallbackReminders, isEmpty);
+
+        // Without any retained entry the same OS failure still reports failure.
+        final missing = await service.cancelNotification(999);
+        expect(missing.isFailure, isTrue);
+      });
+    });
+
+    group('Windows in-app fallback for lesson reminders', () {
+      NotificationService windowsService() {
+        final service = NotificationService();
+        service.debugPlatformOverride = TargetPlatform.windows;
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      test('retains one-shot lesson alarms with the derived OS id', () async {
+        final service = windowsService();
+        final start = DateTime.now().add(const Duration(hours: 2));
+
+        final result = await service.scheduleLessonReminder(
+          sessionId: 'sess-1',
+          lessonTitle: 'Kinematics',
+          startTime: start,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(service.isUsingInAppFallback, isTrue);
+        final pending = service.pendingFallbackReminders;
+        expect(pending, hasLength(1));
+        expect(
+          pending.single.id,
+          NotificationService.lessonNotificationId('sess-1'),
+        );
+        expect(pending.single.repeatsDaily, isFalse);
+        expect(pending.single.payload, 'lesson_reminder_sess-1');
+      });
+
+      test('one-shot lesson alarms are consumed after firing once', () async {
+        final service = windowsService();
+        final start = DateTime.now().add(const Duration(hours: 2));
+        await service.scheduleLessonReminder(
+          sessionId: 'sess-2',
+          lessonTitle: 'Kinematics',
+          startTime: start,
+        );
+        final fireDate = service.pendingFallbackReminders.single.nextDue;
+
+        final due = await service.checkDueFallbackReminders(now: fireDate);
+
+        expect(due.isSuccess, isTrue);
+        expect(due.data, hasLength(1));
+        expect(service.dueFallbackReminders, hasLength(1));
+        // One-shot: no pending re-arm, unlike daily reminders.
+        expect(service.pendingFallbackReminders, isEmpty);
+      });
+
+      test('cancelLessonReminder drops the retained lesson alarm', () async {
+        final service = windowsService();
+        final start = DateTime.now().add(const Duration(hours: 2));
+        await service.scheduleLessonReminder(
+          sessionId: 'sess-3',
+          lessonTitle: 'Kinematics',
+          startTime: start,
+        );
+        expect(service.pendingFallbackReminders, hasLength(1));
+
+        final cancelled = await service.cancelLessonReminder('sess-3');
+
+        expect(cancelled.isSuccess, isTrue);
+        expect(service.pendingFallbackReminders, isEmpty);
+      });
+    });
   });
 }
