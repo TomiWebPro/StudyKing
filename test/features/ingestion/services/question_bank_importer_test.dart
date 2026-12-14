@@ -43,6 +43,14 @@ class FakeTopicRepository extends TopicRepository {
   }
 }
 
+/// TopicRepository whose lookups throw, to exercise the importer's
+/// resolve-topic failure guard.
+class ThrowingGetAllTopicRepository extends FakeTopicRepository {
+  @override
+  Future<Result<List<Topic>>> getAll() async =>
+      throw StateError('simulated topic lookup failure');
+}
+
 QuestionBankImporter buildImporter({
   FakeQuestionRepository? questionRepo,
   FakeTopicRepository? topicRepo,
@@ -280,6 +288,72 @@ void main() {
           extractedText: 'plain prose notes',
         ),
         isNull,
+      );
+    });
+  });
+
+  group('QuestionBankImporter coverage branches', () {
+    test('fails with Bank import failed when persisting throws', () async {
+      final importer = QuestionBankImporter(
+        createQuestion: (_) async => throw StateError('boom'),
+        topicRepository: FakeTopicRepository(),
+      );
+
+      final result = await importer.importFromContent(
+        rawContent: _csvBank,
+        format: 'csv',
+        subjectId: 'subj-1',
+        topicId: 'topic-1',
+        sourceId: 'src-1',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Bank import failed'));
+    });
+
+    test('keeps questions unlinked when auto-creating the draft topic fails', () async {
+      final questionRepo = FakeQuestionRepository();
+      final topicRepo = FakeTopicRepository()..failCreate = true;
+      final importer =
+          buildImporter(questionRepo: questionRepo, topicRepo: topicRepo);
+
+      final result = await importer.importFromContent(
+        rawContent: _csvBank,
+        format: 'csv',
+        subjectId: 'subj-1',
+        topicId: '',
+        sourceId: 'src-1',
+      );
+
+      // Behavioral: the topic-create failure must not lose the questions;
+      // they persist with an empty topicId instead of a fabricated link.
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.createdTopics, isEmpty);
+      expect(
+        questionRepo.created.every((q) => q.topicId.isEmpty),
+        isTrue,
+      );
+    });
+
+    test('keeps questions unlinked when topic lookup throws', () async {
+      final questionRepo = FakeQuestionRepository();
+      final importer = buildImporter(
+        questionRepo: questionRepo,
+        topicRepo: ThrowingGetAllTopicRepository(),
+      );
+
+      final result = await importer.importFromContent(
+        rawContent: _csvBank,
+        format: 'csv',
+        subjectId: 'subj-1',
+        topicId: '',
+        sourceId: 'src-1',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        questionRepo.created.every((q) => q.topicId.isEmpty),
+        isTrue,
       );
     });
   });

@@ -118,4 +118,88 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+
+  group('QuestionBankCsvParser coverage branches', () {
+    test('looksLikeCsvBank accepts a text+type header without an answer column', () {
+      expect(
+        QuestionBankCsvParser.looksLikeCsvBank('text,type,options\n'),
+        isTrue,
+      );
+      expect(QuestionBankCsvParser.looksLikeCsvBank('text,options\n'), isFalse);
+    });
+
+    test('fails when the input has no parseable rows', () {
+      final result = QuestionBankCsvParser.parse(',');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('has no rows'));
+    });
+
+    test('fails when a row has empty text', () {
+      const csv = 'text,type,options,correctAnswer,explanation\n'
+          ',singleChoice,"a|b",a,"Because."';
+      final result = QuestionBankCsvParser.parse(csv);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('empty text'));
+    });
+
+    test('fails when a choice row is missing its correct answer', () {
+      const csv = 'text,type,options,correctAnswer,explanation\n'
+          '"Q?",singleChoice,"a|b",,"Because."';
+      final result = QuestionBankCsvParser.parse(csv);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('missing correct answer'));
+    });
+
+    test('typed/math/essay rows require a correct answer but accept valid ones', () {
+      for (final type in ['typedAnswer', 'mathExpression', 'essay']) {
+        final csv = 'text,type,options,correctAnswer,explanation\n'
+            '"Q?",$type,,,"Because."';
+        final result = QuestionBankCsvParser.parse(csv);
+        expect(result.isFailure, isTrue, reason: type);
+        expect(result.error, contains('missing correct answer'), reason: type);
+      }
+
+      const valid = 'text,type,options,correctAnswer,explanation\n'
+          '"Compute.",mathExpression,,x+1,"Because."\n'
+          '"Discuss.",essay,,anything,"Because."';
+      final ok = QuestionBankCsvParser.parse(valid);
+      expect(ok.isSuccess, isTrue);
+      expect(ok.data!.map((q) => q.type), [
+        QuestionType.mathExpression,
+        QuestionType.essay,
+      ]);
+    });
+
+    test('accepts canvas/graph/step/file/audio rows without correct answers', () {
+      const csv = 'text,type,options,correctAnswer,explanation\n'
+          '"Draw.",canvas,,,"Because."\n'
+          '"Plot.",graphDrawing,,,"Because."\n'
+          '"Solve.",stepByStep,,,"Because."\n'
+          '"Upload.",fileUpload,,,"Because."\n'
+          '"Record.",audioRecording,,,"Because."';
+      final result = QuestionBankCsvParser.parse(csv);
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((q) => q.type), [
+        QuestionType.canvas,
+        QuestionType.graphDrawing,
+        QuestionType.stepByStep,
+        QuestionType.fileUpload,
+        QuestionType.audioRecording,
+      ]);
+    });
+
+    test('maps type aliases and handles escaped quotes and CRLF endings', () {
+      const csv = 'text,type,options,correctAnswer,explanation\r\n'
+          '"What is ""two""+2?",multiple_choice,"3|4|5","4|5","Because ""math""."\r\n'
+          '"Define gravity.",short_answer,,Pull,"It pulls."';
+      final result = QuestionBankCsvParser.parse(csv);
+      expect(result.isSuccess, isTrue);
+      final questions = result.data!;
+      expect(questions[0].text, 'What is "two"+2?');
+      expect(questions[0].type, QuestionType.multiChoice);
+      expect(questions[0].correctAnswer, '4');
+      expect(questions[1].type, QuestionType.typedAnswer);
+      expect(questions[1].correctAnswer, 'Pull');
+    });
+  });
 }

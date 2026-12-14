@@ -1124,4 +1124,69 @@ void main() {
       }
     });
   });
+
+  group('DocumentExtractor question-bank routing', () {
+    const csvBank =
+        'text,type,options,correctAnswer,explanation\n'
+        '"What is 2+2?",singleChoice,"3|4|5",4,"Because."';
+
+    test('routes file:// .csv bank files to the csv_bank method', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_bank_csv');
+      try {
+        final path = '${dir.path}/bank.csv';
+        await File(path).writeAsString(csvBank);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.extractionMethod, 'csv_bank');
+        expect(result.text, contains('singleChoice'));
+        // Short bank text stays a single unchunked payload (pageCount null).
+        expect(result.pageCount, isNull);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('reports an empty .gift bank file instead of generic file_read', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_bank_empty');
+      try {
+        final path = '${dir.path}/bank.gift';
+        await File(path).writeAsString('   \n');
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.extractionMethod, 'gift_bank_empty');
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, 'Question bank file is empty.');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('routes inline pasted CSV bank content to the csv_bank method', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: csvBank,
+        sourceType: SourceType.document,
+      );
+
+      expect(result.extractionMethod, 'csv_bank');
+      expect(result.text, csvBank);
+    });
+  });
 }

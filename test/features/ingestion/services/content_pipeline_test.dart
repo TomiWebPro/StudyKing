@@ -25,6 +25,7 @@ import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/question_bank_importer.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -445,6 +446,58 @@ class CountingQuestionRepository extends FakeQuestionRepository {
   }
 }
 
+/// QuestionRepository whose creates always fail, to exercise the bank
+/// import failure path in the pipeline.
+class FailingCreateQuestionRepository extends FakeQuestionRepository {
+  @override
+  Future<Result<void>> create(Question question) async =>
+      Result.failure('simulated question create failure');
+}
+
+/// Importer that throws instead of returning a Result, to exercise the
+/// pipeline's importBankQuestions exception guard.
+class ThrowingQuestionBankImporter extends QuestionBankImporter {
+  ThrowingQuestionBankImporter()
+      : super(
+          createQuestion: (_) async => Result.success(null),
+          topicRepository: FakeTopicRepository([]),
+        );
+
+  @override
+  Future<Result<List<Question>>> importFromContent({
+    required String rawContent,
+    required String format,
+    required String subjectId,
+    required String topicId,
+    required String sourceId,
+  }) async =>
+      throw StateError('simulated importer explosion');
+}
+
+/// SourceRepository that fails only saves in the generatingQuestions stage,
+/// so the bank path's post-import save gate can be exercised in isolation.
+class FailGeneratingSaveSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.processingStatus == ProcessingStatus.generatingQuestions.name) {
+      return Result.failure('simulated generating save failure');
+    }
+    return super.save(key, item);
+  }
+}
+
+/// SourceRepository that fails only saves in the failed stage, so the bank
+/// path's failed-source persistence guard can be exercised in isolation.
+class FailFailedSaveSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.processingStatus == ProcessingStatus.failed.name) {
+      return Result.failure('simulated failed save failure');
+    }
+    return super.save(key, item);
+  }
+}
+
 class FakeWebScraper extends WebScraper {
   final Result<ScrapedPage> pageResult;
   FakeWebScraper(this.pageResult) : super();
@@ -464,6 +517,7 @@ ContentPipeline buildPipeline({
   required FakeWebScraper webScraper,
   QuestionRepository? questionRepository,
   SubjectRepository? subjectRepository,
+  QuestionBankImporter? questionBankImporter,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -472,6 +526,7 @@ ContentPipeline buildPipeline({
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
     subjectRepository: subjectRepository,
+    questionBankImporter: questionBankImporter,
     documentExtractor: docExtractor,
     webScraper: webScraper,
     chunkedProcessor: chunked,
@@ -1948,6 +2003,242 @@ void main() {
       // No LLM stages should have run.
       expect(chunked.classifyCalled, isFalse);
       expect(chunked.summarizeCalled, isFalse);
+    });
+  });
+
+  group('ContentPipeline question-bank path', () {
+    const csvBankText = 'text,type,options,correctAnswer,explanation,topic\n'
+        '"What is 2+2?",singleChoice,"3|4|5",4,"Because.",Algebra\n'
+        '"Select primes",multiChoice,"2|3|4|5","2|3|5","Because.",Algebra';
+
+    ContentPipeline bankPipeline({
+      required FakeSourceRepository sourceRepo,
+      required QuestionRepository questionRepo,
+      FakeChunkedContentProcessor? chunked,
+      String extractedText = csvBankText,
+      String method = 'csv_bank',
+      QuestionBankImporter? importer,
+    }) {
+      return buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: extractedText, extractionMethod: method),
+        ),
+        chunked: chunked ??
+            FakeChunkedContentProcessor(
+              ClassificationResult(topicId: '', confidence: 0),
+            ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([
+          Topic(
+            id: 'topic-algebra',
+            subjectId: 'subj-1',
+            title: 'Algebra',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+        questionBankImporter: importer,
+      );
+    }
+
+    Future<Result<Source>> runBank(
+      ContentPipeline pipeline, {
+      String content = 'file:///tmp/bank.csv',
+      List<String> oldQuestionIds = const [],
+      ProcessingProgressCallback? onProgress,
+    }) {
+      return pipeline.processFullPipeline(
+        title: 'Bank',
+        content: content,
+        type: SourceType.document,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        subjectId: 'subj-1',
+        possibleTopics: const ['Algebra'],
+        oldQuestionIds: oldQuestionIds,
+        onProgress: onProgress,
+      );
+    }
+
+    test('imports bank questions and completes without LLM stages', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = CountingQuestionRepository();
+      final chunked = FakeChunkedContentProcessor(
+        ClassificationResult(topicId: '', confidence: 0),
+      );
+      final pipeline = bankPipeline(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+        chunked: chunked,
+      );
+
+      final progressStages = <ProcessingStatus>[];
+      final result = await runBank(
+        pipeline,
+        onProgress: (status, _) => progressStages.add(status),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(progressStages, contains(ProcessingStatus.generatingQuestions));
+      expect(progressStages, contains(ProcessingStatus.completed));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      // Behavioral: the bank path persists validated questions linked to
+      // the source and short-circuits classification/summarisation.
+      expect(questionRepo.createdQuestions, hasLength(2));
+      expect(stored!.summary, 'Imported 2 questions from csv bank.');
+      expect(stored.generatedQuestionIds, hasLength(2));
+      expect(stored.topicId, 'topic-algebra');
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(chunked.classifyCalled, isFalse);
+      expect(chunked.summarizeCalled, isFalse);
+    });
+
+    test('falls back to raw content when extraction text is empty', () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = bankPipeline(
+        sourceRepo: FakeSourceRepository(),
+        questionRepo: questionRepo,
+        extractedText: '',
+      );
+
+      final result = await runBank(pipeline, content: csvBankText);
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createdQuestions, hasLength(2));
+    });
+
+    test('deletes stale questions before importing replacements', () async {
+      final questionRepo = RecordingQuestionRepository();
+      final pipeline = bankPipeline(
+        sourceRepo: FakeSourceRepository(),
+        questionRepo: questionRepo,
+      );
+
+      final result = await runBank(pipeline, oldQuestionIds: ['old-1']);
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.deletedKeys, ['old-1']);
+    });
+
+    test('fails when deleting a stale question fails', () async {
+      final questionRepo = FailingDeleteQuestionRepository();
+      final pipeline = bankPipeline(
+        sourceRepo: FakeSourceRepository(),
+        questionRepo: questionRepo,
+      );
+
+      final result =
+          await runBank(pipeline, oldQuestionIds: ['old-1', 'old-2']);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated question delete failure');
+      expect(questionRepo.deletedKeys, ['old-1']);
+    });
+
+    test('marks the source failed when bank persistence fails', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = bankPipeline(
+        sourceRepo: sourceRepo,
+        questionRepo: FailingCreateQuestionRepository(),
+      );
+
+      final result = await runBank(pipeline);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated question create failure');
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored!.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, contains('simulated question create failure'));
+    });
+
+    test('still surfaces the import error when persisting the failed source fails', () async {
+      final pipeline = bankPipeline(
+        sourceRepo: FailFailedSaveSourceRepository(),
+        questionRepo: FailingCreateQuestionRepository(),
+      );
+
+      final result = await runBank(pipeline);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated question create failure');
+    });
+
+    test('fails when saving the imported bank source fails', () async {
+      final pipeline = bankPipeline(
+        sourceRepo: FailGeneratingSaveSourceRepository(),
+        questionRepo: CountingQuestionRepository(),
+      );
+
+      final result = await runBank(pipeline);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated generating save failure');
+    });
+
+    test('fails when saving the completed bank source fails', () async {
+      final pipeline = bankPipeline(
+        sourceRepo: FailCompletedSaveSourceRepository(),
+        questionRepo: CountingQuestionRepository(),
+      );
+
+      final result = await runBank(pipeline);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated final save failure');
+    });
+
+    test('importBankQuestions delegates and persists linked questions', () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = bankPipeline(
+        sourceRepo: FakeSourceRepository(),
+        questionRepo: questionRepo,
+      );
+
+      final result = await pipeline.importBankQuestions(
+        rawContent: csvBankText,
+        format: 'csv',
+        subjectId: 'subj-1',
+        topicId: 'topic-algebra',
+        sourceId: 'src-x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(2));
+      expect(questionRepo.createdQuestions, hasLength(2));
+      expect(
+        questionRepo.createdQuestions
+            .every((q) => q.sourceIds.contains('src-x')),
+        isTrue,
+      );
+    });
+
+    test('importBankQuestions converts importer throws into failures', () async {
+      final pipeline = bankPipeline(
+        sourceRepo: FakeSourceRepository(),
+        questionRepo: CountingQuestionRepository(),
+        importer: ThrowingQuestionBankImporter(),
+      );
+
+      final result = await pipeline.importBankQuestions(
+        rawContent: csvBankText,
+        format: 'csv',
+        subjectId: 'subj-1',
+        topicId: 'topic-algebra',
+        sourceId: 'src-x',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated importer explosion'));
     });
   });
 }

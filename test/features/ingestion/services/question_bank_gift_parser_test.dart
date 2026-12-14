@@ -107,4 +107,50 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+
+  group('QuestionBankGiftParser coverage branches', () {
+    test('fails when every block is a comment', () {
+      final result =
+          QuestionBankGiftParser.parse('// just a comment\n\n// another');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('has no questions'));
+    });
+
+    test('fails a true/false question without feedback', () {
+      final result =
+          QuestionBankGiftParser.parse('::Q:: The sky is blue. {T}');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('true/false question missing # feedback'));
+    });
+
+    test('positive-weight distractor becomes an acceptable answer', () {
+      const gift =
+          '::Cap:: Capital of France? { =Paris ~%50%Lyon ~Berlin # Because. }';
+      final result = QuestionBankGiftParser.parse(gift);
+      expect(result.isSuccess, isTrue);
+      final q = result.data!.single;
+      // Behavioral: a positively-weighted partial option is credited as
+      // acceptable instead of becoming a plain wrong option.
+      expect(q.type, QuestionType.singleChoice);
+      expect(q.correctAnswer, 'Paris');
+      expect(q.acceptableAnswers, ['Lyon']);
+      expect(q.options, containsAll(['Paris', 'Lyon', 'Berlin']));
+    });
+
+    test('fails when an answer token has no = or ~ marker', () {
+      final result = QuestionBankGiftParser.parse(
+        '::Q:: Stem? { banana =a ~b # c }',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('must start with = or ~'));
+    });
+
+    test('fails when a choice block ends up with fewer than 2 options', () {
+      final result = QuestionBankGiftParser.parse(
+        '::Q:: Stem? { ~%50%only # feedback }',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('at least 2 options'));
+    });
+  });
 }
