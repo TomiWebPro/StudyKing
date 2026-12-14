@@ -5,15 +5,19 @@ import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/adapters/personal_learning_plan_adapter.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 
 PersonalLearningPlan createPlan({
   String studentId = 'student-1',
+  String? planId,
   int planDurationDays = 7,
+  DateTime? generatedAt,
 }) {
-  final now = DateTime(2025, 1, 15);
+  final now = generatedAt ?? DateTime(2025, 1, 15);
   return PersonalLearningPlan(
     studentId: studentId,
+    planId: planId,
     generatedAt: now,
     dailyPlans: [
       DailyPlan(
@@ -231,6 +235,100 @@ void main() {
         await repository.savePlan(createPlan());
         await repository.deletePlan('student-1');
         expect((await repository.hasPlan('student-1')).data, isFalse);
+      });
+    });
+
+    group('uuid-keyed plans (planId != studentId)', () {
+      test('loadPlan returns a plan stored under its UUID planId', () async {
+        await repository.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        final stored = await repository.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data, isNotNull);
+        expect(stored.data!.planId, 'uuid-plan-1');
+        expect(stored.data!.studentId, 'student-1');
+      });
+
+      test('loadPlan falls back to the most recent plan without an active id',
+          () async {
+        await repository.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'plan-old',
+          generatedAt: DateTime(2025, 1, 10),
+        ));
+        await repository.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'plan-new',
+          generatedAt: DateTime(2025, 1, 20),
+        ));
+        final stored = await repository.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'plan-new');
+      });
+
+      test('loadPlan prefers the active plan id when several exist',
+          () async {
+        final contextRepo = PlanContextRepository();
+        final contextInit = await contextRepo.init();
+        expect(contextInit.isSuccess, isTrue);
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'plan-old',
+          generatedAt: DateTime(2025, 1, 10),
+        ));
+        await scoped.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'plan-new',
+          generatedAt: DateTime(2025, 1, 20),
+        ));
+        await contextRepo.setActivePlanId('student-1', 'plan-old');
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'plan-old');
+      });
+
+      test('savePlan round-trips mutations without duplicating keys',
+          () async {
+        await repository.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        final loaded = await repository.loadPlan('student-1');
+        final updated = loaded.data!.copyWith(planDurationDays: 14);
+        await repository.savePlan(updated);
+
+        final stored = await repository.loadPlan('student-1');
+        expect(stored.data!.planDurationDays, 14);
+        final all =
+            await repository.getAllPlansForStudent('student-1');
+        expect(all.data, hasLength(1));
+      });
+
+      test('deletePlan removes the uuid-keyed plan', () async {
+        await repository.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        await repository.deletePlan('student-1');
+        expect((await repository.loadPlan('student-1')).data, isNull);
+        expect((await repository.hasPlan('student-1')).data, isFalse);
+      });
+
+      test('hasPlan agrees with create for uuid-keyed plans', () async {
+        expect(
+          (await repository.hasPlan('student-1')).data,
+          isFalse,
+        );
+        await repository.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        expect((await repository.hasPlan('student-1')).data, isTrue);
+        expect(
+          (await repository.loadPlanById('uuid-plan-1')).data,
+          isNotNull,
+        );
       });
     });
 
