@@ -114,9 +114,15 @@ class LlmTask {
   }
 }
 
+/// Zone key under which [IdleExecutor] publishes the in-flight prep run's
+/// attribution id while the prep closure executes (issue #575).
+/// [LlmTaskManager.createTask] stamps it as the default `sessionId` on child
+/// tasks created without an explicit one, so the executor can aggregate only
+/// its own children's tokens instead of every task created mid-run.
+const Symbol prepAttributionKey = #studykingPrepAttribution;
+
 class LlmTaskManager {
   static final Logger _logger = const Logger('LlmTaskManager');
-
   final List<LlmTask> _tasks = [];
   int _counter = 0;
   Box? _box;
@@ -195,7 +201,12 @@ class LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
-      sessionId: sessionId,
+      // Default to the ambient prep attribution id when the caller passes
+      // none: per-call tasks created inside an idle-prep run inherit the
+      // run's id so the executor can tell its own children apart from
+      // concurrent foreground work (issue #575). Callers with an explicit
+      // sessionId (e.g. foreground lesson turns) are never re-stamped.
+      sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
     ));
     if (_tasks.length > 1000) {
       _tasks.removeRange(0, _tasks.length - 1000);

@@ -82,6 +82,7 @@ class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _plans = {};
   bool throwOnLoad = false;
   bool throwOnSave = false;
+  bool failOnDelete = false;
 
   @override
   Future<Result<void>> init() async {
@@ -114,6 +115,7 @@ class FakePlanRepository extends PlanRepository {
 
   @override
   Future<Result<void>> deletePlanById(String planId) async {
+    if (failOnDelete) return Result.failure('delete plan write failed');
     _plans.remove(planId);
     return Result.success(null);
   }
@@ -204,6 +206,7 @@ class FakePendingActionRepository extends PendingActionRepository {
   bool throwOnMarkRejected = false;
   bool failOnMarkCompleted = false;
   bool failOnMarkRejected = false;
+  bool failOnMarkExecuting = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -228,6 +231,37 @@ class FakePendingActionRepository extends PendingActionRepository {
     if (action != null) {
       _actions[id] = action.copyWith(status: 'completed');
     }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markExecuting(String id) async {
+    if (failOnMarkExecuting) {
+      return Result.failure('mark executing write failed');
+    }
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'pending');
     return Result.success(null);
   }
 
@@ -354,13 +388,17 @@ class StubLessonAgentService implements LessonAgentService {
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
+  bool failOnGetActive = false;
+  bool failOnClear = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<String?>> getActivePlanId(String studentId) async =>
-      Result.success(_active[studentId]);
+  Future<Result<String?>> getActivePlanId(String studentId) async {
+    if (failOnGetActive) return Result.failure('get active plan failed');
+    return Result.success(_active[studentId]);
+  }
 
   @override
   Future<Result<void>> setActivePlanId(String studentId, String planId) async {
@@ -370,6 +408,7 @@ class FakePlanContextRepository extends PlanContextRepository {
 
   @override
   Future<Result<void>> clearActivePlanId(String studentId) async {
+    if (failOnClear) return Result.failure('clear active plan failed');
     _active.remove(studentId);
     return Result.success(null);
   }

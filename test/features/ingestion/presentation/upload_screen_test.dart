@@ -98,6 +98,7 @@ class _FakeContentPipeline extends ContentPipeline {
   String? lastTitle;
   String? lastContent;
   String? lastSourceUrl;
+  SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
   bool fetchAndScrapeReturnsSuccess = true;
@@ -122,6 +123,7 @@ class _FakeContentPipeline extends ContentPipeline {
     processUploadCalled = true;
     lastTitle = title;
     lastContent = content;
+    lastSourceType = type;
     lastSourceUrl = sourceUrl;
     return Result.success(Source(
       id: 'src_test',
@@ -163,6 +165,7 @@ class _FakeContentPipeline extends ContentPipeline {
     processUploadCalled = true;
     lastTitle = title;
     lastContent = content;
+    lastSourceType = type;
     lastSourceUrl = sourceUrl;
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
@@ -323,6 +326,7 @@ class _DelayedBulkService extends BulkIngestionService {
 
   final pending = Completer<List<BulkIngestionJob>>();
   bool started = false;
+  int enqueueCallCount = 0;
 
   @override
   Future<List<BulkIngestionJob>> enqueueBulk({
@@ -334,6 +338,7 @@ class _DelayedBulkService extends BulkIngestionService {
     List<String> possibleTopics = const [],
   }) {
     started = true;
+    enqueueCallCount++;
     return pending.future;
   }
 }
@@ -391,6 +396,30 @@ Widget _buildWidgetWithBulkService({
       home: UploadScreen(
         pipeline: pipeline,
         bulkIngestionService: bulkService,
+        fixedModelId: 'test-model',
+        fixedStudentId: 'test-student',
+      ),
+    ),
+  );
+}
+
+/// Builds a widget whose bulk service is available only through
+/// [bulkIngestionServiceProvider] (no constructor injection), mirroring
+/// production wiring.
+Widget _buildWidgetWithProviderBulkService({
+  required BulkIngestionService bulkService,
+}) {
+  return ProviderScope(
+    overrides: [
+      whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+      ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+      bulkIngestionServiceProvider.overrideWith((ref) => bulkService),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: const UploadScreen(
         fixedModelId: 'test-model',
         fixedStudentId: 'test-student',
       ),
@@ -1073,6 +1102,121 @@ void main() {
 
         expect(find.text('Background Queue'), findsOneWidget);
         expect(find.text('preexisting.pdf'), findsOneWidget);
+      });
+
+      testWidgets('double tap during bulk enqueue enqueues files only once',
+          (tester) async {
+        final service = _DelayedBulkService();
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(3);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        addTearDown(service.dispose);
+        await tester
+            .pumpWidget(_buildWidgetWithBulkService(bulkService: service));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('File'));
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'Bulk Notes');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        expect(service.enqueueCallCount, 1);
+
+        // Second tap while the first enqueue is still pending. The button
+        // is now disabled and shows the uploading label.
+        final uploadingButton =
+            find.widgetWithText(FilledButton, 'Uploading...');
+        expect(uploadingButton, findsOneWidget);
+        await tester.tap(uploadingButton);
+        await tester.pump();
+        expect(service.enqueueCallCount, 1);
+
+        service.pending.complete([]);
+        await tester.pumpAndSettle();
+        expect(service.enqueueCallCount, 1);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('syllabus toggle marks bulk jobs as syllabus',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        final bulkService = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: _SyncIdleExecutor(),
+        );
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+
+        try {
+          await tester.pumpWidget(_buildWidgetWithBulkService(
+            bulkService: bulkService,
+          ));
+          await tester.pump();
+
+          await tester.enterText(find.byType(TextField).first, 'Syllabus');
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          final syllabusTile = find.widgetWithText(
+              CheckboxListTile, 'Upload as syllabus');
+          await tester.ensureVisible(syllabusTile);
+          await tester.pump();
+          await tester.tap(syllabusTile);
+          await tester.pump();
+
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pumpAndSettle();
+
+          expect(bulkService.jobs, hasLength(1));
+          expect(bulkService.jobs.single.sourceType, SourceType.syllabus);
+          expect(pipeline.lastSourceType, SourceType.syllabus);
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+
+      testWidgets(
+          'provider-backed job enqueued elsewhere updates queue UI',
+          (tester) async {
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+
+        await tester.pumpWidget(
+            _buildWidgetWithProviderBulkService(bulkService: bulkService));
+        await tester.pump();
+        expect(find.text('Background Queue'), findsNothing);
+
+        await bulkService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/provider-job.pdf',
+              fileName: 'provider-job.pdf',
+              title: 'Provider job',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 'test-student',
+          classificationModelId: 'test-model',
+          summarizationModelId: 'test-model',
+          generationModelId: 'test-model',
+        );
+        await tester.pump();
+
+        expect(find.text('Background Queue'), findsOneWidget);
+        expect(find.text('provider-job.pdf'), findsOneWidget);
       });
     });
   });

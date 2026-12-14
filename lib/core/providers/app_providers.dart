@@ -124,6 +124,9 @@ final badgeServiceProvider = Provider<BadgeService>((ref) {
   final l10n = ref.watch(l10nProvider);
   final service = BadgeService(
     repository: ref.watch(badgeRepositoryProvider),
+    // Without getStats every definition evaluates against an empty map
+    // and no badge can ever unlock; wire the tracker's real stats.
+    getStats: ref.watch(studyProgressTrackerProvider).getOverallStats,
     notificationService: ref.watch(notificationServiceProvider),
     l10n: l10n ?? lookupAppLocalizations(const Locale('en')),
   );

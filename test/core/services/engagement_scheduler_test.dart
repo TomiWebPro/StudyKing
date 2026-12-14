@@ -42,6 +42,9 @@ class _FakeAttemptRepo extends AttemptRepository {
 }
 
 class _FakeTracker extends StudyProgressTracker {
+  bool failStats = false;
+  bool failBadges = false;
+
   _FakeTracker() : super(
     attemptRepo: _FakeAttemptRepo(),
     l10n: lookupAppLocalizations(const Locale('en')),
@@ -49,6 +52,7 @@ class _FakeTracker extends StudyProgressTracker {
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (failStats) return Result.failure('simulated stats failure');
     return Result.success({
       'accuracy': 80,
       'totalStudyTimeHours': 3.5,
@@ -66,6 +70,7 @@ class _FakeTracker extends StudyProgressTracker {
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
+    if (failBadges) return Result.failure('simulated badges failure');
     return Result.success([]);
   }
 }
@@ -73,9 +78,11 @@ class _FakeTracker extends StudyProgressTracker {
 class _FakeMasteryForScheduler extends MasteryGraphService {
   final List<MasteryState> weakTopics = [];
   final List<MasteryState> topicsNeedingReview = [];
+  bool failWeakTopics = false;
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    if (failWeakTopics) return Result.failure('simulated weak topics failure');
     return Result.success(weakTopics);
   }
 
@@ -199,6 +206,9 @@ class _RecordingSessionRepo extends SessionRepository {
   final List<Session> _saved = [];
 
   _RecordingSessionRepo(this._sessions);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
@@ -493,6 +503,44 @@ class _RecordingNotificationService extends NotificationService {
 
   @override
   Future<Result<void>> cancelNotification(int id) async {
+    cancelledIds.add(id);
+    return Result.success(null);
+  }
+}
+
+/// Notification service stub whose daily-reminder arm/cancel fails until
+/// released, used to verify a failed sync is retried on the next update
+/// instead of being cached as applied.
+class _FlakyDailyReminderNotificationService extends NotificationService {
+  final List<({int id, int hour, int minute, String? payload})>
+      dailyReminders = [];
+  final List<int> cancelledIds = [];
+  bool failArms = true;
+  bool failCancels = true;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) async {
+    if (failArms) return Result.failure('simulated arm failure');
+    dailyReminders.add(
+      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
+    );
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async {
+    if (failCancels) return Result.failure('simulated cancel failure');
     cancelledIds.add(id);
     return Result.success(null);
   }
@@ -1030,6 +1078,50 @@ void main() {
         expect(result.data, contains('Weekly Digest'));
         expect(result.data, contains('questions answered'));
       });
+
+      EngagementScheduler digestScheduler({
+        required _FakeTracker tracker,
+        _FakeMasteryForScheduler? mastery,
+      }) {
+        return EngagementScheduler(
+          tracker: tracker,
+          masteryService: mastery ?? _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('returns failure when getOverallStats fails instead of an all-zero digest', () async {
+        final result = await digestScheduler(tracker: _FakeTracker()..failStats = true)
+            .getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('returns failure when getBadges fails', () async {
+        final result = await digestScheduler(tracker: _FakeTracker()..failBadges = true)
+            .getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('returns failure when getWeakTopics fails', () async {
+        final result = await digestScheduler(
+          tracker: _FakeTracker(),
+          mastery: _FakeMasteryForScheduler()..failWeakTopics = true,
+        ).getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
     });
 
     group('weekly digest delivery', () {
@@ -1048,9 +1140,10 @@ void main() {
         required NotificationService notificationService,
         required Clock clock,
         SettingsBox? settingsBox,
+        StudyProgressTracker? tracker,
       }) {
         return EngagementScheduler(
-          tracker: _FakeTracker(),
+          tracker: tracker ?? _FakeTracker(),
           masteryService: _FakeMasteryForScheduler(),
           notificationService: notificationService,
           nudgeRepository: _FakeNudgeRepository(),
@@ -1158,6 +1251,30 @@ void main() {
         await weeklyScheduler.runDailyChecksNow();
         expect(notif.attempts, 2);
       });
+
+      test('a tracker failure sends no digest, leaves the baseline unchanged, and retries', () async {
+        final failingTracker = _FakeTracker()..failStats = true;
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+          tracker: failingTracker,
+        );
+
+        // Establish the baseline, then come due while stats still fail.
+        await weeklyScheduler.runDailyChecksNow();
+        clock.advance(const Duration(days: 7));
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, isEmpty);
+
+        // Baseline was not advanced, so once the tracker recovers the very
+        // next check delivers the digest instead of waiting another week.
+        failingTracker.failStats = false;
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.weeklyDigests.single.body, contains('questions answered'));
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -1248,6 +1365,57 @@ void main() {
         expect(finalized.completed, false);
         expect(finalized.endTime, isNotNull);
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
+      });
+
+      test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {
+        final plannedMissed = Session(
+          id: 'planned-missed',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.planned,
+        );
+        final orphaned = Session(
+          id: 'orphaned-started',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.inProgress,
+        );
+        final sessionRepo = _RecordingSessionRepo([plannedMissed, orphaned]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        // Only the started orphan is finalized; the planned lesson is not
+        // saved (so it keeps `endTime == null` in storage)…
+        expect(sessionRepo.savedSessions.map((s) => s.id), ['orphaned-started']);
+        expect(sessionRepo.savedSessions.single.status, SessionStatus.cancelled);
+        expect(sessionRepo.savedSessions.single.completed, false);
+
+        // …and therefore still surfaces through the missed-lessons workflow.
+        final planner = PlannerService(sessionRepo: sessionRepo, fixedStudentId: 'test-student');
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), contains('planned-missed'));
+        final surfaced = missed.data!.singleWhere((s) => s.id == 'planned-missed');
+        expect(surfaced.status, SessionStatus.planned);
+        expect(surfaced.endTime, isNull);
       });
 
       test('leaves recent open sessions and already-finished sessions untouched', () async {
@@ -1629,6 +1797,209 @@ void main() {
 
         expect(notif.cancelledIds, isEmpty);
         expect(notif.dailyReminders, isEmpty);
+      });
+
+      test('master switch off cancels the armed alarm instead of leaving it armed',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+        expect(notif.dailyReminders, hasLength(1));
+
+        // The master switch only hides the sub-toggles; dailyReminderEnabled
+        // stays persisted true. The sync must still disarm the alarm.
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+      });
+
+      test('master switch off at startup does not arm the alarm', () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        expect(notif.dailyReminders, isEmpty);
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+      });
+
+      test('master switch on with daily reminder on arms the alarm', () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.hour, 7);
+        expect(notif.dailyReminders.single.minute, 30);
+        expect(notif.cancelledIds, isEmpty);
+      });
+
+      test('a failed arm is retried on the next update with an unchanged spec',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        );
+
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, isEmpty);
+
+        notif.failArms = false;
+        await scheduler.updateSettings(settings);
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.hour, 8);
+        expect(notif.cancelledIds, isEmpty);
+      });
+
+      test('a failed cancel is retried on the next update with an unchanged spec',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService()
+          ..failArms = false;
+        final scheduler = reminderScheduler(notif);
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+        expect(notif.dailyReminders, hasLength(1));
+
+        final offSettings = SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: false,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        );
+        await scheduler.updateSettings(offSettings);
+        expect(notif.cancelledIds, isEmpty);
+
+        notif.failCancels = false;
+        await scheduler.updateSettings(offSettings);
+
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+        expect(notif.dailyReminders, hasLength(1));
+      });
+    });
+
+    group('evening checks', () {
+      EngagementScheduler eveningScheduler({
+        required NotificationService notificationService,
+        required SessionRepository sessionRepository,
+        MentorService? mentorService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: sessionRepository,
+          mentorService: mentorService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            eveningCheckHour: 21,
+            eveningCheckMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('evening check sends the overwork warning for a 5h study day',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        final result = await scheduler.runEveningChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, [5.0]);
+      });
+
+      test('evening check stays silent when today is under the threshold',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          sessionRepository: _TodayDurationSessionRepo(0),
+        );
+
+        final result = await scheduler.runEveningChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('morning and evening checks do not double-notify for the same day',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          mentorService: _FakeMentorService(
+            nudges: ['Wellbeing check: take a study break'],
+          ),
+        );
+
+        await scheduler.runMorningChecksNow();
+        await scheduler.runEveningChecksNow();
+
+        // The morning check owns revision/plan/weak-topic/adherence/mentor
+        // signals and the evening check owns only overwork, so both checks
+        // running yields exactly one notification per signal.
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(notif.mentorMessages, hasLength(1));
+      });
+
+      test('evening check delay lands within the next 24h', () async {
+        const config = EngagementSchedulerConfig(
+          checkHour: 9,
+          checkMinute: 0,
+          eveningCheckHour: 21,
+          eveningCheckMinute: 0,
+        );
+
+        expect(config.nextEveningCheckDelay.inSeconds, greaterThan(0));
+        expect(
+          config.nextEveningCheckDelay,
+          lessThanOrEqualTo(const Duration(days: 1)),
+        );
       });
     });
 

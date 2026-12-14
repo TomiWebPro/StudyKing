@@ -24,6 +24,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
@@ -89,9 +90,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   void initState() {
     super.initState();
     _load();
-    _searchController.addListener(() {
-      setState(() {});
-    });
   }
 
   @override
@@ -332,7 +330,14 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         oldQuestionIds: oldIds,
       );
 
-      if (result.isSuccess && mounted) {
+      if (!mounted) return;
+      if (result.isSuccess) {
+        await _load();
+      } else {
+        _logger.w('Reprocess failed for ${source.id}: ${result.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
         await _load();
       }
     } catch (e) {
@@ -425,6 +430,46 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     return null;
   }
 
+  /// Renders [text] with every case-insensitive occurrence of the
+  /// (already normalized) [normalizedQuery] highlighted.
+  Widget _buildHighlightedText(
+    BuildContext context,
+    String text,
+    String normalizedQuery,
+  ) {
+    const baseStyle = TextStyle(fontFamily: 'monospace', fontSize: 13);
+    if (normalizedQuery.isEmpty) return Text(text, style: baseStyle);
+    final theme = Theme.of(context);
+    final highlightStyle = baseStyle.copyWith(
+      backgroundColor: theme.colorScheme.primaryContainer,
+      color: theme.colorScheme.onPrimaryContainer,
+      fontWeight: FontWeight.bold,
+    );
+    final lower = text.toLowerCase();
+    final spans = <InlineSpan>[];
+    var start = 0;
+    while (start < text.length) {
+      final index = lower.indexOf(normalizedQuery, start);
+      if (index == -1) {
+        spans.add(TextSpan(text: text.substring(start), style: baseStyle));
+        break;
+      }
+      if (index > start) {
+        spans.add(
+          TextSpan(text: text.substring(start, index), style: baseStyle),
+        );
+      }
+      final end = index + normalizedQuery.length > text.length
+          ? text.length
+          : index + normalizedQuery.length;
+      spans.add(
+        TextSpan(text: text.substring(index, end), style: highlightStyle),
+      );
+      start = end;
+    }
+    return RichText(text: TextSpan(style: baseStyle, children: spans));
+  }
+
   /// Renders the figures (charts, diagrams, images) discovered during
   /// ingestion, if any. Each figure shows its image, a page reference, and
   /// an optional caption. Invalid/corrupt bytes are caught via
@@ -473,6 +518,19 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final status = source.statusEnum;
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
     final chunks = SourceChunk.parse(source.chunks);
+    final searchQuery = _searchController.text.normalized;
+    final isSearching = searchQuery.isNotEmpty;
+    final filteredChunks = isSearching
+        ? chunks
+            .where(
+              (chunk) =>
+                  chunk.text.normalized.contains(searchQuery) ||
+                  (chunk.heading ?? '').normalized.contains(searchQuery),
+            )
+            .toList()
+        : chunks;
+    final extractedTextHasMatch =
+        source.extractedText.normalized.contains(searchQuery);
 
     return Scaffold(
       appBar: AppBar(
@@ -687,6 +745,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                       children: [
                         TextField(
                           controller: _searchController,
+                          onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             hintText: l10n.searchInText,
                             prefixIcon: const Icon(Icons.search, size: 20),
@@ -703,12 +762,23 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             child: SingleChildScrollView(
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
-                              child: source.extractedText.isNotEmpty
-                                  ? Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13))
-                                  : Text(
+                              child: source.extractedText.isEmpty
+                                  ? Text(
                                       l10n.noExtractedText,
                                       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                                    ),
+                                    )
+                                  : isSearching && !extractedTextHasMatch
+                                      ? Text(
+                                          l10n.noSearchMatches,
+                                          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                                        )
+                                      : isSearching
+                                          ? _buildHighlightedText(
+                                              context,
+                                              source.extractedText,
+                                              searchQuery,
+                                            )
+                                          : Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
                             ),
                           ),
                         ),
@@ -721,7 +791,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 _buildFiguresSection(source, l10n),
 
                 const SizedBox(height: 16),
-                _SectionHeader(title: l10n.sourceContentCount(chunks.length)),
+                _SectionHeader(title: l10n.sourceContentCount(filteredChunks.length)),
                 if (chunks.isEmpty)
                   Card(
                     child: Padding(
@@ -732,8 +802,18 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                       ),
                     ),
                   )
+                else if (filteredChunks.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        l10n.noSearchMatches,
+                        style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                  )
                 else
-                  ...chunks.asMap().entries.map((entry) {
+                  ...filteredChunks.asMap().entries.map((entry) {
                     final chunk = entry.value;
                     final pageLabel = _formatPageLabel(context, chunk);
                     final hasHeading = chunk.heading != null && chunk.heading!.isNotEmpty;
@@ -936,6 +1016,13 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final source = _source;
     if (source == null) return;
     final result = await _sourceRepo.delete(widget.sourceId);
+    if (result.isFailure && mounted) {
+      _logger.w('Failed to delete source ${widget.sourceId}: ${result.error}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     if (result.isSuccess && mounted) {
       final messenger = ScaffoldMessenger.of(context);
       messenger.showSnackBar(

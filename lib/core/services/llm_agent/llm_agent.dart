@@ -8,6 +8,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart' show PrepBudgetService;
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/errors/result.dart';
 
 class LlmAgent {
   final AgentLoop _loop;
@@ -127,7 +128,15 @@ class LlmAgent {
 
   String? recallFact(String key) => _memoryStore.recallFact(_studentId, key);
 
-  Future<void> rememberFact(String key, String value) => _memoryStore.rememberFact(_studentId, key, value);
+  Future<Result<void>> rememberFact(String key, String value) =>
+      _memoryStore.rememberFact(_studentId, key, value);
+
+  /// Opens the agent's memory store. Await this before [rememberFact]:
+  /// writes before initialization fail loudly via [Result.failure] instead
+  /// of silently vanishing (issue #384). Intentionally explicit rather than
+  /// fire-and-forget inside [AgentFactory.create], so owners (and tests)
+  /// control exactly when the Hive open happens.
+  Future<void> initMemory() => _memoryStore.init();
 
   Future<void> dispose() async {
     // A shared queue belongs to whoever provided it (the app-wide provider);

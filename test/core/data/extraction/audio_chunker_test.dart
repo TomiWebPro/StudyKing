@@ -34,9 +34,13 @@ Uint8List _buildSyntheticWav({
   int sampleRate = 44100,
   int channels = 1,
   int bitsPerSample = 16,
+  int? byteRateOverride,
+  int? blockAlignOverride,
 }) {
-  final byteRate = sampleRate * channels * (bitsPerSample ~/ 8);
-  final blockAlign = channels * (bitsPerSample ~/ 8);
+  final byteRate =
+      byteRateOverride ?? sampleRate * channels * (bitsPerSample ~/ 8);
+  final blockAlign =
+      blockAlignOverride ?? channels * (bitsPerSample ~/ 8);
   final fmt = Uint8List(16)
     ..setRange(0, 2, _packLe(1, 2)) // audioFormat = 1 (PCM)
     ..setRange(2, 4, _packLe(channels, 2))
@@ -214,6 +218,8 @@ void main() {
       var totalData = 0;
       for (final chunk in result.chunks) {
         expect(chunk.bytes.sublist(0, 4), [0x52, 0x49, 0x46, 0x46]); // RIFF
+        // RIFF size field must cover everything after the first 8 bytes.
+        expect(_le(chunk.bytes, 4, 4), chunk.bytes.length - 8);
         expect(chunk.bytes.sublist(8, 12), [0x57, 0x41, 0x56, 0x45]); // WAVE
         final dataTagIdx = _indexOf(chunk.bytes, [0x64, 0x61, 0x74, 0x61]);
         expect(dataTagIdx, greaterThan(0));
@@ -231,6 +237,36 @@ void main() {
 
       expect(result.chunks, hasLength(1));
       expect(result.chunks.single.bytes.sublist(0, 4), [0x52, 0x49, 0x46, 0x46]);
+      expect(
+        _le(result.chunks.single.bytes, 4, 4),
+        result.chunks.single.bytes.length - 8,
+      );
+    });
+
+    test('emitted WAV RIFF size equals chunk length minus 8', () {
+      final bytes = _buildSyntheticWav(dataBytes: 88200 * 3);
+      final result = AudioChunker(targetSeconds: 1).chunk(bytes);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.chunks.length, 3);
+      for (final chunk in result.chunks) {
+        expect(_le(chunk.bytes, 4, 4), chunk.bytes.length - 8);
+      }
+    });
+
+    test('WAV with byteRate=1 and blockAlign=65535 errors instead of hanging',
+        () {
+      // chunkSize = 30 * 1 = 30; 30 % 65535 == 30, so alignedChunk would be 0.
+      final bytes = _buildSyntheticWav(
+        dataBytes: 1024,
+        byteRateOverride: 1,
+        blockAlignOverride: 65535,
+      );
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.chunks, isEmpty);
+      expect(result.errorMessage, isNotNull);
     });
   });
 

@@ -18,14 +18,20 @@ import '../../../helpers/navigator_observer_helper.dart';
 
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> _subjects;
+  bool _failGetAllWithResult = false;
 
   _FakeSubjectRepo(this._subjects);
+
+  void setFailureOnGetAll(bool shouldFail) => _failGetAllWithResult = shouldFail;
 
   @override
   Future<void> init() async {}
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(_subjects);
+  Future<Result<List<Subject>>> getAll() async {
+    if (_failGetAllWithResult) return Result.failure('Hive read failed');
+    return Result.success(_subjects);
+  }
 
   @override
   Future<Result<Subject?>> get(String key) async =>
@@ -35,10 +41,14 @@ class _FakeSubjectRepo extends SubjectRepository {
 class _FakeSourceRepo extends SourceRepository {
   final List<Source> _sources;
   bool _shouldThrow = false;
+  bool _failGetAllWithResult = false;
+  bool deleteShouldFail = false;
 
   _FakeSourceRepo(this._sources);
 
   void setThrowOnGetAll(bool shouldThrow) => _shouldThrow = shouldThrow;
+
+  void setFailureOnGetAll(bool shouldFail) => _failGetAllWithResult = shouldFail;
 
   bool _createShouldFail = false;
 
@@ -50,11 +60,13 @@ class _FakeSourceRepo extends SourceRepository {
   @override
   Future<Result<List<Source>>> getAll() async {
     if (_shouldThrow) throw Exception('Source repo failed');
+    if (_failGetAllWithResult) return Result.failure('Hive read failed');
     return Result.success(List.from(_sources));
   }
 
   @override
   Future<Result<void>> delete(String key) async {
+    if (deleteShouldFail) return Result.failure('Hive write failed');
     _sources.removeWhere((s) => s.id == key);
     return Result.success(null);
   }
@@ -206,6 +218,42 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
+    testWidgets('renders error state when source repo returns Result.failure', (tester) async {
+      final sourceRepo = _FakeSourceRepo([]);
+      sourceRepo.setFailureOnGetAll(true);
+      final subjectRepo = _FakeSubjectRepo(subjects);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: subjectRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // A Result.failure load must not masquerade as the empty state.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No sources available'), findsNothing);
+    });
+
+    testWidgets('subjects Result.failure is best-effort and sources still render', (tester) async {
+      final subjectRepo = _FakeSubjectRepo(subjects);
+      subjectRepo.setFailureOnGetAll(true);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: subjectRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
+    });
+
     testWidgets('uses NavigatorObserver to verify navigation on source tap', (tester) async {
       final navigatorObserver = TestNavigatorObserver();
       final sourceRepo = _FakeSourceRepo(mockSources);
@@ -244,11 +292,8 @@ void main() {
       await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
       await tester.pumpAndSettle();
 
-      // Confirm the Dismissible's delete dialog.
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
-      await tester.pumpAndSettle();
-
-      // Confirm the screen's delete dialog.
+      // Exactly one confirmation dialog for the swipe.
+      expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
       await tester.pumpAndSettle();
 
@@ -274,8 +319,7 @@ void main() {
 
       await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
-      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
       await tester.pumpAndSettle();
 
@@ -317,11 +361,10 @@ void main() {
       // Swipe the source tile (src1) to trigger delete.
       await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
       await tester.pumpAndSettle();
-      // Confirm the Dismissible's delete dialog.
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
-      await tester.pumpAndSettle();
+      // The single confirmation dialog carries the questions checkbox.
+      expect(find.byType(AlertDialog), findsOneWidget);
 
-      // Enable "also delete questions" in the screen's delete dialog.
+      // Enable "also delete questions" in the delete dialog.
       await tester.tap(
         find.widgetWithText(CheckboxListTile, 'Also delete questions generated from this source'),
       );
@@ -340,6 +383,55 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('Source deleted'), findsOneWidget);
+    });
+
+    testWidgets('cancelling the single swipe confirmation keeps the row', (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+
+      // One swipe shows exactly one confirmation.
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed source delete shows error and keeps the row', (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Simulate a failing sources box.
+      sourceRepo.deleteShouldFail = true;
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // The failure is surfaced and the row stays (no dismissed-Dismissible
+      // assertion surfaced as an exception).
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 

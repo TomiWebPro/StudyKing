@@ -72,8 +72,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     super.initState();
     _loadSubjects();
     // Subscribe to the background queue so the UI rebuilds as jobs transition
-    // through states (pending → running → completed/failed). Only subscribe
-    // when the service is injected via the widget constructor — reading from
+    // through states (pending → running → completed/failed) when the service
+    // is injected via the widget constructor. The provider-backed service
+    // (production path, constructor parameter null) is watched in [build]
+    // via `ref.watch(bulkIngestionServiceProvider)` instead — reading from
     // the provider during initState (in tests without an override) can
     // create a real service that then gets disposed, causing use-after-free.
     widget.bulkIngestionService?.addListener(_onBulkIngestionChanged);
@@ -263,7 +265,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (!mounted) return;
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
-      final sourceType = _inferSourceType(fileName);
+      final sourceType =
+          _isSyllabus ? SourceType.syllabus : _inferSourceType(fileName);
       return BulkUploadFile(
         filePath: f.path,
         fileName: fileName,
@@ -357,6 +360,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
+    if (_isUploading) return;
     final title = _titleController.text.trim();
     final content = _useUrlInput
         ? _urlController.text.trim()
@@ -375,7 +379,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           setState(() => _error = _UploadError.fillRequiredFields);
           return;
         }
-        await _enqueueBulkFiles(studentId, fullPipeline: fullPipeline);
+        setState(() => _isUploading = true);
+        try {
+          await _enqueueBulkFiles(studentId, fullPipeline: fullPipeline);
+        } finally {
+          if (mounted) setState(() => _isUploading = false);
+        }
         return;
       }
       // No bulk service — fall through to legacy single-file processing.
@@ -661,6 +670,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    // Watch the provider-backed bulk service (a ChangeNotifierProvider) so
+    // the screen rebuilds when jobs transition, even when the service was
+    // not constructor-injected. A constructor-injected service is covered
+    // by the listener registered in initState.
+    if (widget.bulkIngestionService == null) {
+      try {
+        ref.watch(bulkIngestionServiceProvider);
+      } catch (e) {
+        _logger.w('BulkIngestionService not available via provider: $e', e);
+      }
+    }
     return PopScope(
       canPop: !_isUploading,
       // Navigation is blocked only during a foreground (single-file) upload.
