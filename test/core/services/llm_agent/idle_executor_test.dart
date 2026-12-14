@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -2208,6 +2209,114 @@ void main() {
       expect(queued[1].deferredReason, isNull);
       expect(queued[2].deferredReason, isNull);
 
+      executor.dispose();
+    });
+  });
+
+  group('multiple TaskReconstructors (#684)', () {
+    test(
+        'task only the first registered reconstructor handles still '
+        'executes after the second owner registers; second owner task '
+        'also executes', () async {
+      var defer = true;
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => defer);
+      var bulkRan = false;
+      var lessonRan = false;
+
+      // First owner (bulk ingestion) -- under the old single-slot API the
+      // second registration below would silently evict this one.
+      executor.addTaskReconstructor((task) {
+        if (task.feature != 'pdf_ingestion') return null;
+        return () async {
+          bulkRan = true;
+          return Result.success(null);
+        };
+      });
+      // Second owner (post-lesson prep) on the same shared executor.
+      executor.addTaskReconstructor((task) {
+        if (task.feature != 'lesson_prep') return null;
+        return () async {
+          lessonRan = true;
+          return Result.success(null);
+        };
+      });
+      expect(executor.taskReconstructorCount, 2);
+
+      await executor.enqueuePrepTool(
+        'restored bulk task',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        jobId: 'bulk-job-1',
+      );
+      await executor.enqueuePrepTool(
+        'restored lesson task',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      expect(bulkRan, isFalse);
+      expect(lessonRan, isFalse);
+
+      // Simulate restart: restored tasks arrive with no closure.
+      for (final task in executor.queue) {
+        task.taskFn = null;
+      }
+      defer = false;
+
+      await executor.processNext();
+      expect(bulkRan, isTrue,
+          reason: 'first owner reconstructor must not be evicted');
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      await executor.processNext();
+      expect(lessonRan, isTrue,
+          reason: 'second owner reconstructor must also survive');
+      expect(executor.queue.last.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('throwing first reconstructor does not block the second', () async {
+      var defer = true;
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => defer);
+      var ran = false;
+      executor.addTaskReconstructor((task) => throw StateError('boom'));
+      executor.addTaskReconstructor((task) {
+        return () async {
+          ran = true;
+          return Result.success(null);
+        };
+      });
+
+      await executor.enqueuePrepTool(
+        'restored task',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+      executor.queue.first.taskFn = null;
+      defer = false;
+
+      await executor.processNext();
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+      executor.dispose();
+    });
+
+    test('setTaskReconstructor replaces all registered reconstructors',
+        () async {
+      final executor = IdleExecutor();
+      executor.addTaskReconstructor((task) => null);
+      executor.addTaskReconstructor((task) => null);
+      expect(executor.taskReconstructorCount, 2);
+      executor.setTaskReconstructor((task) => null);
+      expect(executor.taskReconstructorCount, 1);
+      executor.setTaskReconstructor(null);
+      expect(executor.taskReconstructorCount, 0);
       executor.dispose();
     });
   });

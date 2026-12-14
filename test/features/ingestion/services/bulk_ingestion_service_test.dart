@@ -995,4 +995,156 @@ void main() {
       await executor2.persistenceComplete;
     });
   });
+
+  // ------------------------------------------------------------------
+  // #685: persistence must upsert live jobs and delete only stale keys.
+  // Clearing the box before rewriting loses every job if a put fails.
+  // ------------------------------------------------------------------
+  group('BulkIngestionService persistence failure safety (#685)', () {
+    test('failed second put leaves previously persisted jobs intact',
+        () async {
+      final pipeline = FakeContentPipeline();
+      final svc = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: _SyncIdleExecutor(),
+      );
+      final box = _FakeBulkJobsBox();
+      svc.attachBoxForTesting(box);
+
+      final jobs = await svc.enqueueBulk(
+        files: [
+          BulkUploadFile(
+            filePath: '/test/p1.pdf',
+            fileName: 'p1.pdf',
+            title: 'P1',
+            sourceType: SourceType.pdf,
+          ),
+          BulkUploadFile(
+            filePath: '/test/p2.pdf',
+            fileName: 'p2.pdf',
+            title: 'P2',
+            sourceType: SourceType.pdf,
+          ),
+        ],
+        studentId: 's',
+        classificationModelId: 'c',
+        summarizationModelId: 's2',
+        generationModelId: 'g',
+      );
+      await svc.persistenceComplete;
+      expect(box.store.keys, containsAll(jobs.map((j) => j.id)));
+      final persistedBefore = Map<dynamic, dynamic>.of(box.store);
+
+      // Next save throws on the second put (simulated disk/shutdown error).
+      box.putCount = 0;
+      box.failOnPut = 2;
+      await svc.persistJobsForTesting();
+
+      expect(box.clearCount, 0,
+          reason: 'save must never wipe the box before rewriting');
+      expect(box.store.keys, containsAll(persistedBefore.keys),
+          reason: 'a failed put must not lose previously persisted jobs');
+      expect(box.store[jobs[0].id], isNotNull);
+      expect(box.store[jobs[1].id], persistedBefore[jobs[1].id],
+          reason: 'the job whose put failed keeps its previously '
+              'persisted value');
+      svc.dispose();
+    });
+
+    test('successful save deletes exactly the stale key and keeps live jobs',
+        () async {
+      final pipeline = FakeContentPipeline();
+      final svc = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: _SyncIdleExecutor(),
+      );
+      final box = _FakeBulkJobsBox();
+      svc.attachBoxForTesting(box);
+
+      final jobs = await svc.enqueueBulk(
+        files: [
+          BulkUploadFile(
+            filePath: '/test/p3.pdf',
+            fileName: 'p3.pdf',
+            title: 'P3',
+            sourceType: SourceType.pdf,
+          ),
+        ],
+        studentId: 's',
+        classificationModelId: 'c',
+        summarizationModelId: 's2',
+        generationModelId: 'g',
+      );
+      await svc.persistenceComplete;
+      expect(box.store.keys, equals(jobs.map((j) => j.id).toSet()));
+
+      // A persisted key for a job that no longer exists (removed job).
+      box.store['removed-job-id'] = {'id': 'removed-job-id'};
+      await svc.persistJobsForTesting();
+
+      expect(box.clearCount, 0);
+      expect(box.store.containsKey('removed-job-id'), isFalse,
+          reason: 'removing a job deletes exactly its key');
+      expect(box.store.keys, equals(jobs.map((j) => j.id).toSet()),
+          reason: 'live jobs are untouched by stale cleanup');
+      svc.dispose();
+    });
+  });
+}
+
+/// Hand-written fake [Box] for bulk-job persistence tests (#685).
+/// [failOnPut] is the 1-based put number (since [putCount] was last reset
+/// by the test) that should throw, simulating a mid-save write failure.
+class _FakeBulkJobsBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> store = {};
+  int putCount = 0;
+  int? failOnPut;
+  int clearCount = 0;
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get keys => store.keys.toList();
+
+  @override
+  Iterable<dynamic> get values => store.values.toList();
+
+  @override
+  int get length => store.length;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      store[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putCount++;
+    if (failOnPut != null && putCount == failOnPut) {
+      throw StateError('simulated box write failure on put $putCount');
+    }
+    store[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    store.remove(key);
+  }
+
+  @override
+  Future<int> clear() async {
+    clearCount++;
+    final removed = store.length;
+    store.clear();
+    return removed;
+  }
+
+  @override
+  bool containsKey(dynamic key) => store.containsKey(key);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    throw UnimplementedError(
+        '${invocation.memberName} not implemented in _FakeBulkJobsBox');
+  }
 }

@@ -257,13 +257,20 @@ class IdleExecutor {
   /// Inject in tests with a fake whose `canSpend` can be toggled.
   final PrepBudgetService? _prepBudgetService;
 
-  /// Optional closure reconstructor consulted lazily by [_tryExecuteNext] for
+  /// Closure reconstructors consulted lazily by [_tryExecuteNext] for
   /// tasks restored from persistence with no executable [IdleTask.taskFn]
   /// (Vision Next-Term §4.1: the closure must be rebuilt from taskType/feature,
-  /// never serialised). Set post-construction by owning services via
-  /// [setTaskReconstructor] so they can build on top of the IdleExecutor once
-  /// their own state has been restored.
-  TaskReconstructor? _taskReconstructor;
+  /// never serialised). Multiple owners share one executor (e.g.
+  /// `BulkIngestionService` for `pdf_ingestion` and `TutorService` for
+  /// post-lesson prep), so they are consulted in registration order until
+  /// one returns a closure. Registered post-construction by owning services
+  /// via [addTaskReconstructor] once their own state has been restored;
+  /// [setTaskReconstructor] remains for tests that need replace semantics.
+  final List<TaskReconstructor> _taskReconstructors = [];
+
+  /// Number of registered [TaskReconstructor]s (test visibility).
+  @visibleForTesting
+  int get taskReconstructorCount => _taskReconstructors.length;
 
   final List<IdleTask> _queue = [];
   int _counter = 0;
@@ -315,12 +322,16 @@ class IdleExecutor {
         _isPrepEnabledForSubject = isPrepEnabledForSubject,
         _preparationGate = preparationGate,
         _usageMeter = usageMeter,
-        _prepBudgetService = prepBudgetService,
-        _taskReconstructor = taskReconstructor;
+        _prepBudgetService = prepBudgetService {
+    if (taskReconstructor != null) {
+      _taskReconstructors.add(taskReconstructor);
+    }
+  }
 
   /// Opens the idle-tasks box and restores any queued/running tasks left over
   /// from a previous process. Restored tasks carry no executable closure; they
-  /// are re-attached lazily by [_tryExecuteNext] via [_taskReconstructor].
+  /// are re-attached lazily by [_tryExecuteNext] via the registered
+  /// reconstructors (see [addTaskReconstructor]).
   ///
   /// This is invoked fire-and-forget by owning providers/factories (mirroring
   /// `ingestion_providers.dart:179`), so it must never throw: an unawaited
@@ -347,13 +358,46 @@ class IdleExecutor {
     }
   }
 
-  /// Registers (or replaces) the closure reconstructor consulted by
-  /// [_tryExecuteNext] for tasks restored without an executable
-  /// [IdleTask.taskFn]. Owning services call this from their own `init()`
-  /// after they have restored the durable state the reconstructor needs to
-  /// look up.
+  /// Replaces all registered closure reconstructors with [reconstructor]
+  /// (or clears them when null). Kept for tests / single-owner setups;
+  /// production owners sharing one executor must use
+  /// [addTaskReconstructor] so a second owner's registration does not
+  /// silently evict the first (whose restored tasks would then drain as
+  /// no-ops).
   void setTaskReconstructor(TaskReconstructor? reconstructor) {
-    _taskReconstructor = reconstructor;
+    _taskReconstructors.clear();
+    if (reconstructor != null) _taskReconstructors.add(reconstructor);
+  }
+
+  /// Appends [reconstructor] to those consulted by [_tryExecuteNext], in
+  /// registration order, until one returns a non-null closure. Owning
+  /// services call this from their own `init()` after they have restored
+  /// the durable state the reconstructor needs to look up. Registering
+  /// the identical closure twice is a no-op.
+  void addTaskReconstructor(TaskReconstructor reconstructor) {
+    if (_taskReconstructors.any((r) => identical(r, reconstructor))) return;
+    _taskReconstructors.add(reconstructor);
+  }
+
+  /// Consults registered reconstructors in order; first non-null wins.
+  /// A throwing reconstructor is logged and skipped so one broken owner
+  /// cannot block another owner's restored tasks.
+  IdleTaskAction? _reconstructFor(IdleTask task) {
+    for (final reconstructor in List.of(_taskReconstructors)) {
+      try {
+        final closure = reconstructor(task);
+        if (closure != null) return closure;
+      } catch (e, stackTrace) {
+        _logger.w(
+          'TaskReconstructor threw for task "${task.description}" '
+          '(feature=${task.feature}, taskType=${task.taskType}); '
+          'consulting next reconstructor',
+          e,
+          stackTrace,
+        );
+      }
+    }
+    return null;
   }
 
   void _loadFromBox() {
@@ -625,7 +669,7 @@ class IdleExecutor {
     // does not clog the queue; an owning service that can reconstruct the
     // closure keeps the task runnable across restarts.
     if (next.taskFn == null) {
-      final closure = _taskReconstructor?.call(next);
+      final closure = _reconstructFor(next);
       if (closure == null) {
         _logger.d(
           'Idle task "${next.description}" has no reconstructable closure '

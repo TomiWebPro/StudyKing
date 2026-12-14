@@ -313,14 +313,33 @@ class BulkIngestionService extends ChangeNotifier {
     final box = _box;
     if (box == null || !box.isOpen) return;
     try {
-      await box.clear();
+      // Upsert live jobs first; never clear up front. If a put throws
+      // (box closed mid-shutdown, disk error) every previously persisted
+      // job is still intact -- clearing first would have destroyed them.
       for (final job in _jobs) {
         await box.put(job.id, job.toPersistJson());
+      }
+      // Only now that all live jobs are written, delete keys that no
+      // longer correspond to a live job (stale entries from jobs that
+      // were removed since the last save).
+      final liveIds = _jobs.map((j) => j.id).toSet();
+      final staleKeys =
+          box.keys.where((k) => !liveIds.contains(k.toString())).toList();
+      for (final key in staleKeys) {
+        await box.delete(key);
       }
     } catch (e) {
       _logger.w('Failed to persist bulk ingestion jobs to box', e);
     }
   }
+
+  /// Test seam: attach a (fake) jobs box without going through Hive.
+  @visibleForTesting
+  void attachBoxForTesting(Box<dynamic>? box) => _box = box;
+
+  /// Test seam: run one ordered save now (instead of via [_persistJobs]).
+  @visibleForTesting
+  Future<void> persistJobsForTesting() => _saveJobsToBox();
 
   /// Schedules an ordered box save. No-op when no box is open (e.g. tests).
   void _persistJobs() {
@@ -333,7 +352,7 @@ class BulkIngestionService extends ChangeNotifier {
   /// pending/deferred. This is what lets a deferred bulk upload resume after
   /// the process restarts (Vision Next-Term §4.2).
   void _registerTaskReconstructor() {
-    _idleExecutor.setTaskReconstructor((task) {
+    _idleExecutor.addTaskReconstructor((task) {
       if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return null;
       final jobId = task.jobId;
       if (jobId == null) return null;
