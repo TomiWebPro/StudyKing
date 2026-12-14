@@ -70,7 +70,7 @@ class SpacedRepetitionService {
   /// Get questions due for review with proper error handling
   Future<Result<List<Question>>> getQuestionsDue({DateTime? asOf}) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
       final dueQuestionsResult = await getQuestionsDueForReview(asOf: asOf);
@@ -180,7 +180,7 @@ class SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(
       String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -202,7 +202,7 @@ class SpacedRepetitionService {
   /// Get topic questions due for tracking
   Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -235,7 +235,7 @@ class SpacedRepetitionService {
   /// Get subject due count
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
