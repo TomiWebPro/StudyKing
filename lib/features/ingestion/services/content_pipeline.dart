@@ -498,27 +498,6 @@ class ContentPipeline {
           'Stage 4 complete: ${questionIds.length} questions generated',
         );
 
-        // Surface partial failures from chunk-level LLM processing.
-        // Instead of silently marking as completed, record the failure count
-        // in extractionMeta and surface errorMessage so the student sees a
-        // signal (agent_must_read.md §9: content must not be blindly trusted).
-        final failedChunks = _chunkedProcessor.failedChunkCount;
-        if (failedChunks > 0) {
-          final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
-              ? updated.extractionMeta
-              : '{}') as Map<String, dynamic>;
-          currentMeta['failedChunkCount'] = failedChunks;
-          updated = updated.copyWith(
-            extractionMeta: jsonEncode(currentMeta),
-            errorMessage: '$failedChunks chunk(s) failed during LLM processing '
-                'after retries; partial results generated.',
-          );
-          _logger.w(
-            'Partial failure: $failedChunks chunk(s) failed after retries '
-            'for source ${updated.id}',
-          );
-        }
-
         if (_cancelled) return Result.failure('Pipeline cancelled');
         onProgress?.call(ProcessingStatus.validating, _l10n.pipelineStageValidatingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.validating);
@@ -593,6 +572,51 @@ class ContentPipeline {
           }
         }
         _logger.d('Stage 7 complete: ${flashcardResult.data?.length ?? 0} flashcards generated from source');
+      }
+
+      // Surface chunk-level LLM failures regardless of which optional
+      // stages were requested (#681). Previously this ran only inside the
+      // generateQuestions branch, so with generateQuestions: false a
+      // failing LLM still completed with no topic, summary or error.
+      // Partial failures keep the failure count in extractionMeta and
+      // complete; when nothing was produced at all, refuse to complete.
+      final failedChunks = _chunkedProcessor.failedChunkCount;
+      if (failedChunks > 0) {
+        final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
+            ? updated.extractionMeta
+            : '{}') as Map<String, dynamic>;
+        currentMeta['failedChunkCount'] = failedChunks;
+        final nothingProduced = updated.topicId.isEmpty &&
+            updated.summary.isEmpty &&
+            updated.generatedQuestionIds.isEmpty;
+        if (nothingProduced) {
+          final failureMessage =
+              '$failedChunks chunk(s) failed during LLM processing after '
+              'retries; no topic, summary or questions were generated.';
+          updated = updated.copyWith(
+            extractionMeta: jsonEncode(currentMeta),
+            errorMessage: failureMessage,
+            processingStatus: ProcessingStatus.failed.name,
+          );
+          final failedSave = await _saveSource(updated);
+          if (failedSave.isFailure) {
+            return Result.failure(failedSave.error);
+          }
+          _logger.w(
+            'Pipeline produced no topic, summary or questions for source '
+            '${updated.id}: $failedChunks chunk(s) failed after retries',
+          );
+          return Result.failure(failureMessage);
+        }
+        updated = updated.copyWith(
+          extractionMeta: jsonEncode(currentMeta),
+          errorMessage: '$failedChunks chunk(s) failed during LLM processing '
+              'after retries; partial results generated.',
+        );
+        _logger.w(
+          'Partial failure: $failedChunks chunk(s) failed after retries '
+          'for source ${updated.id}',
+        );
       }
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
@@ -703,26 +727,84 @@ class ContentPipeline {
     return result;
   }
 
-  Future<String> _resolveClassifiedTopic(
-    String classifiedTopicName,
-    List<String> possibleTopics,
+  /// Picks the topic title an LLM/classification answer refers to (#682).
+  ///
+  /// An exact normalized match always wins, regardless of list order.
+  /// Otherwise containment in either direction is accepted and the
+  /// longest (most specific) candidate wins; ties break on the
+  /// normalized title so the result never depends on insertion order.
+  String? _bestMatchingTitle(String needle, Iterable<String> candidates) {
+    final normalizedNeedle = needle.normalized;
+    if (normalizedNeedle.isEmpty) return null;
+
+    String? bestContainment;
+    var bestContainmentLength = -1;
+    for (final candidate in candidates) {
+      final normalizedCandidate = candidate.normalized;
+      if (normalizedCandidate.isEmpty) continue;
+      if (normalizedCandidate == normalizedNeedle) return candidate;
+      if (normalizedCandidate.contains(normalizedNeedle) ||
+          normalizedNeedle.contains(normalizedCandidate)) {
+        final length = normalizedCandidate.length;
+        if (length > bestContainmentLength ||
+            (length == bestContainmentLength &&
+                bestContainment != null &&
+                normalizedCandidate.compareTo(
+                      bestContainment.normalized,
+                    ) <
+                    0)) {
+          bestContainment = candidate;
+          bestContainmentLength = length;
+        }
+      }
+    }
+    return bestContainment;
+  }
+
+  /// Repository counterpart of [_bestMatchingTitle] (#682): an exact
+  /// normalized title match always wins; otherwise the longest stored
+  /// title containing [topicTitle] wins (ties break on title, then id),
+  /// so the result never depends on Hive insertion order.
+  Topic? _bestMatchingTopic(String topicTitle, List<Topic> topics) {
+    final normalizedNeedle = topicTitle.normalized;
+    if (normalizedNeedle.isEmpty) return null;
+
+    Topic? bestContainment;
+    var bestContainmentLength = -1;
+    for (final topic in topics) {
+      final normalizedTitle = topic.title.normalized;
+      if (normalizedTitle.isEmpty) continue;
+      if (normalizedTitle == normalizedNeedle) return topic;
+      if (normalizedTitle.contains(normalizedNeedle)) {
+        final length = normalizedTitle.length;
+        if (length > bestContainmentLength ||
+            (length == bestContainmentLength &&
+                bestContainment != null &&
+                (normalizedTitle.compareTo(
+                      bestContainment.title.normalized,
+                    ) <
+                    0 ||
+                    (normalizedTitle == bestContainment.title.normalized &&
+                        topic.id.compareTo(bestContainment.id) < 0)))) {
+          bestContainment = topic;
+          bestContainmentLength = length;
+        }
+      }
+    }
+    return bestContainment;
+  }
+
+  /// Returns the id of the stored topic matching [topicTitle], or
+  /// auto-creates and links a new one under [subjectId] when allowed.
+  Future<String> _findOrCreateTopicId(
+    String topicTitle,
     String subjectId,
+    String description,
   ) async {
-    if (classifiedTopicName.isEmpty) return '';
-
-    final matchedTopic = possibleTopics.where(
-      (t) => classifiedTopicName.normalized.contains(t.normalized) ||
-          t.normalized.contains(classifiedTopicName.normalized),
-    );
-    if (matchedTopic.isEmpty) return '';
-
     try {
       final topicsResult = await _topicRepository.getAll();
-      final topics = topicsResult.data ?? [];
-      final topicTitle = matchedTopic.first;
-      final topicMatch = topics.where(
-        (t) => t.title.normalized.contains(topicTitle.normalized),
-      ).firstOrNull;
+      final topicMatch =
+          _bestMatchingTopic(topicTitle, topicsResult.data ?? []);
       if (topicMatch != null) return topicMatch.id;
 
       if (subjectId.isNotEmpty) {
@@ -730,7 +812,7 @@ class ContentPipeline {
           id: IdGenerator.generate('topic'),
           subjectId: subjectId,
           title: topicTitle,
-          description: 'Auto-created from content classification',
+          description: description,
           syllabusText: '',
         );
         final createResult = await _topicRepository.create(newTopic);
@@ -758,10 +840,28 @@ class ContentPipeline {
         return newTopic.id;
       }
     } catch (e) {
-      _logger.w('Failed to resolve classified topic', e);
+      _logger.w('Failed to resolve topic "$topicTitle"', e);
     }
 
     return '';
+  }
+
+  Future<String> _resolveClassifiedTopic(
+    String classifiedTopicName,
+    List<String> possibleTopics,
+    String subjectId,
+  ) async {
+    if (classifiedTopicName.isEmpty) return '';
+
+    final topicTitle =
+        _bestMatchingTitle(classifiedTopicName, possibleTopics);
+    if (topicTitle == null) return '';
+
+    return _findOrCreateTopicId(
+      topicTitle,
+      subjectId,
+      'Auto-created from content classification',
+    );
   }
 
   Future<List<String>> _generateQuestionsChunked({
@@ -877,58 +977,14 @@ class ContentPipeline {
       final response = result.data!;
 
       final cleaned = response.trim();
-      final validTopic = possibleTopics.where(
-        (t) => cleaned.normalized.contains(t.normalized) ||
-            t.normalized.contains(cleaned.normalized),
+      final topicTitle = _bestMatchingTitle(cleaned, possibleTopics);
+      if (topicTitle == null) return '';
+
+      return await _findOrCreateTopicId(
+        topicTitle,
+        subjectId,
+        'Auto-created from syllabus upload',
       );
-      if (validTopic.isEmpty) return '';
-
-      try {
-        final topicsResult = await _topicRepository.getAll();
-        final topics = topicsResult.data ?? [];
-        final topicTitle = validTopic.first;
-        final topicMatch = topics.where(
-          (t) => t.title.normalized.contains(topicTitle.normalized),
-        ).firstOrNull;
-        if (topicMatch != null) return topicMatch.id;
-
-        if (subjectId.isNotEmpty) {
-          final newTopic = Topic(
-            id: IdGenerator.generate('topic'),
-            subjectId: subjectId,
-            title: topicTitle,
-            description: 'Auto-created from syllabus upload',
-            syllabusText: '',
-          );
-          final createResult = await _topicRepository.create(newTopic);
-          if (createResult.isFailure) {
-            _logger.w(
-              'Failed to auto-create topic "$topicTitle" under subject $subjectId',
-              createResult.error,
-            );
-            // Do not link or return a topic id that was never persisted.
-            return '';
-          }
-          await _subjectRepository.init();
-          final linkResult = await _subjectRepository.addTopicToSubject(
-            subjectId,
-            newTopic.id,
-          );
-          if (linkResult.isFailure) {
-            _logger.w(
-              'Failed to link auto-created topic "$topicTitle" to subject $subjectId',
-              linkResult.error,
-            );
-            return '';
-          }
-          _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
-          return newTopic.id;
-        }
-      } catch (e) {
-        _logger.w('Failed to look up topic by title', e);
-      }
-
-      return '';
     } catch (e) {
       _logger.w('Classification failed', e);
       return '';

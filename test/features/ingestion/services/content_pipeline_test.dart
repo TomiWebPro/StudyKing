@@ -275,6 +275,38 @@ class PartialFailureChunkedProcessor extends FakeChunkedContentProcessor {
   }
 }
 
+/// Variant whose classification always fails (counting every chunk) and
+/// whose consolidated summary fails too unless [summarySucceeds], so the
+/// pipeline's total/partial LLM-failure gate can be exercised (#681).
+class FailingLlmChunkedProcessor extends FakeChunkedContentProcessor {
+  final bool summarySucceeds;
+
+  FailingLlmChunkedProcessor({this.summarySucceeds = false})
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<ClassificationResult> classifyChunks({
+    required List<SourceChunk> chunks,
+    required List<String> possibleTopics,
+    required String modelId,
+    required String subjectId,
+  }) async {
+    failedChunkCount += chunks.length;
+    return ClassificationResult(topicId: '', confidence: 0);
+  }
+
+  @override
+  Future<Result<String>> generateConsolidatedSummary({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    String? existingTopicTitle,
+  }) async {
+    if (summarySucceeds) return Result.success('fake summary');
+    failedChunkCount += chunks.length;
+    return Result.failure('simulated LLM failure');
+  }
+}
+
 /// Variant of [FakeChunkedContentProcessor] whose consolidated-summary call
 /// throws, simulating a late-stage failure after the extraction stage has
 /// already been saved (#339).
@@ -1276,6 +1308,288 @@ void main() {
         reason: 'AI-generated questions must be marked ValidationStatus.pending '
             'until manually approved',
       );
+    });
+  });
+
+  // --- total/partial LLM failure gate (issue #681) ---
+  // With every LLM stage failing and generateQuestions: false the source
+  // must persist as failed instead of completed; when some stage still
+  // produced content the pipeline completes with failedChunkCount surfaced.
+  group('ContentPipeline all-LLM-failure gate (#681)', () {
+    List<SourceChunk> twoChunks() => [
+      SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+      SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+    ];
+
+    test('fails and persists failed when every LLM stage fails', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FailingLlmChunkedProcessor(),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        // generateQuestions defaults to false: the gate must not depend
+        // on the question branch having run.
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('chunk(s) failed'));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.topicId, isEmpty);
+      expect(stored.summary, isEmpty);
+      expect(stored.generatedQuestionIds, isEmpty);
+      expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+
+    test('completes with failedChunkCount when a stage still produced '
+        'content', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FailingLlmChunkedProcessor(summarySucceeds: true),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(stored.summary, 'fake summary');
+      expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+  });
+
+  // --- topic resolution determinism (issue #682) ---
+  // An exact normalized match must win over a superstring listed first;
+  // without an exact match the longest containment candidate wins,
+  // independent of list/Hive insertion order.
+  group('ContentPipeline topic resolution (#682)', () {
+    Topic topic(String id, String title) => Topic(
+      id: id,
+      subjectId: '',
+      title: title,
+      description: '',
+      syllabusText: '',
+    );
+
+    List<SourceChunk> twoChunks() => [
+      SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+      SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+    ];
+
+    test('chunked classification resolves the exact topic, not the '
+        'superstring listed first', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-bio', 'Biology'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Cell Biology', 'Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-bio');
+    });
+
+    test('single-chunk classification resolves the exact topic, not the '
+        'superstring listed first', () async {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('Biology'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-bio', 'Biology'),
+        ]),
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+          ),
+        ),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Cell Biology', 'Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-bio');
+    });
+
+    test('resolves the longest containment match when no exact topic '
+        'exists', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-marine', 'Marine Biology'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Cell Biology', 'Marine Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      // 'Marine Biology' is the longest (most specific) title containing
+      // the classified 'Biology'.
+      expect(result.data!.topicId, 'topic-marine');
+    });
+
+    test('repository lookup prefers the longest containing title when no '
+        'exact stored topic exists', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-marine', 'Marine Biology'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-marine');
     });
   });
 
