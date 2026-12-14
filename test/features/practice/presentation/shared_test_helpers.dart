@@ -33,6 +33,7 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
@@ -288,6 +289,7 @@ Widget sessionApp({
   MistakeReviewService? mistakeReviewService,
   VoiceService? voiceService,
   PlanAdherenceOrchestrator? planOrchestrator,
+  LlmAnswerEvaluator? llmEvaluator,
 }) {
   return ProviderScope(
     overrides: [
@@ -299,6 +301,8 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
+      if (llmEvaluator != null)
+        llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator),
       mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),

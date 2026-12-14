@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -114,6 +116,20 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
     if (mediaBase64.trim().isEmpty) {
       return Result.failure('No media provided for evaluation');
     }
+    // Reject anything that is not real base64 bytes (e.g. a file name or
+    // local path forwarded by mistake): sending it as a data URL would
+    // hand the provider garbage it cannot see, producing a meaningless
+    // grade instead of a clean failure the evaluator can flag.
+    if (!_isValidBase64(mediaBase64)) {
+      _logger.w('Rejecting media payload that is not valid base64');
+      return Result.failure('Media payload is not valid base64');
+    }
+    // PDFs are graded from their extracted text: a vision model receiving
+    // the document bytes as an image part cannot read them, so text
+    // extraction is the file-capable path for uploaded PDFs.
+    if (mediaType == 'application/pdf') {
+      return _evaluatePdf(prompt, mediaBase64);
+    }
     final imageDataUrl = 'data:$mediaType;base64,$mediaBase64';
     final message = '$prompt\n\n'
         'The student submission is attached as an image.';
@@ -126,22 +142,83 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
         localeName: localeName,
         feature: 'evaluation',
       );
-      if (chatResult.isFailure) {
-        _logger.w('Grading LLM call failed', chatResult.error);
-        return Result.failure(chatResult.error ?? 'Grading LLM call failed');
-      }
-      final evaluation = parseGradingResponse(chatResult.data!);
-      if (evaluation == null) {
-        _logger.w('Grading LLM response was not valid grading JSON');
-        return Result.failure(
-          'Grading LLM response could not be parsed as grading JSON',
-        );
-      }
-      return Result.success(evaluation);
+      return _parseChatResult(chatResult);
     } catch (e) {
       _logger.w('Grading LLM evaluation threw unexpectedly', e);
       return Result.failure('Grading LLM evaluation failed: $e');
     }
+  }
+
+  /// Grades an uploaded PDF by extracting its text and sending that to a
+  /// text chat instead of an image part. A PDF whose text cannot be
+  /// extracted (e.g. scanned/image-only) fails so the evaluator flags
+  /// the answer for manual review rather than guessing.
+  Future<Result<LlmEvaluation>> _evaluatePdf(
+    String prompt,
+    String mediaBase64,
+  ) async {
+    final bytes = base64Decode(mediaBase64);
+    final extraction = await PdfExtractor().extractFromBytes(bytes);
+    final text = extraction.data?.text.trim() ?? '';
+    if (extraction.isFailure || text.isEmpty) {
+      _logger.w(
+        'PDF text extraction failed; cannot grade uploaded PDF',
+        extraction.error,
+      );
+      return Result.failure('Uploaded PDF could not be read as text');
+    }
+    final message = '$prompt\n\n'
+        'The student submission is the following PDF document text:\n'
+        '$text';
+    try {
+      final chatResult = await _llmService.chat(
+        message: message,
+        modelId: _modelId,
+        systemPrompt: gradingSystemPrompt,
+        localeName: localeName,
+        feature: 'evaluation',
+      );
+      return _parseChatResult(chatResult);
+    } catch (e) {
+      _logger.w('PDF grading LLM evaluation threw unexpectedly', e);
+      return Result.failure('Grading LLM evaluation failed: $e');
+    }
+  }
+
+  /// Maps a grading chat response to an [LlmEvaluation], failing when the
+  /// call failed or the response is not valid grading JSON.
+  Result<LlmEvaluation> _parseChatResult(Result<String> chatResult) {
+    if (chatResult.isFailure) {
+      _logger.w('Grading LLM call failed', chatResult.error);
+      return Result.failure(chatResult.error ?? 'Grading LLM call failed');
+    }
+    final evaluation = parseGradingResponse(chatResult.data!);
+    if (evaluation == null) {
+      _logger.w('Grading LLM response was not valid grading JSON');
+      return Result.failure(
+        'Grading LLM response could not be parsed as grading JSON',
+      );
+    }
+    return Result.success(evaluation);
+  }
+}
+
+/// Logger for the media-payload validation helper below.
+/// Top-level (like the provider files) because the helper
+/// is a library-level function, not a class member.
+final _mediaPayloadLogger = const Logger('MediaPayloadValidator');
+
+/// Whether [payload] is non-empty, strictly valid base64 that decodes
+/// to at least one byte. Dart's decoder enforces both the base64
+/// alphabet and a multiple-of-four length, so file names and local
+/// paths (which contain characters such as `.` and `|`) are rejected.
+bool _isValidBase64(String payload) {
+  if (payload.trim().isEmpty) return false;
+  try {
+    return base64Decode(payload).isNotEmpty;
+  } catch (e) {
+    _mediaPayloadLogger.w('Media payload failed base64 validation', e);
+    return false;
   }
 }
 
@@ -308,11 +385,66 @@ class LlmAnswerEvaluator {
       ));
     }
 
+    final trimmed = fileData.trim();
+    // FileUploadWidget stores "<file name>||<local path>" as the answer.
+    // The grader needs the file's actual bytes, so read the file and
+    // base64-encode them before handing anything to the multimodal
+    // client. Forwarding the name/path string itself would put a
+    // filename where the provider expects base64 bytes, and the model
+    // would never see the uploaded work.
+    final separatorIndex = trimmed.indexOf('||');
+    final filePath = separatorIndex >= 0
+        ? trimmed.substring(separatorIndex + 2).trim()
+        : '';
+    final fileName = separatorIndex >= 0
+        ? trimmed.substring(0, separatorIndex).trim()
+        : trimmed;
+
+    String mediaBase64;
+    String mediaType;
+
+    if (filePath.isNotEmpty) {
+      final bytes = await _tryReadFileBytes(filePath);
+      if (bytes == null) {
+        _logger.w(
+          'Uploaded file could not be read; flagging manual review: $filePath',
+        );
+        return Result.success(_manualReview(_messages.specialHandlingRequired));
+      }
+      mediaBase64 = base64Encode(bytes);
+      mediaType = _inferMediaType(fileName.isNotEmpty ? fileName : filePath);
+    } else if (trimmed.contains('/') || trimmed.contains(r'\')) {
+      // A bare local path (no "<name>||<path>" envelope).
+      final bytes = await _tryReadFileBytes(trimmed);
+      if (bytes != null) {
+        mediaBase64 = base64Encode(bytes);
+        mediaType = _inferMediaType(trimmed);
+      } else if (_isValidBase64(trimmed)) {
+        mediaBase64 = trimmed;
+        mediaType = _inferMediaType(trimmed);
+      } else {
+        _logger.w(
+          'Uploaded file path could not be read; flagging manual review: $trimmed',
+        );
+        return Result.success(_manualReview(_messages.specialHandlingRequired));
+      }
+    } else if (_isValidBase64(trimmed)) {
+      // Already-encoded payload from a producer that encodes up front.
+      mediaBase64 = trimmed;
+      mediaType = _inferMediaType(trimmed);
+    } else {
+      _logger.w(
+        'File upload payload is neither a readable file nor valid base64; '
+        'flagging manual review',
+      );
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
+
     final prompt = _buildPrompt('uploaded file', markscheme);
     final llmResult = await _llmClient.evaluate(
       prompt: prompt,
-      mediaBase64: fileData,
-      mediaType: _inferMediaType(fileData),
+      mediaBase64: mediaBase64,
+      mediaType: mediaType,
     );
 
     if (llmResult.isFailure) {
@@ -321,6 +453,20 @@ class LlmAnswerEvaluator {
     }
 
     return Result.success(_fromLlm(llmResult.data!));
+  }
+
+  /// Reads [path]'s bytes, returning `null` when the file is missing,
+  /// empty or unreadable so the caller can flag manual review.
+  Future<List<int>?> _tryReadFileBytes(String path) async {
+    try {
+      final file = File(path);
+      if (!await file.exists()) return null;
+      final bytes = await file.readAsBytes();
+      return bytes.isEmpty ? null : bytes;
+    } catch (e) {
+      _logger.w('Failed to read uploaded file: $path', e);
+      return null;
+    }
   }
 
   Future<Result<EvaluationResult>> evaluateAudioRecording(
@@ -400,16 +546,14 @@ class LlmAnswerEvaluator {
     return buffer.toString();
   }
 
-  String _inferMediaType(String fileData) {
-    final lower = fileData.toLowerCase();
-    if (lower.contains('pdf') || lower.endsWith('.pdf')) {
-      return 'application/pdf';
-    }
-    if (lower.contains('doc') || lower.endsWith('.docx')) {
+  String _inferMediaType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.docx')) {
       return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     }
-    if (lower.contains('png') || lower.endsWith('.png')) return 'image/png';
-    if (lower.contains('jpeg') || lower.contains('jpg')) return 'image/jpeg';
     return 'application/octet-stream';
   }
 }
