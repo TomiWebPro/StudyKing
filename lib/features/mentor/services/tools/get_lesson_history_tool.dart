@@ -2,9 +2,11 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 class GetLessonHistoryTool extends AgentTool {
+  static final Logger _logger = const Logger('GetLessonHistoryTool');
   final LessonRepository _lessonRepository;
   final TutorSessionRepository _tutorSessionRepository;
   final StudentIdService _studentIdService;
@@ -59,27 +61,79 @@ class GetLessonHistoryTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    final subjectId = args['subjectId'] as String?;
-    final topicId = args['topicId'] as String?;
+    final idResult = _studentIdService.getStudentId();
+    if (idResult.isFailure) {
+      _logger.w(
+        'get_lesson_history failed to resolve student ID: ${idResult.error}',
+        idResult.error,
+      );
+      return {
+        'success': false,
+        'error': idResult.error ?? 'Failed to resolve student ID',
+      };
+    }
+    final studentId = idResult.data ?? '';
+    final subjectId = AgentTool.stringArg(args, 'subjectId');
+    final topicId = AgentTool.stringArg(args, 'topicId');
     final daysBack = AgentTool.intArg(args, 'daysBack') ?? 30;
     final limit = AgentTool.intArg(args, 'limit') ?? 5;
-    final includeContent = args['includeContent'] as bool? ?? false;
+    final includeContent = AgentTool.boolArg(args, 'includeContent') ?? false;
 
     final cutoff = DateTime.now().subtract(Duration(days: daysBack));
 
     List<Lesson> lessons;
     if (subjectId != null && topicId != null) {
-      final result = await _lessonRepository.getBySubjectAndTopic(subjectId, topicId);
+      final result =
+          await _lessonRepository.getBySubjectAndTopic(subjectId, topicId);
+      if (result.isFailure) {
+        _logger.w(
+          'get_lesson_history failed to load lessons: ${result.error}',
+          result.error,
+        );
+        return {
+          'success': false,
+          'error': result.error ?? 'Failed to load lessons',
+        };
+      }
       lessons = result.data ?? [];
     } else if (subjectId != null) {
       final result = await _lessonRepository.getBySubject(subjectId);
+      if (result.isFailure) {
+        _logger.w(
+          'get_lesson_history failed to load lessons: ${result.error}',
+          result.error,
+        );
+        return {
+          'success': false,
+          'error': result.error ?? 'Failed to load lessons',
+        };
+      }
       lessons = result.data ?? [];
     } else if (topicId != null) {
       final result = await _lessonRepository.getByTopic(topicId);
+      if (result.isFailure) {
+        _logger.w(
+          'get_lesson_history failed to load lessons: ${result.error}',
+          result.error,
+        );
+        return {
+          'success': false,
+          'error': result.error ?? 'Failed to load lessons',
+        };
+      }
       lessons = result.data ?? [];
     } else {
       final result = await _lessonRepository.getAll();
+      if (result.isFailure) {
+        _logger.w(
+          'get_lesson_history failed to load lessons: ${result.error}',
+          result.error,
+        );
+        return {
+          'success': false,
+          'error': result.error ?? 'Failed to load lessons',
+        };
+      }
       lessons = result.data ?? [];
     }
 
@@ -95,7 +149,19 @@ class GetLessonHistoryTool extends AgentTool {
       };
     }
 
-    final sessionsResult = await _tutorSessionRepository.getStudentSessions(studentId);
+    final sessionsResult =
+        await _tutorSessionRepository.getStudentSessions(studentId);
+    if (sessionsResult.isFailure) {
+      _logger.w(
+        'get_lesson_history failed to load tutor sessions: '
+        '${sessionsResult.error}',
+        sessionsResult.error,
+      );
+      return {
+        'success': false,
+        'error': sessionsResult.error ?? 'Failed to load tutor sessions',
+      };
+    }
     final allSessions = sessionsResult.data ?? [];
     final sessionMap = <String, dynamic>{};
     for (final session in allSessions) {

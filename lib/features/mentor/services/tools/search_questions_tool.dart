@@ -1,9 +1,11 @@
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 
 class SearchQuestionsTool extends AgentTool {
+  static final Logger _logger = const Logger('SearchQuestionsTool');
   final QuestionRepository _questionRepo;
 
   SearchQuestionsTool({required QuestionRepository questionRepo})
@@ -34,17 +36,37 @@ class SearchQuestionsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = args['subjectId'] as String?;
-    final topicId = args['topicId'] as String?;
-    final keyword = args['keyword'] as String?;
+    final subjectId = AgentTool.stringArg(args, 'subjectId');
+    final topicId = AgentTool.stringArg(args, 'topicId');
+    final keyword = AgentTool.stringArg(args, 'keyword');
     final limit = AgentTool.intArg(args, 'limit') ?? 10;
 
     List<Question> questions = [];
     if (subjectId != null && subjectId.isNotEmpty) {
       final result = await _questionRepo.getBySubject(subjectId);
+      if (result.isFailure) {
+        _logger.w(
+          'search_questions failed to load questions: ${result.error}',
+          result.error,
+        );
+        return {
+          'success': false,
+          'error': result.error ?? 'Failed to load questions',
+        };
+      }
       questions = result.data ?? [];
     } else {
       final result = await _questionRepo.getAll();
+      if (result.isFailure) {
+        _logger.w(
+          'search_questions failed to load questions: ${result.error}',
+          result.error,
+        );
+        return {
+          'success': false,
+          'error': result.error ?? 'Failed to load questions',
+        };
+      }
       questions = result.data ?? [];
     }
 

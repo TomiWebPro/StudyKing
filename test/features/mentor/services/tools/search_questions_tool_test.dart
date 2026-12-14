@@ -129,5 +129,37 @@ void main() {
       expect(result['questions'], equals([]));
       expect(result['questions'], isA<List>());
     });
+
+    test('returns error payload when the question read fails (#736)',
+        () async {
+      questionRepo.setQuestions([_q('q1', 'a', 's1', 't1')]);
+      questionRepo.shouldFail = true;
+
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated question failure'));
+    });
+
+    test('returns error payload when the subject-filtered read fails (#736)',
+        () async {
+      questionRepo.shouldFail = true;
+
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({'subjectId': 's1'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated question failure'));
+    });
+
+    test('accepts numeric id arguments without throwing', () async {
+      questionRepo.setQuestions([_q('q1', 'a', '42', 't1')]);
+
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({'subjectId': 42});
+
+      expect(result['count'], equals(1));
+    });
   });
 }

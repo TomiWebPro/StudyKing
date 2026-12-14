@@ -296,5 +296,57 @@ void main() {
           tool.parameters['properties']['enabled'] as Map;
       expect(enabledProp['default'], isTrue);
     });
+
+    test('accepts stringified "false" for enabled without throwing (#739)',
+        () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final result = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'enabled': 'false',
+      });
+
+      expect(result['success'], isTrue);
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['enabled'], isFalse);
+    });
+
+    test('accepts numeric 0/1 for enabled without throwing (#739)', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final off = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'enabled': 0,
+      });
+      expect(off['success'], isTrue);
+      expect(receivedCalls.last['enabled'], isFalse);
+
+      final on = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'enabled': 1,
+      });
+      expect(on['success'], isTrue);
+      expect(receivedCalls.last['enabled'], isTrue);
+    });
+
+    test('falls back to enabled=true for an unparseable enabled value (#739)',
+        () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final result = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'enabled': 'yes-please',
+      });
+
+      expect(result['success'], isTrue);
+      expect(receivedCalls.first['enabled'], isTrue);
+    });
   });
 }

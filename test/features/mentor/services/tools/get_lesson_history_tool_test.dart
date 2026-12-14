@@ -165,5 +165,65 @@ void main() {
       expect(result['totalFound'], equals(0));
       expect(result['message'], contains('No lessons'));
     });
+
+    test('returns error payload when the lesson read fails (#736)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())])
+        ..shouldFail = true;
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated lesson failure'));
+    });
+
+    test('returns error payload when the subject-filtered read fails (#736)',
+        () async {
+      lessonRepo = FakeLessonRepository()..shouldFail = true;
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': 's1'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated lesson failure'));
+    });
+
+    test('returns error payload when the tutor-session read fails (#736)',
+        () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      sessionRepo = FakeTutorSessionRepository()..shouldFail = true;
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated tutor session failure'));
+    });
+
+    test('accepts stringified includeContent without throwing', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'includeContent': 'true'});
+      final lessons = result['lessons'] as List;
+      final first = lessons.first as Map<String, dynamic>;
+      expect(first['blocks'], isA<List>());
+    });
   });
 }

@@ -36,13 +36,17 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class FakeStudentIdService extends StudentIdService {
   final String _id;
+  bool shouldFail = false;
   FakeStudentIdService([this._id = 'student-1']);
 
   @override
-  Result<String> getStudentId() => Result.success(_id);
+  Result<String> getStudentId() => shouldFail
+      ? Result.failure('simulated student id failure')
+      : Result.success(_id);
 }
 
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
+  bool shouldFail = false;
   final List<PlanAdherenceModel> records;
   FakePlanAdherenceRepository([this.records = const []]);
 
@@ -55,6 +59,7 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     DateTime start,
     DateTime end,
   ) async {
+    if (shouldFail) return Result.failure('simulated adherence failure');
     final filtered = records
         .where((r) =>
             r.studentId == studentId &&
@@ -78,6 +83,10 @@ class FakeMasteryGraphService extends MasteryGraphService {
   List<QuestionMasteryState> atRisk;
   List<MasteryState> allMastery;
   MasteryState? topicMastery;
+  bool failWeakTopics = false;
+  bool failAtRisk = false;
+  bool failAllMastery = false;
+  bool failTopicMastery = false;
 
   FakeMasteryGraphService({
     List<MasteryState>? weakTopics,
@@ -95,6 +104,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     String? subjectId,
   }) async {
+    if (failWeakTopics) {
+      return Result.failure('simulated weak topics failure');
+    }
     if (subjectId == null || subjectId.isEmpty) {
       return Result.success(weakTopics);
     }
@@ -107,27 +119,31 @@ class FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
     String studentId, {
     double threshold = 0.5,
-  }) async =>
-      Result.success(atRisk);
+  }) async => failAtRisk
+      ? Result.failure('simulated at-risk failure')
+      : Result.success(atRisk);
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(
     String studentId,
-  ) async =>
-      Result.success(allMastery);
+  ) async => failAllMastery
+      ? Result.failure('simulated all mastery failure')
+      : Result.success(allMastery);
 
   @override
   Future<Result<MasteryState>> getTopicMastery(
     String studentId,
     String topicId,
-  ) async =>
-      Result.success(topicMastery ??
+  ) async => failTopicMastery
+      ? Result.failure('simulated topic mastery failure')
+      : Result.success(topicMastery ??
           (allMastery.isNotEmpty
               ? allMastery.first
               : MasteryState.initial(studentId: studentId, topicId: topicId)));
 }
 
 class FakeQuestionRepository extends QuestionRepository {
+  bool shouldFail = false;
   List<Question> _all;
   FakeQuestionRepository([this._all = const []]);
 
@@ -138,10 +154,16 @@ class FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+      shouldFail
+          ? Result.failure('simulated question failure')
+          : Result.success(
+              _all.where((q) => q.subjectId == subjectId).toList(),
+            );
 
   @override
-  Future<Result<List<Question>>> getAll() async => Result.success(_all);
+  Future<Result<List<Question>>> getAll() async => shouldFail
+      ? Result.failure('simulated question failure')
+      : Result.success(_all);
 }
 
 class FakeAttemptRepository extends AttemptRepository {
@@ -171,6 +193,7 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
 }
 
 class FakeLessonRepository extends LessonRepository {
+  bool shouldFail = false;
   final List<Lesson> _all;
   FakeLessonRepository([this._all = const []]);
 
@@ -179,71 +202,96 @@ class FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<List<Lesson>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((l) => l.subjectId == subjectId).toList());
+      shouldFail
+          ? Result.failure('simulated lesson failure')
+          : Result.success(
+              _all.where((l) => l.subjectId == subjectId).toList(),
+            );
 
   @override
   Future<Result<List<Lesson>>> getByTopic(String topicId) async =>
-      Result.success(_all.where((l) => l.topicId == topicId).toList());
+      shouldFail
+          ? Result.failure('simulated lesson failure')
+          : Result.success(_all.where((l) => l.topicId == topicId).toList());
 
   @override
   Future<Result<List<Lesson>>> getBySubjectAndTopic(
     String subjectId,
     String topicId,
-  ) async =>
-      Result.success(_all
+  ) async => shouldFail
+      ? Result.failure('simulated lesson failure')
+      : Result.success(_all
           .where((l) => l.subjectId == subjectId && l.topicId == topicId)
           .toList());
 
   @override
-  Future<Result<List<Lesson>>> getAll() async => Result.success(_all);
+  Future<Result<List<Lesson>>> getAll() async => shouldFail
+      ? Result.failure('simulated lesson failure')
+      : Result.success(_all);
 }
 
 class FakeTutorSessionRepository extends TutorSessionRepository {
+  bool shouldFail = false;
   final List<TutorSession> sessions;
   FakeTutorSessionRepository([this.sessions = const []]);
 
   @override
   Future<Result<List<TutorSession>>> getStudentSessions(
     String studentId,
-  ) async =>
-      Result.success(
-        sessions.where((s) => s.studentId == studentId).toList(),
-      );
+  ) async => shouldFail
+      ? Result.failure('simulated tutor session failure')
+      : Result.success(
+          sessions.where((s) => s.studentId == studentId).toList(),
+        );
 }
 
 class FakeSubjectRepository extends SubjectRepository {
+  bool shouldFail = false;
   final List<Subject> _all;
   FakeSubjectRepository([this._all = const []]);
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(_all);
+  Future<Result<List<Subject>>> getAll() async => shouldFail
+      ? Result.failure('simulated subject failure')
+      : Result.success(_all);
 
   @override
-  Future<Result<Subject?>> get(String id) async =>
-      Result.success(_all.where((s) => s.id == id).firstOrNull);
+  Future<Result<Subject?>> get(String id) async => shouldFail
+      ? Result.failure('simulated subject failure')
+      : Result.success(_all.where((s) => s.id == id).firstOrNull);
 }
 
 class FakeTopicRepository extends TopicRepository {
+  bool shouldFail = false;
   final List<Topic> _all;
   FakeTopicRepository([this._all = const []]);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((t) => t.subjectId == subjectId).toList());
+      shouldFail
+          ? Result.failure('simulated topic failure')
+          : Result.success(
+              _all.where((t) => t.subjectId == subjectId).toList(),
+            );
 }
 
 class FakeTopicDependencyRepository extends TopicDependencyRepository {
+  bool shouldFail = false;
   final List<TopicDependency> _all;
   final TopicDependency? _byTopic;
   FakeTopicDependencyRepository([this._all = const [], this._byTopic]);
 
   @override
   Future<Result<List<TopicDependency>>> getAllDependencies() async =>
-      Result.success(_all);
+      shouldFail
+          ? Result.failure('simulated dependency failure')
+          : Result.success(_all);
 
   @override
   Future<Result<TopicDependency>> getTopicDependency(String topicId) async =>
-      Result.success(_byTopic ??
+      shouldFail
+          ? Result.failure('simulated dependency failure')
+          : Result.success(_byTopic ??
           _all.where((d) => d.topicId == topicId).firstOrNull ??
           TopicDependency(topicId: topicId));
 }

@@ -225,5 +225,35 @@ void main() {
       expect(receivedCalls, hasLength(1));
       expect(receivedCalls.first['apiKey'], rawKey);
     });
+
+    test('accepts numeric model/apiKey arguments without throwing (#739)',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 'openRouter',
+        'apiKey': 12345,
+        'model': 42,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], '42');
+      expect(receivedCalls.first['apiKey'], '12345');
+      expect(receivedCalls.first['model'], '42');
+    });
+
+    test('numeric provider name returns unknown-provider error (#739)',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 42,
+        'apiKey': 'sk-test',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Unknown provider'));
+      expect(receivedCalls, isEmpty);
+    });
   });
 }
