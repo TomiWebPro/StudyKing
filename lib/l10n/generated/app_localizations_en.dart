@@ -466,6 +466,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get correctAnswers => 'Correct Answers';
 
   @override
+  String questionNumber(int number) {
+    return 'Question $number';
+  }
+
+  @override
   String get accuracy => 'Accuracy';
 
   @override
