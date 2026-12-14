@@ -242,6 +242,52 @@ class _FakeCapReachedService extends FakeStudyTimerService {
   Future<Result<bool>> isDailyCapReached(int additionalMinutes) async => Result.success(true);
 }
 
+class _DelayedStartService extends FakeStudyTimerService {
+  final Completer<Result<int>> capCompleter;
+  int startCallCount = 0;
+  _DelayedStartService({required this.capCompleter});
+
+  @override
+  Future<Result<int>> getDailyCapMinutes() => capCompleter.future;
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) {
+    startCallCount++;
+    return super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
+  }
+}
+
+class _MidSessionCapService extends FakeStudyTimerService {
+  final List<void Function(int elapsedMs)> tickCallbacks = [];
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  void emitTick(int elapsedMs) {
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async =>
+      Result.success(true);
+}
+
 class _FakeStartErrorService extends FakeStudyTimerService {
   @override
   Future<Result<Session>> startSession({
@@ -807,6 +853,93 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    testWidgets('rapid double tap on Start starts exactly one session (#767)',
+        (tester) async {
+      final capCompleter = Completer<Result<int>>();
+      final service = _DelayedStartService(capCompleter: capCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final startButton = find.ancestor(
+        of: find.text('Focus for 25 minutes'),
+        matching: find.byType(FilledButton),
+      );
+      await _scrollTap(tester, startButton);
+      await tester.pump();
+
+      // While the first start is in flight the button is disabled.
+      expect(tester.widget<FilledButton>(startButton).onPressed, isNull);
+
+      // A second tap must not invoke start again.
+      await tester.tap(startButton);
+      await tester.pump();
+
+      capCompleter.complete(Result.success(0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.startCallCount, 1);
+      expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    testWidgets('mid-session cap dialog does not stack on later ticks (#768)',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final service = _MidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+        navigatorObserver: observer,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+
+      // Several further minute ticks while the dialog is open must not
+      // push a second dialog.
+      service.emitTick(120000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(180000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(240000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      // Ending the session from the dialog still works.
+      await tester.tap(find.widgetWithText(FilledButton, 'End Session'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Limit Reached'), findsNothing);
+      expect(service.hasActiveSession, isFalse);
     });
 
     testWidgets('shows error snackbar when start fails', (tester) async {
