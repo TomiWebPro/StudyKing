@@ -418,7 +418,10 @@ class PlannerService {
         return Result.success(preservedNewPlan);
       }
 
-      return Result.success(result.data);
+      _logger.w('addSubjectToPlan plan generation failed: ${result.error}');
+      return Result.failure(
+        result.error ?? 'Plan could not be generated; nothing was saved',
+      );
     } catch (e) {
       _logger.w('addSubjectToPlan failed', e);
       return Result.failure(e.toString());
@@ -1082,13 +1085,23 @@ class PlannerService {
 
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay, {bool recalculateDuration = false}) async {
     try {
+      if (newTargetMinutesPerDay <= 0) {
+        _logger.w('adjustPace rejected non-positive target: $newTargetMinutesPerDay');
+        return Result.failure('newTargetMinutesPerDay must be positive');
+      }
       await planRepo.init();
       final result = await planRepo.loadPlan(studentId);
       final plan = result.data;
-      if (plan == null) return Result.success(null);
+      if (plan == null) {
+        _logger.w('adjustPace found no plan for student $studentId; nothing was written');
+        return Result.failure('No plan found for student $studentId');
+      }
 
       final oldTarget = plan.targetMinutesPerDay;
-      if (oldTarget <= 0) return Result.success(null);
+      if (oldTarget <= 0) {
+        _logger.w('adjustPace found invalid target $oldTarget on plan ${plan.planId}; nothing was written');
+        return Result.failure('Plan ${plan.planId} has invalid targetMinutesPerDay $oldTarget');
+      }
 
       final ratio = newTargetMinutesPerDay / oldTarget;
 

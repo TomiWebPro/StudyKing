@@ -213,13 +213,23 @@ class AddSubjectToPlanTool extends AgentTool {
     }
 
     final plan = result.data;
+    if (plan == null || plan.planId.trim().isEmpty) {
+      _logger.w(
+        'add_subject_to_plan returned success with no plan; nothing was saved',
+      );
+      return {
+        'success': false,
+        'error': 'Plan could not be generated; nothing was saved',
+        'subjectId': subjectId,
+      };
+    }
     final title = subjectTitle ?? subjectId;
     return {
       'success': true,
       'subjectId': subjectId,
       'subjectTitle': title,
-      'planId': plan?.planId ?? '',
-      'totalDays': plan?.dailyPlans.length ?? 0,
+      'planId': plan.planId,
+      'totalDays': plan.dailyPlans.length,
       'message': 'I\'ll add "$title" to your existing plan, preserving your '
           'prior schedule and mastered topics.',
     };
