@@ -246,7 +246,7 @@ class _ExercisePhaseTutorService extends TutorService {
   }
 
   @override
-  Future<void> endLesson() async {}
+  Future<Result<void>> endLesson() async => Result.success(null);
 }
 
 Widget _wrapApp(Widget child) {
