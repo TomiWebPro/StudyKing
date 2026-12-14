@@ -9061,5 +9061,21 @@
   "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "confirmEndpoint": "¿Enviar una solicitud de prueba a este destino?",
   "localHttpWarning": "HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.",
-  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión."
+  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión.",
+  "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
+  "@acceptableAnswersLabel": {
+    "description": "Label for the optional acceptable answers field for non-choice questions"
+  },
+  "correctAnswerRequired": "Ingresa la respuesta correcta",
+  "@correctAnswerRequired": {
+    "description": "Validation message shown when a non-choice question is saved without a correct answer"
+  },
+  "questionsSavedFailedCount": "{saved,plural,=1{1 pregunta guardada} other{{saved} preguntas guardadas}} — {failed,plural,=1{1 no se pudo guardar} other{{failed} no se pudieron guardar}}",
+  "@questionsSavedFailedCount": {
+    "description": "Import feedback reporting saved and failed question counts",
+    "placeholders": {
+      "saved": { "type": "int" },
+      "failed": { "type": "int" }
+    }
+  }
 }

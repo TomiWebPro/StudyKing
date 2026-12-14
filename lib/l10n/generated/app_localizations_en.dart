@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3385,8 +3386,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count topics that need improvement. Focus on strengthening these areas.',
-      one:
-          'You have 1 topic that needs improvement. Focus on strengthening this area.',
+      one: 'You have 1 topic that needs improvement. Focus on strengthening this area.',
     );
     return '$_temp0';
   }
@@ -4045,8 +4045,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'I noticed you had $count late-night study sessions. Remember that rest is important for effective learning!',
-      one:
-          'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
+      one: 'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
     );
     return '$_temp0';
   }
@@ -4058,8 +4057,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count questions approaching their review date. Time for a revision session!',
-      one:
-          'You have 1 question approaching its review date. Time for a revision session!',
+      one: 'You have 1 question approaching its review date. Time for a revision session!',
     );
     return '$_temp0';
   }
@@ -7003,4 +7001,28 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get webSessionKeys =>
       'In a browser, API keys are kept only for this session.';
+
+  @override
+  String get acceptableAnswersLabel =>
+      'Acceptable answers (comma-separated, optional)';
+
+  @override
+  String get correctAnswerRequired => 'Enter the correct answer';
+
+  @override
+  String questionsSavedFailedCount(int saved, int failed) {
+    String _temp0 = intl.Intl.pluralLogic(
+      saved,
+      locale: localeName,
+      other: '$saved questions saved',
+      one: '1 question saved',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      failed,
+      locale: localeName,
+      other: '$failed failed to save',
+      one: '1 failed to save',
+    );
+    return '$_temp0 — $_temp1';
+  }
 }
