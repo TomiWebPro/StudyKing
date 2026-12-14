@@ -679,7 +679,7 @@ class TutorService {
 
   Future<void> _recordMasteryAttempt(TutorSession session) async {
     if (session.questionsAsked <= 0) return;
-    await _masteryService.recordAttempt(
+    final result = await _masteryService.recordAttempt(
       studentId: session.studentId,
       topicId: session.topicId,
       subjectId: session.subjectId,
@@ -688,6 +688,9 @@ class TutorService {
       confidence: session.confidenceRating.clamp(0, 5).round(),
       timeSpentMs: _elapsedMinutes(session) * msPerMinute,
     );
+    if (result.isFailure) {
+      _logger.w('Failed to record lesson mastery attempt', result.error);
+    }
   }
 
   /// Only questions that are actually due — plus the exercises missed in this
