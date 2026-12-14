@@ -163,8 +163,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _loadInitialData() async {
-    _loadSubjects();
-    _loadDueCounts();
+    await _loadSubjects();
+    await _loadDueCounts();
   }
 
   Future<void> _loadSubjects() async {
@@ -272,8 +272,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               FilledButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  await _service.completeSession();
-                  if (mounted) setState(() {});
+                  final endResult = await _service.completeSession();
+                  if (!mounted) return;
+                  if (endResult.isFailure) {
+                    final errorL10n = AppLocalizations.of(context)!;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                          content: Text(errorL10n
+                              .failedToSaveSession(endResult.error ?? ''))),
+                    );
+                    return;
+                  }
+                  setState(() {});
                 },
                 child: Text(l10n.endSession),
               ),
@@ -346,7 +356,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (capMinutes > 0) {
         final remainingResult = await _service.getRemainingDailyCapMinutes();
         final remaining = remainingResult.data ?? -1;
-        if (remaining > 0 && _selectedMinutes > remaining) {
+        if (remaining >= 0 && _selectedMinutes > remaining) {
           if (mounted) {
             final l10n = AppLocalizations.of(context)!;
             final continueAnyway = await showDialog<bool>(
@@ -539,8 +549,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       ),
     );
     if (result == true) {
-      await _service.cancelSession();
+      final cancelResult = await _service.cancelSession();
       if (!mounted) return true;
+      if (cancelResult.isFailure) {
+        final errorL10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content:
+                  Text(errorL10n.failedToSaveSession(cancelResult.error ?? ''))),
+        );
+        return false;
+      }
       setState(() {});
       await _loadStats();
     }
@@ -808,7 +827,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   textAlign: TextAlign.center),
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+                onPressed: () async {
+                  await Navigator.pushNamed(context, AppRoutes.subjectSelection);
+                  if (!mounted) return;
+                  await _loadSubjects();
+                  await _loadDueCounts();
+                },
                 icon: const Icon(Icons.add),
                 label: Text(l10n.addSubject),
               ),
@@ -1246,11 +1270,28 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               onPause: () => setState(() { _service.pauseSession(); }),
               onResume: () => setState(() { _service.resumeSession(); }),
               onComplete: () async {
-                await _service.completeSession();
+                final result = await _service.completeSession();
+                if (result.isFailure && mounted) {
+                  final completeL10n = AppLocalizations.of(context)!;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text(completeL10n
+                            .failedToSaveSession(result.error ?? ''))),
+                  );
+                }
               },
               onCancel: () async {
-                await _service.cancelSession();
+                final result = await _service.cancelSession();
                 if (!mounted) return;
+                if (result.isFailure) {
+                  final cancelL10n = AppLocalizations.of(context)!;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text(cancelL10n
+                            .failedToSaveSession(result.error ?? ''))),
+                  );
+                  return;
+                }
                 setState(() {});
                 _loadStats();
               },
@@ -1509,7 +1550,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 ),
                 const SizedBox(width: 4),
                 TextButton(
-                  onPressed: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+                  onPressed: () async {
+                    await Navigator.pushNamed(
+                        context, AppRoutes.subjectSelection);
+                    if (!mounted) return;
+                    await _loadSubjects();
+                    await _loadDueCounts();
+                  },
                   child: Text(l10n.settings),
                 ),
               ],
