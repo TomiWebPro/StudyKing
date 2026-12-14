@@ -8,6 +8,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsReposi
 import '../data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
+import '../../../../core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 extension _AppLocaleLabel on AppLocale {
@@ -69,6 +70,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
       final profile = profileResult.data;
       if (profile != null && mounted) {
+        // '' means no language chosen yet: fall back to the active locale
+        // (device-detected at startup) so the dropdown always has a value.
+        final requestedLanguage = profile.language.normalized.isNotEmpty
+            ? profile.language.normalized
+            : ref.read(localeProvider).languageCode;
+        final effectiveLanguage = AppLocale.values.any(
+          (l) => l.locale.languageCode == requestedLanguage,
+        )
+            ? requestedLanguage
+            : 'en';
         setState(() {
           _isLoading = false;
           _profileId = profile.id;
@@ -76,9 +87,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _nameController.text = profile.name;
           _learningGoalController.text = profile.learningGoal ?? '';
           _notificationsEnabled = profile.notificationsEnabled;
-          _language = profile.language;
+          _language = effectiveLanguage;
         });
-        ref.read(localeProvider.notifier).state = Locale(profile.language);
+        ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
       } else if (mounted) {
         setState(() {
           _isLoading = false;

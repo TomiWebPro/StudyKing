@@ -195,19 +195,48 @@ class LlmService {
   Duration _nextCallAt = Duration.zero;
   static const Duration _minCallInterval = Duration(milliseconds: 500);
 
+  /// Default per-user token-bucket sizing: bursts of up to 20 calls with a
+  /// sustained rate of one call per second.
+  static const int _defaultBucketCapacity = 20;
+  static const Duration _defaultBucketRefill = Duration(seconds: 1);
+
+  /// Upper bound for waiting on a bucket token before failing loudly instead
+  /// of silently proceeding unthrottled (issue #386).
+  static const Duration _bucketMaxWait = Duration(seconds: 30);
+
+  /// Poll interval while waiting for a bucket token to refill.
+  static const Duration _bucketPollInterval = Duration(milliseconds: 50);
+
   /// Per-user token-bucket rate limiter (B3 enhancement)
   static final Map<String, TokenBucket> _userBuckets = {};
   String _studentId = '';
 
+  /// Bucket sizing for this instance. Buckets are shared per student id
+  /// (first creator wins); the parameters exist so tests can use small,
+  /// fast-refilling buckets without touching the production rate.
+  final int _bucketCapacity;
+  final Duration _bucketRefillInterval;
+
   void setStudentId(String id) {
     _studentId = id;
-    if (id.isNotEmpty && !_userBuckets.containsKey(id)) {
-      _userBuckets[id] = TokenBucket(
-        capacity: 20,
-        refillInterval: const Duration(seconds: 1),
-      );
+    if (id.isNotEmpty) {
+      _ensureBucket(id);
     }
   }
+
+  TokenBucket _ensureBucket(String id) => _userBuckets.putIfAbsent(
+        id,
+        () => TokenBucket(
+          capacity: _bucketCapacity,
+          refillInterval: _bucketRefillInterval,
+        ),
+      );
+
+  /// Test hook: returns the shared bucket for [id], or null when
+  /// [setStudentId] was never called with it (i.e. the limiter cannot
+  /// engage for that id).
+  @visibleForTesting
+  static TokenBucket? debugBucketFor(String id) => _userBuckets[id];
 
   /// Returns true if the last throttle call had to wait (i.e., it was active)
   bool _lastThrottleWasActive = false;
@@ -221,11 +250,15 @@ class LlmService {
     LlmUsageMeter? usageMeter,
     LlmResponseCache? cache,
     LlmRetryConfig? retryConfig,
+    int rateLimitCapacity = _defaultBucketCapacity,
+    Duration rateLimitRefill = _defaultBucketRefill,
   }) : _httpClient = httpClient ?? http.Client(),
        _taskManager = taskManager,
        _usageMeter = usageMeter,
        _cache = cache,
-       _retryConfig = retryConfig ?? const LlmRetryConfig();
+       _retryConfig = retryConfig ?? const LlmRetryConfig(),
+       _bucketCapacity = rateLimitCapacity,
+       _bucketRefillInterval = rateLimitRefill;
 
   String _baseUrl(String defaultUrl) {
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
@@ -255,6 +288,22 @@ class LlmService {
     };
   }
 
+  /// Mid-stream provider failures arrive as `data: {"error": {...}}` events,
+  /// not HTTP errors. Throwing here prevents a truncated answer from being
+  /// recorded and cached as success: the stream catch blocks skip both the
+  /// success completion and the response-cache write (#387).
+  static void _throwIfStreamError(
+    Map<String, dynamic> data,
+    String providerName,
+  ) {
+    final streamError = data['error'];
+    if (streamError == null) return;
+    final detail = streamError is Map
+        ? (streamError['message']?.toString() ?? streamError.toString())
+        : streamError.toString();
+    throw _ProviderHttpError(0, '$providerName stream error: $detail');
+  }
+
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
   Future<void> _throttle() async {
     final now = _callClock.elapsed;
@@ -264,14 +313,22 @@ class LlmService {
     if (_lastThrottleWasActive) {
       await Future<void>.delayed(startAt - now);
     }
-    if (_studentId.isNotEmpty) {
-      final bucket = _userBuckets[_studentId];
-      if (bucket != null) {
-        if (!bucket.tryConsume(1)) {
-          _lastThrottleWasActive = true;
-          await Future.delayed(const Duration(milliseconds: 200));
-        }
+    // Per-user token bucket: wait until a token is available instead of
+    // proceeding unthrottled after a fixed delay. Fails loudly after
+    // [_bucketMaxWait] rather than silently ignoring the limit (#386).
+    if (_studentId.isEmpty) return;
+    final bucket = _ensureBucket(_studentId);
+    final waitStart = DateTime.now();
+    while (!bucket.tryConsume(1)) {
+      if (DateTime.now().difference(waitStart) > _bucketMaxWait) {
+        _logger.w('LLM rate limit exceeded for student bucket.');
+        throw StateError(
+          'Too many requests. The per-user rate limit was exceeded — '
+          'please wait a moment and try again.',
+        );
       }
+      _lastThrottleWasActive = true;
+      await Future.delayed(_bucketPollInterval);
     }
   }
 
@@ -994,6 +1051,7 @@ class LlmService {
     int? tokensUsed,
     String? taskType,
     String? sessionId,
+    bool success = true,
   }) {
     _completeTask(
       taskId,
@@ -1011,6 +1069,7 @@ class LlmService {
       outputTokens: outputTokens,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
+      success: success,
     );
     // Notify consumers with the actual API-returned (or estimated) token
     // counts. Every provider path — streaming and non-streaming — converges
@@ -1026,6 +1085,43 @@ class LlmService {
     if (taskId.isNotEmpty) {
       _taskManager?.failTask(taskId, error);
     }
+  }
+
+  /// Records actual-or-estimated usage for a stream that failed after the
+  /// provider generated (and billed) output, marked `success: false` so
+  /// failed calls are still metered (#389). Only call when partial content
+  /// was received; errors before any output bill nothing.
+  void _recordStreamFailure({
+    required String taskId,
+    required String feature,
+    required String modelId,
+    required String message,
+    required String systemPrompt,
+    required String partialContent,
+    Map<String, dynamic>? usage,
+    int? promptEvalCount,
+    int? evalCount,
+    String? taskType,
+    String? sessionId,
+  }) {
+    final inputTokens =
+        (usage?['prompt_tokens'] as int?) ??
+        promptEvalCount ??
+        _estimateInputTokens(message, systemPrompt);
+    final outputTokens =
+        (usage?['completion_tokens'] as int?) ??
+        evalCount ??
+        partialContent.length ~/ 4;
+    _recordCompletion(
+      taskId: taskId,
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      taskType: taskType,
+      sessionId: sessionId,
+      success: false,
+    );
   }
 
   Future<Result<String>> _callOpenRouter(
@@ -1080,6 +1176,9 @@ class LlmService {
           taskId: taskId,
           taskType: taskType,
           sessionId: sessionId,
+          message: message,
+          systemPrompt: systemPrompt,
+          content: content,
         );
         return Result.success(content);
       }
@@ -1134,6 +1233,10 @@ class LlmService {
       'stream_options': {'include_usage': true},
     });
 
+    // Hoisted above try so the catch block can meter partial output when
+    // the stream fails mid-way (#389).
+    String fullContent = '';
+    Map<String, dynamic>? lastUsage;
     try {
       final streamedResponse = await _httpClient
           .send(request)
@@ -1151,14 +1254,13 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      String fullContent = '';
-      Map<String, dynamic>? lastUsage;
       await for (final line in lines) {
         if (line.startsWith('data: ')) {
           final dataStr = line.substring(6);
           if (dataStr == '[DONE]') break;
           try {
             final data = jsonDecode(dataStr) as Map<String, dynamic>;
+            _throwIfStreamError(data, 'OpenRouter');
             final usage = data['usage'] as Map<String, dynamic>?;
             if (usage != null) {
               lastUsage = usage;
@@ -1173,6 +1275,9 @@ class LlmService {
               }
             }
           } catch (e) {
+            // Provider mid-stream failures (data: {"error": ...}) must fail
+            // the call, never be logged-and-ignored as parse noise (#387).
+            if (e is _ProviderHttpError) rethrow;
             _logger.w('Failed to parse SSE response: $e');
           }
         }
@@ -1196,6 +1301,19 @@ class LlmService {
         sessionId: sessionId,
       );
     } catch (e) {
+      if (fullContent.isNotEmpty) {
+        _recordStreamFailure(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          message: message,
+          systemPrompt: systemPrompt,
+          partialContent: fullContent,
+          usage: lastUsage,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
@@ -1326,6 +1444,12 @@ class LlmService {
       'stream': true,
     });
 
+    // Hoisted above try so the catch block can meter partial output when
+    // the stream fails mid-way (#389).
+    String fullContent = '';
+    Map<String, dynamic>? lastUsage;
+    int? promptEvalCount;
+    int? evalCount;
     try {
       final streamedResponse = await _httpClient
           .send(request)
@@ -1343,10 +1467,6 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      String fullContent = '';
-      Map<String, dynamic>? lastUsage;
-      int? promptEvalCount;
-      int? evalCount;
       await for (final line in lines) {
         if (line.trim().isEmpty) continue;
         try {
@@ -1390,6 +1510,21 @@ class LlmService {
         sessionId: sessionId,
       );
     } catch (e) {
+      if (fullContent.isNotEmpty) {
+        _recordStreamFailure(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          message: message,
+          systemPrompt: systemPrompt,
+          partialContent: fullContent,
+          usage: lastUsage,
+          promptEvalCount: promptEvalCount,
+          evalCount: evalCount,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
@@ -1448,6 +1583,9 @@ class LlmService {
           taskId: taskId,
           taskType: taskType,
           sessionId: sessionId,
+          message: message,
+          systemPrompt: systemPrompt,
+          content: content,
         );
         return Result.success(content);
       }
@@ -1504,6 +1642,10 @@ class LlmService {
       'stream_options': {'include_usage': true},
     });
 
+    // Hoisted above try so the catch block can meter partial output when
+    // the stream fails mid-way (#389).
+    String fullContent = '';
+    Map<String, dynamic>? lastUsage;
     try {
       final streamedResponse = await _httpClient
           .send(request)
@@ -1521,14 +1663,13 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      String fullContent = '';
-      Map<String, dynamic>? lastUsage;
       await for (final line in lines) {
         if (line.startsWith('data: ')) {
           final dataStr = line.substring(6);
           if (dataStr == '[DONE]') break;
           try {
             final data = jsonDecode(dataStr) as Map<String, dynamic>;
+            _throwIfStreamError(data, 'OpenAI');
             final usage = data['usage'] as Map<String, dynamic>?;
             if (usage != null) {
               lastUsage = usage;
@@ -1543,6 +1684,9 @@ class LlmService {
               }
             }
           } catch (e) {
+            // Provider mid-stream failures (data: {"error": ...}) must fail
+            // the call, never be logged-and-ignored as parse noise (#387).
+            if (e is _ProviderHttpError) rethrow;
             _logger.w('Failed to parse SSE response: $e');
           }
         }
@@ -1566,6 +1710,19 @@ class LlmService {
         sessionId: sessionId,
       );
     } catch (e) {
+      if (fullContent.isNotEmpty) {
+        _recordStreamFailure(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          message: message,
+          systemPrompt: systemPrompt,
+          partialContent: fullContent,
+          usage: lastUsage,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
@@ -1584,6 +1741,9 @@ class LlmService {
     String taskId = '',
     String? taskType,
     String? sessionId,
+    required String message,
+    required String systemPrompt,
+    required String content,
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
     if (usage != null) {
@@ -1602,7 +1762,17 @@ class LlmService {
         sessionId: sessionId,
       );
     } else {
-      _completeTask(taskId);
+      // No usage block: estimate instead of completing the task with 0/0
+      // tokens so usage-less replies are still metered (#389).
+      _recordCompletion(
+        taskId: taskId,
+        feature: feature,
+        modelId: modelId,
+        inputTokens: _estimateInputTokens(message, systemPrompt),
+        outputTokens: content.length ~/ 4,
+        taskType: taskType,
+        sessionId: sessionId,
+      );
     }
   }
 }

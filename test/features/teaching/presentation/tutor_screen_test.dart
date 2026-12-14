@@ -364,7 +364,7 @@ class _FakeTutorService extends TutorService {
   }
 
   @override
-  Future<void> endLesson() async {}
+  Future<Result<void>> endLesson() async => Result.success(null);
 }
 
 /// TutorService whose `startLesson` throws on the first call (the

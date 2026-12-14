@@ -42,5 +42,27 @@ void main() {
       expect(exercise.result.options, hasLength(2));
       expect(exercise.evaluatedAt, DateTime(2026, 11, 21, 10, 30));
     });
+
+    test('defaults to evaluable so graded answers keep existing behaviour', () {
+      expect(build(0.9).evaluable, isTrue);
+      expect(build(0.9).isCorrect, isTrue);
+    });
+
+    test('marks evaluator failures as unevaluable without changing the score',
+        () {
+      final exercise = EvaluatedExercise(
+        questionText: 'Balance: H2 + O2 -> H2O',
+        studentAnswer: '2H2 + O2 -> 2H2O',
+        result: const EvaluationResult(
+          score: 0.5,
+          explanation: 'Simulated evaluator failure',
+        ),
+        evaluatedAt: DateTime(2026, 11, 21, 10, 30),
+        evaluable: false,
+      );
+
+      expect(exercise.evaluable, isFalse);
+      expect(exercise.result.score, 0.5);
+    });
   });
 }

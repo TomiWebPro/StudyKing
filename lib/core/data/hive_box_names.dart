@@ -52,6 +52,9 @@ class HiveBoxNames {
   static const String chunkEmbeddings = 'chunk_embeddings';
 
   /// All boxes included in a full backup (all boxes except those excluded).
+  /// `planContext` is included so a restore brings back the active plan
+  /// selection; the per-student key is reconciled during import when the
+  /// student id changed (see `DataBackupService.applyRestore`).
   static List<String> get allBackupBoxes => [
         agentMemory,
         answers,
@@ -76,6 +79,7 @@ class HiveBoxNames {
         planAdherence,
         planAdherenceMetrics,
         planAdvisorSuggestions,
+        planContext,
         progress,
         profile,
         questions,
@@ -101,6 +105,8 @@ class HiveBoxNames {
       ];
 
   /// All boxes containing study data (excluding settings, profile, and internal metadata).
+  /// `planContext` is study data: clearing it removes the dangling active
+  /// plan id that would otherwise point at deleted plans.
   static List<String> get allStudyDataBoxes => [
         agentMemory,
         answers,
@@ -124,6 +130,7 @@ class HiveBoxNames {
         planAdherence,
         planAdherenceMetrics,
         planAdvisorSuggestions,
+        planContext,
         progress,
         questions,
         questionMasteryStates,

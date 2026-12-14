@@ -14,6 +14,8 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -40,6 +42,14 @@ class _FakeSubjectRepository extends SubjectRepository {
     await _box.put(subject.id, subject);
     return Result.success(null);
   }
+}
+
+/// The save flow gates the upload prompt on a configured API key
+/// (secure storage). Fake a present key so tests exercise the
+/// upload-prompt path instead of the API-key-required dialog.
+class _FakeSecureApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async => Result.success('test-api-key');
 }
 
 class _FailingSubjectRepository extends SubjectRepository {
@@ -103,6 +113,8 @@ Widget _buildTestAppForRepo(SubjectRepository repo, {TestNavigatorObserver? navi
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+      secureApiKeyServiceProvider
+          .overrideWith((ref) => _FakeSecureApiKeyService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -134,6 +146,8 @@ Widget _buildTestApp(SubjectRepository repo, {TestNavigatorObserver? navigatorOb
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+      secureApiKeyServiceProvider
+          .overrideWith((ref) => _FakeSecureApiKeyService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,

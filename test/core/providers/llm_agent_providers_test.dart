@@ -7,6 +7,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -19,6 +22,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/mentor/services/tools/get_syllabus_structure_tool.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
@@ -477,6 +481,109 @@ void main() {
 
       restarted.dispose();
       await restored.idleExecutor.persistenceComplete;
+    });
+  });
+
+  group('switch_provider key routing', () {
+    SwitchProviderTool switchTool(ProviderContainer container) {
+      return container
+          .read(llmAgentToolsProvider)
+          .whereType<SwitchProviderTool>()
+          .single;
+    }
+
+    test('defaultBaseUrlForProvider returns per-provider defaults', () {
+      expect(defaultBaseUrlForProvider(LlmProvider.openRouter),
+          ApiConfig.openRouterBaseUrlString);
+      expect(defaultBaseUrlForProvider(LlmProvider.openAI),
+          ApiConfig.openAIDefaultUrl);
+      expect(defaultBaseUrlForProvider(LlmProvider.ollama),
+          ApiConfig.ollamaDefaultUrl);
+      // Custom has no safe default: empty forces downstream callers to fail
+      // closed instead of reusing another endpoint.
+      expect(defaultBaseUrlForProvider(LlmProvider.custom), isEmpty);
+    });
+
+    test('switching provider without baseUrl resets the previous endpoint',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          'https://my-proxy.example';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.custom;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-openai-key',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(llmProviderProvider), LlmProvider.openAI);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
+          reason: 'The previous custom endpoint must not survive the switch, '
+              'or the new key would be sent to the previous host');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
+    });
+
+    test('switching to custom without baseUrl clears the previous endpoint',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openAIDefaultUrl;
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+        'apiKey': 'sk-new-custom-key',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(llmProviderProvider), LlmProvider.custom);
+      expect(container.read(apiBaseUrlProvider), isEmpty,
+          reason: 'No stale host may be kept for a custom endpoint');
+    });
+
+    test('explicit baseUrl is honored on switch', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+        'apiKey': 'sk-new-custom-key',
+        'baseUrl': 'https://models.example',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiBaseUrlProvider), 'https://models.example');
+    });
+
+    test('insecure baseUrl aborts the switch without mutating state',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openRouterBaseUrlString;
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-openai-key',
+        'baseUrl': 'ftp://insecure.example/models',
+      });
+
+      expect(result['success'], isFalse);
+      // Atomicity: validation runs before any mutation, so the new key is
+      // never paired with any endpoint when the URL is rejected.
+      expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+      expect(container.read(apiBaseUrlProvider),
+          ApiConfig.openRouterBaseUrlString);
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
   });
 }

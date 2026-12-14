@@ -39,13 +39,17 @@ class AdherenceSummaryData {
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
+  final recordsResult = await service.getAdherenceRecords();
+  if (recordsResult.isFailure) {
+    final error = recordsResult.error ?? 'Failed to load adherence records';
+    _logger.w('Failed to load adherence records: $error');
+    throw Exception(error);
+  }
+  final records = recordsResult.data ?? [];
+  if (records.isEmpty) {
+    return const AdherenceSummaryData();
+  }
   try {
-    final recordsResult = await service.getAdherenceRecords();
-    final records = recordsResult.data ?? [];
-    if (records.isEmpty) {
-      return const AdherenceSummaryData();
-    }
-
     // Adherence records are created per finished session, so a day
     // can have several records and inactive days none. Aggregate to
     // one mean adherence value per calendar day before computing
@@ -153,7 +157,7 @@ final adherenceSummaryProvider =
     );
   } catch (e) {
     _logger.w('Failed to compute adherence summary', e);
-    return const AdherenceSummaryData();
+    rethrow;
   }
 });
 
