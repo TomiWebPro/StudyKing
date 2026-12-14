@@ -66,4 +66,68 @@ void main() {
       expect(cost, closeTo(expected, 1e-12));
     });
   });
+
+  group('ModelCostResolver', () {
+    tearDown(ModelCostResolver.clearRates);
+
+    test('unknown models fall back to the documented default', () {
+      expect(ModelCostResolver.hasRate('ghost-model'), isFalse);
+      expect(
+        ModelCostResolver.costFor('ghost-model', 1000000, 500000),
+        closeTo(7.20, 1e-9),
+      );
+    });
+
+    test('registered models use their own per-million rates', () {
+      ModelCostResolver.registerRate(
+        'pricey-model',
+        inputPerMillion: 30.0,
+        outputPerMillion: 60.0,
+      );
+
+      expect(ModelCostResolver.hasRate('pricey-model'), isTrue);
+      expect(
+        ModelCostResolver.costFor('pricey-model', 1000000, 500000),
+        closeTo(60.0, 1e-9),
+      );
+    });
+
+    test('equal tokens on different models produce different costs', () {
+      ModelCostResolver.registerRate(
+        'cheap-model',
+        inputPerMillion: 0.5,
+        outputPerMillion: 0.5,
+      );
+      ModelCostResolver.registerRate(
+        'pricey-model',
+        inputPerMillion: 30.0,
+        outputPerMillion: 60.0,
+      );
+
+      final cheap = ModelCostResolver.costFor('cheap-model', 2000, 2000);
+      final pricey = ModelCostResolver.costFor('pricey-model', 2000, 2000);
+
+      expect(cheap, closeTo(0.002, 1e-12));
+      expect(pricey, closeTo(0.18, 1e-12));
+      expect(pricey, greaterThan(cheap));
+    });
+
+    test('re-registering a rate overwrites the previous one', () {
+      ModelCostResolver.registerRate(
+        'flip-model',
+        inputPerMillion: 1.0,
+        outputPerMillion: 1.0,
+      );
+      ModelCostResolver.registerRate(
+        'flip-model',
+        inputPerMillion: 10.0,
+        outputPerMillion: 10.0,
+      );
+
+      expect(
+        ModelCostResolver.costFor('flip-model', 1000000, 0),
+        closeTo(10.0, 1e-9),
+      );
+    });
+  });
 }

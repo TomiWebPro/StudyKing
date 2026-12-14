@@ -1,9 +1,9 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 class LlmUsageRecord {
   final String id;
@@ -72,7 +72,22 @@ class LlmUsageRecord {
 class LlmUsageMeter {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
+  /// Reserved box key holding the lifetime aggregates. Raw records are capped
+  /// at 1000 entries, but the totals that enforce prep-budget caps must never
+  /// forget evicted spend, so they are accumulated here and persisted
+  /// alongside the records.
+  static const String lifetimeAggregatesKey = '__lifetime_aggregates_v1__';
+
   final List<LlmUsageRecord> _records = [];
+
+  /// Lifetime tokens per task type, including records already evicted from
+  /// [_records] by the 1000-record cap. This is the source of truth for
+  /// prep-budget enforcement ([PrepBudgetService]).
+  final Map<String, int> _lifetimeTokensByTaskType = {};
+
+  /// Lifetime cost per task type, accumulated alongside
+  /// [_lifetimeTokensByTaskType].
+  final Map<String, double> _lifetimeCostByTaskType = {};
   Box? _box;
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
@@ -87,11 +102,59 @@ class LlmUsageMeter {
     final box = _box;
     if (box == null || !box.isOpen) return;
     _records.clear();
-    for (final entry in box.values) {
+    _lifetimeTokensByTaskType.clear();
+    _lifetimeCostByTaskType.clear();
+    var restoredLifetime = false;
+    for (final key in box.keys) {
+      if (key == lifetimeAggregatesKey) {
+        _restoreLifetimeAggregates(box.get(key));
+        restoredLifetime = true;
+        continue;
+      }
+      final entry = box.get(key);
       if (entry is Map) {
         _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
       }
     }
+    if (!restoredLifetime) {
+      // Boxes written before lifetime aggregates existed: rebuild the
+      // lifetime totals from the surviving raw records.
+      for (final record in _records) {
+        _accumulateLifetime(record);
+      }
+    }
+  }
+
+  void _restoreLifetimeAggregates(Object? value) {
+    if (value is! Map) {
+      _logger.w('Ignoring malformed lifetime aggregates in usage box');
+      return;
+    }
+    final map = Map<String, dynamic>.from(value);
+    final tokens = map['tokens'];
+    if (tokens is Map) {
+      for (final entry in tokens.entries) {
+        final amount = (entry.value as num?)?.toInt();
+        if (amount != null) {
+          _lifetimeTokensByTaskType[entry.key.toString()] = amount;
+        }
+      }
+    }
+    final cost = map['cost'];
+    if (cost is Map) {
+      for (final entry in cost.entries) {
+        final amount = (entry.value as num?)?.toDouble();
+        if (amount != null) {
+          _lifetimeCostByTaskType[entry.key.toString()] = amount;
+        }
+      }
+    }
+  }
+
+  void _accumulateLifetime(LlmUsageRecord record) {
+    final key = record.taskType ?? 'unknown';
+    _lifetimeTokensByTaskType[key] = (_lifetimeTokensByTaskType[key] ?? 0) + record.totalTokens;
+    _lifetimeCostByTaskType[key] = (_lifetimeCostByTaskType[key] ?? 0.0) + record.cost;
   }
 
   Future<void> _saveToBox() async {
@@ -106,6 +169,10 @@ class LlmUsageMeter {
       for (final record in _records) {
         await box.put(record.id, record.toJson());
       }
+      await box.put(lifetimeAggregatesKey, {
+        'tokens': Map<String, int>.of(_lifetimeTokensByTaskType),
+        'cost': Map<String, double>.of(_lifetimeCostByTaskType),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -132,8 +199,7 @@ class LlmUsageMeter {
     String? taskType,
     String? sessionId,
   }) {
-    final pricing = UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    final cost = ModelCostResolver.costFor(modelId, inputTokens, outputTokens);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
@@ -147,6 +213,7 @@ class LlmUsageMeter {
       sessionId: sessionId,
     );
     _records.add(record);
+    _accumulateLifetime(record);
     if (_records.length > 1000) {
       _records.removeAt(0);
     }
@@ -200,30 +267,30 @@ class LlmUsageMeter {
   }
 
   /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
+  ///
+  /// Lifetime totals: they include spend from records already evicted by the
+  /// 1000-record cap, so prep-budget caps enforced off these aggregates are
+  /// never under-enforced by eviction.
   Map<String, double> getTotalCostPerTaskType() {
-    final totals = <String, double>{};
-    for (final record in _records) {
-      final key = record.taskType ?? 'unknown';
-      totals[key] = (totals[key] ?? 0.0) + record.cost;
-    }
-    return totals;
+    return Map<String, double>.of(_lifetimeCostByTaskType);
   }
 
   /// Total tokens grouped by task type.
+  ///
+  /// Lifetime totals: they include tokens from records already evicted by the
+  /// 1000-record cap, so prep-budget caps enforced off these aggregates are
+  /// never under-enforced by eviction.
   Map<String, int> getTotalTokensPerTaskType() {
-    final totals = <String, int>{};
-    for (final record in _records) {
-      final key = record.taskType ?? 'unknown';
-      totals[key] = (totals[key] ?? 0) + record.totalTokens;
-    }
-    return totals;
+    return Map<String, int>.of(_lifetimeTokensByTaskType);
   }
 
-  /// Clears all usage records from memory and persists the clear to
-  /// the box via the same ordered save path as [recordUsage], so the
-  /// cleared history stays cleared across restarts.
+  /// Clears all usage records and lifetime aggregates from memory and persists
+  /// the clear to the box via the same ordered save path as [recordUsage], so
+  /// the cleared history stays cleared across restarts.
   void clear() {
     _records.clear();
+    _lifetimeTokensByTaskType.clear();
+    _lifetimeCostByTaskType.clear();
     _persist();
   }
 }

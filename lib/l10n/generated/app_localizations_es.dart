@@ -845,6 +845,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get retry => 'Reintentar';
 
   @override
+  String get retryNotAllowed =>
+      'No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas';
+
+  @override
   String get signOutConfirmation => '¿Está seguro de que desea cerrar sesión?';
 
   @override

@@ -987,6 +987,10 @@
   "@retry": {
     "description": "Button label to retry an operation"
   },
+  "retryNotAllowed": "No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas",
+  "@retryNotAllowed": {
+    "description": "Message shown when a task retry is refused because the task did not fail"
+  },
   "signOutConfirmation": "¿Está seguro de que desea cerrar sesión?",
   "@signOutConfirmation": {
     "description": "Confirmation text for sign out"

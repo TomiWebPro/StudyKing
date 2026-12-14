@@ -546,4 +546,82 @@ void main() {
       }
     });
   });
+
+  group('restart reconciliation (#391) and retry guard (#392)', () {
+    late LlmTaskManager manager;
+
+    setUp(() async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      manager = LlmTaskManager();
+      await manager.init();
+    });
+
+    test('a persisted running task is failed, not active, after init', () async {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      expect(reloaded.activeTasks, isEmpty);
+      final task = reloaded.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'interrupted by restart');
+      expect(task.endTime, isNotNull);
+    });
+
+    test('reconciliation is persisted: running stays failed across re-init', () async {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      await reloaded.persistenceComplete;
+
+      final reread = LlmTaskManager();
+      await reread.init();
+      expect(reread.activeTasks, isEmpty);
+      expect(reread.tasks.firstWhere((t) => t.id == taskId).status, LlmTaskStatus.failed);
+    });
+
+    test('persisted queued tasks stay queued after init', () async {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      expect(reloaded.tasks.firstWhere((t) => t.id == taskId).status, LlmTaskStatus.queued);
+    });
+
+    test('retryTask refuses non-failed tasks without creating work', () {
+      final queuedId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final runningId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(runningId);
+      final doneId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.completeTask(doneId);
+      final cancelledId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(cancelledId);
+
+      expect(manager.retryTask(queuedId), isEmpty);
+      expect(manager.retryTask(runningId), isEmpty);
+      expect(manager.retryTask(doneId), isEmpty);
+      expect(manager.retryTask(cancelledId), isEmpty);
+      expect(manager.tasks, hasLength(4));
+    });
+
+    test('retryTask on a failed task still requeues a copy', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.failTask(taskId, 'boom');
+
+      final retryId = manager.retryTask(taskId);
+
+      expect(retryId, isNotEmpty);
+      expect(manager.tasks, hasLength(2));
+      expect(manager.tasks.firstWhere((t) => t.id == retryId).status, LlmTaskStatus.queued);
+    });
+  });
 }

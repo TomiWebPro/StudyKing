@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -511,6 +512,96 @@ void main() {
       final filtered = meter.getRecords(sessionId: 'sess_001');
       expect(filtered.first.id, equals('r2'));
       expect(filtered.last.id, equals('r1'));
+    });
+
+    group('per-model cost (#393)', () {
+      tearDown(() => ModelCostResolver.clearRates());
+
+      test('equal tokens on cheap and expensive models cost differently', () {
+        ModelCostResolver.registerRate('cheap-test-model', inputPerMillion: 0.5, outputPerMillion: 0.5);
+        ModelCostResolver.registerRate('pricey-test-model', inputPerMillion: 30.0, outputPerMillion: 60.0);
+
+        final cheap = ModelCostResolver.costFor('cheap-test-model', 1000, 1000);
+        final pricey = ModelCostResolver.costFor('pricey-test-model', 1000, 1000);
+
+        expect(pricey, greaterThan(cheap));
+        expect(cheap, closeTo(0.001, 1e-12));
+        expect(pricey, closeTo(0.09, 1e-12));
+      });
+
+      test('recordUsage prices each record by its own model', () {
+        ModelCostResolver.registerRate('cheap-test-model', inputPerMillion: 0.5, outputPerMillion: 0.5);
+        ModelCostResolver.registerRate('pricey-test-model', inputPerMillion: 30.0, outputPerMillion: 60.0);
+
+        final cheap = meter.recordUsage(id: 'c1', feature: 'chat', modelId: 'cheap-test-model', inputTokens: 1000, outputTokens: 1000);
+        final pricey = meter.recordUsage(id: 'p1', feature: 'chat', modelId: 'pricey-test-model', inputTokens: 1000, outputTokens: 1000);
+
+        expect(pricey.cost, greaterThan(cheap.cost));
+      });
+
+      test('unknown models fall back to the documented default rate', () {
+        expect(ModelCostResolver.hasRate('never-registered-model'), isFalse);
+
+        final record = meter.recordUsage(id: 'u1', feature: 'chat', modelId: 'never-registered-model', inputTokens: 1000000, outputTokens: 500000);
+
+        // Default: $6.00/1M input + $2.40/1M output.
+        expect(record.cost, closeTo(7.20, 1e-9));
+      });
+    });
+
+    group('lifetime aggregates survive eviction (#394)', () {
+      tearDown(() => ModelCostResolver.clearRates());
+
+      test('lifetime aggregates restore from the box across re-init', () async {
+        // Reset the box first: bulk tests earlier in this file leave
+        // background saves in flight, and closing the box turns those
+        // stale writes into no-ops so the seeded state below is exact.
+        await Hive.box(HiveBoxNames.llmUsageRecords).close();
+        await Hive.deleteBoxFromDisk(HiveBoxNames.llmUsageRecords);
+        await Hive.openBox(HiveBoxNames.llmUsageRecords);
+        final seeded = LlmUsageMeter();
+        await seeded.init();
+        seeded.recordUsage(id: 'r1', feature: 'prep', modelId: 'gpt-4', inputTokens: 3, outputTokens: 1, taskType: 'pdf_ingestion');
+        await seeded.persistenceComplete;
+        // Simulate a box that already evicted raw records: the lifetime entry
+        // carries bigger totals than the surviving raw records.
+        final box = Hive.box(HiveBoxNames.llmUsageRecords);
+        await box.put(LlmUsageMeter.lifetimeAggregatesKey, {
+          'tokens': {'pdf_ingestion': 4020},
+          'cost': {'pdf_ingestion': 0.05},
+        });
+
+        final reloaded = LlmUsageMeter();
+        await reloaded.init();
+
+        expect(reloaded.getTotalTokensPerTaskType()['pdf_ingestion'], equals(4020));
+        expect(reloaded.getTotalCostPerTaskType()['pdf_ingestion'], closeTo(0.05, 1e-12));
+        // The reserved entry is bookkeeping, not a usage record.
+        expect(reloaded.getRecords(), hasLength(1));
+      });
+
+      test('clear resets lifetime totals as well as raw records', () async {
+        meter.recordUsage(id: 'c1', feature: 'prep', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50, taskType: 'embeddings');
+        await meter.persistenceComplete;
+        meter.clear();
+        await meter.persistenceComplete;
+
+        expect(meter.getTotalTokensPerTaskType(), isEmpty);
+        expect(meter.getTotalCostPerTaskType(), isEmpty);
+
+        final reloaded = LlmUsageMeter();
+        await reloaded.init();
+        expect(reloaded.getTotalTokensPerTaskType(), isEmpty);
+      });
+
+      test('per-category totals keep evicted spend in memory', () {
+        for (var i = 0; i < 1005; i++) {
+          meter.recordUsage(id: 'evict-$i', feature: 'prep', modelId: 'gpt-4', inputTokens: 1, outputTokens: 1, taskType: 'lesson_prep');
+        }
+
+        expect(meter.getRecords().length, lessThanOrEqualTo(1000));
+        expect(meter.getTotalTokensPerTaskType()['lesson_prep'], equals(1005 * 2));
+      });
     });
   });
 }
