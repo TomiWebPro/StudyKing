@@ -169,6 +169,16 @@ class MentorService {
       } catch (e) {
         _logger.w('LongTermMemory.init failed during MentorService.initialize', e);
       }
+      // Agent memory must be open before any mentor tool recalls/owns
+      // facts (issue #1038): the agent factory starts the open
+      // fire-and-forget, and this await joins it. initMemory() never
+      // throws (failures are logged inside LlmAgent), but guard anyway so
+      // a broken memory box can never abort mentor initialization.
+      try {
+        await _agent?.initMemory();
+      } catch (e) {
+        _logger.w('Agent memory init failed during MentorService.initialize', e);
+      }
     }, context: 'MentorService.initialize');
     if (result.isFailure) {
       _logger.w('MentorService.initialize failed: ${result.error}');

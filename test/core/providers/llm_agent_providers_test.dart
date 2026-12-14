@@ -339,6 +339,11 @@ void main() {
       Hive.init(hivePath);
       await Hive.openBox(HiveBoxNames.idleTasks);
       await Hive.box(HiveBoxNames.idleTasks).clear();
+      // llmAgentProvider -> AgentFactory.create now opens agent memory in
+      // production wiring (issue #1038); pre-open it plaintext like
+      // idleTasks so the factory init is clean.
+      await Hive.openBox(HiveBoxNames.agentMemory);
+      await Hive.box(HiveBoxNames.agentMemory).clear();
     });
 
     tearDown(() async {
@@ -381,6 +386,26 @@ void main() {
       await _drainBudgetLoad();
       expect(agent, isA<LlmAgent>());
       expect(agent!.toolRegistry.toolNames.length, greaterThanOrEqualTo(6));
+    });
+
+    // Issue #1038: the agent handed out by the production provider must
+    // have its memory store initialized — no separate init call exists in
+    // lib/ — so rememberFact -> recallFact round-trips through the real
+    // provider wiring.
+    test('provider-created agent memory is initialized in production wiring',
+        () async {
+      final container = _createContainer(apiKey: 'test-key');
+      addTearDown(() => container.dispose());
+
+      final agent = container.read(llmAgentProvider('student-1'))!;
+      await agent.memoryInitComplete;
+
+      expect(agent.memory.isInitialized, isTrue,
+          reason: 'create() must open agent memory (issue #1038)');
+      final result = await agent.rememberFact('fatigue', 'high');
+      expect(result.isSuccess, isTrue);
+      expect(agent.recallFact('fatigue'), 'high');
+      await _drainBudgetLoad();
     });
 
     test('different student IDs produce different agents', () async {

@@ -25,10 +25,10 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, isNotNull);
       expect(result.data!.enabled, isTrue);
-      expect(result.data!.caps[PrepCategory.pdfIngestion], 200000);
-      expect(result.data!.caps[PrepCategory.questionVariants], 150000);
-      expect(result.data!.caps[PrepCategory.lessonPrep], 100000);
-      expect(result.data!.caps[PrepCategory.embeddings], 50000);
+      expect(result.data!.caps[PrepCategory.pdfIngestion], 180000);
+      expect(result.data!.caps[PrepCategory.questionVariants], 135000);
+      expect(result.data!.caps[PrepCategory.lessonPrep], 90000);
+      expect(result.data!.caps[PrepCategory.embeddings], 45000);
       expect(result.data!.caps[PrepCategory.background], 50000);
     });
 
@@ -70,15 +70,15 @@ void main() {
       final box = Hive.box(HiveBoxNames.settings);
       await box.put('prepBudgetEnabled', true);
       // Only persist one category; others must fall back to defaults.
-      await box.put('prepBudgetCaps', {'embeddings': 75000});
+      await box.put('prepBudgetCaps', {'embeddings': 40000});
 
       final result = repo.load();
       expect(result.isSuccess, isTrue);
       expect(result.data, isNotNull);
       expect(result.data!.enabled, isTrue);
-      expect(result.data!.caps[PrepCategory.embeddings], 75000);
+      expect(result.data!.caps[PrepCategory.embeddings], 40000);
       // Missing categories fall back to defaults.
-      expect(result.data!.caps[PrepCategory.pdfIngestion], 200000);
+      expect(result.data!.caps[PrepCategory.pdfIngestion], 180000);
       expect(result.data!.caps[PrepCategory.background], 50000);
     });
 
@@ -89,7 +89,45 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, isNotNull);
       expect(result.data!.enabled, isTrue);
-      expect(result.data!.caps[PrepCategory.pdfIngestion], 200000);
+      expect(result.data!.caps[PrepCategory.pdfIngestion], 180000);
+    });
+
+    // Issue #1041: a legacy persisted budget whose caps sum past the
+    // reference (old defaults summed to 550k) is clamped back inside the
+    // partition on load instead of resurrecting the over-allocation.
+    test('load clamps legacy over-allocated caps to the reference total',
+        () async {
+      await repo.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('prepBudgetEnabled', true);
+      await box.put('prepBudgetCaps', {
+        'pdf_ingestion': 200000,
+        'question_variants': 150000,
+        'lesson_prep': 100000,
+        'embeddings': 50000,
+        'background': 50000,
+      });
+
+      final result = repo.load();
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
+      expect(result.data!.caps[PrepCategory.pdfIngestion], 181818);
+      expect(result.data!.caps[PrepCategory.background], 45454);
+    });
+
+    test('save clamps over-allocated caps before persisting', () async {
+      await repo.init();
+      final overAllocated = PrepBudget(
+        enabled: true,
+        caps: {for (final c in PrepCategory.values) c: 200000},
+      );
+      final saveResult = await repo.save(overAllocated);
+      expect(saveResult.isSuccess, isTrue);
+
+      final loaded = repo.load();
+      expect(loaded.data!.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
     });
 
     test('save fails when box is not open', () async {

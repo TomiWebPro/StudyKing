@@ -6894,6 +6894,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
 
   @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total asignado: $percent% del presupuesto de preparación';
+  }
+
+  @override
   String get prepQueuedSectionTitle => 'Preparación en cola';
 
   @override

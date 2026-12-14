@@ -85,10 +85,14 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     }
   }
 
-  /// Sets an absolute token cap for [category].
+  /// Sets an absolute token cap for [category], clamped to the partition
+  /// room left by the other categories so the caps always sum to at most
+  /// [PrepBudget.referenceTotalTokens] (issue #1041).
   Future<void> setCategoryCap(PrepCategory category, int tokens) async {
+    final room = state.roomForCategory(category);
+    final clamped = tokens < 0 ? 0 : (tokens > room ? room : tokens);
     final updated = state.copyWith(caps: {
-      for (final c in PrepCategory.values) c: c == category ? tokens : (state.caps[c] ?? 0),
+      for (final c in PrepCategory.values) c: c == category ? clamped : (state.caps[c] ?? 0),
     });
     state = updated;
     final result = await _repository.save(updated);

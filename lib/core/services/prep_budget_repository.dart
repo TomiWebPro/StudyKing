@@ -70,13 +70,24 @@ class PrepBudgetRepository {
       final disabledSubjects = disabledList is List
           ? disabledList.whereType<String>().toSet()
           : <String>{};
-      return Result.success(PrepBudget(
+      final budget = PrepBudget(
         enabled: enabled,
         caps: caps,
         quietHoursStart: quietStart?.clamp(0, 23),
         quietHoursEnd: quietEnd?.clamp(0, 23),
         disabledSubjects: disabledSubjects,
-      ));
+      );
+      // Legacy persisted budgets could allocate more than the reference
+      // total across categories; bring them back inside the partition
+      // (issue #1041) instead of resurrecting the over-allocation.
+      final normalized = budget.clampedToReferenceBudget();
+      if (!identical(normalized, budget)) {
+        _logger.w(
+          'Stored prep budget caps summed to ${budget.totalCappedTokens} '
+          'tokens, exceeding ${PrepBudget.referenceTotalTokens}; clamped on load',
+        );
+      }
+      return Result.success(normalized);
     } catch (e) {
       _logger.w('Failed to load prep budget from settings box', e);
       return Result.success(PrepBudget.defaults);
@@ -91,9 +102,18 @@ class PrepBudgetRepository {
       return Result.failure('PrepBudgetRepository: settings box not open');
     }
     try {
+      // Persist only partition-valid caps (issue #1041): a budget built
+      // outside the enforcing setters is clamped before it reaches disk.
+      final normalized = budget.clampedToReferenceBudget();
+      if (!identical(normalized, budget)) {
+        _logger.w(
+          'Prep budget caps summed to ${budget.totalCappedTokens} tokens, '
+          'exceeding ${PrepBudget.referenceTotalTokens}; clamped before save',
+        );
+      }
       final caps = <String, int>{
         for (final category in PrepCategory.values)
-          category.taskTypeKey: budget.caps[category] ?? 0,
+          category.taskTypeKey: normalized.caps[category] ?? 0,
       };
       await box.put(_enabledKey, budget.enabled);
       await box.put(_capsKey, caps);
