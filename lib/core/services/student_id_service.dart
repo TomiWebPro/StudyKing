@@ -41,9 +41,41 @@ class StudentIdService {
   }
 
   Future<void> init() async {
-    if (_activeBox != null) return;
+    if (_activeBox != null) {
+      await _ensurePersistedId();
+      return;
+    }
     _box = await HiveInitializer.box<dynamic>(_boxName);
+    await _ensurePersistedId();
   }
+
+  /// Ensures a student id is persisted with an awaited write (no
+  /// fire-and-forget). Called from [init] so later [getStudentId] reads never
+  /// need an unawaited put.
+  Future<void> _ensurePersistedId() async {
+    final box = _activeBox;
+    if (box == null) return;
+    final existing = box.get(_idKey);
+    if (existing is String && existing.isNotEmpty) {
+      _cachedId = existing;
+      return;
+    }
+    final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
+    _cachedId = id;
+    await box.put(_idKey, id);
+  }
+
+  /// Awaited persistence for explicitly assigned ids. No fire-and-forget.
+  Future<void> persistStudentId(String id) async {
+    _cachedId = id;
+    final box = _activeBox;
+    if (box != null) {
+      await box.put(_idKey, id);
+    }
+  }
+
+  /// Awaited replacement for the legacy sync setter.
+  Future<void> setStudentId(String id) => persistStudentId(id);
 
   Result<String> getStudentId() {
     return Result.captureSync(() {
@@ -52,17 +84,13 @@ class StudentIdService {
       if (existing is String && existing.isNotEmpty) {
         return _cachedId = existing;
       }
+      // Read-only fallback: never fire-and-forget a put from a sync getter.
+      // After [init] the id is already persisted via [_ensurePersistedId];
+      // here we only cache in memory so callers never observe a missing id.
       final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
       _cachedId = id;
-      box?.put(_idKey, id);
       return id;
     }, context: 'getStudentId');
-  }
-
-  void setStudentId(String id) {
-    final box = _activeBox;
-    _cachedId = id;
-    box?.put(_idKey, id);
   }
 
   DateTime? getLastActivityAt() {

@@ -748,16 +748,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     trailing: m == current
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
-                  onTap: () {
+                  onTap: () async {
+                      final navigator = Navigator.of(context);
                       try {
                         if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
+                          await Hive.box(HiveBoxNames.settings)
+                              .put('dailyCapMinutes', m);
                         }
                       } catch (e) {
                         _logger.w('Failed to set daily cap: $e', e);
                       }
                       ref.invalidate(settingsProvider);
-                      Navigator.pop(context);
+                      navigator.pop();
                     },
                   ))
               .toList(),
@@ -832,10 +834,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 trailing: current == days
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
-                onTap: () {
-                  box.put('autoBackupIntervalDays', days);
+                onTap: () async {
+                  final navigator = Navigator.of(ctx);
+                  try {
+                    await box.put('autoBackupIntervalDays', days);
+                  } catch (e) {
+                    _logger.w('Failed to set auto-backup interval', e);
+                  }
                   ref.invalidate(settingsProvider);
-                  Navigator.pop(ctx);
+                  navigator.pop();
                 },
               );
             }),
@@ -908,13 +915,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  void _setSrValue(String key, int value) {
+  Future<void> _setSrValue(String key, int value) async {
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      box.put(key, value);
+      await box.put(key, value);
       ref.invalidate(settingsProvider);
     } catch (e) {
-      _logger.w('Failed to set SR config: $e');
+      _logger.w('Failed to set SR config: $e', e);
     }
   }
 
@@ -931,9 +938,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyMinIntervalDays, d);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final navigator = Navigator.of(context);
+                    await _setSrValue(SrConfig.keyMinIntervalDays, d);
+                    navigator.pop();
                   },
                 ))
             .toList(),
@@ -954,9 +962,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyMaxIntervalDays, d);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final navigator = Navigator.of(context);
+                    await _setSrValue(SrConfig.keyMaxIntervalDays, d);
+                    navigator.pop();
                   },
                 ))
             .toList(),
@@ -982,9 +991,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyDailyReviewLimit, d);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final navigator = Navigator.of(context);
+                    await _setSrValue(SrConfig.keyDailyReviewLimit, d);
+                    navigator.pop();
                   },
                 ))
             .toList(),

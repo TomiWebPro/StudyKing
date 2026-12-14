@@ -118,6 +118,10 @@ class DataBackupService {
   }
 
   /// Validates all selected boxes and records before applying any changes.
+  /// Restore is atomic: every box is snapshotted before mutation so a crash
+  /// or mid-restore failure rolls back to the pre-restore state instead of
+  /// leaving merged/duplicated data (put-then-delete is crash-safe only with
+  /// rollback, delete-then-put would lose data on failure).
   Future<Result<void>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
@@ -173,16 +177,41 @@ class DataBackupService {
         }
         writes.add((backupBox, records));
       }
-      // Write all replacement records before removing any stale records.
-      for (final (box, records) in writes) {
-        await box.putAll(records);
+      // Snapshot every touched box before mutating so a failure in putAll or
+      // deleteAll below can be rolled back atomically.
+      final snapshots = <_BackupBox<dynamic>, Map<dynamic, dynamic>>{};
+      for (final (box, _) in writes) {
+        snapshots[box] = Map<dynamic, dynamic>.from(box.box.toMap());
       }
-      if (!merge) {
+      try {
         for (final (box, records) in writes) {
-          await box.box.deleteAll(
-            box.box.keys.where((key) => !records.containsKey(key)).toList(),
-          );
+          await box.putAll(records);
         }
+        if (!merge) {
+          for (final (box, records) in writes) {
+            await box.box.deleteAll(
+              box.box.keys.where((key) => !records.containsKey(key)).toList(),
+            );
+          }
+        }
+      } catch (e, stackTrace) {
+        _logger.w('Restore write failed; rolling back to snapshot', e, stackTrace);
+        for (final entry in snapshots.entries) {
+          try {
+            final box = entry.key.box;
+            await box.clear();
+            if (entry.value.isNotEmpty) {
+              await box.putAll(entry.value);
+            }
+          } catch (rollbackError, rollbackStack) {
+            _logger.w(
+              'Restore rollback failed; box may be partially restored',
+              rollbackError,
+              rollbackStack,
+            );
+          }
+        }
+        return Result.failure('Could not apply backup: $e');
       }
       return Result.success(null);
     } catch (e, stackTrace) {

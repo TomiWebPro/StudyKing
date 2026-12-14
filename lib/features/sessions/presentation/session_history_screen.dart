@@ -522,6 +522,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   bool _isStale(Session session) {
     return session.endTime == null &&
         !session.completed &&
+        session.status != SessionStatus.cancelled &&
         session.startTime.isBefore(DateTime.now().subtract(Timeouts.recentSessionWindow));
   }
 
@@ -545,7 +546,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      final dismissed = session.copyWith(completed: true);
+      // Dismissed stale lessons are abandoned, not completed: use the
+      // distinct cancelled state so completion stats stay truthful.
+      final dismissed = session.copyWith(
+        completed: false,
+        status: SessionStatus.cancelled,
+      );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);

@@ -76,19 +76,8 @@ class ActionExecutor {
     final topicTitle = action.topicTitle;
     final scheduledTimeStr = action.payload['scheduledTime'] as String?;
 
-    if (sessionId != null) {
-      try {
-        final cancelResult = await _plannerService.cancelLesson(sessionId);
-        if (cancelResult.isFailure) {
-          _logger.w('Failed to cancel lesson $sessionId: ${cancelResult.error}');
-          return Result.failure(cancelResult.error);
-        }
-      } catch (e) {
-        _logger.w('Failed to cancel lesson $sessionId', e);
-        return Result.failure(e.toString());
-      }
-    }
-
+    // Validate before mutating: a malformed payload must never cancel the
+    // original lesson (atomicity: fail fast, no side effects).
     if (topicId == null || subjectId == null || scheduledTimeStr == null) {
       _logger.w('Missing required fields for reschedule action: topicId=$topicId, subjectId=$subjectId, scheduledTime=$scheduledTimeStr');
       return Result.failure('Missing required fields for reschedule action');
@@ -102,23 +91,55 @@ class ActionExecutor {
 
     final durationMinutes = (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
 
+    // Rebook-before-cancel: reserve the new slot first. If booking fails the
+    // original lesson is untouched, so no data loss and no compensating
+    // rollback is needed.
+    final Result<bool> booked;
     try {
-      final result = await _plannerService.scheduleLesson(
+      booked = await _plannerService.scheduleLesson(
         topicId: topicId,
         topicTitle: topicTitle,
         subjectId: subjectId,
         scheduledTime: scheduledTime,
         durationMinutes: durationMinutes,
       );
-      if (result.isFailure) {
-        _logger.w('Failed to schedule lesson during reschedule: ${result.error}');
-        return Result.failure(result.error);
-      }
-      return Result.success(result.data ?? false);
     } catch (e) {
       _logger.w('Failed to schedule lesson during reschedule', e);
       return Result.failure(e.toString());
     }
+    if (booked.isFailure) {
+      _logger.w('Failed to schedule lesson during reschedule: ${booked.error}');
+      return Result.failure(booked.error);
+    }
+    if (booked.data == false) {
+      _logger.w('Schedule step reported no booking; original lesson preserved');
+      return Result.success(false);
+    }
+
+    if (sessionId != null) {
+      try {
+        final cancelResult = await _plannerService.cancelLesson(sessionId);
+        if (cancelResult.isFailure) {
+          _logger.w(
+            'Reschedule partially applied: new lesson booked but failed to cancel $sessionId: ${cancelResult.error}',
+          );
+          return Result.failure(
+            'Rescheduled but failed to cancel original: ${cancelResult.error}',
+          );
+        }
+        if (cancelResult.data == false) {
+          _logger.w(
+            'Reschedule partially applied: new lesson booked but original $sessionId not found for cancel',
+          );
+          return Result.failure('Rescheduled but original lesson not found');
+        }
+      } catch (e) {
+        _logger.w('Reschedule partially applied: cancel of $sessionId threw', e);
+        return Result.failure(e.toString());
+      }
+    }
+
+    return Result.success(true);
   }
 
   Future<Result<bool>> _executePlanAdjustment(PendingActionModel action) async {

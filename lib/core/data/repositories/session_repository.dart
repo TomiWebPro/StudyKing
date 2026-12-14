@@ -140,6 +140,7 @@ class SessionRepository extends Repository<Session> {
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       final all = box.values.toList();
       for (final s in all) {
+        if (s.isCancelled) continue;
         if (excludeSessionId != null && s.id == excludeSessionId) continue;
         final sEnd = s.endTime ??
             (s.plannedDurationMinutes != null
@@ -176,7 +177,9 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getTodayCompletedSessionCount() async {
     final todayResult = await getByDate(_clock.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
-    return Result.success(todayResult.data!.where((s) => s.completed).length);
+    return Result.success(
+      todayResult.data!.where((s) => s.isCompletedForStats).length,
+    );
   }
 
   Future<Result<int>> getWeeklyDurationMs() async {
@@ -196,7 +199,7 @@ class SessionRepository extends Repository<Session> {
     if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
     final sessions = sessionsResult.data!;
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
-    final completed = sessions.where((s) => s.completed).length;
+    final completed = sessions.where((s) => s.isCompletedForStats).length;
     final plannedMinutes = sessions.fold<int>(0, (sum, s) =>
         sum + (s.plannedDurationMinutes ?? 0));
 
@@ -204,7 +207,7 @@ class SessionRepository extends Repository<Session> {
       'totalMs': totalMs,
       'totalSeconds': totalMs ~/ msPerSecond,
       'completedSessions': completed,
-      'totalSessions': sessions.length,
+      'totalSessions': sessions.where((s) => !s.isCancelled).length,
       'plannedMinutes': plannedMinutes,
     });
   }
@@ -212,7 +215,8 @@ class SessionRepository extends Repository<Session> {
   Future<Result<Map<String, dynamic>>> getSubjectStats(String subjectId) async {
     final sessionsResult = await getBySubject(subjectId);
     if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
-    final sessions = sessionsResult.data!;
+    final sessions =
+        sessionsResult.data!.where((s) => !s.isCancelled).toList();
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     final totalQuestions = sessions.fold<int>(0, (sum, s) => sum + s.questionsAnswered);
     final totalCorrect = sessions.fold<int>(0, (sum, s) => sum + s.correctAnswers);
@@ -233,6 +237,7 @@ class SessionRepository extends Repository<Session> {
           .where((s) =>
               s.endTime == null &&
               !s.completed &&
+              !s.isCancelled &&
               s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
           .toList();
     }, context: 'getStaleOrphaned');
@@ -251,7 +256,7 @@ class SessionRepository extends Repository<Session> {
       final all = allResult.data!;
       if (all.isEmpty) return 0;
       final studyDays = all.where((s) =>
-        s.completed || s.actualDurationMs > 0
+        !s.isCancelled && (s.isCompletedForStats || s.actualDurationMs > 0)
       ).map((s) =>
         s.startTime.dateOnly
       ).toSet().toList()..sort((a, b) => b.compareTo(a));

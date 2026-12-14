@@ -19,8 +19,8 @@ class OnboardingService {
       final dontShow = await _storage.getBool(dontShowAgainKey);
       return Result.success(!completed && !dontShow);
     } catch (e) {
-      _logger.w('Failed to check onboarding needed: $e');
-      return Result.success(true);
+      _logger.w('Failed to check onboarding needed', e);
+      return Result.failure('Failed to check onboarding needed: $e');
     }
   }
 
@@ -49,8 +49,8 @@ class OnboardingService {
       final completed = await _storage.getBool(onboardingKey);
       return Result.success(!completed);
     } catch (e) {
-      _logger.w('Failed to check first launch: $e');
-      return Result.success(true);
+      _logger.w('Failed to check first launch', e);
+      return Result.failure('Failed to check first launch: $e');
     }
   }
 

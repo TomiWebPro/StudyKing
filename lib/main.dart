@@ -86,7 +86,7 @@ Future<void> _runAutoBackupCheck() async {
       final boxData = backupService.collectAllBoxData();
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
-        box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
+        await box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');
       } else {
         final result = await backupService.exportAllData(
@@ -94,9 +94,13 @@ Future<void> _runAutoBackupCheck() async {
           outputDir: 'persistent',
         );
         if (result.isSuccess) {
-          box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-          box.put('lastAutoBackupPath', result.data);
+          await box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
+          await box.put('lastAutoBackupPath', result.data);
           _mainLogger.i('Auto-backup completed: ${result.data}');
+        } else {
+          _mainLogger.w(
+            'Auto-backup export failed; timestamp not updated: ${result.error}',
+          );
         }
       }
     }
@@ -816,18 +820,26 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       bodyContent: bodyContent,
       banner: _showApiKeyBanner && !_apiKeyBannerDismissed
           ? ApiKeyBanner(
-              onDismiss: () {
+              onDismiss: () async {
                 setState(() => _apiKeyBannerDismissed = true);
-                final box = Hive.box(HiveBoxNames.settings);
-                box.put(
-                  _bannerDismissedTimeKey,
-                  DateTime.now().millisecondsSinceEpoch,
-                );
+                try {
+                  final box = Hive.box(HiveBoxNames.settings);
+                  await box.put(
+                    _bannerDismissedTimeKey,
+                    DateTime.now().millisecondsSinceEpoch,
+                  );
+                } catch (e) {
+                  _mainLogger.w('Failed to persist banner dismissal', e);
+                }
               },
-              onDontShowAgain: () {
+              onDontShowAgain: () async {
                 setState(() => _apiKeyBannerDismissed = true);
-                final box = Hive.box(HiveBoxNames.settings);
-                box.put(_bannerPermanentlyDismissedKey, true);
+                try {
+                  final box = Hive.box(HiveBoxNames.settings);
+                  await box.put(_bannerPermanentlyDismissedKey, true);
+                } catch (e) {
+                  _mainLogger.w('Failed to persist banner opt-out', e);
+                }
               },
             )
           : null,

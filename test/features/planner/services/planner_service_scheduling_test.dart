@@ -135,9 +135,10 @@ void main() {
       expect(remainingLessons.where((l) => l.status == SessionStatus.planned), isEmpty);
     });
 
-    test('returns false when session does not exist', () async {
+    test('returns failure when session does not exist', () async {
       final result = await service.cancelLesson('nonexistent-session');
-      expect(result.data, isFalse);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('not found'));
     });
 
     test('returns failure when get throws', () async {
@@ -191,13 +192,14 @@ void main() {
       expect(updatedLessons.first.startTime, newTime);
     });
 
-    test('returns false when session does not exist', () async {
+    test('returns failure when session does not exist', () async {
       final result = await service.rescheduleLesson(
         sessionId: 'nonexistent',
         newStartTime: DateTime.now(),
         durationMinutes: 30,
       );
-      expect(result.data, isFalse);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('not found'));
     });
 
     test('returns failure when get session throws', () async {
@@ -453,7 +455,7 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.isFailure, isTrue);
       final saved = (await sessionRepo2.getAll()).data!;
       expect(saved, hasLength(1));
       expect(saved.first.lessonIds, isEmpty);
@@ -478,7 +480,7 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.isFailure, isTrue);
     });
 
     test('reports failure when the catch-path save fails after generation throws', () async {
@@ -502,7 +504,7 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.isFailure, isTrue);
     });
   });
 
@@ -773,13 +775,13 @@ void main() {
       expect(conflict.data, isFalse);
     });
 
-    test('returns false when getAll returns failure', () async {
+    test('returns failure when getAll returns failure', () async {
       sessionRepo.returnFailureOnGetAll = true;
       final conflict = await service.hasSchedulingConflict(
         startTime: DateTime.now(),
         durationMinutes: 30,
       );
-      expect(conflict.data, isFalse);
+      expect(conflict.isFailure, isTrue);
     });
 
     test('returns failure when getAll throws', () async {
@@ -831,10 +833,10 @@ void main() {
       expect(missed.isFailure, isTrue);
     });
 
-    test('returns empty when getAll returns failure', () async {
+    test('returns failure when getAll returns failure', () async {
       sessionRepo.returnFailureOnGetAll = true;
       final missed = await service.getMissedLessons();
-      expect(missed.data, isEmpty);
+      expect(missed.isFailure, isTrue);
     });
 
     test('returns missed lessons sorted by newest first', () async {
