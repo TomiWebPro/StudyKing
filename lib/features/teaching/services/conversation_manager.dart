@@ -535,9 +535,12 @@ class ConversationManager {
       phase = ConversationPhase.teaching;
     }
 
-    final imageData = 'data:image/jpeg;base64,$base64Image';
+    final imageDataUrl = 'data:image/jpeg;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
-    final message = l10n.tutorImageAnalysisUserPrompt(imageData);
+    // The pixels travel as an `image_url`/`images` content part (see
+    // _turnStream); the text prompt carries only a short reference so the
+    // base64 blob never inflates the prompt or reaches the model as text.
+    final message = l10n.tutorImageAnalysisUserPrompt('[image]');
 
     final buffer = StringBuffer();
     // If the student dynamically switched syllabi mid-lesson, make the image
@@ -566,6 +569,7 @@ class ConversationManager {
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
+        imageDataUrl: imageDataUrl,
       ))) {
         buffer.write(chunk);
         if (buffer.length > 0) {
@@ -659,10 +663,17 @@ class ConversationManager {
   ///
   /// When no agent is configured (e.g. no API key), this falls back to a direct
   /// chat stream so teaching degrades gracefully offline.
+  ///
+  /// When [imageDataUrl] is provided (a `data:<mime>;base64,…` or `http(s)`
+  /// URL), the turn is routed through the image-capable streaming path
+  /// ([AgentLoop.runStream] with the image, or [LlmService.chatStreamWithImage]
+  /// for the direct path) so the model receives the pixels as an
+  /// `image_url`/`images` content part instead of a base64 blob in the text.
   Stream<String> _turnStream({
     required String userMessage,
     required String systemPrompt,
     required String feature,
+    String? imageDataUrl,
   }) {
     final agentLoop = _agentLoop;
     if (agentLoop != null) {
@@ -676,6 +687,18 @@ class ConversationManager {
         feature: feature,
         history: history,
         onToolCall: _recordToolCallInMemory,
+        sessionId: sessionId,
+        imageDataUrl: imageDataUrl,
+      );
+    }
+    if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
+      return _llmService.chatStreamWithImage(
+        message: userMessage,
+        modelId: _modelId,
+        imageDataUrl: imageDataUrl,
+        memory: _memory,
+        systemPrompt: systemPrompt,
+        feature: feature,
         sessionId: sessionId,
       );
     }

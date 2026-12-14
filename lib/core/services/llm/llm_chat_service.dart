@@ -310,6 +310,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
     required Stream<String> Function({
       required String message,
       required String modelId,
@@ -319,6 +320,7 @@ class LlmService {
       String feature,
       String? taskType,
       String? sessionId,
+      String? imageDataUrl,
     })
     primaryStream,
     void Function()? onFallback,
@@ -341,6 +343,7 @@ class LlmService {
           feature: feature,
           taskType: taskType,
           sessionId: sessionId,
+          imageDataUrl: imageDataUrl,
         )) {
           yield chunk;
           hasEmitted = true;
@@ -387,6 +390,7 @@ class LlmService {
               feature: feature,
               taskType: taskType,
               sessionId: sessionId,
+              imageDataUrl: imageDataUrl,
             );
             return;
           }
@@ -414,6 +418,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final backupConfig = LlmConfiguration(
       provider: config.backupProvider!,
@@ -435,6 +440,20 @@ class LlmService {
     // also reflected in ConversationManager.totalTokensUsed.
     backupService.onTokenUsage = onTokenUsage;
     backupService.setStudentId(_studentId);
+    if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
+      yield* backupService.chatStreamWithImage(
+        message: message,
+        modelId: modelId,
+        imageDataUrl: imageDataUrl,
+        systemPrompt: systemPrompt,
+        memory: memory,
+        history: history,
+        feature: feature,
+        taskType: taskType,
+        sessionId: sessionId,
+      );
+      return;
+    }
     yield* backupService.chatStream(
       message: message,
       modelId: modelId,
@@ -448,7 +467,6 @@ class LlmService {
   }
 
   /// Non-streaming fallback (B4) with retry-with-backoff (B5).
-  ///
   /// Retries the primary provider on transient errors (5xx, timeout,
   /// SocketException) with exponential backoff before falling over to
   /// the backup provider. Non-transient errors (auth, quota) are returned
@@ -778,6 +796,63 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+  }) {
+    return _streamChat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+  }
+
+  /// Image-capable variant of [chatStream] that sends [imageDataUrl] as a
+  /// real image content part instead of interpolating base64 into the prompt
+  /// text. OpenRouter/OpenAI receive an `image_url` part and Ollama receives
+  /// an `images` entry, so the model actually sees the student's work.
+  ///
+  /// [imageDataUrl] must be an `http(s)` URL or a `data:<mime>;base64,…` URL.
+  Stream<String> chatStreamWithImage({
+    required String message,
+    required String modelId,
+    required String imageDataUrl,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    return _streamChat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
+    );
+  }
+
+  Stream<String> _streamChat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
   }) async* {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
@@ -793,7 +868,7 @@ class LlmService {
     final effectiveSystemPrompt =
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
 
-    final cacheMessage = _cacheInput(message, memory, history, null);
+    final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
@@ -812,6 +887,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
       onFallback: () => usedBackup = true,
       primaryStream:
           ({
@@ -823,6 +899,7 @@ class LlmService {
             String feature = 'general',
             String? taskType,
             String? sessionId,
+            String? imageDataUrl,
           }) {
             switch (config.provider) {
               case LlmProvider.openRouter:
@@ -835,6 +912,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.ollama:
                 return _streamOllama(
@@ -846,6 +924,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.openAI:
                 return _streamOpenAI(
@@ -857,6 +936,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.custom:
                 return _streamOpenAI(
@@ -868,6 +948,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
             }
           },
@@ -1102,6 +1183,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1119,6 +1201,7 @@ class LlmService {
       systemPrompt: systemPrompt,
       memory: memory,
       history: history,
+      imageDataUrl: imageDataUrl,
     );
 
     final request = http.Request('POST', Uri.parse('$url/chat/completions'));
@@ -1294,6 +1377,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1306,7 +1390,7 @@ class LlmService {
     _initTask(taskId);
     await _throttle();
     final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-    final ollamaMessages = <Map<String, String>>[
+    final ollamaMessages = <Map<String, dynamic>>[
       {'role': 'system', 'content': systemPrompt},
     ];
     if (memory != null) {
@@ -1316,7 +1400,17 @@ class LlmService {
     } else if (history != null) {
       ollamaMessages.addAll(history);
     }
-    ollamaMessages.add({'role': 'user', 'content': message});
+    final ollamaUserMessage = <String, dynamic>{
+      'role': 'user',
+      'content': message,
+    };
+    // Mirror _callOllama: Ollama takes raw base64 in an `images` array on the
+    // message rather than OpenAI-style `image_url` content parts.
+    final inlineImage = _inlineBase64FromDataUrl(imageDataUrl);
+    if (inlineImage != null) {
+      ollamaUserMessage['images'] = [inlineImage];
+    }
+    ollamaMessages.add(ollamaUserMessage);
 
     final request = http.Request('POST', Uri.parse('$baseUrl/api/chat'));
     request.headers['Content-Type'] = 'application/json';
@@ -1470,6 +1564,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1487,6 +1582,7 @@ class LlmService {
       systemPrompt: systemPrompt,
       memory: memory,
       history: history,
+      imageDataUrl: imageDataUrl,
     );
 
     final request = http.Request(

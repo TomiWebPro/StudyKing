@@ -223,6 +223,12 @@ class AgentLoop {
   ///
   /// Token aggregation and task-lifecycle tracking mirror [run]: per-call LLM
   /// tasks created by [LlmService] are aggregated onto the agent-turn task.
+  ///
+  /// When [imageDataUrl] is provided (a `data:<mime>;base64,…` or `http(s)`
+  /// URL), the first LLM turn sends it as a real image content part via
+  /// [LlmService.chatStreamWithImage] so the model sees the pixels instead of
+  /// a base64 blob in the prompt text. Follow-up turns (tool-result text) use
+  /// the plain text [LlmService.chatStream].
   Stream<String> runStream({
     required String userMessage,
     required String studentId,
@@ -231,6 +237,7 @@ class AgentLoop {
     List<Map<String, String>>? history,
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskType = LlmTaskType.fromFeature(feature)?.name;
     final taskId = _taskManager?.createTask(
@@ -265,14 +272,30 @@ class AgentLoop {
         final buffer = StringBuffer();
         var yieldedCount = 0; // chars of [buffer] already emitted to caller
 
-        await for (final chunk in _llmService.chatStream(
-          message: messages.last['content']!,
-          modelId: _modelId,
-          systemPrompt: _buildAgentSystemPrompt(systemPrompt),
-          history: messages.sublist(1, messages.length - 1),
-          feature: feature,
-          sessionId: sessionId,
-        )) {
+        // Only the opening turn carries the image: follow-up turns stream
+        // tool-result text, which has no visual payload.
+        final Stream<String> llmStream;
+        if (iteration == 1 && imageDataUrl != null && imageDataUrl.isNotEmpty) {
+          llmStream = _llmService.chatStreamWithImage(
+            message: messages.last['content']!,
+            modelId: _modelId,
+            imageDataUrl: imageDataUrl,
+            systemPrompt: _buildAgentSystemPrompt(systemPrompt),
+            history: messages.sublist(1, messages.length - 1),
+            feature: feature,
+            sessionId: sessionId,
+          );
+        } else {
+          llmStream = _llmService.chatStream(
+            message: messages.last['content']!,
+            modelId: _modelId,
+            systemPrompt: _buildAgentSystemPrompt(systemPrompt),
+            history: messages.sublist(1, messages.length - 1),
+            feature: feature,
+            sessionId: sessionId,
+          );
+        }
+        await for (final chunk in llmStream) {
           buffer.write(chunk);
           final current = buffer.toString();
 

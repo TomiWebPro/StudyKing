@@ -58,6 +58,15 @@ class FakeLlmService extends LlmService {
   /// token attribution (Vision Next-Term §0: students must see where tokens go).
   String? lastFeature;
 
+  /// Captures the last image payload passed to chatStreamWithImage, for
+  /// asserting vision turns send pixels as an image content part instead of
+  /// interpolating base64 into the prompt text.
+  String? lastImageDataUrl;
+
+  /// Captures the text message passed alongside the image, for asserting it
+  /// carries no base64 payload.
+  String? lastImageMessage;
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -108,6 +117,34 @@ class FakeLlmService extends LlmService {
     // Simulate onTokenUsage invoked from _recordCompletion after the
     // streaming response completes.
     onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+  }
+
+  @override
+  Stream<String> chatStreamWithImage({
+    required String message,
+    required String modelId,
+    required String imageDataUrl,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    lastImageDataUrl = imageDataUrl;
+    lastImageMessage = message;
+    return chatStream(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
   }
 }
 
@@ -1477,6 +1514,57 @@ void main() {
           LlmTaskType.fromFeature(llmService.lastFeature!),
           equals(LlmTaskType.tutor),
         );
+      });
+
+      test('sends pixels as an image part, not base64 in the prompt text', () async {
+        // Regression test: processImage used to interpolate the data URL into
+        // the prompt text, so the model received a wall of base64 instead of
+        // the student's work. The pixels must travel as an image content
+        // part while the text stays a short prompt.
+        final chunks = await manager.processImage('fakeBase64Data').toList();
+
+        // Tutor feedback still streams to the UI and is persisted.
+        expect(chunks.join(), contains('Mock tutor response'));
+        expect(manager.messages.length, equals(2));
+        expect(manager.messages[1].content, contains('Mock tutor response'));
+
+        expect(llmService.lastImageDataUrl,
+            equals('data:image/jpeg;base64,fakeBase64Data'));
+        expect(llmService.lastImageMessage, isNotNull);
+        expect(llmService.lastImageMessage, isNot(contains('data:image')));
+        expect(llmService.lastImageMessage, isNot(contains('fakeBase64Data')));
+      });
+
+      test('routes the image through the agent loop when one is wired', () async {
+        // With an AgentLoop present, processImage must still deliver the
+        // pixels as an image content part on the opening turn (not as text),
+        // while plain text turns keep using the text-only stream.
+        final loop = AgentLoop(
+          llmService: llmService,
+          modelId: 'test-model',
+          toolRegistry: ToolRegistry(),
+        );
+        final imageManager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'image-agent-session',
+          studentId: 'student-123',
+          topicTitle: 'Fractions',
+          subjectId: 'math',
+          topicId: 't1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          agentLoop: loop,
+        );
+        await imageManager.initialize();
+        expect(imageManager.usesAgentLoop, isTrue);
+
+        final chunks = await imageManager.processImage('fakeBase64Data').toList();
+
+        expect(chunks.join(), contains('Mock tutor response'));
+        expect(llmService.lastImageDataUrl,
+            equals('data:image/jpeg;base64,fakeBase64Data'));
+        expect(llmService.lastImageMessage, isNot(contains('data:image')));
       });
     });
 
