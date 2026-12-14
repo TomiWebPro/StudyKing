@@ -21,6 +21,14 @@ class _FakeHttpClient extends http.BaseClient {
   String? lastBody;
 
   Future<http.Response> Function(http.Request)? handler;
+  int closeCount = 0;
+  bool get closed => closeCount > 0;
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -133,6 +141,20 @@ void main() {
   group('LlmService', () {
     test('defaultSystemPrompt is defined', () {
       expect(LlmService.defaultSystemPromptForLocale('en'), isNotEmpty);
+    });
+
+    test('dispose closes the http client exactly once (#769)', () {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter),
+        httpClient: client,
+      );
+
+      service.dispose();
+      service.dispose();
+
+      expect(client.closed, isTrue);
+      expect(client.closeCount, 1);
     });
 
     test('chat with empty API key returns failure', () async {
