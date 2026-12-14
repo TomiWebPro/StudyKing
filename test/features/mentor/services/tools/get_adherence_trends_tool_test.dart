@@ -385,5 +385,39 @@ void main() {
 
       expect(result['totalDays'], equals(2));
     });
+
+    test('returns error payload when the adherence read fails (#736)',
+        () async {
+      repo = FakePlanAdherenceRepository(const [])..shouldFail = true;
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated adherence failure'));
+      expect(result.containsKey('trend'), isFalse);
+    });
+
+    test('returns error payload when student ID resolution fails (#736)',
+        () async {
+      studentIdService.shouldFail = true;
+      repo = FakePlanAdherenceRepository(const []);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated student id failure'));
+    });
   });
 }

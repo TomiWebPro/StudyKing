@@ -145,5 +145,103 @@ void main() {
       final result = await tool.execute({'subjectId': 'missing'});
       expect(result['error'], contains('Subject not found'));
     });
+
+    GetSyllabusStructureTool buildTool() => GetSyllabusStructureTool(
+          subjectRepo: subjectRepo,
+          topicRepo: topicRepo,
+          masteryService: mastery,
+          dependencyRepo: dependencyRepo,
+          studentIdService: studentIdService,
+        );
+
+    Topic topicFixture() => Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: '',
+        );
+
+    test('returns error payload when the subject read fails (#736)', () async {
+      subjectRepo = FakeSubjectRepository()..shouldFail = true;
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated subject failure'));
+    });
+
+    test('returns error payload when the topic read fails (#736)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository()..shouldFail = true;
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated topic failure'));
+    });
+
+    test('returns error payload when the mastery read fails (#736)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+      mastery.failAllMastery = true;
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated all mastery failure'));
+    });
+
+    test('returns error payload when the dependency read fails (#736)',
+        () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository([topicFixture()]);
+      dependencyRepo = FakeTopicDependencyRepository()..shouldFail = true;
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated dependency failure'));
+    });
+
+    test('accepts stringified boolean flags without throwing (#739)',
+        () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository([topicFixture()]);
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({
+        'subjectId': 's1',
+        'includeProgress': 'false',
+        'includePrerequisites': 'false',
+      });
+
+      expect(result['topicCount'], equals(1));
+      final topics = result['topics'] as List;
+      expect((topics.first as Map).containsKey('mastery'), isFalse);
+    });
+
+    test('accepts a numeric subjectId without throwing (#739)', () async {
+      subjectRepo = FakeSubjectRepository();
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({'subjectId': 42});
+
+      // Numeric id is coerced to "42", which is simply not found.
+      expect(result['error'], contains('Subject not found'));
+    });
   });
 }

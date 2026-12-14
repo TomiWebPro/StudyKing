@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -47,6 +48,8 @@ class _AdherenceSnapshot {
 }
 
 class GetAdherenceTrendsTool extends AgentTool {
+  static final Logger _logger = const Logger('GetAdherenceTrendsTool');
+
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
 
@@ -81,7 +84,19 @@ class GetAdherenceTrendsTool extends AgentTool {
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     final days = AgentTool.intArg(args, 'days') ?? 14;
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    final idResult = _studentIdService.getStudentId();
+    if (idResult.isFailure) {
+      _logger.w(
+        'get_adherence_trends failed to resolve student ID: '
+        '${idResult.error}',
+        idResult.error,
+      );
+      return {
+        'success': false,
+        'error': idResult.error ?? 'Failed to resolve student ID',
+      };
+    }
+    final studentId = idResult.data ?? '';
 
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
@@ -89,6 +104,17 @@ class GetAdherenceTrendsTool extends AgentTool {
     final now = DateTime.now();
     final start = now.subtract(Duration(days: days));
     final recordsResult = await repo.getByDateRange(studentId, start, now);
+    if (recordsResult.isFailure) {
+      _logger.w(
+        'get_adherence_trends failed to load adherence records: '
+        '${recordsResult.error}',
+        recordsResult.error,
+      );
+      return {
+        'success': false,
+        'error': recordsResult.error ?? 'Failed to load adherence records',
+      };
+    }
     final records = recordsResult.data ?? [];
 
     if (records.isEmpty) {

@@ -88,7 +88,7 @@ class SwitchProviderTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final providerName = args['provider'] as String? ?? '';
+    final providerName = AgentTool.stringArg(args, 'provider') ?? '';
     final provider = parseProvider(providerName);
 
     if (provider == null) {
@@ -102,9 +102,9 @@ class SwitchProviderTool extends AgentTool {
       };
     }
 
-    final apiKey = args['apiKey'] as String?;
-    final baseUrl = args['baseUrl'] as String?;
-    final model = args['model'] as String?;
+    final apiKey = AgentTool.stringArg(args, 'apiKey');
+    final baseUrl = AgentTool.stringArg(args, 'baseUrl');
+    final model = AgentTool.stringArg(args, 'model');
 
     // Ollama is local and does not require an API key.
     // All other providers require a non-empty API key.

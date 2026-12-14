@@ -100,5 +100,57 @@ void main() {
       expect(params['properties'], contains('subjectId'));
       expect(params['required'], isNot(contains('subjectId')));
     });
+
+    test('returns error payload when weak-topics read fails (#736)', () async {
+      final mastery = FakeMasteryGraphService()..failWeakTopics = true;
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated weak topics failure'));
+      expect(result.containsKey('weakTopics'), isFalse);
+    });
+
+    test('returns error payload when at-risk read fails (#736)', () async {
+      final mastery = FakeMasteryGraphService()..failAtRisk = true;
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated at-risk failure'));
+    });
+
+    test('returns error payload when student ID resolution fails (#736)',
+        () async {
+      studentIdService.shouldFail = true;
+      final tool = GetWeakTopicsTool(
+        masteryService: FakeMasteryGraphService(),
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('simulated student id failure'));
+    });
+
+    test('accepts a numeric subjectId argument without throwing', () async {
+      final tool = GetWeakTopicsTool(
+        masteryService: FakeMasteryGraphService(),
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': 42});
+
+      expect(result['weakTopicCount'], equals(0));
+    });
   });
 }

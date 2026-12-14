@@ -156,6 +156,60 @@ void main() {
         expect(result['success'], isFalse);
         expect(result['error'], contains('No student ID'));
       });
+
+      test('returns error payload when weak-topics read fails (#736)',
+          () async {
+        mastery.failWeakTopics = true;
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('simulated weak topics failure'));
+      });
+
+      test('returns error payload when at-risk read fails (#736)', () async {
+        mastery.failAtRisk = true;
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('simulated at-risk failure'));
+      });
+
+      test('returns error payload when student ID resolution fails (#736)',
+          () async {
+        studentIdService.shouldFail = true;
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('simulated student id failure'));
+      });
+
+      test('accepts a numeric studentId argument without throwing (#739)',
+          () async {
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+        );
+
+        final result = await tool.execute({'studentId': 42});
+
+        expect(result['success'], isTrue);
+        expect(result['studentId'], '42');
+      });
     });
 
     group('task manager integration', () {

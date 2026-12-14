@@ -192,5 +192,64 @@ void main() {
 
       expect(capturedLocale, 'es');
     });
+
+    test('returns a structured error when a required field is missing (#739)',
+        () async {
+      var called = false;
+      fakeService.onGenerateLesson = ({
+        required String subjectId,
+        required String topicId,
+        required String topicTitle,
+        String localeName = 'en',
+        String feature = 'lesson_agent',
+      }) async {
+        called = true;
+        return null;
+      };
+
+      final result = await tool.execute({
+        'topicId': 'topic-1',
+        'topicTitle': 'Algebra Basics',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('subjectId'));
+      expect(called, isFalse);
+    });
+
+    test('returns a structured error when topicTitle is missing (#739)',
+        () async {
+      final result = await tool.execute({
+        'subjectId': 'subj-1',
+        'topicId': 'topic-1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('topicTitle'));
+    });
+
+    test('accepts numeric ids without throwing (#739)', () async {
+      String? capturedSubjectId;
+      fakeService.onGenerateLesson = ({
+        required String subjectId,
+        required String topicId,
+        required String topicTitle,
+        String localeName = 'en',
+        String feature = 'lesson_agent',
+      }) async {
+        capturedSubjectId = subjectId;
+        return null;
+      };
+
+      final result = await tool.execute({
+        'subjectId': 42,
+        'topicId': 7,
+        'topicTitle': 'Algebra Basics',
+      });
+
+      expect(capturedSubjectId, '42');
+      expect(result['success'], isFalse);
+      expect(result['error'], isNull);
+    });
   });
 }

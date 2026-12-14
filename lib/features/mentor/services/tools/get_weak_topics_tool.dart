@@ -1,8 +1,10 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class GetWeakTopicsTool extends AgentTool {
+  static final Logger _logger = const Logger('GetWeakTopicsTool');
   final MasteryGraphService _masteryService;
   final StudentIdService _studentIdService;
 
@@ -33,13 +35,48 @@ class GetWeakTopicsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    final subjectId = args['subjectId'] as String?;
+    final idResult = _studentIdService.getStudentId();
+    if (idResult.isFailure) {
+      _logger.w(
+        'get_weak_topics failed to resolve student ID: ${idResult.error}',
+        idResult.error,
+      );
+      return {
+        'success': false,
+        'error': idResult.error ?? 'Failed to resolve student ID',
+      };
+    }
+    final studentId = idResult.data ?? '';
+    if (studentId.isEmpty) {
+      return {'success': false, 'error': 'No student ID available'};
+    }
+    final subjectId = AgentTool.stringArg(args, 'subjectId');
     final weakResult = await _masteryService.getWeakTopics(
       studentId,
       subjectId: subjectId != null && subjectId.isNotEmpty ? subjectId : null,
     );
+    if (weakResult.isFailure) {
+      _logger.w(
+        'get_weak_topics failed to load weak topics: ${weakResult.error}',
+        weakResult.error,
+      );
+      return {
+        'success': false,
+        'error': weakResult.error ?? 'Failed to load weak topics',
+      };
+    }
     final atRiskResult = await _masteryService.getAtRiskQuestions(studentId);
+    if (atRiskResult.isFailure) {
+      _logger.w(
+        'get_weak_topics failed to load at-risk questions: '
+        '${atRiskResult.error}',
+        atRiskResult.error,
+      );
+      return {
+        'success': false,
+        'error': atRiskResult.error ?? 'Failed to load at-risk questions',
+      };
+    }
 
     final weakTopics = weakResult.data ?? [];
     final atRiskQuestions = atRiskResult.data ?? [];

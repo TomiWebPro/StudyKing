@@ -1,10 +1,10 @@
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
 /// §4.1, §4.3).
@@ -72,10 +72,24 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final explicitStudentId = args['studentId'] as String? ?? '';
-    final studentId = explicitStudentId.isNotEmpty
-        ? explicitStudentId
-        : (_studentIdService.getStudentId().data ?? '');
+    final explicitStudentId = AgentTool.stringArg(args, 'studentId') ?? '';
+    String studentId;
+    if (explicitStudentId.isNotEmpty) {
+      studentId = explicitStudentId;
+    } else {
+      final idResult = _studentIdService.getStudentId();
+      if (idResult.isFailure) {
+        _logger.w(
+          'Mastery refresh failed to resolve student ID: ${idResult.error}',
+          idResult.error,
+        );
+        return {
+          'success': false,
+          'error': idResult.error ?? 'Failed to resolve student ID',
+        };
+      }
+      studentId = idResult.data ?? '';
+    }
 
     if (studentId.isEmpty) {
       return {'success': false, 'error': 'No student ID available'};
@@ -104,6 +118,40 @@ class RefreshMasteryTool extends PrepTool {
       final weakResult = await _masteryService.getWeakTopics(studentId);
       final atRiskResult =
           await _masteryService.getAtRiskQuestions(studentId);
+
+      if (weakResult.isFailure) {
+        _logger.w(
+          'Mastery refresh failed to load weak topics: ${weakResult.error}',
+          weakResult.error,
+        );
+        if (taskId.isNotEmpty) {
+          _taskManager?.failTask(
+            taskId,
+            weakResult.error ?? 'Failed to load weak topics',
+          );
+        }
+        return {
+          'success': false,
+          'error': weakResult.error ?? 'Failed to load weak topics',
+        };
+      }
+      if (atRiskResult.isFailure) {
+        _logger.w(
+          'Mastery refresh failed to load at-risk questions: '
+          '${atRiskResult.error}',
+          atRiskResult.error,
+        );
+        if (taskId.isNotEmpty) {
+          _taskManager?.failTask(
+            taskId,
+            atRiskResult.error ?? 'Failed to load at-risk questions',
+          );
+        }
+        return {
+          'success': false,
+          'error': atRiskResult.error ?? 'Failed to load at-risk questions',
+        };
+      }
 
       final weakTopics = weakResult.data ?? [];
       final atRiskQuestions = atRiskResult.data ?? [];
