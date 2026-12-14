@@ -8,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
@@ -23,9 +24,19 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
+class _FixedClock implements Clock {
+  _FixedClock(this.fixed);
+
+  final DateTime fixed;
+
+  @override
+  DateTime now() => fixed;
+}
+
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository({
     List<Session>? seed,
+    super.clock,
     this.throwOnSave = false,
     this.failOnSave = false,
     this.throwOnGetAll = false,
@@ -492,6 +503,96 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('1 day'), findsOneWidget);
+    });
+
+    testWidgets('planned zero-duration session does not extend the streak',
+        (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 10);
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'today', studentId: 'u1', subjectId: 'math',
+          startTime: today, actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed,
+        ),
+        // Planned/booked lesson: not completed, zero duration.
+        Session(
+          id: 'yesterday-planned', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime(today.year, today.month, today.day - 1, 10),
+          actualDurationMs: 0, completed: false,
+          status: SessionStatus.planned,
+        ),
+        Session(
+          id: 'two-days-ago', studentId: 'u1', subjectId: 'science',
+          startTime: DateTime(today.year, today.month, today.day - 2, 10),
+          actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 day'), findsOneWidget);
+    });
+
+    testWidgets('only a planned session today yields a zero streak',
+        (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 10);
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'today-planned', studentId: 'u1', subjectId: 'math',
+          startTime: today, actualDurationMs: 0, completed: false,
+          status: SessionStatus.planned,
+        ),
+        Session(
+          id: 'yesterday', studentId: 'u1', subjectId: 'science',
+          startTime: DateTime(today.year, today.month, today.day - 1, 10),
+          actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 days'), findsOneWidget);
+    });
+
+    testWidgets('streak survives the DST spring-forward transition',
+        (tester) async {
+      // 2026-03-29 is the EU spring-forward day (23h long in
+      // DST-observing zones). A 24h-subtraction streak anchored at
+      // 00:30 on 2026-03-30 lands on the evening of 2026-03-28 and
+      // skips the transition day; calendar-day stepping counts all
+      // three days. The repository clock is pinned so the case is
+      // deterministic in any host timezone.
+      final repo = _FakeSessionRepository(
+        clock: _FixedClock(DateTime(2026, 3, 30, 0, 30)),
+        seed: [
+          Session(
+            id: 'd-2', studentId: 'u1', subjectId: 'math',
+            startTime: DateTime(2026, 3, 28, 10), actualDurationMs: 600000,
+            completed: true, status: SessionStatus.completed,
+          ),
+          Session(
+            id: 'transition', studentId: 'u1', subjectId: 'math',
+            startTime: DateTime(2026, 3, 29, 10), actualDurationMs: 600000,
+            completed: true, status: SessionStatus.completed,
+          ),
+          Session(
+            id: 'today', studentId: 'u1', subjectId: 'science',
+            startTime: DateTime(2026, 3, 30, 0, 15), actualDurationMs: 600000,
+            completed: true, status: SessionStatus.completed,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('3 days'), findsOneWidget);
     });
   });
 
