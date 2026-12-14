@@ -79,7 +79,38 @@ final engagementSchedulerConfigProvider =
   );
 });
 
+/// The app-level scheduler created during startup.
+///
+/// The widget tree must use this single configured instance for manual
+/// "check nudges now" runs: a lazily-created second scheduler never receives
+/// settings or `init()`, so it ignores the notification toggles and reuses
+/// notification ids / timestamp nudge ids owned by the real scheduler.
+EngagementScheduler? _appEngagementScheduler;
+
+/// Registers the app-level scheduler so [engagementSchedulerProvider]
+/// resolves to the single configured instance instead of constructing an
+/// unconfigured second one.
+void initEngagementScheduler(EngagementScheduler scheduler) {
+  _appEngagementScheduler = scheduler;
+}
+
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
+  final shared = _appEngagementScheduler;
+  if (shared != null) {
+    shared.applySettingsSnapshot(ref.read(settingsProvider));
+    ref.listen(settingsProvider, (_, next) {
+      shared.applySettingsSnapshot(next);
+    });
+    final l10n = ref.watch(l10nProvider);
+    if (l10n != null) {
+      shared.updateLocalization(l10n);
+    }
+    ref.listen(l10nProvider, (_, next) {
+      if (next != null) shared.updateLocalization(next);
+    });
+    // The app owns the shared instance lifecycle; never dispose it here.
+    return shared;
+  }
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');
@@ -105,6 +136,14 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   if (l10n != null) scheduler.updateLocalization(l10n);
   ref.listen(l10nProvider, (_, next) {
     if (next != null) scheduler.updateLocalization(next);
+  });
+  // Keep the fallback configured so manual checks respect the toggles even
+  // before main.dart registers the shared instance. Snapshot only: the
+  // app-level scheduler owns the daily-reminder alarm, and a second
+  // registration here could cancel the alarm the real scheduler set.
+  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
+  ref.listen(settingsProvider, (_, next) {
+    scheduler.applySettingsSnapshot(next);
   });
   ref.onDispose(() {
     scheduler.dispose();

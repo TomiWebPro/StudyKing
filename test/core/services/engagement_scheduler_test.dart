@@ -102,6 +102,24 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
     return Result.success(_nudges.where((n) => n.studentId == studentId).toList());
   }
 
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByType(
+      String studentId, String nudgeType) async {
+    return Result.success(_nudges
+        .where((n) => n.studentId == studentId && n.nudgeType == nudgeType)
+        .toList()
+      ..sort((a, b) => b.sentAt.compareTo(a.sentAt)));
+  }
+
+  @override
+  Future<Result<int>> getTodayCount(String studentId) async {
+    final now = DateTime.now();
+    final startOfDay = DateTime(now.year, now.month, now.day);
+    return Result.success(_nudges
+        .where((n) => n.studentId == studentId && n.sentAt.isAfter(startOfDay))
+        .length);
+  }
+
   List<EngagementNudgeModel> get storedNudges => _nudges;
 }
 
@@ -218,6 +236,7 @@ class _FakeNotificationService extends NotificationService {
   final List<int> planAdjustmentLowDays = [];
   final List<({int id, String title, String body})> mentorMessages = [];
   final List<({int id, String body})> weeklyDigests = [];
+  final List<List<String>> lowMasteryTopics = [];
 
   @override
   Future<Result<void>> showOverworkWarning({
@@ -263,6 +282,15 @@ class _FakeNotificationService extends NotificationService {
     required String body,
   }) async {
     weeklyDigests.add((id: id, body: body));
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showLowMasteryWarning({
+    required int id,
+    required List<String> weakTopics,
+  }) async {
+    lowMasteryTopics.add(weakTopics);
     return Result.success(null);
   }
 }
@@ -1736,6 +1764,282 @@ void main() {
 
         expect(notif.mentorMessages, isNotEmpty);
         expect(notif.mentorMessages.first.body, contains('Streak'));
+      });
+    });
+
+    group('manual check honors every notification toggle (issue #158)', () {
+      EngagementScheduler toggledScheduler({
+        required SettingsBox settings,
+        required _FakeNotificationService notif,
+        SessionRepository? sessionRepo,
+        PlannerService? plannerService,
+        NotificationService? notificationService,
+      }) {
+        final scheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: notificationService ?? notif,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo ?? _FakeSessionRepo(),
+          plannerService: plannerService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        scheduler.applySettingsSnapshot(settings);
+        return scheduler;
+      }
+
+      MasteryState staleTopic(String topicId) => MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt:
+                DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          );
+
+      test('disabled revision reminders produce no revision notification', () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-stale'));
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(revisionRemindersEnabled: false),
+          notif: notif,
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.revisionTopicNames, isEmpty);
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          isEmpty,
+        );
+      });
+
+      test('disabled overwork alerts produce no overwork notification', () async {
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(overworkAlertsEnabled: false),
+          notif: notif,
+          sessionRepo: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('disabled plan-adjustment notifications produce no plan notification',
+          () async {
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_toggle_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(planAdjustmentNotificationsEnabled: false),
+          notif: notif,
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.planAdjustmentLowDays, isEmpty);
+      });
+
+      test('disabled lesson notifications suppress the upcoming-lesson reminder',
+          () async {
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-toggle',
+            studentId: 'test-student',
+            topicId: 'lesson-toggle',
+            startTime: DateTime.now().add(const Duration(minutes: 20)),
+            status: SessionStatus.planned,
+          ));
+        final lessonNotif = _LessonReminderRecordingNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(lessonNotificationsEnabled: false),
+          notif: _FakeNotificationService(),
+          plannerService: planner,
+          notificationService: lessonNotif,
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(lessonNotif.lessonReminders, isEmpty);
+      });
+
+      test('master toggle suppresses every persisted nudge type', () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-master'));
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_master_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(studyRemindersEnabled: false),
+          notif: notif,
+          sessionRepo: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.revisionTopicNames, isEmpty);
+        expect(notif.overworkHoursStudied, isEmpty);
+        expect(notif.planAdjustmentLowDays, isEmpty);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+    });
+
+    group('manual repeat runs do not duplicate same-day nudges (issue #158)', () {
+      EngagementScheduler dedupeScheduler({
+        required NotificationService notif,
+        SessionRepository? sessionRepo,
+        PlannerService? plannerService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: notif,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo ?? _FakeSessionRepo(),
+          plannerService: plannerService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      MasteryState staleTopic(String topicId) => MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt:
+                DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          );
+
+      test('a repeated manual run does not re-persist or re-notify the same revision topic',
+          () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-repeat'));
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          hasLength(1),
+        );
+        expect(notif.revisionTopicNames, hasLength(1));
+      });
+
+      test('dedupe is per topic: a newly-stale topic still notifies', () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-a'));
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        masteryService.topicsNeedingReview.add(staleTopic('topic-b'));
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges
+              .where((n) => n.nudgeType == 'revision')
+              .map((n) => n.topicId),
+          containsAll(['topic-a', 'topic-b']),
+        );
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          hasLength(2),
+        );
+        expect(notif.revisionTopicNames, hasLength(2));
+      });
+
+      test('a repeated manual run does not duplicate the overwork nudge',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(
+          notif: notif,
+          sessionRepo: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'overwork'),
+          hasLength(1),
+        );
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('a repeated manual run does not duplicate the plan-adjustment nudge',
+          () async {
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_dedupe_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
+          hasLength(1),
+        );
+        expect(
+          nudgeRepo.storedNudges
+              .where((n) => n.nudgeType == 'autoRegeneration'),
+          hasLength(1),
+        );
+        expect(notif.planAdjustmentLowDays, hasLength(1));
+      });
+
+      test('a repeated manual run does not re-notify the same weak topics',
+          () async {
+        masteryService.weakTopics.add(MasteryState(
+          studentId: 'test-student',
+          topicId: 'topic-weak',
+          lastAttempt: DateTime.now().subtract(const Duration(days: 1)),
+          lastUpdated: DateTime.now().subtract(const Duration(days: 1)),
+        ));
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lowMasteryTopics, hasLength(1));
       });
     });
   });

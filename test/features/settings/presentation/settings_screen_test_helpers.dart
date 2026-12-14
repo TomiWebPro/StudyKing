@@ -16,6 +16,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -279,6 +280,7 @@ Widget buildSettingsScreen({
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? scheduler,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -310,6 +312,8 @@ Widget buildSettingsScreen({
       // Always override the subject list provider to avoid Hive I/O in tests.
       // When [subjects] is null, provide an empty list (same as no subjects).
       subjectListProvider.overrideWith((ref) async => subjects ?? []),
+      if (scheduler != null)
+        engagementSchedulerProvider.overrideWithValue(scheduler),
       if (secureApiKeyService != null)
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
@@ -343,6 +347,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? scheduler,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -360,6 +365,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialPrepBudget: initialPrepBudget,
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
+    scheduler: scheduler,
   ));
   await tester.pumpAndSettle();
 }

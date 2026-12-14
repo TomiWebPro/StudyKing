@@ -351,7 +351,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.runNudgeChecks),
                 trailing: DirectionalChevron(),
                 onTap: () async {
+                  // The provider resolves to the single app-level scheduler
+                  // once main.dart registers it; the explicit sync covers
+                  // early reads before registration so the manual run always
+                  // honors the current notification toggles.
                   final scheduler = ref.read(engagementSchedulerProvider);
+                  await scheduler.updateSettings(ref.read(settingsProvider));
                   try {
                     await scheduler.runDailyChecksNow();
                     if (context.mounted) {

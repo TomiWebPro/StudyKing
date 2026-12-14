@@ -315,6 +315,7 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       );
       await schedulerRef.init();
       _engagementScheduler = schedulerRef;
+      initEngagementScheduler(schedulerRef);
       if (settings != null) {
         schedulerRef.updateSettings(settings);
       }

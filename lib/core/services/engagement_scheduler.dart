@@ -79,6 +79,13 @@ class EngagementScheduler {
   Timer? _lessonCheckTimer;
   bool _isInitialized = false;
   int _notificationIdCounter = 1000;
+
+  /// Calendar day (local) the weak-topic notification was last surfaced.
+  /// Weak-topic nudges are not persisted, so same-day repeats of a manual
+  /// "check nudges now" run are suppressed with this in-memory marker instead
+  /// of a repository query. Persisted types use [_hasTodayNudge].
+  DateTime? _lastWeakTopicSurfacedDay;
+
   /// Lesson ids that already had an upcoming-lesson reminder shown for
   /// the current 30-minute window. The 5-minute lesson check
   /// re-evaluates the same window on every tick, so without this set
@@ -127,6 +134,17 @@ class EngagementScheduler {
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
     await _syncDailyReminderSchedule();
+    return Result.success(null);
+  }
+
+  /// Applies [settingsBox] for toggle gating without touching alarms.
+  ///
+  /// The app-level scheduler owns the daily-reminder alarm (see
+  /// [_syncDailyReminderSchedule]); provider copies and manual "check nudges
+  /// now" runs must respect the toggles without re-registering or cancelling
+  /// the shared alarm, so they sync through this side-effect-free snapshot.
+  Result<void> applySettingsSnapshot(SettingsBox settingsBox) {
+    _settingsBox = settingsBox;
     return Result.success(null);
   }
 
@@ -334,6 +352,35 @@ class EngagementScheduler {
     };
   }
 
+  /// Whether a nudge of [nudgeType] (and [topicId] when given) was already
+  /// persisted today. The daily timer and manual "check nudges now" runs
+  /// share the repository, so without this guard every manual run re-persists
+  /// timestamp-id nudges and re-fires notifications for the same condition.
+  /// Calendar-day comparison keeps the boundary DST-safe. Fail-open: when the
+  /// repository is unavailable the check is skipped rather than suppressing
+  /// a nudge the student has not seen.
+  Future<bool> _hasTodayNudge(String studentId, String nudgeType,
+      {String? topicId}) async {
+    try {
+      final existingResult =
+          await _nudgeRepository.getByType(studentId, nudgeType);
+      if (existingResult.isFailure) {
+        _logger.w('Dedupe lookup failed for $nudgeType', existingResult.error);
+        return false;
+      }
+      final now = _clock.now();
+      for (final nudge in existingResult.data ?? <EngagementNudgeModel>[]) {
+        if (_calendarDayDiff(now, nudge.sentAt) != 0) continue;
+        if (topicId != null && nudge.topicId != topicId) continue;
+        return true;
+      }
+      return false;
+    } catch (e) {
+      _logger.w('Dedupe check failed for $nudgeType', e);
+      return false;
+    }
+  }
+
   Future<void> _checkUpcomingLessons() async {
     final s = _settingsBox;
     if (s != null && (!s.studyRemindersEnabled || !s.lessonNotificationsEnabled)) return;
@@ -402,6 +449,10 @@ class EngagementScheduler {
       _logger.d('Overwork nudges disabled by user preferences');
       return;
     }
+    if (await _hasTodayNudge(studentId, NudgeType.overwork.name)) {
+      _logger.d('Overwork nudge already sent today, skipping duplicate');
+      return;
+    }
     try {
       final nudgesResult = await getOverworkNudge(studentId);
       final nudges = nudgesResult.data ?? [];
@@ -433,6 +484,12 @@ class EngagementScheduler {
       final nudgesResult = await getRevisionNudges(studentId);
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
+        if (await _hasTodayNudge(studentId, NudgeType.revision.name,
+            topicId: nudge.topicId)) {
+          _logger.d(
+              'Revision nudge for topic ${nudge.topicId} already sent today, skipping duplicate');
+          continue;
+        }
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
           _logger.w('Failed to persist revision nudge', createResult.error);
@@ -458,6 +515,10 @@ class EngagementScheduler {
   Future<void> _sendPlanAdjustmentNudges(String studentId) async {
     if (!_isNotificationEnabled('planAdjustment')) {
       _logger.d('Plan adjustment nudges disabled by user preferences');
+      return;
+    }
+    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name)) {
+      _logger.d('Plan adjustment nudge already sent today, skipping duplicate');
       return;
     }
     try {
@@ -488,6 +549,12 @@ class EngagementScheduler {
       _logger.d('Weak topics nudges disabled by user preferences');
       return;
     }
+    final surfacedDay = _lastWeakTopicSurfacedDay;
+    if (surfacedDay != null &&
+        _calendarDayDiff(_clock.now(), surfacedDay) == 0) {
+      _logger.d('Weak topic nudge already sent today, skipping duplicate');
+      return;
+    }
     try {
       final weakResult = await _masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess && weakResult.data!.isNotEmpty) {
@@ -497,6 +564,8 @@ class EngagementScheduler {
         );
         if (notifResult.isFailure) {
           _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
+        } else {
+          _lastWeakTopicSurfacedDay = _clock.now();
         }
       }
     } catch (e) {
@@ -507,9 +576,18 @@ class EngagementScheduler {
   Future<void> _sendAdherenceNudges(String studentId) async {
     final orchestrator = _planOrchestrator;
     if (orchestrator == null) return;
+    if (!_isNotificationEnabled('planAdjustment')) {
+      _logger.d('Auto-regeneration nudges disabled by user preferences');
+      return;
+    }
     try {
       final deviation = await orchestrator.checkAdherence(studentId);
       if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
+        if (await _hasTodayNudge(studentId, NudgeType.autoRegeneration.name)) {
+          _logger.d(
+              'Auto-regeneration nudge already sent today, skipping duplicate');
+          return;
+        }
         final createResult = await _nudgeRepository.create(EngagementNudgeModel(
           id: 'adp_reg_${DateTime.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,

@@ -8,6 +8,28 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
@@ -176,6 +198,101 @@ void main() {
         container.read(engagementSchedulerConfigProvider).studentId,
         equals(EngagementSchedulerConfig.fallbackStudentId),
       );
+    });
+  });
+
+  group('engagementSchedulerProvider (issue #158)', () {
+    test('behavioral: fallback scheduler is a singleton within the container',
+        () {
+      final container = ProviderContainer(
+        overrides: [
+          notificationServiceProvider
+              .overrideWithValue(_ProviderFakeNotifications()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(engagementSchedulerProvider),
+          same(container.read(engagementSchedulerProvider)));
+    });
+
+    test(
+        'behavioral: manual check on the provider scheduler honors the '
+        'revision toggle and live settings updates', () async {
+      final fakeSettingsRepo = _FakeSettingsRepository();
+      // The controller loads from the repository asynchronously; seed it so
+      // the load cannot overwrite the revision-off state under test.
+      await fakeSettingsRepo.updateSettings(
+        SettingsUpdate(revisionRemindersEnabled: false),
+      );
+      final notif = _ProviderFakeNotifications();
+      final mastery = _ProviderFakeMastery()
+        ..topicsNeedingReview.add(MasteryState(
+          studentId: 'test-student',
+          topicId: 'topic-toggle',
+          lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+          lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+        ));
+      _ControllableSettingsController? controller;
+      final container = ProviderContainer(
+        overrides: [
+          notificationServiceProvider.overrideWithValue(notif),
+          masteryGraphServiceProvider.overrideWithValue(mastery),
+          engagementNudgeRepoProvider
+              .overrideWithValue(_ProviderFakeNudgeRepo()),
+          studyProgressTrackerProvider
+              .overrideWithValue(_ProviderFakeTracker()),
+          engagementPlannerServiceProvider
+              .overrideWithValue(_ProviderFakePlanner()),
+          mentorServiceProvider
+              .overrideWith((ref, _) => _ProviderFakeMentor()),
+          // Resolve the student id synchronously: the async
+          // studentIdProvider would otherwise rebuild the scheduler
+          // mid-test and orphan the instance under test.
+          studentIdValueProvider.overrideWith((ref) => 'test-student'),
+          settingsProvider.overrideWith((ref) {
+            controller = _ControllableSettingsController(
+              SettingsBox(revisionRemindersEnabled: false),
+              fakeSettingsRepo,
+            );
+            return controller!;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final scheduler = container.read(engagementSchedulerProvider);
+
+      final suppressed = await scheduler.runDailyChecksNow();
+      expect(suppressed.isSuccess, true);
+      expect(notif.revisionTopicNames, isEmpty);
+
+      controller!.setSettings(SettingsBox(revisionRemindersEnabled: true));
+      final delivered = await scheduler.runDailyChecksNow();
+      expect(delivered.isSuccess, true);
+      expect(notif.revisionTopicNames, hasLength(1));
+      expect(notif.revisionTopicNames, hasLength(1));
+    });
+
+    test('behavioral: returns the app-level scheduler once registered', () {
+      final shared = EngagementScheduler(
+        tracker: _ProviderFakeTracker(),
+        masteryService: _ProviderFakeMastery(),
+        notificationService: _ProviderFakeNotifications(),
+        l10n: lookupAppLocalizations(const Locale('en')),
+      );
+      EngagementScheduler dummy() => EngagementScheduler(
+            tracker: _ProviderFakeTracker(),
+            masteryService: _ProviderFakeMastery(),
+            notificationService: _ProviderFakeNotifications(),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          );
+      initEngagementScheduler(shared);
+      addTearDown(() => initEngagementScheduler(dummy()));
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(container.read(engagementSchedulerProvider), same(shared));
     });
   });
 
@@ -411,4 +528,195 @@ class _FakeNotificationService extends NotificationService {
     required String badgeName,
     required String badgeDescription,
   }) async => Result.success(null);
+}
+
+class _ProviderFakeNotifications extends NotificationService {
+  final List<String> revisionTopicNames = [];
+  final List<({int id, int hour, int minute})> dailyReminders = [];
+  final List<int> cancelledIds = [];
+  int initCount = 0;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    initCount++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) async {
+    dailyReminders.add(
+      (id: id, hour: remindAt.hour, minute: remindAt.minute),
+    );
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async {
+    cancelledIds.add(id);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showRevisionNudge({
+    required int id,
+    required String topicName,
+    required int daysSinceLastPractice,
+  }) async {
+    revisionTopicNames.add(topicName);
+    return Result.success(null);
+  }
+}
+
+class _ProviderFakeAttemptRepo extends AttemptRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(
+      String studentId) async => Result.success([]);
+}
+
+class _ProviderFakeTracker extends StudyProgressTracker {
+  _ProviderFakeTracker()
+      : super(
+          attemptRepo: _ProviderFakeAttemptRepo(),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(
+      String studentId) async {
+    return Result.success({
+      'accuracy': 80,
+      'totalStudyTimeHours': 3.5,
+      'weeklyActivity': 25,
+      'topicsStudied': 10,
+      'correctAttempts': 40,
+      'totalAttempts': 50,
+    });
+  }
+
+  @override
+  Future<Result<List<Map<String, dynamic>>>> getRecommendations(
+      String studentId) async {
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<List<Map<String, dynamic>>>> getBadges(
+      String studentId) async {
+    return Result.success([]);
+  }
+}
+
+class _ProviderFakeMastery extends MasteryGraphService {
+  final List<MasteryState> topicsNeedingReview = [];
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getTopicsNeedingReview(
+      String studentId) async {
+    return Result.success(topicsNeedingReview);
+  }
+}
+
+class _ProviderFakeNudgeRepo extends EngagementNudgeRepository {
+  final List<EngagementNudgeModel> _nudges = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(EngagementNudgeModel model) async {
+    _nudges.add(model);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByStudent(
+      String studentId) async {
+    return Result.success(
+        _nudges.where((n) => n.studentId == studentId).toList());
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByType(
+      String studentId, String nudgeType) async {
+    return Result.success(_nudges
+        .where((n) => n.studentId == studentId && n.nudgeType == nudgeType)
+        .toList());
+  }
+}
+
+class _ProviderFakePlanner extends PlannerService {
+  _ProviderFakePlanner()
+      : super(l10n: lookupAppLocalizations(const Locale('en')));
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async {
+    return Result.success([]);
+  }
+}
+
+class _ProviderFakeLlmService extends LlmService {
+  _ProviderFakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test',
+          ),
+        );
+}
+
+class _ProviderFakeMentor extends MentorService {
+  _ProviderFakeMentor()
+      : super(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: _ProviderFakeAttemptRepo(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _ProviderFakeLlmService(),
+          masteryService: _ProviderFakeMastery(),
+          progressTracker: _ProviderFakeTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: _ProviderFakePlanner(),
+          nudgeRepo: _ProviderFakeNudgeRepo(),
+          sessionRepository: SessionRepository(),
+          localeName: 'en',
+        );
+
+  @override
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+    return Result.success([]);
+  }
+}
+
+class _ControllableSettingsController extends SettingsController {
+  _ControllableSettingsController(
+      SettingsBox initial, SettingsRepository repo)
+      : super(repo) {
+    state = initial;
+  }
+
+  void setSettings(SettingsBox next) {
+    state = next;
+  }
 }
