@@ -6816,6 +6816,10 @@
   "@searchInText": {
     "description": "Hint text for searching within extracted text"
   },
+  "noSearchMatches": "No matches found in this source",
+  "@noSearchMatches": {
+    "description": "Placeholder when a source text search has no matches"
+  },
   "noExtractedText": "No extracted text available",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"

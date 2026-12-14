@@ -5224,6 +5224,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchInText => 'Search in text';
 
   @override
+  String get noSearchMatches => 'No matches found in this source';
+
+  @override
   String get noExtractedText => 'No extracted text available';
 
   @override
