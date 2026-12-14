@@ -354,6 +354,8 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     return SM2Result(
       nextReview: DateTime.now(),

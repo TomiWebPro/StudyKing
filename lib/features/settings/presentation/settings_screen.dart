@@ -609,13 +609,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    // Hoisted out of the StatefulBuilder so drag-tick rebuilds update the
+    // captured value instead of re-initializing it to the opening size.
+    var localSize = currentSize;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.fontSize),
         content: FocusTraversalGroup(
           child: StatefulBuilder(builder: (context, setInnerState) {
-            double localSize = currentSize;
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -749,16 +751,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
                   onTap: () {
-                      try {
-                        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
-                        }
-                      } catch (e) {
-                        _logger.w('Failed to set daily cap: $e', e);
+                    try {
+                      if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+                        Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
                       }
-                      ref.invalidate(settingsProvider);
-                      Navigator.pop(context);
-                    },
+                    } catch (e) {
+                      _logger.w('Failed to set daily cap: $e', e);
+                    }
+                    // Raw Hive key, not SettingsBox state: refresh the tile
+                    // directly instead of invalidating settingsProvider,
+                    // which would rebuild the controller from defaults.
+                    if (mounted) setState(() {});
+                    Navigator.pop(context);
+                  },
                   ))
               .toList(),
         ),
@@ -834,7 +839,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     : null,
                 onTap: () {
                   box.put('autoBackupIntervalDays', days);
-                  ref.invalidate(settingsProvider);
+                  // Raw Hive key, not SettingsBox state: refresh the tile
+                  // directly instead of invalidating settingsProvider,
+                  // which would rebuild the controller from defaults.
+                  if (mounted) setState(() {});
                   Navigator.pop(ctx);
                 },
               );
@@ -912,7 +920,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     try {
       final box = Hive.box(HiveBoxNames.settings);
       box.put(key, value);
-      ref.invalidate(settingsProvider);
+      // Raw Hive key, not SettingsBox state: refresh the tile directly
+      // instead of invalidating settingsProvider, which would rebuild the
+      // controller from defaults and flash the whole app.
+      if (mounted) setState(() {});
     } catch (e) {
       _logger.w('Failed to set SR config: $e');
     }

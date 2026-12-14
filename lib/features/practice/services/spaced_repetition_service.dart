@@ -6,6 +6,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 /// Tolerance window used for strict "due" checks (not for session selection).
@@ -44,6 +45,13 @@ class SpacedRepetitionService {
       final due = all
           .where((q) => (q.nextReview ?? DateTime.now()).isBefore(cutover))
           .toList();
+      // The SR settings tile caps how many due items surface per day
+      // (0 = unlimited). The list is already sorted most-overdue first,
+      // so the cap keeps the most urgent reviews.
+      final limit = SettingsService.getSrDailyReviewLimit();
+      if (limit > 0 && due.length > limit) {
+        return Result.success(due.sublist(0, limit));
+      }
       return Result.success(due);
     } catch (e) {
       _logger.w('getQuestionsDueForReview failed', e);
@@ -108,6 +116,8 @@ class SpacedRepetitionService {
         questionId: questionId,
         grade: grade,
         currentData: srData,
+        minInterval: Duration(days: SettingsService.getSrMinIntervalDays()),
+        maxInterval: Duration(days: SettingsService.getSrMaxIntervalDays()),
       );
 
       final updated = question.copyWith(

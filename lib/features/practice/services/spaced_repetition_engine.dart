@@ -142,10 +142,21 @@ class SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     final reviewTime = now ?? DateTime.now();
     final data = currentData ?? const QuestionSRData();
     final clampedGrade = grade.clamp(0, 5);
+
+    // Caller-supplied bounds from the persisted SR settings (SrConfig keys
+    // read via SettingsService). Defaults preserve the historical behavior.
+    // The minimum only floors successful reviews: lapses always reset to
+    // [initialInterval] so a failed item resurfaces quickly no matter how
+    // high the user sets the minimum.
+    final effectiveMin = minInterval ?? Duration.zero;
+    var effectiveMax = maxInterval ?? SpacedRepetitionEngine.maxInterval;
+    if (effectiveMax < effectiveMin) effectiveMax = effectiveMin;
 
     int newRepetitions;
     Duration newInterval;
@@ -163,9 +174,11 @@ class SpacedRepetitionEngine {
         newInterval = Duration(
           milliseconds: (prevMs * data.easeFactor).round(),
         );
-        if (newInterval > maxInterval) {
-          newInterval = maxInterval;
-        }
+      }
+      if (newInterval > effectiveMax) {
+        newInterval = effectiveMax;
+      } else if (newInterval < effectiveMin) {
+        newInterval = effectiveMin;
       }
     } else {
       newRepetitions = 0;
@@ -207,6 +220,8 @@ class SpacedRepetitionEngine {
     required int totalAttempts,
     required double accuracy,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     final reviewTime = now ?? DateTime.now();
 
@@ -250,10 +265,18 @@ class SpacedRepetitionEngine {
       initialInterval = null;
     }
 
-    // Clamp legacy intervals to the same ceiling as live scheduling so a
-    // migrated item does not start with a multi-year gap.
-    if (initialInterval != null && initialInterval > maxInterval) {
-      initialInterval = maxInterval;
+    // Clamp legacy intervals to the caller's ceiling (or the default [maxInterval])
+    // so a migrated item does not start with a multi-year gap. The floor
+    // only applies to seeded forward intervals, mirroring scheduleReview.
+    final effectiveMin = minInterval ?? Duration.zero;
+    var effectiveMax = maxInterval ?? SpacedRepetitionEngine.maxInterval;
+    if (effectiveMax < effectiveMin) effectiveMax = effectiveMin;
+    if (initialInterval != null) {
+      if (initialInterval > effectiveMax) {
+        initialInterval = effectiveMax;
+      } else if (initialInterval < effectiveMin) {
+        initialInterval = effectiveMin;
+      }
     }
 
     final nextReview = initialInterval != null

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -190,6 +191,8 @@ class MasteryRecorder {
         grade: grade,
         currentData: currentSrData,
         now: now,
+        minInterval: Duration(days: SettingsService.getSrMinIntervalDays()),
+        maxInterval: Duration(days: SettingsService.getSrMaxIntervalDays()),
       );
 
       final attempt = StudentAttempt(

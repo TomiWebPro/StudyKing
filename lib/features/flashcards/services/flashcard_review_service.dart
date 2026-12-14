@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
@@ -46,6 +47,14 @@ class FlashcardReviewService {
         ),
       );
 
+      // The SR settings tile caps how many due cards surface per day
+      // (0 = unlimited). The list is already sorted most-overdue first,
+      // so the cap keeps the most urgent cards.
+      final limit = SettingsService.getSrDailyReviewLimit();
+      if (limit > 0 && due.length > limit) {
+        return Result.success(due.sublist(0, limit));
+      }
+
       return Result.success(due);
     } catch (e) {
       _logger.w('Failed to get due flashcards', e);
@@ -69,6 +78,8 @@ class FlashcardReviewService {
         questionId: flashcardId,
         grade: grade,
         currentData: srData,
+        minInterval: Duration(days: SettingsService.getSrMinIntervalDays()),
+        maxInterval: Duration(days: SettingsService.getSrMaxIntervalDays()),
       );
 
       final updated = flashcard.copyWith(

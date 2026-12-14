@@ -47,6 +47,8 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
   int scheduleReviewCallCount = 0;
   String? lastQuestionId;
+  Duration? lastMinInterval;
+  Duration? lastMaxInterval;
 
   @override
   SM2Result scheduleReview({
@@ -54,9 +56,13 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     scheduleReviewCallCount++;
     lastQuestionId = questionId;
+    lastMinInterval = minInterval;
+    lastMaxInterval = maxInterval;
     return SM2Result(
       nextReview: DateTime.now().add(const Duration(days: 1)),
       updatedData: QuestionSRData(
@@ -218,6 +224,38 @@ void main() {
 
       final updatedQuestion = await fakeQuestionRepo.get('q1');
       expect(updatedQuestion.data?.nextReview, isNotNull);
+    });
+
+    test('recordAttempt passes the persisted SR interval bounds to the engine',
+        () async {
+      final question = Question(
+        id: 'q1',
+        text: 'Test?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub1',
+        topicId: 't1',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      await fakeQuestionRepo.save('q1', question);
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'correct answer',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(fakeEngine.scheduleReviewCallCount, 1);
+      // No settings box is open in this test, so the engine receives the
+      // SrConfig defaults; with a box open it receives the stored values.
+      expect(fakeEngine.lastMinInterval, const Duration(days: 1));
+      expect(fakeEngine.lastMaxInterval, const Duration(days: 365));
     });
 
     test('recordAttempt saves incorrect attempt correctly', () async {
@@ -865,6 +903,8 @@ class _FakeSrEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     final reviewTime = now ?? DateTime.now();
     return SM2Result(

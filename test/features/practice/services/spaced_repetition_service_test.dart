@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -138,6 +142,8 @@ class _SpyEngine extends SpacedRepetitionEngine {
   bool scheduleCalled = false;
   String? lastQuestionId;
   int? lastGrade;
+  Duration? lastMinInterval;
+  Duration? lastMaxInterval;
 
   @override
   SM2Result scheduleReview({
@@ -145,15 +151,21 @@ class _SpyEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     scheduleCalled = true;
     lastQuestionId = questionId;
     lastGrade = grade;
+    lastMinInterval = minInterval;
+    lastMaxInterval = maxInterval;
     return super.scheduleReview(
       questionId: questionId,
       grade: grade,
       currentData: currentData,
       now: now,
+      minInterval: minInterval,
+      maxInterval: maxInterval,
     );
   }
 }
@@ -211,6 +223,19 @@ void main() {
       // The review log must travel with the persisted payload so scheduling
       // decisions survive a restart (regression guard for the dropped-log bug).
       expect(updated.srDataJson!, contains('"log"'));
+    });
+
+    test('passes the persisted SR interval bounds to the engine', () async {
+      questionRepo._storage['q1'] = _makeQuestion('q1');
+
+      final result = await service.updateNextReviewDate('q1', 0.95);
+
+      expect(result.isSuccess, isTrue);
+      expect(spyEngine.scheduleCalled, isTrue);
+      // No settings box is open in this test, so the engine receives the
+      // SrConfig defaults; with a box open it receives the stored values.
+      expect(spyEngine.lastMinInterval, const Duration(days: 1));
+      expect(spyEngine.lastMaxInterval, const Duration(days: 365));
     });
 
     test('returns a failure when the question does not exist', () async {
@@ -456,6 +481,67 @@ void main() {
       expect(result.data, isEmpty);
     });
   });
+
+  group('SpacedRepetitionService.getQuestionsDueForReview daily limit', () {
+    late FakeQuestionRepository questionRepo;
+    late SpacedRepetitionService service;
+    late Directory tempDir;
+
+    setUpAll(() async {
+      tempDir = Directory.systemTemp.createTempSync('sr_limit_q_test_');
+      Hive.init(tempDir.path);
+      await Hive.openBox(HiveBoxNames.settings);
+    });
+
+    tearDownAll(() async {
+      await Hive.box(HiveBoxNames.settings).clear();
+      await Hive.close();
+      tempDir.deleteSync(recursive: true);
+    });
+
+    setUp(() async {
+      await Hive.box(HiveBoxNames.settings).clear();
+      questionRepo = FakeQuestionRepository();
+      service = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: FakeAttemptRepository(),
+      );
+    });
+
+    Future<void> seedDue(int count) async {
+      for (var i = 0; i < count; i++) {
+        questionRepo._storage['q$i'] =
+            _makeQuestion('q$i', nextReview: DateTime(2020, 1, i + 1));
+      }
+    }
+
+    test('caps the due queue at the persisted daily review limit', () async {
+      await Hive.box(HiveBoxNames.settings)
+          .put(SrConfig.keyDailyReviewLimit, 5);
+      await seedDue(8);
+
+      final result = await service.getQuestionsDueForReview(
+          asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(5));
+      // Most-overdue first: the cap keeps the most urgent reviews.
+      expect(result.data!.first.id, 'q0');
+      expect(result.data!.last.id, 'q4');
+    });
+
+    test('returns the whole queue when the limit is 0 (unlimited)', () async {
+      await Hive.box(HiveBoxNames.settings)
+          .put(SrConfig.keyDailyReviewLimit, 0);
+      await seedDue(8);
+
+      final result = await service.getQuestionsDueForReview(
+          asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(8));
+    });
+  });
 }
 
 class _FailingSpacedRepetitionService extends SpacedRepetitionService {
@@ -469,3 +555,4 @@ class _FailingSpacedRepetitionService extends SpacedRepetitionService {
     return Result.failure('inner failure');
   }
 }
+

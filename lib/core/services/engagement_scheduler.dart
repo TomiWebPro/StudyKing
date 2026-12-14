@@ -133,6 +133,10 @@ class EngagementScheduler {
   /// Keeps the OS daily-reminder alarm in sync with the persisted
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
+  /// The master [SettingsBox.studyRemindersEnabled] flag is part of the
+  /// spec, so turning notifications off cancels the already-armed alarm
+  /// instead of leaving it firing, and turning them back on re-registers
+  /// it at the persisted time.
   ///
   /// Settings flow through [updateSettings] both at app startup
   /// (re-registering the alarm after a reboot cleared it) and on every
@@ -143,7 +147,8 @@ class EngagementScheduler {
     final settings = _settingsBox;
     if (settings == null) return;
     final spec = (
-      enabled: settings.dailyReminderEnabled,
+      enabled:
+          settings.studyRemindersEnabled && settings.dailyReminderEnabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
     );

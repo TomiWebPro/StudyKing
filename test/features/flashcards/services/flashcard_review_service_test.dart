@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
@@ -295,6 +300,62 @@ void main() {
       test('returns zero when no due flashcards', () async {
         final result = await service.getDueCount(subjectId: 'empty');
         expect(result.data, 0);
+      });
+    });
+
+    group('getDueFlashcards daily limit', () {
+      late Directory tempDir;
+
+      setUpAll(() async {
+        tempDir = Directory.systemTemp.createTempSync('sr_limit_fc_test_');
+        Hive.init(tempDir.path);
+        await Hive.openBox(HiveBoxNames.settings);
+      });
+
+      tearDownAll(() async {
+        await Hive.box(HiveBoxNames.settings).clear();
+        await Hive.close();
+        tempDir.deleteSync(recursive: true);
+      });
+
+      setUp(() async {
+        await Hive.box(HiveBoxNames.settings).clear();
+      });
+
+      Future<void> seedDue(int count) async {
+        for (var i = 0; i < count; i++) {
+          await repo.create(_createFlashcard(
+            id: 'fc_$i',
+            nextReview: DateTime(2020, 1, i + 1),
+          ));
+        }
+      }
+
+      test('caps the due queue at the persisted daily review limit',
+          () async {
+        await Hive.box(HiveBoxNames.settings)
+            .put(SrConfig.keyDailyReviewLimit, 5);
+        await seedDue(8);
+
+        final result = await service.getDueFlashcards();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(5));
+        // Most-overdue first: the cap keeps the most urgent cards.
+        expect(result.data!.first.id, 'fc_0');
+        expect(result.data!.last.id, 'fc_4');
+      });
+
+      test('returns the whole queue when the limit is 0 (unlimited)',
+          () async {
+        await Hive.box(HiveBoxNames.settings)
+            .put(SrConfig.keyDailyReviewLimit, 0);
+        await seedDue(8);
+
+        final result = await service.getDueFlashcards();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(8));
       });
     });
   });

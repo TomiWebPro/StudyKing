@@ -1,10 +1,80 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
 class SettingsService {
   static final Logger _logger = const Logger('SettingsService');
+
+  /// Minimum SM-2 interval in days, persisted by the SR settings tiles.
+  /// Returns [SrConfig.defaultMinIntervalDays] when the box is closed,
+  /// unreadable, or holds an invalid value.
+  static int getSrMinIntervalDays() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      return SrConfig.defaultMinIntervalDays;
+    }
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final stored = box.get(
+        SrConfig.keyMinIntervalDays,
+        defaultValue: SrConfig.defaultMinIntervalDays,
+      ) as int;
+      return stored >= 1 ? stored : SrConfig.defaultMinIntervalDays;
+    } catch (e) {
+      _logger.w(
+        'getSrMinIntervalDays failed, defaulting to ${SrConfig.defaultMinIntervalDays}',
+        e,
+      );
+      return SrConfig.defaultMinIntervalDays;
+    }
+  }
+
+  /// Maximum SM-2 interval in days, persisted by the SR settings tiles.
+  /// Returns [SrConfig.defaultMaxIntervalDays] when the box is closed,
+  /// unreadable, or holds an invalid value.
+  static int getSrMaxIntervalDays() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      return SrConfig.defaultMaxIntervalDays;
+    }
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final stored = box.get(
+        SrConfig.keyMaxIntervalDays,
+        defaultValue: SrConfig.defaultMaxIntervalDays,
+      ) as int;
+      return stored >= 1 ? stored : SrConfig.defaultMaxIntervalDays;
+    } catch (e) {
+      _logger.w(
+        'getSrMaxIntervalDays failed, defaulting to ${SrConfig.defaultMaxIntervalDays}',
+        e,
+      );
+      return SrConfig.defaultMaxIntervalDays;
+    }
+  }
+
+  /// Daily review queue limit, persisted by the SR settings tiles
+  /// (0 = unlimited). Returns [SrConfig.defaultDailyReviewLimit] when the
+  /// box is closed, unreadable, or holds an invalid value.
+  static int getSrDailyReviewLimit() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      return SrConfig.defaultDailyReviewLimit;
+    }
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final stored = box.get(
+        SrConfig.keyDailyReviewLimit,
+        defaultValue: SrConfig.defaultDailyReviewLimit,
+      ) as int;
+      return stored >= 0 ? stored : SrConfig.defaultDailyReviewLimit;
+    } catch (e) {
+      _logger.w(
+        'getSrDailyReviewLimit failed, defaulting to ${SrConfig.defaultDailyReviewLimit}',
+        e,
+      );
+      return SrConfig.defaultDailyReviewLimit;
+    }
+  }
 
   static int getDailyCapMinutes() {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 0;
