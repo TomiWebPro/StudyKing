@@ -681,6 +681,62 @@ void main() {
       });
     });
   });
+
+  group('LessonRepository save-failure propagation', () {
+    test('create surfaces a failed write', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repo.create(createTestLesson());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('addBlock surfaces a failed write', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.success(createTestLesson(id: 'l1')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+      final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+
+      final result = await repo.addBlock(block);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('addBlock surfaces a failed read', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.failure('Failed to get: box closed'),
+        saveResult: Result.success(null),
+      );
+      final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+
+      final result = await repo.addBlock(block);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box closed'));
+    });
+  });
+}
+
+class _FailingSaveLessonRepository extends LessonRepository {
+  _FailingSaveLessonRepository({
+    required this.getResult,
+    required this.saveResult,
+  });
+
+  final Result<Lesson?> getResult;
+  final Result<void> saveResult;
+
+  @override
+  Future<Result<Lesson?>> get(String key) async => getResult;
+
+  @override
+  Future<Result<void>> save(String key, Lesson item) async => saveResult;
 }
 
 class _FailureGetAllLessonRepository extends LessonRepository {
