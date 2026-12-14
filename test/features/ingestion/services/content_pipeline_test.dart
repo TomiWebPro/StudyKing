@@ -220,6 +220,39 @@ class FakeChunkedContentProcessor extends ChunkedContentProcessor {
       ];
 }
 
+/// Variant of [FakeChunkedContentProcessor] that performs a real hard-slice
+/// split and records the chunks handed to [generateConsolidatedSummary], so
+/// the pipeline's oversized-chunk re-split gate can be exercised.
+class RecordingChunkedProcessor extends FakeChunkedContentProcessor {
+  List<SourceChunk>? seenChunks;
+
+  RecordingChunkedProcessor(super.classificationResult);
+
+  @override
+  List<SourceChunk> splitIntoChunks(String text) {
+    final out = <SourceChunk>[];
+    var start = 0;
+    while (start < text.length) {
+      final end = (start + ChunkedContentProcessor.maxCharsPerChunk)
+          .clamp(0, text.length);
+      out.add(
+          SourceChunk(chunkIndex: out.length, text: text.substring(start, end)));
+      start = end;
+    }
+    return out;
+  }
+
+  @override
+  Future<Result<String>> generateConsolidatedSummary({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    String? existingTopicTitle,
+  }) async {
+    seenChunks = chunks;
+    return Result.success('fake summary');
+  }
+}
+
 /// Variant of [FakeChunkedContentProcessor] that reports a non-zero
 /// [failedChunkCount] after [generateQuestionsFromChunks] runs, so the
 /// pipeline's partial-failure surfacing can be exercised.
@@ -603,6 +636,103 @@ void main() {
       expect(src.topicConfidence, '1.00');
       expect(src.summary, 'fake summary');
       expect(src.processingStatus, 'completed');
+    });
+
+    test('caps persisted chunks at the ceiling for oversized pdf content',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final docExtractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+      addTearDown(docExtractor.dispose);
+      final pipeline = buildPipeline(
+        docExtractor: docExtractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final paragraph = 'w' * 2000;
+      final content = List.filled(150, paragraph).join('\n\n');
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: content,
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.extractedText.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      final persisted = SourceChunk.parse(stored.chunks);
+      expect(persisted, isNotEmpty);
+      expect(
+          persisted.fold<int>(0, (sum, c) => sum + c.text.length),
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      for (final chunk in persisted) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk));
+      }
+    });
+
+    test('re-splits a giant extraction chunk instead of one giant prompt',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final giantText = 'g' * (ChunkedContentProcessor.maxCharsPerChunk * 2);
+      final recording = RecordingChunkedProcessor(
+        ClassificationResult(topicId: '', confidence: 0),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: giantText, extractionMethod: 'x', chunks: [
+            SourceChunk(chunkIndex: 0, text: giantText),
+          ]),
+        ),
+        chunked: recording,
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'short content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final seen = recording.seenChunks!;
+      expect(seen.length, greaterThan(1));
+      for (final chunk in seen) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk));
+      }
     });
 
     test('persists figures from extraction result onto the Source', () async {

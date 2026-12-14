@@ -311,9 +311,18 @@ class ContentPipeline {
           ? extractionResult.text
           : content;
 
-      final chunks = extractionResult.chunks.isNotEmpty
-          ? extractionResult.chunks
-          : _chunkedProcessor.splitIntoChunks(textToClassify);
+      final chunks =
+          extractionResult.chunks.isNotEmpty &&
+                  extractionResult.chunks.every(
+                    (c) =>
+                        c.text.length <=
+                        ChunkedContentProcessor.maxCharsPerChunk,
+                  )
+              ? extractionResult.chunks
+              // An oversized extraction chunk would become one giant prompt
+              // (and bypass the per-chunk ceiling), so re-split it instead of
+              // trusting it.
+              : _chunkedProcessor.splitIntoChunks(textToClassify);
 
       _chunkedProcessor.reset();
 
