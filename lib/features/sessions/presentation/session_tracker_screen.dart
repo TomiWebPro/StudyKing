@@ -228,6 +228,8 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         studentId: studentId,
         subjectId: _selectedSubjectId,
         type: SessionType.manual,
+        completed: true,
+        status: SessionStatus.completed,
       );
       final saveResult =
           await _sessionRepository.save(session.id, session);
