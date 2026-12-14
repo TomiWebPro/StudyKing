@@ -78,6 +78,22 @@ class StudyTimerService {
     }
   }
 
+  /// Minutes already committed to today's planned (not yet completed)
+  /// sessions — booked lessons count against the cap before they happen,
+  /// not only once their actual minutes land (#814). Completed/ended
+  /// sessions are excluded: their actual minutes already count via
+  /// [SessionRepository.getTodayStats] and must not be double-counted.
+  Future<Result<int>> _todayPlannedMinutes() async {
+    final todayResult = await _repository.getByDate(_clock.now());
+    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    var total = 0;
+    for (final s in todayResult.data ?? const <Session>[]) {
+      if (s.completed || s.endTime != null) continue;
+      total += s.plannedDurationMinutes ?? 0;
+    }
+    return Result.success(total);
+  }
+
   Future<Result<bool>> isDailyCapReached(int additionalMinutes) async {
     try {
       final capResult = await getDailyCapMinutes();
@@ -87,7 +103,12 @@ class StudyTimerService {
       final todayStatsResult = await _repository.getTodayStats();
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
-      return Result.success((todayMinutes + additionalMinutes) > capMinutes);
+      final plannedResult = await _todayPlannedMinutes();
+      if (plannedResult.isFailure) return Result.failure(plannedResult.error);
+      final plannedMinutes = plannedResult.data!;
+      return Result.success(
+        (todayMinutes + plannedMinutes + additionalMinutes) > capMinutes,
+      );
     } catch (e) {
       _logger.w('Failed to check daily cap', e);
       return Result.failure(e.toString());
@@ -126,7 +147,9 @@ class StudyTimerService {
       final todayStatsResult = await _repository.getTodayStats();
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
-      return Result.success(capMinutes - todayMinutes);
+      final plannedResult = await _todayPlannedMinutes();
+      if (plannedResult.isFailure) return Result.failure(plannedResult.error);
+      return Result.success(capMinutes - todayMinutes - plannedResult.data!);
     } catch (e) {
       _logger.w('Failed to get remaining daily cap minutes', e);
       return Result.failure(e.toString());

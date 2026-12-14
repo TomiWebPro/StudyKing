@@ -262,6 +262,7 @@ class FakePlannerService extends PlannerService {
   int markRestDayCallCount = 0;
   DateTime? lastMarkRestDayDate;
   bool markRestDayNoMatch = false;
+  bool markRestDayFailure = false;
 
   FakePlannerService([this.plan])
       : super(
@@ -332,6 +333,7 @@ class FakePlannerService extends PlannerService {
   Future<Result<bool>> markRestDay(DateTime date, {required AppLocalizations l10n}) async {
     markRestDayCallCount++;
     lastMarkRestDayDate = date;
+    if (markRestDayFailure) return Result.failure('save plan failure');
     if (markRestDayNoMatch) return Result.success(false);
     return Result.success(markRestDayResult);
   }

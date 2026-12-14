@@ -714,6 +714,72 @@ void main() {
         await repository.save(existing.id, existing);
         expect((await service.isDailyCapReached(30)).data, isFalse);
       });
+
+      // #814: today's already-booked (planned) lessons count toward the
+      // cap before they happen, not only their actual minutes afterwards.
+      test("includes today's planned lessons in the cap check", () async {
+        service.setDailyCapMinutes(60);
+        final planned = Session(
+          id: 'planned-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 40,
+          type: SessionType.tutoring,
+        );
+        await repository.save(planned.id, planned);
+
+        // 40 planned + 30 more > 60 cap, despite 0 actual minutes so far.
+        expect((await service.isDailyCapReached(30)).data, isTrue);
+        // 40 planned + 20 more == 60 cap: not over.
+        expect((await service.isDailyCapReached(20)).data, isFalse);
+      });
+
+      test("does not double-count a completed session's planned minutes",
+          () async {
+        service.setDailyCapMinutes(60);
+        final completed = Session(
+          id: 'completed-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 40,
+          actualDurationMs: 1200000, // 20 actual minutes
+          completed: true,
+          type: SessionType.tutoring,
+        );
+        await repository.save(completed.id, completed);
+
+        // Only the 20 actual minutes count: 20 + 30 <= 60.
+        expect((await service.isDailyCapReached(30)).data, isFalse);
+      });
+
+      test('cap 0 stays disabled even with planned lessons today', () async {
+        service.setDailyCapMinutes(0);
+        final planned = Session(
+          id: 'planned-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 480,
+          type: SessionType.tutoring,
+        );
+        await repository.save(planned.id, planned);
+
+        expect((await service.isDailyCapReached(480)).data, isFalse);
+      });
+
+      test("getRemainingDailyCapMinutes subtracts today's planned lessons",
+          () async {
+        service.setDailyCapMinutes(60);
+        final planned = Session(
+          id: 'planned-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 40,
+          type: SessionType.tutoring,
+        );
+        await repository.save(planned.id, planned);
+
+        expect((await service.getRemainingDailyCapMinutes()).data, 20);
+      });
     });
 
     group('today stats delegation', () {
