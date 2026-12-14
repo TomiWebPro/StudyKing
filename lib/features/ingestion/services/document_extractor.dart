@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
-import 'package:html/dom.dart' show Document, Element;
+import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
@@ -21,6 +21,51 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+
+/// Shared budget for file-driven ODT expansion (`text:s` space runs and
+/// `table:number-columns-repeated` cell copies). File-supplied counts are
+/// clamped to what fits in [remaining] instead of being allocated verbatim,
+/// so a few-KB `content.xml` cannot expand to ~100 MB before the per-source
+/// ceiling runs. [_remaining] is only ever decremented by bounded amounts,
+/// which keeps the arithmetic in [take] / [takeCopies] overflow-free even
+/// for counts near the 64-bit integer edge.
+class _OdtExpansionBudget {
+  int _remaining;
+  bool clamped = false;
+
+  _OdtExpansionBudget(this._remaining);
+
+  /// Grants up to [wanted] units, marking the budget [clamped] when the
+  /// request does not fit.
+  int take(int wanted) {
+    if (wanted <= 0) return 0;
+    if (wanted <= _remaining) {
+      _remaining -= wanted;
+      return wanted;
+    }
+    clamped = true;
+    final allowed = _remaining > 0 ? _remaining : 0;
+    _remaining = 0;
+    return allowed;
+  }
+
+  /// Grants up to [wanted] copies at [perCopyCost] units each, marking the
+  /// budget [clamped] when not all copies fit. Leftover units smaller than
+  /// one copy stay available for smaller expansions.
+  int takeCopies(int wanted, int perCopyCost) {
+    if (wanted <= 0) return 0;
+    final cost = perCopyCost > 0 ? perCopyCost : 1;
+    final affordable =
+        _remaining > 0 ? _remaining ~/ cost : 0;
+    if (wanted <= affordable) {
+      _remaining -= wanted * cost;
+      return wanted;
+    }
+    clamped = true;
+    _remaining -= affordable * cost;
+    return affordable;
+  }
+}
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -363,7 +408,16 @@ class DocumentExtractor {
             final extracted = pdfResult.fold(
               (data) {
                 if (data.text.isNotEmpty) {
-                  final chunks = _chunkContent(data.text);
+                  // Prefer per-page chunks so pageStart/pageEnd carry the
+                  // real PDF page numbers (page-range reads select on them);
+                  // fall back to plain paragraph chunking when the extractor
+                  // did not report pages.
+                  final pages = data.pages;
+                  final pageChunks = (pages == null || pages.isEmpty)
+                      ? const <SourceChunk>[]
+                      : _chunkPdfPages(pages);
+                  final chunks =
+                      pageChunks.isNotEmpty ? pageChunks : _chunkContent(data.text);
                   return ExtractionResult(
                     text: data.text,
                     extractionMethod: data.extractionMethod,
@@ -660,6 +714,49 @@ class DocumentExtractor {
     return chunks;
   }
 
+  /// Builds chunks from per-page PDF text, setting
+  /// [SourceChunk.pageStart]/[SourceChunk.pageEnd] to each chunk's source
+  /// page so page-range reads select by page rather than chunk index.
+  /// Blank pages yield no chunk; later pages keep their true page numbers.
+  /// Paragraphs larger than [maxCharsPerChunk] are hard-sliced, with every
+  /// slice carrying the same page span.
+  List<SourceChunk> _chunkPdfPages(List<PdfPageText> pages) {
+    final sorted = [...pages]
+      ..sort((a, b) => a.pageNumber.compareTo(b.pageNumber));
+    final chunks = <SourceChunk>[];
+    for (final page in sorted) {
+      final pageText = page.text.trim();
+      if (pageText.isEmpty) continue;
+      for (final rawPara in pageText.split(RegExp(r'\n\s*\n'))) {
+        final para = rawPara.trim();
+        if (para.isEmpty) continue;
+        if (para.length > maxCharsPerChunk) {
+          var start = 0;
+          while (start < para.length) {
+            final end = (start + maxCharsPerChunk).clamp(0, para.length);
+            chunks.add(SourceChunk(
+              chunkIndex: chunks.length,
+              pageStart: page.pageNumber,
+              pageEnd: page.pageNumber,
+              text: para.substring(start, end),
+              heading: start == 0 ? _detectHeading(para) : null,
+            ));
+            start = end;
+          }
+          continue;
+        }
+        chunks.add(SourceChunk(
+          chunkIndex: chunks.length,
+          pageStart: page.pageNumber,
+          pageEnd: page.pageNumber,
+          text: para,
+          heading: _detectHeading(para),
+        ));
+      }
+    }
+    return chunks;
+  }
+
   String? _detectHeading(String text) {
     for (final pattern in _headingPatterns) {
       final match = pattern.firstMatch(text);
@@ -779,6 +876,39 @@ class DocumentExtractor {
     'caption',
   };
 
+  /// Inline (phrasing-content) tags whose text is accumulated into the
+  /// surrounding loose-text block instead of opening a new block, so a
+  /// `<span>`/`<a>`/`<b>` wrapper inside a container does not lose its text.
+  static const _inlineTags = {
+    'a',
+    'abbr',
+    'b',
+    'bdi',
+    'bdo',
+    'cite',
+    'code',
+    'data',
+    'dfn',
+    'em',
+    'i',
+    'kbd',
+    'label',
+    'mark',
+    'q',
+    'ruby',
+    's',
+    'samp',
+    'small',
+    'span',
+    'strong',
+    'sub',
+    'sup',
+    'time',
+    'u',
+    'var',
+    'wbr',
+  };
+
   /// Returns the DOM node that most likely holds the article's main content.
   static Element _extractMainContentNode(Document doc) {
     for (final tag in _removeTags) {
@@ -827,18 +957,43 @@ class DocumentExtractor {
   static String _renderMainText(Element root) {
     final blocks = <String>[];
 
+    // Walk nodes in document order. Direct text-node children and inline
+    // wrappers of a non-terminal container accumulate into a loose-text
+    // block that is flushed before the next block element (or at the end
+    // of the container), so mixed content such as
+    // `<div>Intro text<p>Body</p></div>` keeps both parts instead of
+    // silently dropping the direct text.
     void collect(Element e) {
+      final loose = StringBuffer();
+
+      void flushLoose() {
+        final t = loose.toString().trim();
+        loose.clear();
+        if (t.isNotEmpty) blocks.add(t);
+      }
+
       for (final node in e.nodes) {
+        if (node is Text) {
+          loose.write(node.data);
+          continue;
+        }
         if (node is! Element) continue;
         final tag = node.localName?.toLowerCase();
         if (tag == null) continue;
         if (_terminalBlockTags.contains(tag)) {
+          flushLoose();
           final t = node.text.trim();
           if (t.isNotEmpty) blocks.add(t);
+        } else if (tag == 'br') {
+          flushLoose();
+        } else if (_inlineTags.contains(tag)) {
+          loose.write(node.text);
         } else {
+          flushLoose();
           collect(node);
         }
       }
+      flushLoose();
     }
 
     collect(root);
@@ -1441,6 +1596,11 @@ class DocumentExtractor {
       final document = XmlDocument.parse(utf8.decode(contentFile.content));
       final buffer = StringBuffer();
       final figures = <SourceFigure>[];
+      // One expansion budget for the whole file: file-driven space runs
+      // and repeated-cell copies stop expanding once it is spent, keeping
+      // the extracted text memory-bounded regardless of the counts in the
+      // file.
+      final budget = _OdtExpansionBudget(maxCharsPerSource);
 
       for (final paragraph in document.findAllElements('text:p')) {
         // Paragraphs inside table cells are rendered once by the table
@@ -1450,14 +1610,28 @@ class DocumentExtractor {
           _collectOdtParagraphFigures(archive, paragraph, figures);
           continue;
         }
-        _extractOdtParagraph(archive, paragraph, buffer, figures);
+        _extractOdtParagraph(archive, paragraph, buffer, figures, budget);
       }
 
       for (final table in document.findAllElements('table:table')) {
-        buffer.writeln(_extractOdtTable(table));
+        buffer.writeln(_extractOdtTable(table, budget));
       }
 
-      return (stripImagePlaceholders(buffer.toString().trim()), figures);
+      var text = stripImagePlaceholders(buffer.toString().trim());
+      if (budget.clamped) {
+        _logger.w(
+          'ODT repeated-element expansion clamped to the $maxCharsPerSource '
+          'character budget; content after the limit is dropped',
+        );
+        // The marker pushes the already budget-filling text over the
+        // per-source ceiling so the standard truncation path attaches its
+        // truncation note; it is itself cut off by that truncation. When
+        // the expansion was trimmed away (e.g. a space-only run) the
+        // marker remains as the visible explanation instead.
+        text = '$text\n[truncated: ODT repeated content exceeded the '
+            'size limit]';
+      }
+      return (text, figures);
     } catch (e) {
       _logger.w('ODT extraction failed: $e');
       return ('', const []);
@@ -1478,8 +1652,11 @@ class DocumentExtractor {
   /// Walks [paragraph]'s nodes in document order, writing bare text nodes
   /// verbatim and recursing into inline elements (`span`, `a`, …) so plain
   /// text and link text are not dropped. `text:s`/`text:tab`/
-  /// `text:line-break` map to space/tab/newline.
-  static String _odtParagraphText(XmlElement paragraph) {
+  /// `text:line-break` map to space/tab/newline. `text:s` runs are drawn
+  /// from [budget] so a huge `text:c` count cannot allocate unbounded
+  /// whitespace; plain text nodes are already materialised by the XML
+  /// parser and are written verbatim.
+  static String _odtParagraphText(XmlElement paragraph, _OdtExpansionBudget budget) {
     final buffer = StringBuffer();
 
     void writeNode(XmlNode node) {
@@ -1498,7 +1675,8 @@ class DocumentExtractor {
           case 's':
             final count =
                 int.tryParse(node.getAttribute('text:c') ?? '') ?? 1;
-            buffer.write(' ' * (count > 0 ? count : 1));
+            final allowed = budget.take(count > 0 ? count : 1);
+            if (allowed > 0) buffer.write(' ' * allowed);
             return;
           default:
             for (final child in node.nodes) {
@@ -1519,8 +1697,9 @@ class DocumentExtractor {
     XmlElement paragraph,
     StringBuffer buffer,
     List<SourceFigure> figures,
+    _OdtExpansionBudget budget,
   ) {
-    buffer.write(_odtParagraphText(paragraph));
+    buffer.write(_odtParagraphText(paragraph, budget));
     _collectOdtParagraphFigures(archive, paragraph, figures);
     buffer.writeln();
   }
@@ -1553,39 +1732,66 @@ class DocumentExtractor {
     }
   }
 
-  String _extractOdtTable(XmlElement table) {
-    final rows = <List<String>>[];
+  String _extractOdtTable(XmlElement table, _OdtExpansionBudget budget) {
+    // Rows are kept compact as (text, copies) pairs: expanding the repeats
+    // into one list entry per copy up front would allocate exactly the
+    // unbounded memory the budget exists to prevent. Each copy is charged
+    // its rendered width (text plus a ' | ' separator) against [budget];
+    // empty cells still cost their separator, so a huge repeat of empty
+    // padding cells is bounded too. Total copies across the table are
+    // therefore bounded by the budget, which also bounds [maxCols] and
+    // the separator line built from it.
+    final rows = <List<({String text, int copies})>>[];
+    var maxCols = 0;
     for (final row in table.findAllElements('table:table-row')) {
-      final cells = <String>[];
+      final cells = <({String text, int copies})>[];
+      var cols = 0;
       for (final cell in row.findAllElements('table:table-cell')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph));
+          cellText.write(_odtParagraphText(paragraph, budget));
         }
+        final text = cellText.toString();
         final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
-        for (var i = 0; i < repeat; i++) {
-          cells.add(cellText.toString());
+        final copies = budget.takeCopies(
+          repeat > 0 ? repeat : 0,
+          text.length + 3,
+        );
+        if (copies > 0) {
+          cells.add((text: text, copies: copies));
+          cols += copies;
         }
       }
+      if (cols > maxCols) maxCols = cols;
       rows.add(cells);
     }
 
     if (rows.isEmpty) return '';
 
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+    List<String> expand(List<({String text, int copies})> row) {
+      final expanded = <String>[];
+      for (final cell in row) {
+        for (var i = 0; i < cell.copies; i++) {
+          expanded.add(cell.text);
+        }
+      }
+      return expanded;
     }
 
+    final buffer = StringBuffer();
+    buffer.writeln('| ${expand(rows[0]).join(' | ')} |');
+    buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+
     for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
+      final expanded = expand(rows[i]);
+      // Padding charges the same budget, so one wide row cannot multiply
+      // into unbounded padding on every following row.
+      final padCopies =
+          budget.takeCopies(maxCols - expanded.length, 3);
+      for (var j = 0; j < padCopies; j++) {
+        expanded.add('');
       }
-      buffer.writeln('| ${row.join(' | ')} |');
+      buffer.writeln('| ${expanded.join(' | ')} |');
     }
 
     return buffer.toString();
