@@ -145,7 +145,13 @@ class ReadSourceContentTool extends AgentTool {
     // requested range. When per-page info is absent, fall back to chunk index.
     final startPage = AgentTool.intArg(args, 'startPage');
     final endPage = AgentTool.intArg(args, 'endPage');
-    final maxChunks = AgentTool.intArg(args, 'maxChunks') ?? 20;
+    final maxChunks = AgentTool.boundedIntArg(
+      args,
+      'maxChunks',
+      fallback: 20,
+      min: 1,
+      max: 100,
+    );
 
     Iterable<SourceChunk> filtered = chunks;
     if (startPage != null || endPage != null) {
@@ -154,8 +160,9 @@ class ReadSourceContentTool extends AgentTool {
       filtered = chunks.where((c) => _pageOverlapsRange(c, start, end));
     }
 
+    final matched = filtered.length;
     final selected = filtered.take(maxChunks).toList();
-    return _buildReadResult(source, selected);
+    return _buildReadResult(source, selected, totalMatched: matched);
   }
 
   /// True when the chunk's page span overlaps [start, end] (1-based inclusive).
@@ -167,9 +174,12 @@ class ReadSourceContentTool extends AgentTool {
 
   Map<String, dynamic> _buildReadResult(
     Source source,
-    List<SourceChunk> chunks,
-  ) {
+    List<SourceChunk> chunks, {
+    int? totalMatched,
+  }) {
     final pageCount = source.pageCount;
+    final matched = totalMatched ?? chunks.length;
+    final truncated = matched > chunks.length;
     return {
       'success': true,
       'sourceId': source.id,
@@ -180,6 +190,12 @@ class ReadSourceContentTool extends AgentTool {
       'status': source.processingStatus,
       if (pageCount != null) 'pageCount': pageCount,
       'chunkCount': chunks.length,
+      'totalMatched': matched,
+      'truncated': truncated,
+      if (truncated)
+        'hint': 'Read truncated at maxChunks: request the next page '
+            'range (or a higher maxChunks) to read the remaining '
+            '$matched matched chunks.',
       'chunks': chunks.map(_chunkEntry).toList(),
     };
   }
