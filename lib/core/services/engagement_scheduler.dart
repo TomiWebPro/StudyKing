@@ -130,6 +130,12 @@ class EngagementScheduler {
   /// restarted app does not re-send the same week's digest on every launch.
   static const String _weeklyDigestLastSentKey = 'weekly_digest_last_sent';
 
+  /// Settings-box key holding the ISO timestamp of the last scheduler
+  /// activity. Refreshed by the daily/evening checks (not only at
+  /// startup) so a long-running app does not report its whole uptime
+  /// as absence on the next launch.
+  static const String _schedulerLastRunKey = 'scheduler_last_run';
+
   /// In-memory mirror of [_weeklyDigestLastSentKey], also used as the baseline
   /// when Hive is unavailable (e.g. unit tests without a settings box).
   DateTime? _lastWeeklyDigestSentAt;
@@ -266,9 +272,23 @@ class EngagementScheduler {
     }
   }
 
+  /// Advances the `scheduler_last_run` marker to now, so the next
+  /// launch measures absence from the last activity (daily/evening
+  /// check or startup), not from the last time the app was launched.
+  Future<void> _persistSchedulerLastRun() async {
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(_schedulerLastRunKey, _clock.now().toIso8601String());
+    } catch (e) {
+      _logger.w('Failed to persist scheduler_last_run marker: $e');
+    }
+  }
+
   Future<void> _backfillMissedChecks() async {
     try {
-      final schedulerBoxKey = 'scheduler_last_run';
+      final schedulerBoxKey = _schedulerLastRunKey;
       Box? schedulerBox;
       if (Hive.isBoxOpen(HiveBoxNames.settings)) {
         schedulerBox = Hive.box(HiveBoxNames.settings);
@@ -345,6 +365,10 @@ class EngagementScheduler {
     if (frequencyDays == 0) return;
     try {
       final result = await mentorService.checkWellbeingAndGenerateNudges();
+      if (result.isFailure) {
+        _logger.w('Failed to load mentor nudges: ${result.error}');
+        return;
+      }
       final nudges = result.data ?? [];
       if (nudges.isNotEmpty) {
         final notifResult = await _notificationService.showMentorMessage(
@@ -379,6 +403,7 @@ class EngagementScheduler {
   /// check instead. Also invoked by the morning timer.
   Future<Result<void>> runMorningChecksNow() async {
     try {
+      await _persistSchedulerLastRun();
       await _sendRevisionNudges(_config.studentId);
       await _sendPlanAdjustmentNudges(_config.studentId);
       await _sendWeakTopicNudges(_config.studentId);
@@ -398,6 +423,7 @@ class EngagementScheduler {
   /// the evening timer.
   Future<Result<void>> runEveningChecksNow() async {
     try {
+      await _persistSchedulerLastRun();
       await _sendOverworkNudges(_config.studentId);
       return Result.success(null);
     } catch (e) {
@@ -526,6 +552,10 @@ class EngagementScheduler {
     }
     try {
       final nudgesResult = await getOverworkNudge(studentId);
+      if (nudgesResult.isFailure) {
+        _logger.w('Failed to load overwork nudges: ${nudgesResult.error}');
+        return;
+      }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
@@ -553,6 +583,10 @@ class EngagementScheduler {
     }
     try {
       final nudgesResult = await getRevisionNudges(studentId);
+      if (nudgesResult.isFailure) {
+        _logger.w('Failed to load revision nudges: ${nudgesResult.error}');
+        return;
+      }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
@@ -561,7 +595,7 @@ class EngagementScheduler {
           continue;
         }
         if (nudge.topicId != null) {
-          final days = _extractInt(nudge.message) ?? 3;
+          final days = nudge.dayCount ?? 3;
           final notifResult = await _notificationService.showRevisionNudge(
             id: _notificationIdCounter++,
             topicName: nudge.topicId!,
@@ -584,6 +618,10 @@ class EngagementScheduler {
     }
     try {
       final nudgesResult = await getPlanAdjustmentNudge(studentId);
+      if (nudgesResult.isFailure) {
+        _logger.w('Failed to load plan adjustment nudges: ${nudgesResult.error}');
+        return;
+      }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
@@ -591,7 +629,7 @@ class EngagementScheduler {
           _logger.w('Failed to persist plan adjustment nudge', createResult.error);
           continue;
         }
-        final days = _extractInt(nudge.message) ?? 3;
+        final days = nudge.dayCount ?? 3;
         final notifResult = await _notificationService.showPlanAdjustmentSuggestion(
           id: _notificationIdCounter++,
           consecutiveLowDays: days,
@@ -612,6 +650,10 @@ class EngagementScheduler {
     }
     try {
       final weakResult = await _masteryService.getWeakTopics(studentId);
+      if (weakResult.isFailure) {
+        _logger.w('Failed to load weak topics for nudge: ${weakResult.error}');
+        return;
+      }
       if (weakResult.isSuccess && weakResult.data!.isNotEmpty) {
         final notifResult = await _notificationService.showLowMasteryWarning(
           id: _notificationIdCounter++,
@@ -631,6 +673,10 @@ class EngagementScheduler {
     if (orchestrator == null) return;
     try {
       final deviation = await orchestrator.checkAdherence(studentId);
+      if (deviation.isFailure) {
+        _logger.w('Failed to check plan adherence: ${deviation.error}');
+        return;
+      }
       if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
         final createResult = await _nudgeRepository.create(EngagementNudgeModel(
           id: 'adp_reg_${DateTime.now().millisecondsSinceEpoch}_$studentId',
@@ -655,7 +701,10 @@ class EngagementScheduler {
     if (sessionRepo == null) return;
     try {
       final allResult = await sessionRepo.getAll();
-      if (allResult.isFailure) return;
+      if (allResult.isFailure) {
+        _logger.w('Failed to load sessions for stale-session finalization: ${allResult.error}');
+        return;
+      }
       final sessions = allResult.data ?? [];
       final now = DateTime.now();
       final cutoff = now.subtract(const Duration(hours: 24));
@@ -692,11 +741,6 @@ class EngagementScheduler {
     }
   }
 
-  int? _extractInt(String message) {
-    final match = RegExp(r'(\d+)').firstMatch(message);
-    return match != null ? int.parse(match.group(1)!) : null;
-  }
-
   Future<Result<List<EngagementNudgeModel>>> getOverworkNudge(String studentId) async {
     try {
       // The overwork signal must be TODAY's study time only. The all-time
@@ -707,11 +751,13 @@ class EngagementScheduler {
       final sessionRepo = _sessionRepository;
       if (sessionRepo != null) {
         final todayMsResult = await sessionRepo.getTodayDurationMs();
-        if (todayMsResult.isSuccess) {
-          todayHours = (todayMsResult.data ?? 0) / 3600000;
-        } else {
+        if (todayMsResult.isFailure) {
           _logger.w('Failed to get today study duration for overwork nudge: ${todayMsResult.error}');
+          return Result.failure(
+            todayMsResult.error ?? 'Failed to get today study duration for overwork nudge',
+          );
         }
+        todayHours = (todayMsResult.data ?? 0) / 3600000;
       }
 
       if (todayHours > Timeouts.overworkThresholdHours) {
@@ -738,6 +784,12 @@ class EngagementScheduler {
       final nudges = <EngagementNudgeModel>[];
       final now = _clock.now();
       final weakResult = await _masteryService.getTopicsNeedingReview(studentId);
+      if (weakResult.isFailure) {
+        _logger.w('Failed to load topics needing review for revision nudges: ${weakResult.error}');
+        return Result.failure(
+          weakResult.error ?? 'Failed to load topics needing review for revision nudges',
+        );
+      }
       if (weakResult.isSuccess) {
         for (var i = 0; i < weakResult.data!.length; i++) {
           final state = weakResult.data![i];
@@ -757,6 +809,7 @@ class EngagementScheduler {
               message: _l10n.nudgeRevision(daysSince, state.topicId),
               severity: daysSince >= 7 ? NudgeSeverity.high.name : NudgeSeverity.low.name,
               topicId: state.topicId,
+              dayCount: daysSince,
             ));
           }
         }
@@ -772,6 +825,12 @@ class EngagementScheduler {
     try {
       final nudges = <EngagementNudgeModel>[];
       final consecutiveLowResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      if (consecutiveLowResult.isFailure) {
+        _logger.w('Failed to load consecutive low-adherence days for plan adjustment nudge: ${consecutiveLowResult.error}');
+        return Result.failure(
+          consecutiveLowResult.error ?? 'Failed to load consecutive low-adherence days for plan adjustment nudge',
+        );
+      }
       final consecutiveLow = consecutiveLowResult.data ?? 0;
       if (consecutiveLow >= 3) {
         nudges.add(EngagementNudgeModel(
@@ -780,6 +839,7 @@ class EngagementScheduler {
           nudgeType: NudgeType.planAdjustment.name,
           message: _l10n.nudgePlanAdjustment(consecutiveLow),
           severity: NudgeSeverity.medium.name,
+          dayCount: consecutiveLow,
         ));
       }
       return Result.success(nudges);
