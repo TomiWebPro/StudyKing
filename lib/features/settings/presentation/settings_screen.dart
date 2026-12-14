@@ -2238,11 +2238,37 @@ class _PrepBudgetSection extends ConsumerWidget {
     final budget = ref.watch(prepBudgetSettingsProvider);
     final service = ref.watch(prepBudgetServiceProvider);
     final controller = ref.read(prepBudgetSettingsProvider.notifier);
+    // A failed persisted-budget load must be visible (with retry), never
+    // silently replaced by permissive defaults — while it is showing, the
+    // budget above stays in its fail-closed/last-known state (issue #1068).
+    final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
+        controller.loadError;
+
+    final loadErrorBanner = loadError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(l10n.somethingWentWrong)),
+                TextButton(
+                  onPressed: controller.reload,
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          );
 
     if (!budget.enabled) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          loadErrorBanner,
           SwitchListTile(
             secondary: const Icon(Icons.account_tree),
             title: Text(l10n.prepareWhileAway),
@@ -2269,6 +2295,7 @@ class _PrepBudgetSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        loadErrorBanner,
         SwitchListTile(
           secondary: const Icon(Icons.account_tree),
           title: Text(l10n.prepareWhileAway),
