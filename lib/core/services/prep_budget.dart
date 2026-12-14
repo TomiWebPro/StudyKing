@@ -57,10 +57,21 @@ enum PrepCategory {
 ///
 /// Holds per-category token caps plus an enabled switch ("Prepare while I'm
 /// away" master toggle). Caps are absolute token amounts; the Settings
-/// surface is expected to present them as percentages of a rolling budget
-/// and persist student edits. [PrepBudget.defaults] encodes the §4.2 split
-/// (PDF→KB 40%, Q-bank 30%, lesson prep 20%, embeddings 10%) normalised to
-/// a 500 000-token budget.
+/// surface presents them as percentages of a rolling budget and persists
+/// student edits.
+///
+/// The caps are a *partition* of one budget, not independent allowances
+/// (issue #1041): every category — including the [PrepCategory.background]
+/// catch-all — counts toward [referenceTotalTokens], so the caps always sum
+/// to at most that reference and their percentages can never exceed 100% in
+/// total. [withPercent], the settings controller's cap setters,
+/// [clampedToReferenceBudget] (applied by the repository on load/save) and
+/// the aggregate check in [canSpend] all enforce the partition, and the
+/// Settings surface shows the total allocated share. [PrepBudget.defaults]
+/// keeps the §4.2 vision ratio for the four named categories
+/// (PDF→KB : Q-bank : lesson prep : embeddings = 40:30:20:10) scaled to a
+/// 90% share, with background taking the remaining 10%, so the defaults sum
+/// to exactly the 500 000-token reference (36/27/18/9/10%).
 ///
 /// Also holds quiet-hours configuration: when [quietHoursStart] and
 /// [quietHoursEnd] are both set, the [IdleExecutor] defers heavy prep tasks
@@ -97,16 +108,19 @@ class PrepBudget {
     this.disabledSubjects = const {},
   });
 
-  /// Vision-default caps: 40% / 30% / 20% / 10% of a 500k-token budget, plus
-  /// a 50k background bucket. Quiet hours and per-subject opt-in are null/empty
-  /// by default (student must configure them).
+  /// Default caps: the four vision categories keep their §4.2 relative
+  /// split (40:30:20:10) scaled to 90% of the 500k reference, and the
+  /// background catch-all takes the remaining 10% *inside* the same
+  /// reference (issue #1041) — 36/27/18/9/10%, summing to exactly 500k.
+  /// Quiet hours and per-subject opt-in are null/empty by default (student
+  /// must configure them).
   static const PrepBudget defaults = PrepBudget(
     enabled: true,
     caps: {
-      PrepCategory.pdfIngestion: 200000,
-      PrepCategory.questionVariants: 150000,
-      PrepCategory.lessonPrep: 100000,
-      PrepCategory.embeddings: 50000,
+      PrepCategory.pdfIngestion: 180000,
+      PrepCategory.questionVariants: 135000,
+      PrepCategory.lessonPrep: 90000,
+      PrepCategory.embeddings: 45000,
       PrepCategory.background: 50000,
     },
     quietHoursStart: null,
@@ -166,6 +180,69 @@ class PrepBudget {
   /// percentage of a known whole.
   static const int referenceTotalTokens = 500000;
 
+  /// Sum of all per-category caps (negative caps count as zero). Under the
+  /// partition invariant (issue #1041) this never exceeds
+  /// [referenceTotalTokens] for budgets written through the enforcing
+  /// paths; legacy/raw-constructed budgets may exceed it until clamped via
+  /// [clampedToReferenceBudget].
+  int get totalCappedTokens {
+    var total = 0;
+    for (final category in PrepCategory.values) {
+      final cap = caps[category] ?? 0;
+      if (cap > 0) total += cap;
+    }
+    return total;
+  }
+
+  /// Total allocated share, as a percentage of [referenceTotalTokens]
+  /// (0–100 for partition-valid budgets). Shown in Settings so the student
+  /// sees the whole budget is one 500k pot, not five independent ones.
+  int get totalPercentAllocated =>
+      ((totalCappedTokens / referenceTotalTokens) * 100).round();
+
+  /// Tokens [category] may still be raised by before the caps would exceed
+  /// [referenceTotalTokens] (issue #1041 partition room). Zero when the
+  /// other categories already consume the whole reference.
+  int roomForCategory(PrepCategory category) {
+    var others = 0;
+    for (final c in PrepCategory.values) {
+      if (c == category) continue;
+      final cap = caps[c] ?? 0;
+      if (cap > 0) others += cap;
+    }
+    final room = referenceTotalTokens - others;
+    return room > 0 ? room : 0;
+  }
+
+  /// A copy whose caps satisfy the partition invariant: every cap is
+  /// clamped to at least zero and proportionally scaled down (preserving
+  /// their relative sizes) when they sum to more than
+  /// [referenceTotalTokens]. Returns `this` unchanged when the budget is
+  /// already valid, so callers can detect normalization with [identical].
+  /// Applied by the repository on load/save so legacy persisted budgets
+  /// (whose caps could sum to 550k) are brought inside the reference.
+  PrepBudget clampedToReferenceBudget() {
+    var hasNegative = false;
+    var total = 0;
+    for (final category in PrepCategory.values) {
+      final cap = caps[category] ?? 0;
+      if (cap < 0) hasNegative = true;
+      if (cap > 0) total += cap;
+    }
+    if (!hasNegative && total <= referenceTotalTokens) return this;
+    if (total <= 0) {
+      return copyWith(caps: {
+        for (final c in PrepCategory.values) c: 0,
+      });
+    }
+    return copyWith(caps: {
+      for (final c in PrepCategory.values)
+        c: (caps[c] ?? 0) > 0
+            ? ((caps[c]! * referenceTotalTokens) ~/ total)
+            : 0,
+    });
+  }
+
   /// Percentage of [referenceTotalTokens] allocated to [category] (0–100).
   int percentFor(PrepCategory category) {
     final cap = caps[category] ?? 0;
@@ -173,10 +250,14 @@ class PrepBudget {
   }
 
   /// A copy with the cap for [category] set to the token amount implied by
-  /// [percent] of [referenceTotalTokens] (clamped to 0–100).
+  /// [percent] of [referenceTotalTokens] (clamped to 0–100), further
+  /// clamped to the partition room left by the other categories so the
+  /// summed percentages can never exceed 100% (issue #1041).
   PrepBudget withPercent(PrepCategory category, int percent) {
     final clamped = percent.clamp(0, 100);
-    final cap = (clamped / 100 * referenceTotalTokens).round();
+    final requested = (clamped / 100 * referenceTotalTokens).round();
+    final room = roomForCategory(category);
+    final cap = requested > room ? room : requested;
     return copyWith(caps: {
       for (final c in PrepCategory.values) c: c == category ? cap : (caps[c] ?? 0),
     });
@@ -193,6 +274,11 @@ class PrepBudget {
 
   /// Whether [tokens] more may be spent in [category] without exceeding its
   /// cap. Denied entirely when the budget is disabled (master switch off).
+  ///
+  /// Also enforces the aggregate partition (issue #1041): the spend must
+  /// fit inside [referenceTotalTokens] across *all* categories, so a legacy
+  /// over-allocated budget (caps summing past the reference) still cannot
+  /// authorize more than the intended total.
   bool canSpend(
     PrepCategory category,
     int tokens,
@@ -200,6 +286,14 @@ class PrepBudget {
   ) {
     if (!enabled) return false;
     if (tokens < 0) return false;
+    if (tokens > 0) {
+      var totalSpent = 0;
+      for (final c in PrepCategory.values) {
+        final spent = spentByCategory[c.taskTypeKey] ?? 0;
+        if (spent > 0) totalSpent += spent;
+      }
+      if (tokens > referenceTotalTokens - totalSpent) return false;
+    }
     return remainingFor(category, spentByCategory) >= tokens;
   }
 }

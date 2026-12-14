@@ -11145,6 +11145,12 @@ abstract class AppLocalizations {
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
 
+  /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
+  ///
+  /// In en, this message translates to:
+  /// **'Total allocated: {percent}% of the preparation budget'**
+  String prepBudgetTotalShare(int percent);
+
   /// Section title listing off-period prep jobs that are waiting to run
   ///
   /// In en, this message translates to:

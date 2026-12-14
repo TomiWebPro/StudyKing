@@ -312,6 +312,11 @@ void main() {
       Hive.init(hivePath);
       await Hive.openBox(HiveBoxNames.idleTasks);
       await Hive.box(HiveBoxNames.idleTasks).clear();
+      // AgentFactory.create now also opens agent memory in production
+      // wiring (issue #1038); pre-open it plaintext like idleTasks so the
+      // factory init is clean in construction tests.
+      await Hive.openBox(HiveBoxNames.agentMemory);
+      await Hive.box(HiveBoxNames.agentMemory).clear();
     });
 
     tearDown(() async {
@@ -365,19 +370,23 @@ void main() {
       expect(agent.idleExecutor.hasPendingTasks, isFalse);
     });
 
-    test('initMemory opens the store so writes persist (issue #384)', () async {
-      await Hive.openBox(HiveBoxNames.agentMemory);
+    test(
+        'create initializes agent memory in production wiring so facts '
+        'persist without an explicit initMemory call (issue #1038)',
+        () async {
       final agent = AgentFactory.create(
         llmService: _FakeLlmService(),
         modelId: 'gpt-4',
         studentId: 'student1',
       );
 
-      // Before init, writes fail loudly instead of vanishing.
-      expect((await agent.rememberFact('color', 'red')).isFailure, isTrue);
+      // No test-side initMemory(): the factory must have started the open.
+      // Awaiting memoryInitComplete joins that production init; if create()
+      // stopped initializing memory, the store stays uninitialized and the
+      // remember/recall assertions below fail (fix-proving).
+      await agent.memoryInitComplete;
 
-      await agent.initMemory();
-
+      expect(agent.memory.isInitialized, isTrue);
       final result = await agent.rememberFact('color', 'red');
       expect(result.isSuccess, isTrue);
       expect(agent.recallFact('color'), 'red');

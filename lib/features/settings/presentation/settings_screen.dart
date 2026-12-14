@@ -2287,6 +2287,21 @@ class _PrepBudgetSection extends ConsumerWidget {
               onPercentChanged: (value) =>
                   controller.setCategoryPercent(category, value),
             )),
+        // The five caps partition one reference budget (issue #1041), so
+        // show the total allocated share next to the per-category sliders:
+        // raising one category can only spend share the others leave free.
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              l10n.prepBudgetTotalShare(budget.totalPercentAllocated),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+        ),
         const SizedBox(height: 8),
         _QuietHoursSection(
           budget: budget,

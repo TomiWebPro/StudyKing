@@ -158,16 +158,29 @@ class LlmTaskManager {
     }
   }
 
+  /// Test seam: injects the backing box directly (a hand-written fake with
+  /// a gated `put`) so a save can be held mid-flight while the live task
+  /// list is mutated, proving the save writes its snapshot (issue #1037).
+  @visibleForTesting
+  set boxForTesting(Box<dynamic> box) => _box = box;
+
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
     try {
+      // Snapshot before the first await (issue #1037): createTask/startTask/
+      // completeTask mutate _tasks synchronously while this save is
+      // suspended on a Hive write, and iterating the live list across those
+      // awaits threw ConcurrentModificationError, aborting the save with a
+      // partially written box. The chained follow-up save still persists
+      // the newer state afterwards.
+      final snapshot = List<LlmTask>.of(_tasks);
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // tasks or leaves stale ones behind for the next init().
       await box.clear();
-      for (final task in _tasks) {
+      for (final task in snapshot) {
         await box.put(task.id, task.toJson());
       }
     } catch (e) {

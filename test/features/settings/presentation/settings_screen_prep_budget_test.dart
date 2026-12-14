@@ -115,33 +115,50 @@ void main() {
       expect(find.text('Background tasks'), findsOneWidget);
     });
 
-    testWidgets('shows default 40% for PDF ingestion category', (tester) async {
+    // Issue #1041: the five default caps partition the 500k reference, so
+    // their slider percentages are 36/27/18/9/10 and sum to exactly 100%.
+    testWidgets('shows default 36% for PDF ingestion category', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
-      expect(find.text('40%'), findsWidgets);
+      expect(find.text('36%'), findsWidgets);
     });
 
-    testWidgets('shows default 30% for question variants', (tester) async {
+    testWidgets('shows default 27% for question variants', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Question bank expansion'));
-      expect(find.text('30%'), findsWidgets);
+      expect(find.text('27%'), findsWidgets);
     });
 
-    testWidgets('shows default 20% for lesson prep', (tester) async {
+    testWidgets('shows default 18% for lesson prep', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Lesson preparation'));
-      expect(find.text('20%'), findsWidgets);
+      expect(find.text('18%'), findsWidgets);
     });
 
-    testWidgets('shows default 10% for embeddings and background',
+    testWidgets('shows default 9% for embeddings and 10% for background',
         (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Embeddings'));
+      expect(find.text('9%'), findsWidgets);
       expect(find.text('10%'), findsWidgets);
+    });
+
+    testWidgets('shows total allocated share of the one reference budget',
+        (tester) async {
+      await pumpWithSettings(tester);
+
+      await scrollToWidget(tester, find.text('Background tasks'));
+      expect(
+        find.text('Total allocated: 100% of the preparation budget'),
+        findsOneWidget,
+        reason:
+            'the caps partition one budget (issue #1041), so the total '
+            'share is shown next to the per-category sliders',
+      );
     });
 
     testWidgets('shows sliders for each category', (tester) async {
@@ -185,11 +202,11 @@ void main() {
       );
 
       // The default caps should show token counts
-      // PDF: 200K cap
+      // PDF: 180K cap
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
-      expect(find.textContaining('200K'), findsWidgets);
-      // Question: 150K cap
-      expect(find.textContaining('150K'), findsWidgets);
+      expect(find.textContaining('180K'), findsWidgets);
+      // Question: 135K cap
+      expect(find.textContaining('135K'), findsWidgets);
     });
 
     testWidgets('shows live counters from usage meter', (tester) async {
