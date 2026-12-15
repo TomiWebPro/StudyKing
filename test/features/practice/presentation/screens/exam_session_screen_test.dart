@@ -179,7 +179,6 @@ class _PendingMasteryRecorder extends MasteryRecorder {
     attemptRepo: AttemptRepository(),
     masteryGraphService: MasteryGraphService(),
     srEngine: SpacedRepetitionEngine(),
-    questionMasteryRepo: QuestionMasteryStateRepository(),
     questionRepo: QuestionRepository(),
   );
 
