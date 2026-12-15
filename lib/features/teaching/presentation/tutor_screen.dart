@@ -90,6 +90,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _initError = false;
   String? _retryMessage;
 
+  /// Message ids already rated via thumbs feedback in this lesson; repeat
+  /// taps are ignored so each message stores exactly one feedback row
+  /// (#1749).
+  final Set<String> _ratedMessageIds = {};
+
   /// Screen-level message list that mirrors the manager history plus a
   /// streaming tutor placeholder, so replies render progressively while the
   /// LLM stream is still open (the manager only persists the assistant
@@ -172,6 +177,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _displayMessages = [];
           _elapsedMinutes = 0;
           _lessonPlan = null;
+          // Clean retry state: a leftover retry banner or slides view from
+          // the failed attempt must not survive into the new lesson (#1748).
+          _retryMessage = null;
+          _showSlides = false;
+          _ratedMessageIds.clear();
         });
       }
       final l10n = AppLocalizations.of(context)!;
@@ -215,6 +225,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
+          // Start every lesson with a clean retry/slides state (#1748).
+          _retryMessage = null;
+          _showSlides = false;
+          _ratedMessageIds.clear();
         });
 
         _sendInitialGreeting();
@@ -280,7 +294,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // the practice screen "Ask Tutor" button), deliver it as the first user
     // message so the tutor explains the question instead of asking the student
     // to re-describe it.
-    if (mounted && widget.initialPrompt != null && _manager != null) {
+    if (mounted &&
+        !_initError &&
+        widget.initialPrompt != null &&
+        _manager != null) {
       await _sendText(widget.initialPrompt!);
     }
   }
@@ -1265,6 +1282,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   ) async {
     final manager = _manager;
     if (manager == null || message.id.isEmpty) return;
+    // One rating per message: ignore repeat taps (including a rapid
+    // double-tap while the first submit is still in flight, since the id
+    // is recorded synchronously before the await) (#1749).
+    if (_ratedMessageIds.contains(message.id)) return;
+    _ratedMessageIds.add(message.id);
     final l10n = AppLocalizations.of(context);
     try {
       final repo = ref.read(lessonFeedbackRepositoryProvider);
@@ -1274,17 +1296,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         messageId: message.id,
         sentiment: sentiment.name,
       );
-      if (result.isFailure && mounted && l10n != null) {
-        _logger.w('Failed to submit message feedback: ${result.error}');
-      } else if (mounted && l10n != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.feedbackThanks),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+      if (result.isFailure) {
+        // Not rated after all: allow the student to try again.
+        _ratedMessageIds.remove(message.id);
+        if (mounted && l10n != null) {
+          _logger.w('Failed to submit message feedback: ${result.error}');
+        }
+      } else if (mounted) {
+        // Rebuild so the thumbs callbacks for this message null out.
+        setState(() {});
+        if (l10n != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.feedbackThanks),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
       }
     } catch (e) {
+      _ratedMessageIds.remove(message.id);
       _logger.w('Unexpected error submitting message feedback', e);
     }
   }
@@ -1326,10 +1357,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                       .read(voiceServiceProvider)
                       .speak(msg.content, localeName: l10n.localeName)
                 : null,
-            onThumbsUp: isTutor && !msg.isStreaming
+            onThumbsUp:
+                isTutor &&
+                    !msg.isStreaming &&
+                    !_ratedMessageIds.contains(msg.id)
                 ? () => _submitMessageFeedback(msg, FeedbackSentiment.positive)
                 : null,
-            onThumbsDown: isTutor && !msg.isStreaming
+            onThumbsDown:
+                isTutor &&
+                    !msg.isStreaming &&
+                    !_ratedMessageIds.contains(msg.id)
                 ? () => _submitMessageFeedback(msg, FeedbackSentiment.negative)
                 : null,
           );

@@ -82,8 +82,13 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
     return Result.success(null);
   }
 
+  bool shouldFailGetStudentSessions = false;
+
   @override
   Future<Result<List<TutorSession>>> getStudentSessions(String studentId) async {
+    if (shouldFailGetStudentSessions) {
+      return Result.failure('Simulated lesson history read failure');
+    }
     return Result.success(_sessions.where((s) => s.studentId == studentId).toList());
   }
 
@@ -217,6 +222,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
   int getWeakTopicsCallCount = 0;
   String? lastGetWeakTopicsStudentId;
   bool shouldFailRecordAttempt = false;
+  bool shouldFailWeakTopics = false;
 
   FakeMasteryGraphService();
 
@@ -227,6 +233,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
   }) async {
     getWeakTopicsCallCount++;
     lastGetWeakTopicsStudentId = studentId;
+    if (shouldFailWeakTopics) {
+      return Result.failure('Simulated weak topics read failure');
+    }
     return Result.success(List<MasteryState>.from(weakTopicsToReturn));
   }
 
@@ -377,6 +386,7 @@ class FakeLearningMethodAnalyticsService
 /// [ConversationManager] (teaching-syllabus-context solidification).
 class FakePlannerService extends PlannerService {
   PersonalLearningPlan? plan;
+  bool shouldFailLoadExistingPlan = false;
 
   FakePlannerService([this.plan])
       : super(
@@ -385,8 +395,12 @@ class FakePlannerService extends PlannerService {
         );
 
   @override
-  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
-      Result.success(plan);
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    if (shouldFailLoadExistingPlan) {
+      return Result.failure('Simulated plan read failure');
+    }
+    return Result.success(plan);
+  }
 }
 
 class FixedClock extends Clock {
@@ -1327,6 +1341,91 @@ void main() {
         );
 
         expect(manager.masteryContext, isNull);
+      });
+
+      group('context read failures are logged, not masked (#1747)', () {
+        TutorService serviceWithPlanner(FakePlannerService planner) {
+          return TutorService(
+            database: database,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            planOrchestrator: FakePlanAdherenceOrchestrator(),
+            plannerService: planner,
+          );
+        }
+
+        Future<({List<String> logs, dynamic manager})> startCapturingLogs(
+          TutorService service,
+        ) async {
+          final logs = <String>[];
+          final originalDebugPrint = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          try {
+            final manager = await service.startLesson(
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'topic-1',
+              topicTitle: 'Algebra',
+              durationMinutes: 45,
+              localeName: 'en',
+            );
+            return (logs: logs, manager: manager);
+          } finally {
+            debugPrint = originalDebugPrint;
+          }
+        }
+
+        test('failing getWeakTopics read is logged and degrades to no context',
+            () async {
+          masteryService.shouldFailWeakTopics = true;
+          final result = await startCapturingLogs(
+            serviceWithPlanner(FakePlannerService()),
+          );
+          expect(
+            result.logs.join('\n'),
+            contains('Failed to load weak topics for mastery context'),
+          );
+          expect(result.manager.masteryContext, isNull);
+        });
+
+        test('failing lesson history read is logged', () async {
+          tutorSessionRepo.shouldFailGetStudentSessions = true;
+          final result = await startCapturingLogs(
+            serviceWithPlanner(FakePlannerService()),
+          );
+          final joined = result.logs.join('\n');
+          expect(
+            joined,
+            contains('Failed to load lesson history for mastery context'),
+          );
+          expect(result.manager.masteryContext, isNull);
+        });
+
+        test('failing loadExistingPlan is logged and syllabi degrade to empty',
+            () async {
+          final planner = FakePlannerService()..shouldFailLoadExistingPlan = true;
+          final result = await startCapturingLogs(serviceWithPlanner(planner));
+          expect(
+            result.logs.join('\n'),
+            contains('Failed to load existing plan for syllabus switching'),
+          );
+          expect(result.manager.availableSyllabi, isEmpty);
+        });
+
+        test('success with empty data produces no context and no failure log',
+            () async {
+          final result = await startCapturingLogs(tutorService);
+          final joined = result.logs.join('\n');
+          expect(joined, isNot(contains('Failed to load weak topics')));
+          expect(joined, isNot(contains('Failed to load lesson history')));
+          expect(result.manager.masteryContext, isNull);
+        });
       });
 
       test('forwards planner syllabus goals to ConversationManager', () async {
