@@ -138,6 +138,8 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   final Map<String, TopicDependency> _storage = {};
 
   void seed(TopicDependency dep) => _storage[dep.topicId] = dep;
+  TopicDependency? stored(String topicId) => _storage[topicId];
+  bool hasRow(String topicId) => _storage.containsKey(topicId);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -749,6 +751,167 @@ void main() {
       final t2 = await fakeTopicRepo.get('t-2');
       expect(t1.data?.sortOrder, 0);
       expect(t2.data?.sortOrder, 0);
+    });
+
+    testWidgets('loads topics sorted by sortOrder (#716)', (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 2,
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 0,
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 1,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      final geometryY = tester.getTopLeft(find.text('Geometry')).dy;
+      final calculusY = tester.getTopLeft(find.text('Calculus')).dy;
+      final algebraY = tester.getTopLeft(find.text('Algebra')).dy;
+      expect(geometryY, lessThan(calculusY));
+      expect(calculusY, lessThan(algebraY));
+    });
+
+    testWidgets('reorder persists per-parent sortOrder and survives reload (#716)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 'p-1',
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // Drag the last topic (Calculus, parentless) to the top.
+      final handle = find.byIcon(Icons.drag_handle).last;
+      final handleCenter = tester.getRect(handle).center;
+      final gesture = await tester.startGesture(handleCenter);
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -260));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // Per-parent counters: Calculus 0 (null parent), Algebra 1 (null
+      // parent), Geometry 0 (parent p-1) — not flat indices 0,1,2.
+      expect((await fakeTopicRepo.get('t-3')).data?.sortOrder, 0);
+      expect((await fakeTopicRepo.get('t-1')).data?.sortOrder, 1);
+      expect((await fakeTopicRepo.get('t-2')).data?.sortOrder, 0);
+
+      // Re-opening (fresh widget) reads back the persisted order for the
+      // parentless group: Calculus above Algebra.
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+      final calculusY = tester.getTopLeft(find.text('Calculus')).dy;
+      final algebraY = tester.getTopLeft(find.text('Algebra')).dy;
+      expect(calculusY, lessThan(algebraY));
+    });
+
+    testWidgets('first prerequisite edge records downstream, no empty rows (#717)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      // Deliberately no seeded dependency rows.
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+
+      final geometryTile = find.ancestor(
+        of: find.text('Geometry'),
+        matching: find.byType(CheckboxListTile),
+      );
+      await tester.tap(geometryTile);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // B (Geometry) gains A (Algebra) as downstream despite having no
+      // prior dependency row; unrelated Calculus gains no empty row.
+      expect(fakeDepRepo.stored('t-1')?.prerequisites, contains('t-2'));
+      expect(fakeDepRepo.stored('t-2')?.downstreamTopics, contains('t-1'));
+      expect(fakeDepRepo.hasRow('t-3'), isFalse);
     });
   });
 }

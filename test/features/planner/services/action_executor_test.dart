@@ -282,6 +282,101 @@ void main() {
       });
 
       group('reschedule', () {
+        test('mentor-created reschedule (sessionId on model) cancels original', () async {
+          // Built exactly as MentorScheduleHandler._suggestRescheduleInner
+          // builds it: sessionId on the model field, payload without it.
+          final action = createAction(
+            actionType: 'reschedule',
+            topicTitle: 'Algebra',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+              'durationMinutes': 45,
+              'originalSessionStart': '2026-06-01T10:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isTrue);
+          expect(plannerService.cancelCalled, isTrue);
+          expect(plannerService.lastSessionId, 'session-1');
+          expect(plannerService.scheduleCalled, isTrue);
+          expect(plannerService.lastTopicId, 'topic-1');
+          expect(plannerService.lastSubjectId, 'subject-1');
+          expect(plannerService.lastDurationMinutes, 45);
+        });
+
+        test('model sessionId wins over legacy payload sessionId', () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-model',
+            payload: {
+              'sessionId': 'session-payload',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(plannerService.cancelCalled, isTrue);
+          expect(plannerService.lastSessionId, 'session-model');
+        });
+
+        test('invalid replacement data never cancels original (missing topicId)', () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+              'durationMinutes': 45,
+              'originalSessionStart': '2026-06-01T10:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.lastSessionId, isNull);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('invalid replacement data never cancels original (invalid scheduledTime)', () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': 'bad-date',
+              'durationMinutes': 45,
+              'originalSessionStart': '2026-06-01T10:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.lastSessionId, isNull);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('invalid replacement data never cancels original (missing subjectId, legacy payload sessionId)', () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
         test('executes reschedule with sessionId, cancels old then schedules new', () async {
           final action = createAction(
             actionType: 'reschedule',
@@ -313,6 +408,8 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
         });
 
         test('returns failure when scheduledTime is invalid in reschedule', () async {
@@ -327,6 +424,8 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
         });
 
         test('returns failure when cancelLesson throws', () async {

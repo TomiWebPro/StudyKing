@@ -525,7 +525,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   ) async {
     final l10n = _localizations(context);
     final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
-    var editableDuration = proposal.durationMinutes;
+    // Proposals can carry up to 480 minutes (see
+    // MentorService._extractDurationMinutes), but the slider spans
+    // 5-180 in 5-minute divisions. Clamp and snap the initial value
+    // onto that grid so the Slider's value>=min && value<=max assert
+    // cannot fire, and reuse the same snap for every later change so
+    // the confirmed duration is always the booked duration.
+    int snapDuration(int value) =>
+        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+    var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
       context: context,
@@ -554,8 +562,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.remove_circle_outline),
                           tooltip: l10n.decreaseDuration,
                           onPressed: editableDuration > 5
-                              ? () =>
-                                    setDialogState(() => editableDuration -= 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration - 5,
+                                    ),
+                                  )
                               : null,
                         ),
                         Expanded(
@@ -566,7 +577,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                             divisions: 35,
                             label: l10n.minutesValue(editableDuration),
                             onChanged: (v) => setDialogState(
-                              () => editableDuration = v.round(),
+                              () => editableDuration = snapDuration(v.round()),
                             ),
                           ),
                         ),
@@ -574,8 +585,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.add_circle_outline),
                           tooltip: l10n.increaseDuration,
                           onPressed: editableDuration < 180
-                              ? () =>
-                                    setDialogState(() => editableDuration += 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration + 5,
+                                    ),
+                                  )
                               : null,
                         ),
                       ],
@@ -593,7 +607,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               child: Text(l10n.cancel),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(editableDuration),
+              onPressed: () =>
+                  Navigator.of(ctx).pop(snapDuration(editableDuration)),
               child: Text(l10n.confirm),
             ),
           ],
@@ -608,7 +623,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         topicId: proposal.topicId,
         subjectId: proposal.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration,
+        durationMinutes: resultDuration.clamp(5, 180).toInt(),
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess
@@ -1711,34 +1726,58 @@ class _AnimatedMessageItem extends StatefulWidget {
 
 class _AnimatedMessageItemState extends State<_AnimatedMessageItem>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
+  // Nullable: the controller only exists while motion is allowed. Message
+  // items are keyed by message id, so State survives a reduce-motion toggle
+  // (settings provider re-read on every rebuild, or an OS animation change);
+  // didUpdateWidget must create/dispose it to match.
+  AnimationController? _controller;
+  Animation<double>? _animation;
+
+  void _startAnimation() {
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _animation = CurvedAnimation(parent: _controller!, curve: Curves.easeIn);
+    _controller!.forward();
+  }
+
+  void _stopAnimation() {
+    _controller?.dispose();
+    _controller = null;
+    _animation = null;
+  }
 
   @override
   void initState() {
     super.initState();
     if (!widget.reduceMotion) {
-      _controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 300),
-      );
-      _animation = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
-      _controller.forward();
+      _startAnimation();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_AnimatedMessageItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reduceMotion == widget.reduceMotion) return;
+    if (widget.reduceMotion) {
+      _stopAnimation();
+    } else {
+      _startAnimation();
     }
   }
 
   @override
   void dispose() {
-    if (!widget.reduceMotion) {
-      _controller.dispose();
-    }
+    _stopAnimation();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.reduceMotion) return widget.child;
-    return FadeTransition(opacity: _animation, child: widget.child);
+    final animation = _animation;
+    if (widget.reduceMotion || animation == null) return widget.child;
+    return FadeTransition(opacity: animation, child: widget.child);
   }
 }
 

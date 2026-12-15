@@ -643,21 +643,45 @@ class PersonalLearningPlanService {
       final plannedQuestions = todayPlan?.targetQuestions ?? 0;
       final plannedMinutes = todayPlan?.targetMinutes ?? 0;
 
+      // One record per calendar day: several sessions finish per day, so
+      // sum the new actuals onto today's existing rows and keep a single
+      // planned target. Scoring each session against the whole-day target
+      // under-reports multi-session days and can trigger redistribution
+      // while the day is still on track.
+      final existingResult = await _adherenceRepository.getByStudent(studentId);
+      final existingToday = (existingResult.data ?? [])
+          .where((r) => r.date.dateOnly == today.dateOnly)
+          .toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+
+      var totalActualQuestions = actualQuestions;
+      var totalActualMinutes = actualMinutes;
+      String? recordId;
+      DateTime recordDate = today;
+      if (existingToday.isNotEmpty) {
+        recordId = existingToday.first.id;
+        recordDate = existingToday.first.date;
+        for (final r in existingToday) {
+          totalActualQuestions += r.actualQuestions;
+          totalActualMinutes += r.actualMinutes;
+        }
+      }
+
       final adherenceScore = calculateAdherenceScore(
         plannedQuestions: plannedQuestions,
-        actualQuestions: actualQuestions,
+        actualQuestions: totalActualQuestions,
         plannedMinutes: plannedMinutes,
-        actualMinutes: actualMinutes,
+        actualMinutes: totalActualMinutes,
       );
 
       final model = PlanAdherenceModel(
-        id: 'adh_${today.millisecondsSinceEpoch}_$studentId',
+        id: recordId ?? 'adh_${today.millisecondsSinceEpoch}_$studentId',
         studentId: studentId,
-        date: today,
+        date: recordDate,
         plannedQuestions: plannedQuestions,
-        actualQuestions: actualQuestions,
+        actualQuestions: totalActualQuestions,
         plannedMinutes: plannedMinutes,
-        actualMinutes: actualMinutes,
+        actualMinutes: totalActualMinutes,
         adherenceScore: adherenceScore,
         planId: planId ?? plan.planId,
       );
@@ -670,8 +694,23 @@ class PersonalLearningPlanService {
         return Result.failure(createResult.error);
       }
 
+      // Collapse legacy same-day duplicates: the merged record above now
+      // carries the day totals, so the superseded rows must go for the
+      // one-record-per-day invariant to hold.
+      for (final r in existingToday.skip(1)) {
+        final deleteResult = await _adherenceRepository.delete(r.id);
+        if (deleteResult.isFailure) {
+          _logger.w(
+            'Failed to delete superseded adherence record ${r.id}',
+            deleteResult.error,
+          );
+        }
+      }
+
+      // The redistribution decision uses the day aggregate, not the
+      // just-finished session, so on-track days never redistribute.
       if (adherenceScore < 0.3 && plannedMinutes > 0) {
-        final missedMinutes = plannedMinutes - actualMinutes;
+        final missedMinutes = plannedMinutes - totalActualMinutes;
         if (missedMinutes > 0) {
           final result = await redistributeMissedWorkload(studentId, missedMinutes, plan);
           if (result.isFailure) {

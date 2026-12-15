@@ -12,7 +12,10 @@ import 'package:studyking/features/planner/presentation/widgets/syllabus_progres
 import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../../helpers/navigator_observer_helper.dart';
 
 void main() {
   final goal = SyllabusGoal(
@@ -233,6 +236,116 @@ void main() {
 
       expect(find.text('Mathematics Syllabus'), findsOneWidget);
       expect(find.byIcon(Icons.menu_book), findsOneWidget);
+    });
+  });
+
+  group('SyllabusProgressCard action chips (#971)', () {
+    Widget buildRoutedApp(Widget widget, TestNavigatorObserver observer) {
+      return MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        navigatorObservers: [observer],
+        onGenerateRoute: (settings) => MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const Scaffold(body: Text('pushed-route')),
+        ),
+        home: Scaffold(body: widget),
+      );
+    }
+
+    SyllabusProgressCard cardWithChips({required bool withTopic}) {
+      final now = DateTime.now();
+      return SyllabusProgressCard(
+        studentId: 'student-1',
+        goal: goal,
+        masteryStatesOverride: withTopic
+            ? [
+                MasteryState(
+                  studentId: 'student-1',
+                  topicId: 'topic-1',
+                  masteryLevel: MasteryLevel.novice,
+                  lastAttempt: now,
+                  lastUpdated: now,
+                ),
+              ]
+            : const [],
+        totalTopicsOverride: 2,
+      );
+    }
+
+    testWidgets('Upload materials chip navigates to the upload route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        buildRoutedApp(cardWithChips(withTopic: true), observer),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes.last.settings.name, AppRoutes.upload);
+      expect(observer.pushedRoutes.last.settings.arguments, 'math-101');
+    });
+
+    testWidgets('Practice questions chip navigates to practice session',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        buildRoutedApp(cardWithChips(withTopic: true), observer),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice Questions'));
+      await tester.pumpAndSettle();
+
+      expect(
+        observer.pushedRoutes.last.settings.name,
+        AppRoutes.practiceSession,
+      );
+      final args = observer.pushedRoutes.last.settings.arguments
+          as PracticeSessionArgs;
+      expect(args.subjectId, 'math-101');
+    });
+
+    testWidgets('Start lesson chip navigates to the tutor for the topic',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        buildRoutedApp(cardWithChips(withTopic: true), observer),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Start Lesson'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes.last.settings.name, AppRoutes.tutor);
+      final args =
+          observer.pushedRoutes.last.settings.arguments as TutorArgs;
+      expect(args.topicId, 'topic-1');
+      expect(args.subjectId, 'math-101');
+    });
+
+    testWidgets(
+        'Start lesson chip is disabled (not a dead handler) when no topic '
+        'is known, while upload/practice stay enabled', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        buildRoutedApp(cardWithChips(withTopic: false), observer),
+      );
+      await tester.pumpAndSettle();
+
+      ActionChip chipFor(String label) => tester.widget<ActionChip>(
+            find.ancestor(
+              of: find.text(label),
+              matching: find.byType(ActionChip),
+            ),
+          );
+
+      expect(chipFor('Start Lesson').onPressed, isNull);
+      expect(chipFor('Upload Materials').onPressed, isNotNull);
+      expect(chipFor('Practice Questions').onPressed, isNotNull);
     });
   });
 

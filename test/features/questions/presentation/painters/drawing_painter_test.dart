@@ -200,6 +200,45 @@ void main() {
       expect(painter.shouldRepaint(painter), isFalse);
     });
 
+    test('shouldRepaint returns true after in-place point append on same list', () {
+      final stroke = Stroke(points: [DrawingPoint(point: const Offset(10, 10))]);
+      final strokes = [stroke];
+      final painterBefore = DrawingPainter(strokes: strokes);
+      stroke.points.add(DrawingPoint(point: const Offset(20, 20)));
+      final painterAfter = DrawingPainter(strokes: strokes);
+      expect(painterAfter.shouldRepaint(painterBefore), isTrue);
+    });
+
+    test('shouldRepaint returns true after in-place last-point replacement on same list', () {
+      final stroke = Stroke(
+        points: [
+          DrawingPoint(point: const Offset(10, 10)),
+          DrawingPoint(point: const Offset(20, 20)),
+        ],
+        tool: DrawingTool.line,
+      );
+      final strokes = [stroke];
+      final painterBefore = DrawingPainter(strokes: strokes);
+      stroke.points.last = DrawingPoint(point: const Offset(90, 90));
+      final painterAfter = DrawingPainter(strokes: strokes);
+      expect(painterAfter.shouldRepaint(painterBefore), isTrue);
+    });
+
+    test('shouldRepaint returns true after in-place stroke append on same list', () {
+      final strokes = [Stroke(points: [DrawingPoint(point: const Offset(10, 10))])];
+      final painterBefore = DrawingPainter(strokes: strokes);
+      strokes.add(Stroke(points: [DrawingPoint(point: const Offset(30, 30))]));
+      final painterAfter = DrawingPainter(strokes: strokes);
+      expect(painterAfter.shouldRepaint(painterBefore), isTrue);
+    });
+
+    test('shouldRepaint returns false when same list is unmutated between constructions', () {
+      final strokes = [Stroke(points: [DrawingPoint(point: const Offset(10, 10))])];
+      final painterBefore = DrawingPainter(strokes: strokes);
+      final painterAfter = DrawingPainter(strokes: strokes);
+      expect(painterAfter.shouldRepaint(painterBefore), isFalse);
+    });
+
     test('paint with negative coordinates does not crash', () {
       final pictureRecorder = ui.PictureRecorder();
       final canvas = Canvas(pictureRecorder);

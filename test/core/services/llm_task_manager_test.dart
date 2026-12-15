@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -170,6 +171,41 @@ void main() {
       final json = original.toJson();
       final restored = LlmTask.fromJson(json);
       expect(restored.sessionId, isNull);
+    });
+
+    test('isAggregatedParent defaults false and round-trips (#889)', () {
+      final original = LlmTask(
+        id: 'agg-1',
+        feature: 'mentor',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+        tokensUsed: 300,
+        isAggregatedParent: true,
+      );
+      final restored = LlmTask.fromJson(original.toJson());
+      expect(restored.isAggregatedParent, isTrue);
+
+      final plain = LlmTask(
+        id: 'plain-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+      );
+      expect(plain.isAggregatedParent, isFalse);
+      expect(
+        LlmTask.fromJson(plain.toJson()).isAggregatedParent,
+        isFalse,
+      );
+      // Legacy JSON without the key defaults to false.
+      final legacy = LlmTask.fromJson(<String, dynamic>{
+        'id': 'legacy-1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'tokensUsed': 10,
+      });
+      expect(legacy.isAggregatedParent, isFalse);
     });
 
     test('copyWith can set sessionId', () {
@@ -412,6 +448,66 @@ void main() {
       expect(task.status, LlmTaskStatus.cancelled);
     });
 
+    // #728: a late completion after a portal cancel must never flip
+    // the task to done, but usage spent before cancellation is kept.
+    test('completeTask on a cancelled task keeps cancelled and records usage', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.cancelTask(taskId);
+
+      manager.completeTask(taskId, tokensUsed: 321, estimatedCost: 0.007);
+
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.tokensUsed, 321);
+      expect(task.estimatedCost, 0.007);
+    });
+
+    test('failTask on a cancelled task keeps cancelled and skips failure hook', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      var failureHookCalls = 0;
+      manager.onTaskFailed = (_, _) => failureHookCalls++;
+      manager.cancelTask(taskId);
+
+      manager.failTask(taskId, 'LLM task cancelled by user');
+
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(failureHookCalls, 0);
+    });
+
+    test('startTask does not revive a cancelled task', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(taskId);
+
+      manager.startTask(taskId);
+
+      expect(manager.tasks.first.status, LlmTaskStatus.cancelled);
+      expect(manager.isCancelled(taskId), isTrue);
+    });
+
+    test('registerCancelCompleter on a cancelled task is already completed', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(taskId);
+
+      final completer = manager.registerCancelCompleter(taskId);
+
+      expect(completer, isNotNull);
+      expect(completer!.isCompleted, isTrue);
+    });
+
+    test('double cancelTask does not throw and stays cancelled', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.registerCancelCompleter(taskId);
+
+      manager.cancelTask(taskId);
+      manager.cancelTask(taskId);
+
+      expect(manager.tasks.first.status, LlmTaskStatus.cancelled);
+    });
+
     test('addListener is notified when task is created', () {
       int notificationCount = 0;
       manager.addListener(() {
@@ -544,6 +640,118 @@ void main() {
           isTrue,
         );
       }
+    });
+
+    // #1040: cold start — a listener registered before init() completes
+    // must be notified once the persisted tasks have loaded, so the
+    // portal does not stay on the empty state until the next mutation.
+    test('init notifies listener exactly once after loading persisted tasks',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final seed = LlmTask(
+        id: 'task_7_123',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 42,
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final reloaded = LlmTaskManager();
+      var notifications = 0;
+      reloaded.addListener(() => notifications++);
+      await reloaded.init();
+
+      expect(notifications, 1);
+      expect(reloaded.tasks.length, 1);
+      expect(reloaded.tasks.single.id, seed.id);
+      expect(reloaded.tasks.single.tokensUsed, 42);
+    });
+
+    test('init notifies listener exactly once when no tasks are persisted',
+        () async {
+      final reloaded = LlmTaskManager();
+      var notifications = 0;
+      reloaded.addListener(() => notifications++);
+
+      await reloaded.init();
+
+      expect(notifications, 1);
+      expect(reloaded.tasks, isEmpty);
+    });
+
+    // #1039: the 1000-task cap must prune only terminal tasks. An
+    // uninitialized manager has no box, so _persist is a no-op and
+    // creating >1000 tasks stays cheap (no full-list Hive writes).
+    test('task cap never evicts running or queued tasks', () {
+      final local = LlmTaskManager();
+      final runningId = local.createTask(feature: 'long', modelId: 'm');
+      local.startTask(runningId);
+      final queuedId = local.createTask(feature: 'waiting', modelId: 'm');
+
+      String? firstTerminalId;
+      for (var i = 0; i < 1005; i++) {
+        final id = local.createTask(feature: 'f$i', modelId: 'm');
+        firstTerminalId ??= id;
+        local.completeTask(id, tokensUsed: 1);
+      }
+
+      // In-flight tasks survive the cap and their lifecycle events land.
+      expect(local.tasks.any((t) => t.id == runningId), isTrue);
+      expect(local.tasks.any((t) => t.id == queuedId), isTrue);
+      // The cap still bounds the list once terminal tasks are available.
+      expect(local.tasks.length, lessThanOrEqualTo(1000));
+      expect(local.tasks.any((t) => t.id == firstTerminalId), isFalse);
+
+      local.completeTask(runningId, tokensUsed: 42, estimatedCost: 0.01);
+      final running =
+          local.tasks.firstWhere((t) => t.id == runningId);
+      expect(running.status, LlmTaskStatus.done);
+      expect(running.tokensUsed, 42);
+
+      local.cancelTask(queuedId);
+      expect(
+        local.tasks.firstWhere((t) => t.id == queuedId).status,
+        LlmTaskStatus.cancelled,
+      );
+    });
+
+    test('task cap leaves list over cap when no terminal task can be pruned',
+        () {
+      final local = LlmTaskManager();
+      final ids = <String>[
+        for (var i = 0; i < 1003; i++)
+          local.createTask(feature: 'f$i', modelId: 'm'),
+      ];
+
+      expect(local.tasks.length, 1003);
+      for (final id in ids) {
+        expect(local.tasks.any((t) => t.id == id), isTrue);
+      }
+    });
+
+    // #1039: lifecycle calls for an unknown id must log a warning
+    // instead of returning silently (logger output goes to debugPrint).
+    test('lifecycle calls for unknown task id log a warning', () {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      manager.startTask('missing');
+      manager.completeTask('missing');
+      manager.failTask('missing', 'err');
+      manager.cancelTask('missing');
+      expect(manager.registerCancelCompleter('missing'), isNull);
+      expect(manager.retryTask('missing'), '');
+
+      final warnings = lines
+          .where((l) => l != null && l.contains('[W][LlmTaskManager]'))
+          .toList();
+      expect(warnings.length, greaterThanOrEqualTo(6));
+      expect(manager.tasks, isEmpty);
     });
   });
 }

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+DEPRECATED 2026-12-14: GitHub Issues (TomiWebPro/StudyKing) is the source
+of truth; local issues/open/*.md files were migrated and deleted. Do not run.
+
 Issue Fixer Loop — processes one open issue at a time via `opencode`.
 After the agent finishes, verifies actual source code changes were made
 before moving the issue to closed/.

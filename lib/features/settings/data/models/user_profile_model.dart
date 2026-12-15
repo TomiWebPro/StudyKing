@@ -40,7 +40,9 @@ class UserProfile extends HiveObject {
     this.learningGoal,
     this.preferredStudyTime,
     this.notificationsEnabled = true,
-    this.language = 'en',
+    // '' means "no language chosen yet" so first-launch device-locale
+    // detection in main.dart can run instead of a baked-in 'en' default.
+    this.language = '',
     this.accessibilityPrefs,
   });
 
@@ -66,7 +68,7 @@ class UserProfile extends HiveObject {
         notificationsEnabled: json['notificationsEnabled'] is bool
             ? json['notificationsEnabled'] as bool
             : true,
-        language: json['language'] is String ? json['language'] as String : 'en',
+        language: json['language'] is String ? json['language'] as String : '',
         accessibilityPrefs: json['accessibilityPrefs'] is Map
             ? AccessibilityPreferences.fromJson(
                 json['accessibilityPrefs'] as Map<String, dynamic>)

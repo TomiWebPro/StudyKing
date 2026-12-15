@@ -40,7 +40,21 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       final topicRepo = ref.read(topicRepositoryProvider);
       await topicRepo.init();
       final topicsResult = await topicRepo.getBySubject(widget.subjectId);
-      final topics = topicsResult.data ?? [];
+      if (topicsResult.isFailure) {
+        _logger.w('Failed to load topics: ${topicsResult.error}');
+      }
+      final rawTopics = topicsResult.data ?? [];
+      // Stable sort by sortOrder: List.sort is not stable, so decorate
+      // with the original index as tie-breaker to preserve insertion
+      // order for equal sortOrder values.
+      final indexed = [
+        for (var i = 0; i < rawTopics.length; i++) (i, rawTopics[i]),
+      ];
+      indexed.sort((a, b) {
+        final byOrder = a.$2.sortOrder.compareTo(b.$2.sortOrder);
+        return byOrder != 0 ? byOrder : a.$1.compareTo(b.$1);
+      });
+      final topics = [for (final entry in indexed) entry.$2];
 
       List<TopicDependency> deps = [];
       final depRepo = ref.read(topicDependencyRepositoryProvider);
@@ -187,8 +201,17 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
     try {
       final depRepo = ref.read(topicDependencyRepositoryProvider);
-      await depRepo.updateTopicDependency(result);
-      _updateDownstreamDeps(topic.id, result.prerequisites);
+      final updateResult = await depRepo.updateTopicDependency(result);
+      if (updateResult.isFailure) {
+        _logger.w('Dependency update failed: ${updateResult.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependenciesUpdateFailed(l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
+      await _updateDownstreamDeps(topic.id, result.prerequisites);
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -213,13 +236,13 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     for (final otherId in _topics.map((t) => t.id)) {
       if (otherId == topicId) continue;
       final existingDep = existingDeps.where((d) => d.topicId == otherId).firstOrNull;
-      if (existingDep == null) {
-        final defaultDep = TopicDependency(topicId: otherId);
-        await depRepo.updateTopicDependency(defaultDep);
-        continue;
-      }
+      // Start from the existing row, or a fresh in-memory default when
+      // none exists yet, then run the add/remove logic on it. Persist
+      // only when the downstream edge actually changed, so unrelated
+      // topics never gain an empty dependency row.
+      final dep = existingDep ?? TopicDependency(topicId: otherId);
 
-      List<String> updatedDownstream = existingDep.downstreamTopics;
+      List<String> updatedDownstream = dep.downstreamTopics;
       if (newPrereqs.contains(otherId)) {
         if (!updatedDownstream.contains(topicId)) {
           updatedDownstream = [...updatedDownstream, topicId];
@@ -227,11 +250,15 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       } else {
         updatedDownstream = updatedDownstream.where((id) => id != topicId).toList();
       }
-      if (updatedDownstream.length != existingDep.downstreamTopics.length ||
-          !updatedDownstream.every((id) => existingDep.downstreamTopics.contains(id))) {
-        await depRepo.updateTopicDependency(
-          existingDep.copyWith(downstreamTopics: updatedDownstream),
+      if (updatedDownstream.length != dep.downstreamTopics.length ||
+          !updatedDownstream.every((id) => dep.downstreamTopics.contains(id))) {
+        final updateResult = await depRepo.updateTopicDependency(
+          dep.copyWith(downstreamTopics: updatedDownstream),
         );
+        if (updateResult.isFailure) {
+          _logger.w(
+              'Failed to update downstream topics for $otherId: ${updateResult.error}');
+        }
       }
     }
   }
@@ -343,13 +370,22 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     var failed = false;
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
+      // Assign sortOrder per sibling group (parentId), not as a flat
+      // global index, so siblings under different parents do not
+      // interleave each other's ordering.
+      final counters = <String?, int>{};
       for (var i = 0; i < _topics.length; i++) {
-        final updated = _topics[i].copyWith(sortOrder: i);
+        final topic = _topics[i];
+        final order = counters[topic.parentId] ?? 0;
+        counters[topic.parentId] = order + 1;
+        final updated = topic.copyWith(sortOrder: order);
         final result = await topicRepo.create(updated);
         if (result.isFailure) {
           failed = true;
           _logger.w(
               'Failed to persist topic order for ${updated.id}: ${result.error}');
+        } else {
+          _topics[i] = updated;
         }
       }
     } catch (e) {
