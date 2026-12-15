@@ -674,9 +674,10 @@ class DocumentExtractor {
   }
 
   List<SourceChunk> _chunkContent(String text) {
+    if (text.trim().isEmpty) return [];
+
     final chunks = <SourceChunk>[];
     final paragraphs = text.split(RegExp(r'\n\s*\n'));
-    if (paragraphs.length <= 1) return [];
 
     for (var i = 0; i < paragraphs.length; i++) {
       final para = paragraphs[i].trim();
@@ -687,6 +688,16 @@ class DocumentExtractor {
         text: para,
         heading: heading,
       ));
+    }
+
+    // Enforce the per-chunk ceiling and never yield zero chunks for
+    // non-empty text (#1083): a single-paragraph office document (DOCX/
+    // PPTX/XLSX/ODT emit single newlines) or any oversized paragraph must
+    // fall back to _splitFallbackText, which packs/slices to
+    // maxCharsPerChunk.
+    if (chunks.isEmpty ||
+        chunks.any((c) => c.text.length > maxCharsPerChunk)) {
+      return _splitFallbackText(text);
     }
     return chunks;
   }
@@ -1204,6 +1215,49 @@ class DocumentExtractor {
     return footnotes;
   }
 
+  /// Normalizes a ZIP entry path: drops empty and `.` segments and
+  /// resolves `..` segments without escaping above the archive root.
+  static String _normalizeZipPath(String path) {
+    final segments = <String>[];
+    for (final segment in path.split('/')) {
+      if (segment.isEmpty || segment == '.') continue;
+      if (segment == '..') {
+        if (segments.isNotEmpty) segments.removeLast();
+        continue;
+      }
+      segments.add(segment);
+    }
+    return segments.join('/');
+  }
+
+  /// Resolves an EPUB URI reference [href] against [opfDir] to a ZIP entry
+  /// name (#820): strips any fragment/query, percent-decodes, treats a
+  /// leading `/` as archive-root-relative, and normalizes `.`/`..`.
+  /// ZIP entries store literal names (e.g. `Chapter 1.xhtml`), so the
+  /// verbatim-concatenation lookup previously missed `Chapter%201.xhtml`,
+  /// `./chapter1.xhtml`, `../Text/chapter1.xhtml` and
+  /// `chapter1.xhtml#section` and silently dropped those chapters.
+  static String _resolveEpubHref(String opfDir, String href) {
+    var ref = href.trim();
+    final hashIndex = ref.indexOf('#');
+    if (hashIndex >= 0) ref = ref.substring(0, hashIndex);
+    final queryIndex = ref.indexOf('?');
+    if (queryIndex >= 0) ref = ref.substring(0, queryIndex);
+
+    String decoded;
+    try {
+      decoded = Uri.decodeComponent(ref);
+    } catch (e) {
+      _logger.w('EPUB href has invalid percent-encoding ($href): $e');
+      decoded = ref;
+    }
+
+    if (decoded.startsWith('/')) {
+      return _normalizeZipPath(decoded);
+    }
+    return _normalizeZipPath('$opfDir$decoded');
+  }
+
   (String, List<SourceFigure>) _extractEpub(Archive archive) {
     String stripHtmlTags(String html) {
       final buffer = StringBuffer();
@@ -1227,7 +1281,7 @@ class DocumentExtractor {
         orElse: () => ArchiveFile('', 0, 0),
       );
       if (file.size == 0) return '';
-      return utf8.decode(file.content);
+      return utf8.decode(file.content, allowMalformed: true);
     }
 
     try {
@@ -1238,7 +1292,11 @@ class DocumentExtractor {
       final rootfile = container.findAllElements('rootfile').firstOrNull;
       if (rootfile == null) return ('', const []);
 
-      final opfPath = rootfile.getAttribute('full-path') ?? '';
+      final opfPathRaw = rootfile.getAttribute('full-path') ?? '';
+      if (opfPathRaw.isEmpty) return ('', const []);
+      // The OPF path is a URI reference too; resolve it the same way so a
+      // percent-encoded or `./`-prefixed full-path still matches its entry.
+      final opfPath = _resolveEpubHref('', opfPathRaw);
       if (opfPath.isEmpty) return ('', const []);
 
       final opfContent = readFileContent(archive, opfPath);
@@ -1266,14 +1324,36 @@ class DocumentExtractor {
       final buffer = StringBuffer();
       for (final ref in spineItemRefs) {
         final href = manifestItems[ref];
-        if (href == null) continue;
-
-        final fullPath = opfDir.isNotEmpty ? '$opfDir$href' : href;
-        final content = readFileContent(archive, fullPath);
-        if (content.isNotEmpty &&
-            (content.contains('<html') || content.contains('<!DOCTYPE html'))) {
-          buffer.writeln(stripHtmlTags(content));
+        if (href == null) {
+          _logger.w(
+            'EPUB spine itemref "$ref" has no manifest entry; skipping it',
+          );
+          continue;
         }
+
+        final fullPath = _resolveEpubHref(opfDir, href);
+        final content = readFileContent(archive, fullPath);
+        if (content.isEmpty) {
+          _logger.w(
+            'EPUB spine item "$ref" (href "$href") resolved to '
+            '"$fullPath" which is missing or empty in the archive; '
+            'skipping it',
+          );
+          continue;
+        }
+        // XHTML chapters usually carry an <html> root, but spine fragments
+        // without one are still text content: strip tags when markup is
+        // present and keep the raw text otherwise instead of dropping it.
+        final stripped =
+            content.contains('<') ? stripHtmlTags(content) : content.trim();
+        if (stripped.isEmpty) {
+          _logger.w(
+            'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
+            'contains no readable text; skipping it',
+          );
+          continue;
+        }
+        buffer.writeln(stripped);
       }
 
       return (buffer.toString().trim(), const []);
@@ -1473,20 +1553,41 @@ class DocumentExtractor {
       final buffer = StringBuffer();
       final figures = <SourceFigure>[];
 
-      for (final paragraph in document.findAllElements('text:p')) {
-        // Paragraphs inside table cells are rendered once by the table
-        // pass below; emitting them here too would duplicate cell text.
-        // Figures in such paragraphs are still collected.
-        if (_isInsideOdtTableCell(paragraph)) {
-          _collectOdtParagraphFigures(archive, paragraph, figures);
-          continue;
+      // Walk the body in document order emitting paragraphs, headings
+      // (#819: ODF stores headings as <text:h>, not <text:p>) and tables
+      // where they occur. Tables are terminal here: their cell paragraphs
+      // are rendered once by _extractOdtTable (figures inside them are
+      // still collected), so cell text is never duplicated.
+      final body = document.findAllElements('office:text').firstOrNull;
+      final root = body ?? document.rootElement;
+
+      void walkOdtBody(XmlElement element) {
+        for (final child in element.childElements) {
+          final qualified = child.name.qualified;
+          if (qualified == 'table:table') {
+            for (final paragraph in child.findAllElements('text:p')) {
+              _collectOdtParagraphFigures(archive, paragraph, figures);
+            }
+            final tableText = _extractOdtTable(child);
+            if (tableText.isNotEmpty) buffer.writeln(tableText);
+          } else if (qualified == 'text:h') {
+            _extractOdtHeading(archive, child, buffer, figures);
+          } else if (qualified == 'text:p') {
+            // Defensive: a paragraph reached here outside a table (tables
+            // are terminal above) is body content; one inside a table cell
+            // would only be collected for figures.
+            if (_isInsideOdtTableCell(child)) {
+              _collectOdtParagraphFigures(archive, child, figures);
+            } else {
+              _extractOdtParagraph(archive, child, buffer, figures);
+            }
+          } else {
+            walkOdtBody(child);
+          }
         }
-        _extractOdtParagraph(archive, paragraph, buffer, figures);
       }
 
-      for (final table in document.findAllElements('table:table')) {
-        buffer.writeln(_extractOdtTable(table));
-      }
+      walkOdtBody(root);
 
       return (stripImagePlaceholders(buffer.toString().trim()), figures);
     } catch (e) {
@@ -1554,6 +1655,25 @@ class DocumentExtractor {
     buffer.write(_odtParagraphText(paragraph));
     _collectOdtParagraphFigures(archive, paragraph, figures);
     buffer.writeln();
+  }
+
+  /// Emits an ODT heading (`text:h`) as a markdown heading preserving its
+  /// outline level (`text:outline-level`, clamped to 1–6) (#819). Inline
+  /// content is walked exactly like paragraph text, and embedded figures
+  /// are collected the same way.
+  void _extractOdtHeading(
+    Archive archive,
+    XmlElement heading,
+    StringBuffer buffer,
+    List<SourceFigure> figures,
+  ) {
+    final text = _odtParagraphText(heading).trim();
+    _collectOdtParagraphFigures(archive, heading, figures);
+    if (text.isEmpty) return;
+    final level =
+        int.tryParse(heading.getAttribute('text:outline-level') ?? '') ?? 1;
+    final clamped = level.clamp(1, 6);
+    buffer.writeln('${'#' * clamped} $text');
   }
 
   void _collectOdtParagraphFigures(

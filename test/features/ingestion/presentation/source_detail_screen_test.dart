@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +25,7 @@ import '../../../helpers/navigator_observer_helper.dart';
 class _FakeSourceRepo extends SourceRepository {
   final Map<String, Source> _sources;
   bool _shouldThrow = false;
+  bool _failOnGetResult = false;
   bool _failOnSave = false;
   bool _createShouldFail = false;
   bool _failOnDelete = false;
@@ -30,6 +33,7 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this._sources);
 
   void setThrowOnGet(bool shouldThrow) => _shouldThrow = shouldThrow;
+  void setFailOnGetResult(bool fail) => _failOnGetResult = fail;
   void setFailOnSave(bool fail) => _failOnSave = fail;
   void setFailOnDelete(bool fail) => _failOnDelete = fail;
   set createShouldFail(bool v) => _createShouldFail = v;
@@ -40,6 +44,7 @@ class _FakeSourceRepo extends SourceRepository {
   @override
   Future<Result<Source?>> get(String key) async {
     if (_shouldThrow) throw Exception('Source fetch failed');
+    if (_failOnGetResult) return Result.failure('Hive read failed');
     return Result.success(_sources[key]);
   }
 
@@ -100,6 +105,8 @@ class _FakeReprocessPipeline extends ContentPipeline {
   final Map<String, Source> _store;
   bool shouldFail = false;
   int reprocessCalls = 0;
+  int cancelCalls = 0;
+  Completer<Result<Source>>? gate;
 
   _FakeReprocessPipeline(this._store)
       : super(
@@ -134,6 +141,13 @@ class _FakeReprocessPipeline extends ContentPipeline {
     List<String>? oldQuestionIds,
   }) async {
     reprocessCalls++;
+    if (gate != null) {
+      final gated = await gate!.future;
+      if (gated.isSuccess && gated.data != null) {
+        _store[gated.data!.id] = gated.data!;
+      }
+      return gated;
+    }
     if (shouldFail) {
       final failed = source.copyWith(
         processingStatus: 'failed',
@@ -148,6 +162,12 @@ class _FakeReprocessPipeline extends ContentPipeline {
     );
     _store[done.id] = done;
     return Result.success(done);
+  }
+
+  @override
+  void cancel() {
+    cancelCalls++;
+    super.cancel();
   }
 }
 
@@ -164,6 +184,7 @@ class _FakeSubjectRepo extends SubjectRepository {
 
 class _FakeTopicRepo extends TopicRepository {
   final List<Topic> _topics;
+  bool failOnGetBySubject = false;
 
   _FakeTopicRepo([this._topics = const []]);
 
@@ -174,11 +195,15 @@ class _FakeTopicRepo extends TopicRepository {
   Future<Result<List<Topic>>> getAll() async => Result.success(_topics);
 
   @override
-  Future<Result<List<Topic>>> getBySubject(String subjectId) async => Result.success(_topics);
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    if (failOnGetBySubject) return Result.failure('Hive read failed');
+    return Result.success(_topics);
+  }
 }
 
 class _FakeQuestionRepo extends QuestionRepository {
   final List<Question> _questions;
+  bool failOnGetAll = false;
 
   _FakeQuestionRepo([this._questions = const []]);
 
@@ -186,7 +211,10 @@ class _FakeQuestionRepo extends QuestionRepository {
   Future<void> init() async {}
 
   @override
-  Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
+  Future<Result<List<Question>>> getAll() async {
+    if (failOnGetAll) return Result.failure('Hive read failed');
+    return Result.success(List.from(_questions));
+  }
 
   @override
   Future<Result<void>> delete(String key) async => Result.success(null);
@@ -228,8 +256,12 @@ Widget _buildWidget({
 Future<void> _pumpDetailOverHome(
   WidgetTester tester, {
   required _FakeSourceRepo sourceRepo,
+  ContentPipeline? pipeline,
 }) async {
   await tester.pumpWidget(ProviderScope(
+    overrides: pipeline != null
+        ? [contentPipelineProvider.overrideWithValue(pipeline)]
+        : const [],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -1039,6 +1071,265 @@ void main() {
       );
       final stored = await sourceRepo.get('src1');
       expect(stored.data, isNotNull);
+    });
+  });
+
+  group('SourceDetailScreen - load Result failures (#946)', () {
+    testWidgets('source read Result.failure shows something-went-wrong, not not-found',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': mockSource});
+      sourceRepo.setFailOnGetResult(true);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('topics read Result.failure shows an error with retry',
+        (tester) async {
+      final topicRepo = _FakeTopicRepo()..failOnGetBySubject = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': mockSource}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: topicRepo,
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('questions read Result.failure shows an error with retry',
+        (tester) async {
+      final sourceWithQuestions = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        generatedQuestionIds: ['sq1'],
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final questionRepo = _FakeQuestionRepo()..failOnGetAll = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithQuestions}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: questionRepo,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+  });
+
+  group('SourceDetailScreen - classify now (#837, #1112)', () {
+    final mechanics = Topic(
+      id: 't1',
+      subjectId: 'sub1',
+      title: 'Mechanics',
+      description: '',
+      syllabusText: '',
+    );
+
+    Source unclassifiedSource() => Source(
+          id: 'src1',
+          title: 'Physics Textbook',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          summary: 'Original summary',
+          extractedText: 'Newton laws',
+          createdAt: DateTime(2024, 1, 15),
+        );
+
+    Future<void> tapClassifyNow(WidgetTester tester) async {
+      final button = find.text('Classify Now');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+    }
+
+    testWidgets('failure shows an error and does not reload as if it succeeded',
+        (tester) async {
+      final store = {'src1': unclassifiedSource()};
+      final pipeline = _FakeReprocessPipeline(store)..shouldFail = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo([mechanics]),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tapClassifyNow(tester);
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // No reload on failure: the persisted failed status/message from the
+      // pipeline must not replace the still-displayed original source.
+      expect(find.text('LLM exploded'), findsNothing);
+      expect(find.text('Reprocessed summary'), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+    });
+
+    testWidgets('success reloads and shows the reprocessed content',
+        (tester) async {
+      final store = {'src1': unclassifiedSource()};
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo([mechanics]),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tapClassifyNow(tester);
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(find.text('Reprocessed summary'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
+    });
+
+    testWidgets('disposing mid-classify does not throw setState-after-dispose',
+        (tester) async {
+      final store = {'src1': unclassifiedSource()};
+      final gate = Completer<Result<Source>>();
+      final pipeline = _FakeReprocessPipeline(store)..gate = gate;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo([mechanics]),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tapClassifyNow(tester);
+      expect(pipeline.reprocessCalls, 1);
+
+      // Dispose the screen while classification is still pending.
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      await tester.pump();
+
+      gate.complete(Result.success(
+        unclassifiedSource().copyWith(summary: 'Reprocessed summary'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('SourceDetailScreen - reprocess re-entrancy (#1111)', () {
+    testWidgets('second reprocess and delete cannot start while reprocessing',
+        (tester) async {
+      final failedSource = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'failed',
+        errorMessage: 'boom',
+        summary: 'Original summary',
+        extractedText: 'Newton laws',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final store = {'src1': failedSource};
+      final gate = Completer<Result<Source>>();
+      final pipeline = _FakeReprocessPipeline(store)..gate = gate;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // Start reprocess via the bottom button; pipeline stays pending.
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(pipeline.reprocessCalls, 1);
+
+      // AppBar refresh is disabled (and _reprocess is gated): no second
+      // confirmation dialog, no second pipeline run.
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Continue Anyway'), findsNothing);
+      expect(pipeline.reprocessCalls, 1);
+
+      // Overflow menu is disabled while reprocessing: Delete cannot start.
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Delete'), findsNothing);
+      expect(store.containsKey('src1'), isTrue);
+
+      // Completing the pending run reloads exactly once.
+      gate.complete(Result.success(
+        failedSource.copyWith(
+          processingStatus: 'completed',
+          summary: 'Reprocessed summary',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(find.text('Reprocessed summary'), findsOneWidget);
+      expect(store.containsKey('src1'), isTrue);
+    });
+
+    testWidgets('delete cancels the pipeline before deleting', (tester) async {
+      final store = {'src1': mockSource};
+      final sourceRepo = _FakeSourceRepo(store);
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await _pumpDetailOverHome(tester, sourceRepo: sourceRepo, pipeline: pipeline);
+
+      await _deleteSourceViaMenu(tester);
+
+      expect(pipeline.cancelCalls, 1);
+      expect(store.containsKey('src1'), isFalse);
     });
   });
 }

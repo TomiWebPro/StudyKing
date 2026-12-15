@@ -5,6 +5,7 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -89,8 +90,18 @@ class MentorWellbeingService {
       sessions = [...sessions, ...yesterdayResult.data!];
     }
     final seenIds = <String>{};
+    // Only sessions that actually happened count: a lesson merely booked
+    // for later tonight (planned, no recorded duration) or a cancelled one
+    // must not trigger a "you studied late" warning before — or without —
+    // it happening. Same predicate as
+    // `SessionRepository.getConsecutiveStudyDays`.
     final lateNight = sessions
-        .where((s) => s.startTime.hour >= lateNightHour && seenIds.add(s.id))
+        .where((s) =>
+            s.startTime.hour >= lateNightHour &&
+            (s.completed ||
+                s.status == SessionStatus.completed ||
+                s.actualDurationMs > 0) &&
+            seenIds.add(s.id))
         .toList();
     if (lateNight.isEmpty) return;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);

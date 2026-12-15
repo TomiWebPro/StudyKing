@@ -124,7 +124,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
             ..sort((a, b) => b.startTime.millisecondsSinceEpoch.compareTo(a.startTime.millisecondsSinceEpoch));
           _isLoading = false;
         });
-        _calculateStats();
+        await _calculateStats();
       }
     } catch (e) {
       _logger.w('Error loading sessions', e);
@@ -137,23 +137,29 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     }
   }
 
-  void _calculateStats() {
-    final today = DateTime.now();
-
-    int streak = 0;
-    DateTime checkDate = today;
-
-    while (true) {
-      final hasSessionToday = _allSessions.any((s) => s.startTime.isSameDay(checkDate));
-      if (hasSessionToday) {
-        streak++;
-        checkDate = checkDate.subtract(Timeouts.day);
-      } else {
-        break;
+  Future<void> _calculateStats() async {
+    // Delegate to SessionRepository.getConsecutiveStudyDays, which
+    // filters to actually studied sessions (completed or with a
+    // positive duration, so planned/zero-duration rows do not extend
+    // the streak) and steps back by calendar day
+    // (DateTime(year, month, day - i)) instead of an exact 24h span.
+    // A 24h step lands on the previous evening across a DST
+    // spring-forward and skips the transition day.
+    try {
+      final streakResult = await _sessionRepository.getConsecutiveStudyDays();
+      if (!mounted) return;
+      if (streakResult.isFailure) {
+        _logger.w('Failed to load consecutive study days', streakResult.error);
+        setState(() => _currentStreak = 0);
+        return;
+      }
+      setState(() => _currentStreak = streakResult.data ?? 0);
+    } catch (e) {
+      _logger.w('Failed to calculate streak', e);
+      if (mounted) {
+        setState(() => _currentStreak = 0);
       }
     }
-
-    _currentStreak = streak;
   }
 
   void _startSession() {

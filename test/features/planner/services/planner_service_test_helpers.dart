@@ -82,6 +82,7 @@ class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _plans = {};
   bool throwOnLoad = false;
   bool throwOnSave = false;
+  bool failOnSave = false;
   bool failOnDelete = false;
 
   @override
@@ -105,6 +106,7 @@ class FakePlanRepository extends PlanRepository {
   @override
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
     if (throwOnSave) throw Exception('save plan error');
+    if (failOnSave) return Result.failure('save plan failure');
     _plans[plan.planId] = plan;
     return Result.success(null);
   }
@@ -432,6 +434,7 @@ PlannerService createPlannerService({
   NotificationService? notificationService,
   String? fixedStudentId,
   Clock? clock,
+  int Function()? dailyCapMinutesProvider,
 }) {
   return PlannerService(
     planRepo: planRepo,
@@ -451,6 +454,7 @@ PlannerService createPlannerService({
     fixedStudentId: fixedStudentId ?? 'test-student',
     clock: clock,
     notificationService: notificationService,
+    dailyCapMinutesProvider: dailyCapMinutesProvider,
   );
 }
 

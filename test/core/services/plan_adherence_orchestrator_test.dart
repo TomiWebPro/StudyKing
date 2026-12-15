@@ -203,6 +203,111 @@ void main() {
         expect(result.data!.requiresEscalation, true);
       });
 
+      test('missedMinutes is the actual shortfall for partial adherence '
+          '(55/60 over 3 low days = 15, not the 60-min daily target)', () async {
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_partial_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: 60,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.consecutiveLowDays, 3);
+        expect(result.data!.missedMinutes, 15);
+      });
+
+      test('missedMinutes sums every zero-adherence day (0/60 over 3 days '
+          '= 180)', () async {
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_zero_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: 60,
+            actualMinutes: 0,
+            adherenceScore: 0.0,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 180);
+      });
+
+      test('missedMinutes uses each affected day\'s own target, including '
+          'rest days at zero', () async {
+        // (planned, actual) per day going back: 60/55, 0/0 (rest), 30/10.
+        // A rest day breaks the calendar streak in the real repository, so
+        // model it as a planned-0 low *score* day with no shortfall; the
+        // fake streak counter counts low rows, and missed must include
+        // only 5 + 0 + 20.
+        const days = [(60, 55), (0, 0), (30, 10)];
+        for (var i = 0; i < days.length; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_varied_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: days[i].$1,
+            actualMinutes: days[i].$2,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 25);
+      });
+
+      test('missedMinutes falls back to per-day plan targets when records '
+          'carry no planned minutes', () async {
+        final now = DateTime.now();
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: now,
+          dailyPlans: [
+            for (var i = 0; i < 3; i++)
+              DailyPlan(
+                date: now.subtract(Duration(days: i)),
+                dayNumber: i + 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: 60,
+              ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 30, totalMinutes: 180, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+          ),
+          recommendations: [],
+        );
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_plan_$i',
+            studentId: 'student-1',
+            date: now.subtract(Duration(days: i)),
+            plannedMinutes: 0,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 15);
+      });
+
       test('returns failure when adherence repository init fails', () async {
         adherenceRepo.failOnInit = true;
 

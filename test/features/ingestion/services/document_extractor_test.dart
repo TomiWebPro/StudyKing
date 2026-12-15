@@ -1410,4 +1410,315 @@ void main() {
       expect('Alpha'.allMatches(text).length, 1, reason: text);
     });
   });
+
+  // --- #1083: extraction chunks are capped and never empty for non-empty
+  // office/PDF text (single-paragraph documents previously yielded []). ---
+  group('DocumentExtractor chunk ceiling (#1083)', () {
+    Future<ExtractionResult> extractDocxResult(String bodyXml) async {
+      final documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r">'
+          '<w:body>$bodyXml</w:body></w:document>';
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            'word/document.xml',
+            utf8.encode(documentXml).length,
+            utf8.encode(documentXml),
+          ),
+        );
+      final dir = await Directory.systemTemp.createTemp('sk_docx_1083');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/test.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('single-paragraph DOCX yields at least one capped chunk', () async {
+      final result = await extractDocxResult(
+        '<w:p><w:r><w:t>OnlyParagraphText here.</w:t></w:r></w:p>',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('OnlyParagraphText'));
+      expect(result.chunks, isNotEmpty);
+      for (final chunk in result.chunks) {
+        expect(
+          chunk.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
+        );
+      }
+      expect(result.chunks.single.text, contains('OnlyParagraphText'));
+    });
+
+    test(
+      '10k-char single DOCX paragraph is sliced to the chunk ceiling',
+      () async {
+        final longPara = 'a' * 10000;
+        final result = await extractDocxResult(
+          '<w:p><w:r><w:t>$longPara</w:t></w:r></w:p>',
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text.length, 10000);
+        expect(
+          result.chunks.length,
+          greaterThanOrEqualTo(10000 ~/ DocumentExtractor.maxCharsPerChunk),
+        );
+        for (final chunk in result.chunks) {
+          expect(
+            chunk.text.length,
+            lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
+          );
+        }
+        final total = result.chunks.fold<int>(
+          0,
+          (sum, c) => sum + c.text.length,
+        );
+        expect(total, 10000);
+      },
+    );
+
+    test('10k-char PDF paragraph is sliced to the chunk ceiling', () async {
+      final pdfResult = PdfExtractionResult(
+        text: 'b' * 10000,
+        extractionMethod: 'pdf_parsed',
+        pageCount: 1,
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(pdfResult),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_1083');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.chunks, isNotEmpty);
+        for (final chunk in result.chunks) {
+          expect(
+            chunk.text.length,
+            lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
+          );
+        }
+        final total = result.chunks.fold<int>(
+          0,
+          (sum, c) => sum + c.text.length,
+        );
+        expect(total, 10000);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  // --- #819: ODT headings (text:h) must be extracted in document order. ---
+  group('DocumentExtractor ODT headings (#819)', () {
+    Future<ExtractionResult> extractOdtResult(String officeBodyXml) async {
+      final contentXml =
+          '<office:document-content xmlns:office="urn:o" '
+          'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+          '<office:text>$officeBodyXml</office:text>'
+          '</office:document-content>';
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            'content.xml',
+            utf8.encode(contentXml).length,
+            utf8.encode(contentXml),
+          ),
+        );
+      final dir = await Directory.systemTemp.createTemp('sk_odt_819');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/doc.odt';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts text:h headings as markdown in document order', () async {
+      final result = await extractOdtResult(
+        '<text:h text:outline-level="1">ChapterTitle</text:h>'
+        '<text:p>BodyBeforeHeading</text:p>'
+        '<text:h text:outline-level="2">SectionTitle</text:h>'
+        '<text:p>BodyAfterHeading</text:p>'
+        '<text:h>DefaultLevelHeading</text:h>',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('# ChapterTitle'));
+      expect(result.text, contains('## SectionTitle'));
+      expect(result.text, contains('# DefaultLevelHeading'));
+      expect(result.text, contains('BodyBeforeHeading'));
+      expect(result.text, contains('BodyAfterHeading'));
+
+      final chapterIdx = result.text.indexOf('ChapterTitle');
+      final bodyBeforeIdx = result.text.indexOf('BodyBeforeHeading');
+      final sectionIdx = result.text.indexOf('SectionTitle');
+      final bodyAfterIdx = result.text.indexOf('BodyAfterHeading');
+      final defaultIdx = result.text.indexOf('DefaultLevelHeading');
+      expect(chapterIdx, lessThan(bodyBeforeIdx), reason: result.text);
+      expect(bodyBeforeIdx, lessThan(sectionIdx), reason: result.text);
+      expect(sectionIdx, lessThan(bodyAfterIdx), reason: result.text);
+      expect(bodyAfterIdx, lessThan(defaultIdx), reason: result.text);
+    });
+
+    test('heading-only ODT is not an empty successful extraction', () async {
+      final result = await extractOdtResult(
+        '<text:h text:outline-level="1">OnlyHeadingText</text:h>',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('OnlyHeadingText'));
+      expect(result.chunks, isNotEmpty);
+      for (final chunk in result.chunks) {
+        expect(
+          chunk.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
+        );
+      }
+    });
+  });
+
+  // --- #820: EPUB spine hrefs are URI references and must be resolved
+  // (percent-decode, strip fragment, normalize ./ ../) before ZIP lookup. ---
+  group('DocumentExtractor EPUB spine href resolution (#820)', () {
+    Future<ExtractionResult> extractEpubResult(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_820');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addTextFile(Archive archive, String name, String content) {
+      archive.addFile(
+        ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+      );
+    }
+
+    test('resolves percent-encoded, ./, ../ and fragment hrefs; '
+        'missing spine items are skipped without dropping the rest', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<manifest>'
+            '<item id="c1" href="Text/Chapter%201.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="c2" href="./chapter2.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="c3" href="../Text/chapter3.xhtml#section" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="missing" href="Text/Missing.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '</manifest>'
+            '<spine>'
+            '<itemref idref="c1"/><itemref idref="c2"/>'
+            '<itemref idref="c3"/><itemref idref="missing"/>'
+            '</spine></package>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/Text/Chapter 1.xhtml',
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<p>ChapterOneContent</p></body></html>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/chapter2.xhtml',
+        '<html><body><p>ChapterTwoContent</p></body></html>',
+      );
+      addTextFile(
+        archive,
+        'Text/chapter3.xhtml',
+        '<html><body><p>ChapterThreeContent</p></body></html>',
+      );
+
+      final result = await extractEpubResult(archive);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.extractionMethod, 'epub_parsed');
+      expect(result.text, contains('ChapterOneContent'));
+      expect(result.text, contains('ChapterTwoContent'));
+      expect(result.text, contains('ChapterThreeContent'));
+
+      final oneIdx = result.text.indexOf('ChapterOneContent');
+      final twoIdx = result.text.indexOf('ChapterTwoContent');
+      final threeIdx = result.text.indexOf('ChapterThreeContent');
+      expect(oneIdx, lessThan(twoIdx), reason: result.text);
+      expect(twoIdx, lessThan(threeIdx), reason: result.text);
+
+      expect(result.chunks, isNotEmpty);
+      for (final chunk in result.chunks) {
+        expect(
+          chunk.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
+        );
+      }
+    });
+  });
 }

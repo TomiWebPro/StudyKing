@@ -608,6 +608,41 @@ void main() {
         expect(result.data![0].sourceId, 'good');
       });
 
+      test('finds source with empty chunks via extractedText fallback (#827)',
+          () async {
+        await repo.create(Source(
+          id: 's1',
+          title: 'Pasted Notes',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText:
+              'The aldol condensation forms a carbon-carbon bond.',
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.length, 1);
+        expect(result.data![0].sourceId, 's1');
+        expect(result.data![0].chunkIndex, 0);
+        expect(result.data![0].excerpt, contains('aldol condensation'));
+      });
+
+      test('empty chunks with no extractedText still miss (#827)', () async {
+        await repo.create(Source(
+          id: 's1',
+          title: 'Empty',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText: '',
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
+
       test('returns success for student with no sources', () async {
         final result = await repo.searchChunks('aldol', 'nobody');
         expect(result.isSuccess, isTrue);
