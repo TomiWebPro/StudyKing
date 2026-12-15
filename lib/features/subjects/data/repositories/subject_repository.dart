@@ -9,8 +9,10 @@ class SubjectRepository extends Repository<Subject> {
 
   SubjectRepository() : super(boxName: HiveBoxNames.subjects);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.subjects);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.subjects);
+    }, context: 'SubjectRepository.init');
   }
 
   Future<Result<void>> create(Subject subject) async {

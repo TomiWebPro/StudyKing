@@ -921,7 +921,14 @@ class ContentPipeline {
           // Do not link or return a topic id that was never persisted.
           return '';
         }
-        await _subjectRepository.init();
+        final subjectInitResult = await _subjectRepository.init();
+        if (subjectInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize subject repository for linking topic "$topicTitle"',
+            subjectInitResult.error,
+          );
+          return '';
+        }
         final linkResult = await _subjectRepository.addTopicToSubject(
           subjectId,
           newTopic.id,
@@ -1156,7 +1163,14 @@ class ContentPipeline {
         );
       }
       final existingTopics = existingResult.data ?? <Topic>[];
-      await _subjectRepository.init();
+      final subjectInitResult = await _subjectRepository.init();
+      if (subjectInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize subject repository for syllabus dedupe',
+          subjectInitResult.error,
+        );
+        return [];
+      }
 
       for (final name in uniqueNames) {
         final normalized = name.normalized;

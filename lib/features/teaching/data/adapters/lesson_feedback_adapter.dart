@@ -1,7 +1,10 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 
 class LessonFeedbackAdapter extends TypeAdapter<LessonFeedbackModel> {
+  static final Logger _logger = const Logger('LessonFeedbackAdapter');
+
   @override
   final int typeId = 44;
 
@@ -24,8 +27,18 @@ class LessonFeedbackAdapter extends TypeAdapter<LessonFeedbackModel> {
       starRating: fields[6] as int? ?? 0,
       comment: fields[7] as String?,
       reportedIncorrect: fields[8] as bool? ?? false,
-      createdAt: fields[9] as DateTime? ?? DateTime.now(),
+      createdAt: _createdAt(fields),
     );
+  }
+
+  DateTime _createdAt(Map<int, dynamic> fields) {
+    final persisted = fields[9] as DateTime?;
+    if (persisted != null) return persisted;
+    _logger.w(
+      'LessonFeedbackModel ${fields[0]} is missing createdAt; '
+      'using epoch sentinel instead of current time',
+    );
+    return LessonFeedbackModel.unknownCreatedAt;
   }
 
   @override

@@ -419,6 +419,16 @@ void main() {
       expect(restored.category, 'general');
     });
 
+    test('fromJson without unlockedAt uses epoch sentinel, not now', () {
+      final restored = BadgeModel.fromJson({
+        'id': 'missing-ts',
+        'studentId': 'student-1',
+        'name': 'Minimal Badge',
+        'description': 'Badge with minimal fields',
+      });
+      expect(restored.unlockedAt, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
     test('includes first_attempt', () {
       final firstAttempt = BadgeDefinitions.all.firstWhere(
         (b) => b.id == 'first_attempt',

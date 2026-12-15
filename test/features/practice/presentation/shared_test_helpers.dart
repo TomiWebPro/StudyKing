@@ -45,7 +45,7 @@ class FakeQuestionRepository extends QuestionRepository {
   FakeQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -126,7 +126,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success([]);

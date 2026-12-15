@@ -420,7 +420,7 @@ class FailingLinkSubjectRepository extends SubjectRepository {
   FailingLinkSubjectRepository() : super();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(

@@ -119,7 +119,9 @@ class TopicRepository extends Repository<Topic> {
     Map<String, List<String>> dependencies,
   ) async {
     return Result.captureSync(() {
-      final visited = <String>{};
+      // Seed with the start topic so a dependency cycle back to it does not
+      // report the start topic as its own downstream.
+      final visited = <String>{topicId};
       final downstream = <String>[];
 
       void dfs(String current) {

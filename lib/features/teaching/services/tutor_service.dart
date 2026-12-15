@@ -395,7 +395,15 @@ class TutorService {
             );
           }
 
-          await _lessonRepository.init();
+          final lessonInitResult = await _lessonRepository.init();
+          if (lessonInitResult.isFailure) {
+            _logger.w(
+              'Failed to initialize lesson repository',
+              lessonInitResult.error,
+            );
+            lessonPlanError =
+                lessonInitResult.error ?? 'Failed to initialize lesson repository';
+          }
           final lesson = Lesson(
             id: const Uuid().v4(),
             subjectId: subjectId,
@@ -990,7 +998,17 @@ class TutorService {
           // content — flag for validation rather than silently trusted.
           validationStatus: ValidationStatus.pending,
         );
-        await _lessonRepository.init();
+        final lessonInitResult = await _lessonRepository.init();
+        if (lessonInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize lesson repository for prep',
+            lessonInitResult.error,
+          );
+          return {
+            'success': false,
+            'error': lessonInitResult.error ?? 'Failed to initialize lesson repository',
+          };
+        }
         await _lessonRepository.create(lesson);
         return {'success': true, 'lessonId': lesson.id};
       }
@@ -1200,7 +1218,14 @@ class TutorService {
       return null;
     }
     try {
-      await _lessonRepository.init();
+      final initResult = await _lessonRepository.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to initialize lesson repository for pre-generated lesson',
+          initResult.error,
+        );
+        return null;
+      }
       for (final lessonId in scheduledSession.lessonIds) {
         final result = await _lessonRepository.get(lessonId);
         if (result.isSuccess && result.data != null) {

@@ -1,7 +1,15 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 @HiveType(typeId: 32)
 class EngagementNudgeModel extends HiveObject {
+  static final Logger _logger = const Logger('EngagementNudgeModel');
+
+  /// Sentinel for a restored record whose persisted timestamp is absent:
+  /// epoch, never the wall clock (which would make an old/corrupt record
+  /// look freshly sent and consume today's nudge budget).
+  static final DateTime unknownSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   @HiveField(0)
   final String id;
 
@@ -67,19 +75,30 @@ class EngagementNudgeModel extends HiveObject {
     'dayCount': dayCount,
   };
 
-  factory EngagementNudgeModel.fromJson(Map<String, dynamic> json) => EngagementNudgeModel(
-    id: json['id'] as String,
-    studentId: json['studentId'] as String,
-    nudgeType: json['nudgeType'] as String,
-    message: json['message'] as String,
-    severity: json['severity'] as String? ?? 'medium',
-    topicId: json['topicId'] as String?,
-    sentAt: json['sentAt'] != null ? DateTime.parse(json['sentAt'] as String) : null,
-    wasActedUpon: json['wasActedUpon'] as bool? ?? false,
-    actedUponAt: json['actedUponAt'] != null ? DateTime.parse(json['actedUponAt'] as String) : null,
-    hoursStudied: (json['hoursStudied'] as num?)?.toDouble(),
-    dayCount: (json['dayCount'] as num?)?.toInt(),
-  );
+  factory EngagementNudgeModel.fromJson(Map<String, dynamic> json) {
+    final sentAt = json['sentAt'] != null
+        ? DateTime.tryParse(json['sentAt'] as String)
+        : null;
+    if (sentAt == null) {
+      _logger.w(
+        'EngagementNudgeModel ${json['id']} is missing a valid sentAt; '
+        'using epoch sentinel instead of current time',
+      );
+    }
+    return EngagementNudgeModel(
+      id: json['id'] as String,
+      studentId: json['studentId'] as String,
+      nudgeType: json['nudgeType'] as String,
+      message: json['message'] as String,
+      severity: json['severity'] as String? ?? 'medium',
+      topicId: json['topicId'] as String?,
+      sentAt: sentAt ?? unknownSentAt,
+      wasActedUpon: json['wasActedUpon'] as bool? ?? false,
+      actedUponAt: json['actedUponAt'] != null ? DateTime.tryParse(json['actedUponAt'] as String) : null,
+      hoursStudied: (json['hoursStudied'] as num?)?.toDouble(),
+      dayCount: (json['dayCount'] as num?)?.toInt(),
+    );
+  }
 
   EngagementNudgeModel copyWith({
     String? id,

@@ -10,7 +10,7 @@ class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Subject subject) async {
@@ -85,7 +85,7 @@ class _FailingSubjectRepository extends SubjectRepository {
   _FailingSubjectRepository({this.failOnGetAll = false});
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async {
@@ -138,6 +138,13 @@ Subject createTestSubject({
     createdAt: createdAt,
     examDate: examDate,
   );
+}
+
+class _FailingOpenBoxSubjectRepository extends SubjectRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -1007,6 +1014,13 @@ void main() {
 
         final subjects = await repository.getAll();
         expect(subjects.data, isEmpty);
+      });
+
+      test('init returns Result.failure when box open fails', () async {
+        final repository = _FailingOpenBoxSubjectRepository();
+        final result = await repository.init();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to open box'));
       });
 
       test('allows CRUD operations after init', () async {

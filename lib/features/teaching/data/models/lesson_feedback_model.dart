@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 enum FeedbackTargetType {
   explanation,
@@ -14,6 +15,13 @@ enum FeedbackSentiment {
 
 @HiveType(typeId: 44)
 class LessonFeedbackModel extends HiveObject {
+  static final Logger _logger = const Logger('LessonFeedbackModel');
+
+  /// Sentinel for a restored record whose persisted timestamp is absent:
+  /// epoch, never the wall clock.
+  static final DateTime unknownCreatedAt =
+      DateTime.fromMillisecondsSinceEpoch(0);
+
   @HiveField(0)
   final String id;
 
@@ -82,8 +90,17 @@ class LessonFeedbackModel extends HiveObject {
         'createdAt': createdAt.toIso8601String(),
       };
 
-  factory LessonFeedbackModel.fromJson(Map<String, dynamic> json) =>
-      LessonFeedbackModel(
+  factory LessonFeedbackModel.fromJson(Map<String, dynamic> json) {
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String)
+        : null;
+    if (createdAt == null) {
+      _logger.w(
+        'LessonFeedbackModel ${json['id']} is missing a valid createdAt; '
+        'using epoch sentinel instead of current time',
+      );
+    }
+    return LessonFeedbackModel(
         id: json['id'] as String,
         studentId: json['studentId'] as String,
         targetType: json['targetType'] as String? ?? 'explanation',
@@ -93,10 +110,9 @@ class LessonFeedbackModel extends HiveObject {
         starRating: json['starRating'] as int? ?? 0,
         comment: json['comment'] as String?,
         reportedIncorrect: json['reportedIncorrect'] as bool? ?? false,
-        createdAt: json['createdAt'] != null
-            ? DateTime.parse(json['createdAt'] as String)
-            : null,
+        createdAt: createdAt ?? unknownCreatedAt,
       );
+  }
 
   LessonFeedbackModel copyWith({
     String? id,

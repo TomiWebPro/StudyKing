@@ -1,7 +1,10 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class LearningPreferenceAdapter extends TypeAdapter<LearningPreference> {
+  static final Logger _logger = const Logger('LearningPreferenceAdapter');
+
   @override
   final int typeId = 43;
 
@@ -26,8 +29,17 @@ class LearningPreferenceAdapter extends TypeAdapter<LearningPreference> {
       methodObservationCounts:
           (fields[8] as Map?)?.map((k, v) => MapEntry(k as String, (v as num).toInt())) ??
               {},
-      lastUpdated: fields[7] as DateTime? ?? DateTime.now(),
+      lastUpdated: _lastUpdated(fields[7] as DateTime?),
     );
+  }
+
+  DateTime _lastUpdated(DateTime? persisted) {
+    if (persisted != null) return persisted;
+    _logger.w(
+      'LearningPreference record is missing lastUpdated; '
+      'using epoch sentinel instead of current time',
+    );
+    return LearningPreference.unknownLastUpdated;
   }
 
   @override

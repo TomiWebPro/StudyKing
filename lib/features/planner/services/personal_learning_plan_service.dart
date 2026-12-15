@@ -179,7 +179,13 @@ class PersonalLearningPlanService {
     if (courseName.isNotEmpty) {
       try {
         final subjectRepo = SubjectRepository();
-        await subjectRepo.init();
+        final subjectInitResult = await subjectRepo.init();
+        if (subjectInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize subject repository for mastery filtering',
+            subjectInitResult.error,
+          );
+        }
         final subjectsResult = await subjectRepo.getAll();
         if (subjectsResult.isSuccess) {
           final matchingSubject = (subjectsResult.data ?? []).where(
@@ -358,7 +364,13 @@ class PersonalLearningPlanService {
     final realTopics = <Topic>[];
     try {
       final subjectRepo = SubjectRepository();
-      await subjectRepo.init();
+      final subjectInitResult = await subjectRepo.init();
+      if (subjectInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize subject repository for empty mastery plan',
+          subjectInitResult.error,
+        );
+      }
       final subjectsResult = await subjectRepo.getAll();
       if (subjectsResult.isSuccess) {
         final matchingSubject = (subjectsResult.data ?? []).where(
@@ -574,7 +586,14 @@ class PersonalLearningPlanService {
     List<DailyPlan> dailyPlans,
   ) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to initialize question repository for linking questions',
+          initResult.error,
+        );
+        return dailyPlans;
+      }
       final allQuestions = await _questionRepository.getAll();
       final now = DateTime.now();
 

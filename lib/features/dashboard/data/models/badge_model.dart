@@ -5,6 +5,13 @@ import 'package:studyking/core/utils/logger.dart';
 
 @HiveType(typeId: 8)
 class BadgeModel extends HiveObject {
+  static final Logger _logger = const Logger('BadgeModel');
+
+  /// Sentinel for a restored record whose persisted timestamp is absent:
+  /// epoch, never the wall clock (which would show "unlocked now").
+  static final DateTime unknownUnlockedAt =
+      DateTime.fromMillisecondsSinceEpoch(0);
+
   @HiveField(0)
   final String id;
 
@@ -51,16 +58,27 @@ class BadgeModel extends HiveObject {
         'criteria': criteria,
       };
 
-  factory BadgeModel.fromJson(Map<String, dynamic> json) => BadgeModel(
-    id: json['id'] as String,
-    studentId: json['studentId'] as String,
-    name: json['name'] as String,
-    description: json['description'] as String,
-    iconName: json['iconName'] as String? ?? 'emoji_events',
-    category: json['category'] as String? ?? 'general',
-    unlockedAt: json['unlockedAt'] != null ? DateTime.parse(json['unlockedAt'] as String) : null,
-    criteria: json['criteria'] is Map ? Map<String, dynamic>.from(json['criteria'] as Map) : null,
-  );
+  factory BadgeModel.fromJson(Map<String, dynamic> json) {
+    final unlockedAt = json['unlockedAt'] != null
+        ? DateTime.tryParse(json['unlockedAt'] as String)
+        : null;
+    if (unlockedAt == null) {
+      _logger.w(
+        'BadgeModel ${json['id']} is missing a valid unlockedAt; '
+        'using epoch sentinel instead of current time',
+      );
+    }
+    return BadgeModel(
+      id: json['id'] as String,
+      studentId: json['studentId'] as String,
+      name: json['name'] as String,
+      description: json['description'] as String,
+      iconName: json['iconName'] as String? ?? 'emoji_events',
+      category: json['category'] as String? ?? 'general',
+      unlockedAt: unlockedAt ?? unknownUnlockedAt,
+      criteria: json['criteria'] is Map ? Map<String, dynamic>.from(json['criteria'] as Map) : null,
+    );
+  }
 }
 
 class BadgeDefinitions {

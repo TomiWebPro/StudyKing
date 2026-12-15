@@ -73,7 +73,7 @@ Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
 
 class _SubjectList extends SubjectRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success([
@@ -84,7 +84,7 @@ class _SubjectList extends SubjectRepository {
 class _RecoveringSubjectRepository extends SubjectRepository {
   int calls = 0;
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async {
@@ -95,7 +95,7 @@ class _RecoveringSubjectRepository extends SubjectRepository {
 
 class _ThrowingSubjectRepository extends SubjectRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async {

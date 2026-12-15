@@ -1,7 +1,10 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 
 class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
+  static final Logger _logger = const Logger('LessonRecapAdapter');
+
   @override
   final int typeId = 45;
 
@@ -35,11 +38,21 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       correctCount: fields[13] as int? ?? 0,
       confidenceRating: fields[14] as int? ?? 0,
       participationMessages: fields[15] as int? ?? 0,
-      generatedAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(fields[16] as int)
-          : DateTime.now(),
+      generatedAt: _generatedAt(fields),
       providerName: fields[17] as String?,
     );
+  }
+
+  static DateTime _generatedAt(Map<int, dynamic> fields) {
+    final persisted = fields[16];
+    if (persisted is int) {
+      return DateTime.fromMillisecondsSinceEpoch(persisted);
+    }
+    _logger.w(
+      'LessonRecapModel ${fields[0]} is missing generatedAt; '
+      'using epoch sentinel instead of current time',
+    );
+    return LessonRecapModel.unknownGeneratedAt;
   }
 
   @override

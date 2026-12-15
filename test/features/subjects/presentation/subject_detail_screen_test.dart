@@ -66,7 +66,7 @@ class _FakeSourceRepository extends SourceRepository {
   _FakeSourceRepository([this._shouldThrow = false]);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
