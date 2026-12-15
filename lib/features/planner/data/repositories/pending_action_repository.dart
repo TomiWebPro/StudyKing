@@ -23,8 +23,8 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     try {
       final stale = filterBy((a) => a.status, 'executing').toList();
       for (final action in stale) {
-        final result = await super.save(
-            action.id, action.copyWith(status: 'pending'));
+        final pending = action.copyWith(status: 'pending');
+        final result = await super.save(action.id, pending);
         if (result.isFailure) {
           _logger.w('Failed to reset stale executing action ${action.id}',
               result.error);
