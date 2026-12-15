@@ -353,7 +353,12 @@ class AgentLoop {
           // is over, so it cannot complete a marker). A partial marker, if
           // any, stays held back and is never surfaced.
           final endMarker = RegExp(r'TOOL_CALL:').firstMatch(response);
-          final flushEnd = endMarker?.start ?? response.length;
+          // When there is no complete marker, drop any trailing strict
+          // prefix of `TOOL_CALL:` (e.g. a stream ending in "TOOL") instead
+          // of flushing the held-back slice to the caller — a partial marker
+          // must never leak, per the "never surfaced" invariant above.
+          final flushEnd = endMarker?.start ??
+              response.length - _markerPrefixHoldback(response);
           final safeYielded = min(yieldedCount, flushEnd);
           if (flushEnd > safeYielded) {
             final tail = response.substring(safeYielded, flushEnd);

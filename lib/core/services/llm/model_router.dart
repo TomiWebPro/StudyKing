@@ -86,7 +86,12 @@ enum LlmTaskType {
     if (f.contains('evaluation') || f.contains('_eval')) {
       return LlmTaskType.evaluation;
     }
-    if (f.contains('mentor') || f.contains('planner_advisor')) {
+    // 'chart_reconstruction' is the feature emitted by ReconstructChartTool,
+    // a mentor tool, so its spend attributes to 'mentor' instead of leaking
+    // into the 'unknown' bucket (Vision §0 token attribution).
+    if (f.contains('mentor') ||
+        f.contains('planner_advisor') ||
+        f.contains('chart_reconstruction')) {
       return LlmTaskType.mentor;
     }
     if (f.contains('tutor') || f.contains('teaching')) {

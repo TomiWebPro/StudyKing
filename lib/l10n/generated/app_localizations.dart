@@ -11145,6 +11145,18 @@ abstract class AppLocalizations {
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
 
+  /// Per-category estimated cost and remaining tokens shown under a preparation budget bar
+  ///
+  /// In en, this message translates to:
+  /// **'{cost} · {remaining} tokens remaining'**
+  String prepBudgetBarDetail(String cost, String remaining);
+
+  /// Warning shown when a preparation budget category has reached or exceeded its token cap
+  ///
+  /// In en, this message translates to:
+  /// **'Over budget'**
+  String get prepBudgetOverBudget;
+
   /// Section title listing off-period prep jobs that are waiting to run
   ///
   /// In en, this message translates to:
