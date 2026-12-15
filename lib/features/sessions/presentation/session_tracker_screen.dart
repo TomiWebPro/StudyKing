@@ -25,6 +25,8 @@ import 'package:studyking/features/sessions/presentation/utils/session_utils.dar
 import 'package:studyking/features/sessions/presentation/widgets/session_analytics.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+enum _TrackerBackAction { stay, save, discard }
+
 class SessionTrackerScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final String? fixedStudentId;
@@ -184,6 +186,112 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     });
 
     _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
+  }
+
+  /// Back during tracking must not silently drop the tracked period
+  /// (#1753): offer Stay (timer keeps running), Save and Exit (persists
+  /// exactly one completed session for the tracked elapsed time), or
+  /// Discard and Exit (repository left unchanged).
+  Future<void> _confirmBackDuringTracking() async {
+    if (!_isTrackingSession || _isEndingSession || !mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final navigator = Navigator.of(context);
+    final action = await showDialog<_TrackerBackAction>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.unsavedChanges),
+        content: Text(l10n.unsavedChangesDescription),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.stay),
+            child: Text(l10n.stay),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.discard),
+            child: Text(l10n.discardAndExit),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.save),
+            child: Text(l10n.saveAndExit),
+          ),
+        ],
+      ),
+    );
+    if (action == null ||
+        action == _TrackerBackAction.stay ||
+        !mounted ||
+        !_isTrackingSession) {
+      return;
+    }
+
+    if (action == _TrackerBackAction.discard) {
+      _timer?.cancel();
+      setState(() {
+        _isTrackingSession = false;
+        _sessionStartTime = null;
+        _elapsedSeconds = 0;
+      });
+      // Pop after the rebuild so PopScope (canPop now true) allows it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) navigator.pop();
+      });
+      return;
+    }
+
+    // Save and exit: capture the elapsed period at confirmation time so
+    // the persisted duration matches the tracked time even if the write
+    // itself takes a while.
+    final startTime = _sessionStartTime;
+    if (startTime == null) return;
+    final endTime = DateTime.now();
+    final durationMs = endTime.difference(startTime).inMilliseconds;
+    setState(() => _isEndingSession = true);
+    final studentId = widget.fixedStudentId ??
+        (ref.read(studentIdServiceProvider).getStudentId().data ?? '');
+    final session = Session(
+      id: IdGenerator.generate('session'),
+      startTime: startTime,
+      endTime: endTime,
+      actualDurationMs: durationMs,
+      studentId: studentId,
+      subjectId: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
+      type: SessionType.manual,
+      completed: true,
+      status: SessionStatus.completed,
+    );
+    try {
+      final saveResult = await _sessionRepository.save(session.id, session);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save session on back', saveResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!
+                .failedToSaveSession(saveResult.error ?? '')),
+          ),
+        );
+        setState(() => _isEndingSession = false);
+        return;
+      }
+    } catch (e) {
+      _logger.w('Failed to save session on back', e);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.failedToSaveSession(''))),
+      );
+      setState(() => _isEndingSession = false);
+      return;
+    }
+    if (!mounted) return;
+    _timer?.cancel();
+    setState(() {
+      _isTrackingSession = false;
+      _sessionStartTime = null;
+      _isEndingSession = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) navigator.pop();
+    });
   }
 
   void _updateElapsed() {
@@ -389,7 +497,13 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isTrackingSession,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _confirmBackDuringTracking();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.studySessionTracker),
       ),
@@ -456,7 +570,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                             child: Text(s.name, overflow: TextOverflow.ellipsis),
                           )).toList(),
                           onChanged: (v) {
-                            if (v != null) setState(() => _selectedSubjectId = v);
+                            if (v != null) {
+                              setState(() => _selectedSubjectId = v);
+                            }
                           },
                         ),
                       ),
@@ -543,6 +659,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         ),
       ),
       ),
+    ),
     );
   }
 

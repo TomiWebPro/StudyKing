@@ -925,4 +925,113 @@ void main() {
       expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
     });
   });
+
+  group('SessionTrackerScreen - Back during tracking (#1753)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+    });
+
+    Widget pushedApp(_FakeSessionRepository repository) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
+          subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
+          studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SessionTrackerScreen(
+                        sessionRepository: repository,
+                        fixedStudentId: 'test-student',
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open Tracker'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> openAndStart(WidgetTester tester, _FakeSessionRepository repo) async {
+      await tester.pumpWidget(pushedApp(repo));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Tracker'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump(const Duration(seconds: 2));
+    }
+
+    testWidgets('back during tracking offers Stay and keeps timer running', (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(tester, repo);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unsaved Changes'), findsOneWidget);
+      expect(find.text('Save and Exit'), findsOneWidget);
+      expect(find.text('Discard and Exit'), findsOneWidget);
+      expect(find.text('Stay'), findsOneWidget);
+      expect(repo.sessions, isEmpty);
+
+      await tester.tap(find.text('Stay'));
+      await tester.pumpAndSettle();
+
+      // Stay leaves the route and the timer running; nothing persisted.
+      expect(find.text('Open Tracker'), findsNothing);
+      expect(find.text('Current Session'), findsOneWidget);
+      expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget);
+      expect(repo.sessions, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Current Session'), findsOneWidget);
+    });
+
+    testWidgets('save on back persists exactly one session matching elapsed', (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(tester, repo);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save and Exit'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open Tracker'), findsOneWidget);
+      expect(repo.sessions, hasLength(1));
+      final saved = repo.sessions.single;
+      expect(saved.completed, isTrue);
+      expect(saved.status, SessionStatus.completed);
+      expect(saved.endTime, isNotNull);
+      expect(saved.actualDurationMs, greaterThan(0));
+      expect(
+        saved.endTime!.difference(saved.startTime).inMilliseconds,
+        saved.actualDurationMs,
+      );
+    });
+
+    testWidgets('discard on back leaves repository unchanged', (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(tester, repo);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard and Exit'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open Tracker'), findsOneWidget);
+      expect(repo.sessions, isEmpty);
+    });
+  });
 }

@@ -637,25 +637,44 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      // Dismissal must write a proper end state, not just completed:true
-      // with endTime still null and a zero persisted duration: close the
-      // session out with an end time and the elapsed duration. A recorded
-      // duration is kept; otherwise elapsed time is capped at the planned
-      // duration when one was recorded (the timer would have stopped there).
+      // #1754: a never-started booked lesson (status planned with no
+      // recorded work) must not be turned into completed study time —
+      // that fabricated the full planned duration (or hours-to-days of
+      // wall clock), inflating totals and streaks. Cancel it with zero
+      // duration so getTodayStats/getConsecutiveStudyDays ignore it.
+      // Sessions that actually started (in-progress, or any recorded
+      // duration/questions) keep completed-style dismissal, but an
+      // orphaned estimate is capped at the planned duration when one
+      // was recorded, else the same 180-minute ceiling _isStale uses.
       final now = DateTime.now();
-      final elapsedMs = now.difference(session.startTime).inMilliseconds;
-      final plannedMs = session.plannedDuration?.inMilliseconds;
-      final dismissedDurationMs = session.actualDurationMs > 0
-          ? session.actualDurationMs
-          : (plannedMs != null && elapsedMs > plannedMs)
-              ? plannedMs
-              : elapsedMs;
-      final dismissed = session.copyWith(
-        completed: true,
-        status: SessionStatus.completed,
-        endTime: now,
-        actualDurationMs: dismissedDurationMs,
-      );
+      final isNeverStarted = session.status == SessionStatus.planned &&
+          session.actualDurationMs == 0 &&
+          session.questionsAnswered == 0;
+      final Session dismissed;
+      if (isNeverStarted) {
+        dismissed = session.copyWith(
+          completed: false,
+          status: SessionStatus.cancelled,
+          endTime: now,
+          actualDurationMs: 0,
+        );
+      } else {
+        final elapsedMs = now.difference(session.startTime).inMilliseconds;
+        final plannedMs = session.plannedDuration?.inMilliseconds;
+        final maxTimerDurationMs = const Duration(minutes: 180).inMilliseconds;
+        final capMs = plannedMs ?? maxTimerDurationMs;
+        final estimatedMs = elapsedMs < 0
+            ? 0
+            : (elapsedMs > capMs ? capMs : elapsedMs);
+        final dismissedDurationMs =
+            session.actualDurationMs > 0 ? session.actualDurationMs : estimatedMs;
+        dismissed = session.copyWith(
+          completed: true,
+          status: SessionStatus.completed,
+          endTime: now,
+          actualDurationMs: dismissedDurationMs,
+        );
+      }
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
@@ -858,16 +877,21 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            // Explicit '' sentinel for Clear (#1755): a bare pop returns
+            // null, indistinguishable from barrier/back dismissal.
+            onPressed: () => Navigator.pop(context, ''),
             child: Text(l10n.clearFilterLabel),
           ),
         ],
       ),
     );
 
-    if (!mounted) return;
+    // #1755: null means dismissed (barrier/back) — leave the active
+    // filter untouched, mirroring the date picker's `picked != null`
+    // guard. The '' sentinel from Clear maps back to null.
+    if (selected == null || !mounted) return;
     setState(() {
-      _selectedSubject = selected;
+      _selectedSubject = selected.isEmpty ? null : selected;
     });
     _filterSessions();
   }

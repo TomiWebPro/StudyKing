@@ -1130,6 +1130,65 @@ void main() {
       expect(find.byIcon(Icons.delete_outline), findsOneWidget);
     });
 
+    testWidgets('planned never-started lesson dismisses as cancelled with zero duration (#1754)', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'today-done', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed, type: SessionType.manual,
+        ),
+        Session(
+          id: 'booked', studentId: 'u1', subjectId: 'math',
+          startTime: now.subtract(const Duration(days: 1)),
+          plannedDurationMinutes: 60,
+          actualDurationMs: 0, completed: false,
+          status: SessionStatus.planned, type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not completed'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      final booked = repo.sessions.singleWhere((s) => s.id == 'booked');
+      expect(booked.status, SessionStatus.cancelled);
+      expect(booked.actualDurationMs, 0);
+      expect(booked.completed, isFalse);
+      expect(find.text('Not completed'), findsNothing);
+      // No fabricated study day: streak stays at today only.
+      final streak = await repo.getConsecutiveStudyDays();
+      expect(streak.data, 1);
+    });
+
+    testWidgets('orphaned in-progress row without planned duration caps at 180 minutes (#1754)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'orphan', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(days: 2)),
+          actualDurationMs: 0, completed: false,
+          status: SessionStatus.inProgress, type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      final orphan = repo.sessions.singleWhere((s) => s.id == 'orphan');
+      expect(orphan.status, SessionStatus.completed);
+      expect(orphan.actualDurationMs, const Duration(minutes: 180).inMilliseconds);
+    });
+
     testWidgets('in-progress session without planned duration gets the full timer ceiling (#1014)', (tester) async {
       final repo = _FakeSessionRepository(seed: [
         Session(
@@ -1200,6 +1259,43 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Clear'));
       await tester.pumpAndSettle();
       expect(find.byType(Dismissible), findsNWidgets(2));
+    });
+
+    testWidgets('barrier dismissal leaves active subject filter unchanged (#1755)', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+        Session(
+          id: 's2', studentId: 'u1', subjectId: 'science',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+
+      // Reopen and dismiss via the barrier: filter must survive.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+      expect(find.byType(Dismissible), findsOneWidget);
     });
 
     testWidgets('shows subject name in filter button after selection', (tester) async {
