@@ -39,6 +39,13 @@ class LlmTask {
   /// portal totals and per-feature breakdowns, which count the children.
   final bool isAggregatedParent;
 
+  /// Id of the run (agent turn / idle prep run) that created this task,
+  /// stamped from the ambient run-attribution zone at creation time
+  /// (issues #575 / #1761). Lets an aggregated parent sum only its OWN
+  /// per-call children instead of every task created while it ran.
+  /// Independent of [sessionId], which callers may set explicitly.
+  final String? attributionId;
+
   LlmTask({
     required this.id,
     required this.feature,
@@ -54,6 +61,7 @@ class LlmTask {
     this.taskType,
     this.sessionId,
     this.isAggregatedParent = false,
+    this.attributionId,
   });
 
   Map<String, dynamic> toJson() => {
@@ -70,6 +78,7 @@ class LlmTask {
     'taskType': taskType,
     'sessionId': sessionId,
     'isAggregatedParent': isAggregatedParent,
+    'attributionId': attributionId,
   };
 
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
@@ -89,6 +98,7 @@ class LlmTask {
     taskType: json['taskType'] as String?,
     sessionId: json['sessionId'] as String?,
     isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
+    attributionId: json['attributionId'] as String?,
   );
 
   LlmTask copyWith({
@@ -106,6 +116,7 @@ class LlmTask {
     String? taskType,
     String? sessionId,
     bool? isAggregatedParent,
+    String? attributionId,
   }) {
     return LlmTask(
       id: id ?? this.id,
@@ -122,16 +133,23 @@ class LlmTask {
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
       isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
+      attributionId: attributionId ?? this.attributionId,
     );
   }
 }
 
-/// Zone key under which [IdleExecutor] publishes the in-flight prep run's
-/// attribution id while the prep closure executes (issue #575).
+/// Zone key under which a run (agent turn / idle prep run) publishes its
+/// attribution id while it executes (issues #575 / #1761).
 /// [LlmTaskManager.createTask] stamps it as the default `sessionId` on child
-/// tasks created without an explicit one, so the executor can aggregate only
-/// its own children's tokens instead of every task created mid-run.
-const Symbol prepAttributionKey = #studykingPrepAttribution;
+/// tasks created without an explicit one, and always as
+/// [LlmTask.attributionId], so the run's aggregated parent can sum only its
+/// own children's tokens instead of every task created mid-run.
+const Symbol runAttributionKey = #studykingRunAttribution;
+
+/// Backwards-compatible alias for [runAttributionKey]: idle prep runs and
+/// agent turns share one attribution zone key, so the innermost run wins
+/// when runs nest (e.g. an idle prep closure executing a tool).
+const Symbol prepAttributionKey = runAttributionKey;
 
 class LlmTaskManager {
   static final Logger _logger = const Logger('LlmTaskManager');
@@ -211,6 +229,13 @@ class LlmTaskManager {
     String? sessionId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
+    // Ambient run attribution (agent turn / idle prep run, issues #575 /
+    // #1761). Always stamped as [LlmTask.attributionId]; used as the default
+    // sessionId only when the caller passes none, so per-call tasks created
+    // inside a run inherit the run's id and the run's aggregated parent can
+    // tell its own children apart from concurrent work. Callers with an
+    // explicit sessionId (e.g. foreground lesson turns) keep it untouched.
+    final attributionId = Zone.current[runAttributionKey] as String?;
     _tasks.add(LlmTask(
       id: id,
       feature: feature,
@@ -218,12 +243,8 @@ class LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
-      // Default to the ambient prep attribution id when the caller passes
-      // none: per-call tasks created inside an idle-prep run inherit the
-      // run's id so the executor can tell its own children apart from
-      // concurrent foreground work (issue #575). Callers with an explicit
-      // sessionId (e.g. foreground lesson turns) are never re-stamped.
-      sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
+      sessionId: sessionId ?? attributionId,
+      attributionId: attributionId,
     ));
     _pruneTasksOverCap();
     _persist();

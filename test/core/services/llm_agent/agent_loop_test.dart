@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -337,6 +339,158 @@ class _FakeSwitchProviderTool extends AgentTool {
       'model': 'test-model',
       'apiKeySet': true,
     };
+  }
+}
+
+/// Hand-written fake tool that records its invocations and arguments.
+class _RecordingTool extends AgentTool {
+  final String _name;
+  final dynamic _result;
+  Map<String, dynamic>? receivedArgs;
+  var callCount = 0;
+
+  _RecordingTool(this._name, this._result);
+
+  @override
+  String get name => _name;
+  @override
+  String get description => 'Recording tool $_name';
+  @override
+  Map<String, dynamic> get parameters => {};
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async {
+    callCount++;
+    receivedArgs = args;
+    return _result;
+  }
+}
+
+/// Hand-written fake tool returning a fixed (potentially oversized) payload.
+class _BigResultTool extends AgentTool {
+  final String _payload;
+
+  _BigResultTool(this._payload);
+
+  @override
+  String get name => 'bigResult';
+  @override
+  String get description => 'Returns a large payload';
+  @override
+  Map<String, dynamic> get parameters => {};
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async => _payload;
+}
+
+/// Simulates a concurrent run landing on the shared [LlmTaskManager] while
+/// an agent turn is in flight (issue #1761): a per-call child under another
+/// run's attribution zone plus that run's aggregated parent (whose total is
+/// already the sum of its children, so sweeping it in would double-count).
+void _injectConcurrentWork(LlmTaskManager manager) {
+  runZoned(
+    () {
+      final childId = manager.createTask(
+        feature: 'tutor',
+        modelId: 'test-model',
+        taskType: 'tutor',
+        sessionId: 'other-session',
+      );
+      manager.startTask(childId);
+      manager.completeTask(childId, tokensUsed: 7000, estimatedCost: 0.07);
+      final parentId = manager.createTask(
+        feature: 'tutor',
+        modelId: 'test-model',
+        taskType: 'tutor',
+        sessionId: 'other-session',
+      );
+      manager.startTask(parentId);
+      manager.completeAggregatedTask(
+        parentId,
+        tokensUsed: 7000,
+        estimatedCost: 0.07,
+      );
+    },
+    zoneValues: {runAttributionKey: 'other-run'},
+  );
+}
+
+/// Task-tracking fake that injects concurrent work mid-turn, after its own
+/// per-call task is created, mirroring an overlapping mentor/tutor run.
+class _InterleavedTaskFakeLlmService extends _TaskTrackingFakeLlmService {
+  var _injected = false;
+
+  _InterleavedTaskFakeLlmService(super.scriptedResponses, super.taskManager,
+      super.feature,
+      {super.simulatedTokens, super.simulatedCost});
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    final result = await super.chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+    if (!_injected) {
+      _injected = true;
+      _injectConcurrentWork(taskManager);
+    }
+    return result;
+  }
+}
+
+/// Streaming counterpart of [_InterleavedTaskFakeLlmService].
+class _InterleavedStreamingFakeLlmService
+    extends _TaskTrackingStreamingFakeLlmService {
+  var _injected = false;
+
+  _InterleavedStreamingFakeLlmService(super.scriptedResponses,
+      super.taskManager, super.feature,
+      {super.simulatedTokens});
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    yield* super.chatStream(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+    if (!_injected) {
+      _injected = true;
+      _injectConcurrentWork(taskManager);
+    }
   }
 }
 
@@ -1099,6 +1253,247 @@ void main() {
 
       // The conversation continues after the tool result.
       expect(response.content, 'Done preparing.');
+    });
+  });
+
+  group('TOOL_CALL arguments cross-binding (#1896)', () {
+    test('run: two TOOL_CALL blocks execute the first with its own arguments',
+        () async {
+      final createPlan = _RecordingTool('create_plan', {'ok': true});
+      final schedule = _RecordingTool('schedule_lesson', {'ok': true});
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: create_plan\n'
+            'ARGUMENTS: {"subjectId":"s1","days":5}\n'
+            'TOOL_CALL: schedule_lesson\n'
+            'ARGUMENTS: {"subjectId":"s2"}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()
+        ..register(createPlan)
+        ..register(schedule);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Plan then schedule',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.toolName, 'create_plan');
+      expect(response.toolCalls.first.arguments,
+          {'subjectId': 's1', 'days': 5});
+      expect(createPlan.callCount, 1);
+      expect(schedule.callCount, 0,
+          reason: 'the second block is not executed in this turn');
+    });
+
+    test('run: marker without its own ARGUMENTS never borrows a later '
+        'call\'s arguments', () async {
+      final createPlan = _RecordingTool('create_plan', {'ok': true});
+      final schedule = _RecordingTool('schedule_lesson', {'ok': true});
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: create_plan\n'
+            'TOOL_CALL: schedule_lesson\n'
+            'ARGUMENTS: {"subjectId":"s1","days":5}',
+      ]);
+      final registry = ToolRegistry()
+        ..register(createPlan)
+        ..register(schedule);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Plan then schedule',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(createPlan.callCount, 0);
+      expect(schedule.callCount, 0);
+    });
+
+    test('runStream: marker without its own ARGUMENTS is never executed',
+        () async {
+      final createPlan = _RecordingTool('create_plan', {'ok': true});
+      final schedule = _RecordingTool('schedule_lesson', {'ok': true});
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: create_plan\n'
+            'TOOL_CALL: schedule_lesson\n'
+            'ARGUMENTS: {"subjectId":"s1","days":5}',
+      ]);
+      final registry = ToolRegistry()
+        ..register(createPlan)
+        ..register(schedule);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      await loop.runStream(
+        userMessage: 'Plan then schedule',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty);
+      expect(createPlan.callCount, 0);
+      expect(schedule.callCount, 0);
+    });
+  });
+
+  group('AgentLoop token attribution (#1761)', () {
+    test('run: concurrent run tasks are not swept into the parent total',
+        () async {
+      final taskManager = LlmTaskManager();
+      final fakeLlm = _InterleavedTaskFakeLlmService(
+        [
+          'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
+          'Here are the results.',
+        ],
+        taskManager,
+        'mentor',
+        simulatedTokens: 500,
+        simulatedCost: 0.005,
+      );
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        taskManager: taskManager,
+      );
+
+      await loop.run(
+        userMessage: 'Find physics questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+        sessionId: 'mentor-session',
+      );
+
+      final agentTask = taskManager.tasks.firstWhere(
+        (t) => t.isAggregatedParent && t.feature == 'mentor',
+      );
+      // Two own per-call tasks (2 x 500); the concurrent child's 7000 and
+      // its aggregated parent's 7000 must not be counted (no double-count).
+      expect(agentTask.tokensUsed, 1000);
+      expect(agentTask.estimatedCost, closeTo(0.010, 0.0001));
+    });
+
+    test('runStream: concurrent run tasks are not swept into the parent',
+        () async {
+      final taskManager = LlmTaskManager();
+      final fakeLlm = _InterleavedStreamingFakeLlmService(
+        ['Final answer streamed.'],
+        taskManager,
+        'mentor',
+        simulatedTokens: 800,
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      await loop.runStream(
+        userMessage: 'Tell me about photosynthesis.',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+        sessionId: 'mentor-session',
+      ).toList();
+
+      final agentTask = taskManager.tasks.firstWhere(
+        (t) => t.isAggregatedParent && t.feature == 'mentor',
+      );
+      expect(agentTask.tokensUsed, 800);
+    });
+  });
+
+  group('AgentLoop context budget (#1768)', () {
+    test('oversized tool results are capped with an explicit marker',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: bigResult\nARGUMENTS: {}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()
+        ..register(_BigResultTool('x' * 5000));
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        maxToolResultChars: 200,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Get the big payload',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(response.toolCalls.single.result, hasLength(200));
+      expect(response.toolCalls.single.result,
+          contains('tool result truncated'));
+      // The follow-up request carries the capped result, not the payload.
+      expect(fakeLlm.messageCalls[1], isNot(contains('x' * 201)));
+      expect(fakeLlm.messageCalls[1], contains('tool result truncated'));
+    });
+
+    test('token budget elides oldest tool observations across iterations',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: bigResult\nARGUMENTS: {}',
+        'TOOL_CALL: bigResult\nARGUMENTS: {}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()
+        ..register(_BigResultTool('y' * 2000));
+      const budgetTokens = 300;
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        maxToolResultChars: 100000,
+        maxContextTokenBudget: budgetTokens,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Get the big payload twice',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      // Every follow-up request stays under the budget (estimated at
+      // ~4 chars/token over the recorded message + history) and no longer
+      // carries the oversized payload verbatim.
+      for (var call = 1; call < fakeLlm.messageCalls.length; call++) {
+        final request = [
+          ...fakeLlm.historyCalls[call].map((m) => m['content'] ?? ''),
+          fakeLlm.messageCalls[call],
+        ].join('\n');
+        expect(request.length ~/ 4, lessThanOrEqualTo(budgetTokens),
+            reason: 'call $call request exceeds the context budget');
+        expect(request, isNot(contains('y' * 100)));
+        expect(request, contains('elided to stay within'));
+      }
     });
   });
 }

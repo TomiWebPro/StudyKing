@@ -20,10 +20,24 @@ class AgentLoop {
   static const int maxIterations = 10;
   static const int _maxIterations = maxIterations;
 
+  /// Default cap on a single tool result appended to agent history
+  /// (issue #1768). Results larger than this are elided with an explicit
+  /// truncation marker instead of being re-sent verbatim every iteration.
+  @visibleForTesting
+  static const int defaultMaxToolResultChars = 8000;
+
+  /// Default token budget for the whole message list re-sent to the model
+  /// on every iteration (issue #1768), estimated at ~4 chars per token.
+  /// Oldest tool observations are elided first once it is crossed.
+  @visibleForTesting
+  static const int defaultMaxContextTokenBudget = 32000;
+
   final LlmService _llmService;
   final String _modelId;
   final ToolRegistry _toolRegistry;
   final LlmTaskManager? _taskManager;
+  final int _maxToolResultChars;
+  final int _maxContextTokenBudget;
 
   /// Optional [IdleExecutor] used to defer [PrepTool] invocations to off-period
   /// execution (Vision Next-Term §4.1–§4.2). When non-null, any tool resolved
@@ -39,11 +53,21 @@ class AgentLoop {
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
+    int maxToolResultChars = defaultMaxToolResultChars,
+    int maxContextTokenBudget = defaultMaxContextTokenBudget,
   })  : _llmService = llmService,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
-        _idleExecutor = idleExecutor;
+        _idleExecutor = idleExecutor,
+        // Non-positive values fall back to the defaults rather than
+        // disabling the bound entirely (issue #1768).
+        _maxToolResultChars = maxToolResultChars > 0
+            ? maxToolResultChars
+            : defaultMaxToolResultChars,
+        _maxContextTokenBudget = maxContextTokenBudget > 0
+            ? maxContextTokenBudget
+            : defaultMaxContextTokenBudget;
 
   /// Read-only access to the tool registry, exposed for tests that need
   /// to assert on the set of registered tools (e.g. dry-run scenario audits).
@@ -56,6 +80,35 @@ class AgentLoop {
     String feature = 'agent',
     List<Map<String, String>>? history,
     String? sessionId,
+  }) {
+    // Run attribution (issue #1761): publish this run's id in the zone so
+    // every per-call task created by [LlmService] (or by a tool) during the
+    // turn is stamped with it, and the aggregated parent sums only those
+    // children — never concurrent runs sharing the same [LlmTaskManager].
+    // Mirrors the [IdleExecutor] zone mechanism (#575).
+    final attributionId = 'agent_${const Uuid().v4()}';
+    return runZoned(
+      () => _runInternal(
+        userMessage: userMessage,
+        studentId: studentId,
+        systemPrompt: systemPrompt,
+        feature: feature,
+        history: history,
+        sessionId: sessionId,
+        attributionId: attributionId,
+      ),
+      zoneValues: {runAttributionKey: attributionId},
+    );
+  }
+
+  Future<AgentResponse> _runInternal({
+    required String userMessage,
+    required String studentId,
+    required String systemPrompt,
+    required String feature,
+    required String attributionId,
+    List<Map<String, String>>? history,
+    String? sessionId,
   }) async {
     final taskType = LlmTaskType.fromFeature(feature)?.name;
     final taskId = _taskManager?.createTask(
@@ -63,15 +116,9 @@ class AgentLoop {
       modelId: _modelId,
       taskType: taskType,
       sessionId: sessionId,
+      description: _contextBudgetDescription,
     ) ?? '';
     _taskManager?.startTask(taskId);
-
-    // Snapshot task IDs that already existed before this run so we can
-    // aggregate token counts from the LLM service's per-call tasks after
-    // the loop finishes (they share the same [LlmTaskManager]).
-    final preRunTaskIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
 
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
@@ -83,6 +130,7 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    _enforceContextBudget(messages);
 
     try {
       while (iteration < _maxIterations) {
@@ -175,12 +223,15 @@ class AgentLoop {
           recordArguments = redactApiKeyValues(recordArguments);
           redactApiKeyInArgs(toolArgs);
         }
+        // Cap what enters (and is re-sent from) history (issue #1768).
+        resultStr = _truncateToolResult(resultStr);
         messages.add({'role': 'assistant', 'content': jsonEncode({
           'tool_call': parsed.toolName,
           'tool_call_id': toolCallId,
           'arguments': recordArguments,
         })});
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+        _enforceContextBudget(messages);
 
         toolCalls.last.result = resultStr;
       }
@@ -189,26 +240,10 @@ class AgentLoop {
         finalContent = 'I completed the required actions. Is there anything else you need help with?';
       }
 
-      // Aggregate tokens from LLM-service per-call tasks created during this
-      // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency). The parent is flagged
-      // as aggregated (#889) so portal totals count the children once
-      // instead of parent + children.
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      if (_taskManager != null) {
-        for (final t in _taskManager.tasks) {
-          if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-        }
-      }
-
-      _taskManager?.completeAggregatedTask(
-        taskId,
-        tokensUsed: totalTokens,
-        estimatedCost: totalCost,
-      );
+      // Aggregate only this run's own per-call tasks (issue #1761), so the
+      // agent-turn task carries real token usage without sweeping in
+      // concurrent runs that merely overlapped this turn.
+      _completeAggregatedRunTask(taskId, attributionId);
       return AgentResponse(content: finalContent, toolCalls: toolCalls);
     } catch (e) {
       _logger.w('Agent loop error', e);
@@ -245,6 +280,60 @@ class AgentLoop {
     List<Map<String, String>>? history,
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
+  }) {
+    // Run attribution (issue #1761): an async* generator runs in its
+    // *listener's* zone, so wrapping generator creation in [runZoned] would
+    // lose the zone before the first chunk. Bridge through a controller
+    // instead: on listen, subscribe to the internal generator *inside* the
+    // run's zone so every per-call task it creates is stamped with this
+    // run's attribution id (mirrors the [IdleExecutor] zone mechanism,
+    // #575). Cancellation/pause flow back to the inner subscription.
+    final controller = StreamController<String>();
+    StreamSubscription<String>? subscription;
+    controller
+      ..onListen = () {
+        final attributionId = 'agent_${const Uuid().v4()}';
+        subscription = runZoned(
+          () => _runStreamInternal(
+            userMessage: userMessage,
+            studentId: studentId,
+            systemPrompt: systemPrompt,
+            feature: feature,
+            history: history,
+            onToolCall: onToolCall,
+            sessionId: sessionId,
+            attributionId: attributionId,
+          ).listen(
+            controller.add,
+            onError: controller.addError,
+            onDone: () {
+              if (!controller.isClosed) controller.close();
+            },
+          ),
+          zoneValues: {runAttributionKey: attributionId},
+        );
+      }
+      ..onPause = () {
+        subscription?.pause();
+      }
+      ..onResume = () {
+        subscription?.resume();
+      }
+      ..onCancel = () async {
+        await subscription?.cancel();
+      };
+    return controller.stream;
+  }
+
+  Stream<String> _runStreamInternal({
+    required String userMessage,
+    required String studentId,
+    required String systemPrompt,
+    required String feature,
+    required String attributionId,
+    List<Map<String, String>>? history,
+    Future<void> Function(AgentToolCall call)? onToolCall,
+    String? sessionId,
   }) async* {
     final taskType = LlmTaskType.fromFeature(feature)?.name;
     final taskId = _taskManager?.createTask(
@@ -252,13 +341,10 @@ class AgentLoop {
           modelId: _modelId,
           taskType: taskType,
           sessionId: sessionId,
+          description: _contextBudgetDescription,
         ) ??
         '';
     _taskManager?.startTask(taskId);
-
-    final preRunTaskIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
 
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
@@ -270,6 +356,7 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    _enforceContextBudget(messages);
 
     try {
       while (iteration < _maxIterations) {
@@ -417,6 +504,8 @@ class AgentLoop {
           recordArguments = redactApiKeyValues(recordArguments);
           redactApiKeyInArgs(toolArgs);
         }
+        // Cap what enters (and is re-sent from) history (issue #1768).
+        resultStr = _truncateToolResult(resultStr);
         toolCall.result = resultStr;
         toolCalls.add(toolCall);
 
@@ -429,6 +518,7 @@ class AgentLoop {
           'arguments': recordArguments,
         })});
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+        _enforceContextBudget(messages);
       }
 
       if (iteration >= _maxIterations && finalContent.isEmpty) {
@@ -436,25 +526,10 @@ class AgentLoop {
         yield finalContent;
       }
 
-      // Aggregate tokens from LLM-service per-call tasks created during this
-      // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency). Flagged as aggregated
-      // (#889) so portal totals count the children once.
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      if (_taskManager != null) {
-        for (final t in _taskManager.tasks) {
-          if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-        }
-      }
-
-      _taskManager?.completeAggregatedTask(
-        taskId,
-        tokensUsed: totalTokens,
-        estimatedCost: totalCost,
-      );
+      // Aggregate only this run's own per-call tasks (issue #1761), so the
+      // agent-turn task carries real token usage without sweeping in
+      // concurrent runs that merely overlapped this turn.
+      _completeAggregatedRunTask(taskId, attributionId);
     } catch (e) {
       _logger.w('Agent loop stream error', e);
       if (_taskManager != null) {
@@ -562,8 +637,19 @@ class AgentLoop {
     final markerStart = toolMatch.start;
     final afterTool = toolMatch.end;
 
-    final argsLabel =
-        _argumentsLabelPattern.firstMatch(sanitized.substring(afterTool));
+    // Bind ARGUMENTS only to THIS marker (issue #1896): search stops at the
+    // next line-anchored TOOL_CALL marker, so a marker with no ARGUMENTS of
+    // its own can never borrow a later call's arguments and execute the
+    // wrong tool with them. Such a marker stays markerOnly (not executed).
+    final nextMarker = _toolCallLinePattern.firstMatch(
+      sanitized.substring(afterTool),
+    );
+    final segmentEnd = nextMarker == null
+        ? sanitized.length
+        : afterTool + nextMarker.start;
+    final argsLabel = _argumentsLabelPattern.firstMatch(
+      sanitized.substring(afterTool, segmentEnd),
+    );
     if (argsLabel == null) {
       return _StrictToolCallMatch.markerOnly(markerStart);
     }
@@ -579,7 +665,7 @@ class AgentLoop {
       return _StrictToolCallMatch.markerOnly(markerStart);
     }
     final payloadEnd = _balancedJsonObjectEnd(sanitized, i);
-    if (payloadEnd == null) {
+    if (payloadEnd == null || payloadEnd > segmentEnd) {
       return _StrictToolCallMatch.markerOnly(markerStart);
     }
     final payload = sanitized.substring(i, payloadEnd);
@@ -658,6 +744,114 @@ class AgentLoop {
       estimatedOutputTokens: tool.estimatedOutputTokens,
     );
     _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+  }
+
+  /// Portal-visible description of the agent-turn task carrying the context
+  /// budget in force (issue #1768), so students can see why a long turn's
+  /// older tool output was elided.
+  String get _contextBudgetDescription =>
+      'Agent turn (context budget: $_maxContextTokenBudget tokens, '
+      'max tool result: $_maxToolResultChars chars)';
+
+  /// Completes the agent-turn parent task with the summed tokens/cost of
+  /// ONLY this run's per-call child tasks (issue #1761): tasks stamped with
+  /// this run's [attributionId] in the zone. Concurrent runs sharing the
+  /// [LlmTaskManager] — including their aggregated parents, whose totals are
+  /// already sums of their own children — are never swept in.
+  void _completeAggregatedRunTask(String taskId, String attributionId) {
+    final manager = _taskManager;
+    if (manager == null) return;
+    var totalTokens = 0;
+    var totalCost = 0.0;
+    for (final t in manager.tasks) {
+      if (t.id == taskId || t.isAggregatedParent) continue;
+      if (t.attributionId != attributionId) continue;
+      totalTokens += t.tokensUsed;
+      totalCost += t.estimatedCost;
+    }
+    manager.completeAggregatedTask(
+      taskId,
+      tokensUsed: totalTokens,
+      estimatedCost: totalCost,
+    );
+    _logger.d(
+      'Aggregated $totalTokens tokens (cost $totalCost) from this run\'s '
+      'own per-call tasks onto agent task $taskId',
+    );
+  }
+
+  /// Caps a single tool result at [_maxToolResultChars] characters with an
+  /// explicit truncation marker, so oversized output (full source chunks,
+  /// raw document text) is not re-sent verbatim on every iteration
+  /// (issue #1768). The returned string never exceeds the cap.
+  String _truncateToolResult(String result) {
+    if (result.length <= _maxToolResultChars) return result;
+    final marker =
+        '\n[... tool result truncated: showing first part of '
+        '${result.length} chars ...]';
+    _logger.w(
+      'Truncated oversized tool result from ${result.length} to '
+      '$_maxToolResultChars chars',
+    );
+    final keep = _maxToolResultChars - marker.length;
+    if (keep <= 0) {
+      return marker.substring(0, min(_maxToolResultChars, marker.length));
+    }
+    return '${result.substring(0, keep)}$marker';
+  }
+
+  static int _estimateTokens(String text) => (text.length + 3) ~/ 4;
+
+  static int _estimateMessagesTokens(List<Map<String, String>> messages) {
+    var total = 0;
+    for (final m in messages) {
+      total += _estimateTokens(m['content'] ?? '');
+    }
+    return total;
+  }
+
+  /// Enforces [_maxContextTokenBudget] over [messages] before the next LLM
+  /// call (issue #1768): oldest tool observations are elided first (keeping
+  /// the tool-call record, replacing only the result payload); only if the
+  /// history itself still overruns are the oldest messages after the system
+  /// prompt dropped. The system prompt and the current (last) message are
+  /// always retained.
+  void _enforceContextBudget(List<Map<String, String>> messages) {
+    var total = _estimateMessagesTokens(messages);
+    if (total <= _maxContextTokenBudget) return;
+    const elidedNote =
+        '[Tool result elided to stay within the agent context token budget.]';
+    for (var i = 1; i < messages.length && total > _maxContextTokenBudget; i++) {
+      final content = messages[i]['content'] ?? '';
+      if (messages[i]['role'] != 'user' ||
+          !content.startsWith('Tool result for ') ||
+          content.endsWith(elidedNote)) {
+        continue;
+      }
+      final colon = content.indexOf(': ');
+      final prefix = colon >= 0 ? content.substring(0, colon + 2) : 'Tool result: ';
+      final replacement = '$prefix$elidedNote';
+      total += _estimateTokens(replacement) - _estimateTokens(content);
+      messages[i] = {'role': messages[i]['role']!, 'content': replacement};
+      _logger.w(
+        'Elided oldest tool observation to stay within context token '
+        'budget $_maxContextTokenBudget',
+      );
+    }
+    while (total > _maxContextTokenBudget && messages.length > 2) {
+      final removed = messages.removeAt(1);
+      total -= _estimateTokens(removed['content'] ?? '');
+      _logger.w(
+        'Dropped oldest message to stay within context token budget '
+        '$_maxContextTokenBudget',
+      );
+    }
+    if (total > _maxContextTokenBudget) {
+      _logger.w(
+        'Agent history still over context token budget '
+        '$_maxContextTokenBudget after elision (estimated $total tokens)',
+      );
+    }
   }
 
   String _buildAgentSystemPrompt(String basePrompt) {
