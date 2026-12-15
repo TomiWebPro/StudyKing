@@ -16,6 +16,79 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 
 final _logger = Logger('SettingsRepoHiveTest');
 
+/// In-memory fake profile box for #1130/#1131 tests: can fail selected
+/// puts and delay puts to expose interleavings.
+class _FakeProfileBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage;
+  final Set<String> failPutKeys;
+  final bool failAllPuts;
+  final Duration putDelay;
+  int putAttempts = 0;
+
+  _FakeProfileBox({
+    Map<dynamic, dynamic>? initial,
+    this.failPutKeys = const {},
+    this.failAllPuts = false,
+    this.putDelay = Duration.zero,
+  }) : storage = initial ?? {};
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  String get name => 'profile';
+
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Iterable<dynamic> get values => storage.values;
+
+  @override
+  int get length => storage.length;
+
+  @override
+  bool get isEmpty => storage.isEmpty;
+
+  @override
+  bool get isNotEmpty => storage.isNotEmpty;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      storage.containsKey(key) ? storage[key] : defaultValue;
+
+  @override
+  bool containsKey(dynamic key) => storage.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putAttempts++;
+    if (putDelay > Duration.zero) await Future.delayed(putDelay);
+    if (failAllPuts || failPutKeys.contains('$key')) {
+      throw StateError('put failed for $key');
+    }
+    storage[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
+  @override
+  Future<int> clear() async {
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late String hivePath;
   late SettingsRepository repository;
@@ -776,6 +849,88 @@ void main() {
         final result = await repository.getProfileData();
         expect(result.data, isNotNull);
         expect(result.data!.id, equals('scanned'));
+      });
+
+      // #1130: a read must not persist an adopted pointer.
+      test('dangling pointer is returned but never rewritten by a read', () async {
+        final box = await Hive.openBox(HiveBoxNames.profile);
+        await box.put('current_profile', 'nonexistent_key');
+        final profile = UserProfile(id: 'scanned', name: 'Fallback');
+        await box.put('scanned', profile);
+
+        final result = await repository.getProfileData();
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.id, equals('scanned'));
+        expect(box.get('current_profile'), equals('nonexistent_key'));
+      });
+    });
+
+    group('profile write-on-read and save atomicity (fake box)', () {
+      test('#1130 getProfileData performs no put, even when put would fail', () async {
+        final profile = UserProfile(id: 'scanned', name: 'Found by scan');
+        final box = _FakeProfileBox(
+          initial: {
+            'current_profile': 'nonexistent_key',
+            'scanned': profile,
+          },
+          failAllPuts: true,
+        );
+        final repo = SettingsRepository()..attachProfileBox(box);
+
+        final result = await repo.getProfileData();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.id, equals('scanned'));
+        expect(box.putAttempts, equals(0));
+        expect(box.storage['current_profile'], equals('nonexistent_key'));
+      });
+
+      test('#1131 pointer failure leaves no orphan record and returns failure', () async {
+        final oldProfile = UserProfile(id: 'old', name: 'Old');
+        final box = _FakeProfileBox(
+          initial: {'old': oldProfile, 'current_profile': 'old'},
+          failPutKeys: {'current_profile'},
+        );
+        final repo = SettingsRepository()..attachProfileBox(box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'new', name: 'New'));
+
+        expect(result.isFailure, isTrue);
+        expect(box.storage.containsKey('new'), isFalse);
+        expect(box.storage['current_profile'], equals('old'));
+      });
+
+      test('#1131 pointer failure restores the previous record for the same id', () async {
+        final original = UserProfile(id: 'p1', name: 'Original');
+        final box = _FakeProfileBox(
+          initial: {'p1': original, 'current_profile': 'p1'},
+          failPutKeys: {'current_profile'},
+        );
+        final repo = SettingsRepository()..attachProfileBox(box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'p1', name: 'Updated'));
+
+        expect(result.isFailure, isTrue);
+        final stored = box.storage['p1'] as UserProfile;
+        expect(stored.name, equals('Original'));
+        expect(box.storage['current_profile'], equals('p1'));
+      });
+
+      test('#1131 concurrent saves leave pointer on the last saved profile', () async {
+        final box = _FakeProfileBox(putDelay: const Duration(milliseconds: 2));
+        final repo = SettingsRepository()..attachProfileBox(box);
+
+        final results = await Future.wait([
+          repo.saveProfileData(UserProfile(id: 'first', name: 'First')),
+          repo.saveProfileData(UserProfile(id: 'second', name: 'Second')),
+        ]);
+
+        expect(results.every((r) => r.isSuccess), isTrue);
+        expect(box.storage['current_profile'], equals('second'));
+        expect((box.storage['second'] as UserProfile).name, equals('Second'));
+
+        final current = await repo.getProfileData();
+        expect(current.data!.id, equals('second'));
       });
     });
 

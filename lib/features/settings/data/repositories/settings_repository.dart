@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/keyed_async_queue.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../models/settings_box.dart';
@@ -19,6 +20,10 @@ class SettingsRepository {
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
+
+  // Serializes profile record + active-pointer saves so two concurrent
+  // saves cannot interleave their writes (record, record, pointer, pointer).
+  final KeyedAsyncQueue _profileSaveQueue = KeyedAsyncQueue();
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
@@ -36,6 +41,12 @@ class SettingsRepository {
       return Result.failure('SettingsRepository._requireProfileBox: not initialized');
     }
     return Result.success(box);
+  }
+
+  /// Test seam mirroring `Repository.attachBox`: attaches an externally
+  /// opened (or fake) profile box without running [init].
+  void attachProfileBox(Box<dynamic> box) {
+    _profileBox = box;
   }
 
   Future<Result<void>> init() async {
@@ -111,18 +122,45 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> saveProfileData(UserProfile profile) async {
+  Future<Result<void>> saveProfileData(UserProfile profile) {
     final boxResult = _requireProfileBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      await box.put(profile.id, profile);
-      await box.put(_currentProfileKey, profile.id);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save profile', e);
-      return Result.failure('Failed to save profile: $e');
+    if (boxResult.isFailure) {
+      return Future.value(Result.failure(boxResult.error));
     }
+    final box = boxResult.data!;
+    // Serialized: the record + pointer pair commits atomically relative to
+    // other saves, with a compensating rollback if the pointer write fails.
+    return _profileSaveQueue.run(_currentProfileKey, () async {
+      try {
+        final existed = box.containsKey(profile.id);
+        final previousProfile = existed ? box.get(profile.id) : null;
+        await box.put(profile.id, profile);
+        try {
+          await box.put(_currentProfileKey, profile.id);
+        } catch (e, stackTrace) {
+          // Roll back the record so no orphan remains behind a stale pointer.
+          try {
+            if (previousProfile != null) {
+              await box.put(profile.id, previousProfile);
+            } else {
+              await box.delete(profile.id);
+            }
+          } catch (compensationError, compensationStack) {
+            _logger.w(
+              'Failed to roll back profile record after pointer write failure',
+              compensationError,
+              compensationStack,
+            );
+          }
+          _logger.w('Failed to save profile', e, stackTrace);
+          return Result.failure('Failed to save profile: $e');
+        }
+        return Result.success(null);
+      } catch (e, stackTrace) {
+        _logger.w('Failed to save profile', e, stackTrace);
+        return Result.failure('Failed to save profile: $e');
+      }
+    });
   }
 
   Future<Result<UserProfile?>> getProfileData() async {
@@ -145,10 +183,15 @@ class SettingsRepository {
         ));
       }
 
+      // Read-only fallback: never persist the adopted pointer here. Reads
+      // must not change identity state; saveProfileData owns the pointer.
       for (final key in box.keys) {
         final value = box.get(key);
         if (value is UserProfile) {
-          await box.put(_currentProfileKey, value.id);
+          _logger.w(
+            'Current profile pointer is missing or dangling; returning '
+            'stored profile ${value.id} without persisting the pointer',
+          );
           return Result.success(value);
         }
       }

@@ -1071,6 +1071,38 @@ void main() {
         expect(subject.data!.topicIds, ['topic-1']);
       });
 
+      // #1129: concurrent read-modify-write cycles must not lose updates.
+      test('concurrent addTopicToSubject calls both persist (no lost update)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          repository.addTopicToSubject('1', 'topic-3'),
+          repository.addTopicToSubject('1', 'topic-4'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, containsAll(['topic-1', 'topic-2', 'topic-3', 'topic-4']));
+        expect(subject.data!.topicIds.length, 4);
+      });
+
+      test('concurrent add + remove never loses the other operation', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          repository.addTopicToSubject('1', 'topic-3'),
+          repository.removeTopicFromSubject('1', 'topic-1'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, ['topic-2', 'topic-3']);
+      });
+
       test('supports getWithTopics after init', () async {
         final repository = SubjectRepository();
         await repository.init();
