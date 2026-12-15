@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -19,7 +19,12 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
-import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        localeProvider,
+        l10nProvider,
+        notificationServiceProvider,
+        planOrchestratorProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
@@ -2020,6 +2025,65 @@ void main() {
       notifier.setActiveTab(2);
 
       expect(container.read(plannerProvider).activeTab, 2);
+    });
+
+    test('switching locale/l10n keeps service, notifier, plan and active tab (#1735)', () {
+      // Uses the REAL plannerServiceProvider (and the real
+      // planOrchestratorProvider it watches) — only the notification
+      // service is stubbed, mirroring the wiring test above. With the
+      // old ref.watch(localeProvider/l10nProvider) inside
+      // plannerServiceProvider, flipping locale/l10n recreated the
+      // service and PlannerNotifier, dropping all of this state.
+      final container = ProviderContainer(
+        overrides: [
+          notificationServiceProvider.overrideWith(
+            (ref) => NotificationService(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen<PlannerState>(
+        plannerProvider,
+        (_, __) {},
+      );
+      addTearDown(subscription.close);
+
+      final serviceBefore = container.read(plannerServiceProvider);
+      final orchestratorBefore = container.read(planOrchestratorProvider);
+      final notifier = container.read(plannerProvider.notifier);
+      final plan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'locale-plan',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0.0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      );
+      notifier.currentState =
+          notifier.currentState.copyWith(plan: plan, activeTab: 2);
+
+      // Simulate what a language switch does: Profile sets
+      // localeProvider and main.dart sets l10nProvider after build.
+      container.read(localeProvider.notifier).state = const Locale('es');
+      container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+
+      // Same live instances: nothing downstream was recreated...
+      expect(container.read(plannerServiceProvider), same(serviceBefore));
+      expect(container.read(planOrchestratorProvider), same(orchestratorBefore));
+      expect(container.read(plannerProvider.notifier), same(notifier));
+      // ...but the locale was still pushed into the live service.
+      expect(serviceBefore.localeName, 'es');
+      // ...and planner state survived the switch.
+      final state = container.read(plannerProvider);
+      expect(state.activeTab, 2);
+      expect(state.plan, same(plan));
     });
   });
 

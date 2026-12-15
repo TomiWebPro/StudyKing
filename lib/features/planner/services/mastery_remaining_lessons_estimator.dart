@@ -171,11 +171,16 @@ class MasteryRemainingLessonsEstimator {
       // Each uncovered topic starts at novice, so it needs the full climb.
       total += uncovered * (maxMasteryIndex * lessonsPerMasteryLevel);
 
+      // Mastery records can outlive their syllabus topics (deleted topics
+      // do not cascade their mastery), so covered may exceed
+      // syllabusTopicCount. Use the larger of the two as the denominator
+      // so avgProgress stays the mean over every summed record instead of
+      // inflating to 1.0 and being hidden by the clamp (#1740).
       final progressDenominator =
-          syllabusTopicCount > 0 ? syllabusTopicCount : covered;
+          syllabusTopicCount > covered ? syllabusTopicCount : covered;
       final avgProgress = progressDenominator > 0
           ? (progressSum / progressDenominator).clamp(0.0, 1.0)
-          : (covered == 0 ? 0.0 : 1.0);
+          : 0.0;
 
       return Result.success(RemainingLessonsEstimate(total, avgProgress));
     } catch (e) {

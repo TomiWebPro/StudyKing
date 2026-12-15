@@ -1,4 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/progress_export_service.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
@@ -141,6 +144,45 @@ void main() {
 
       final exportService = container.read(dashboardExportServiceProvider);
       expect(exportService, isNotNull);
+    });
+
+    test('dashboardExportServiceProvider rebuilds with the tracker on locale change (#1743)', () {
+      final container = ProviderContainer(
+        overrides: [
+          attemptRepositoryProvider.overrideWithValue(
+            _SeededAttemptRepo(const []),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Keep the export provider alive and record every rebuild.
+      final rebuiltExports = <ProgressExportService>[];
+      final subscription = container.listen<ProgressExportService>(
+        dashboardExportServiceProvider,
+        (_, next) => rebuiltExports.add(next),
+      );
+      addTearDown(subscription.close);
+
+      final exportBefore = container.read(dashboardExportServiceProvider);
+      final trackerBefore =
+          container.read(dashboardStudyProgressTrackerProvider);
+
+      // Simulate the locale switch in main.dart (l10nProvider is set
+      // after every build on locale change).
+      container.read(l10nProvider.notifier).state =
+          lookupAppLocalizations(const Locale('es'));
+
+      final trackerAfter =
+          container.read(dashboardStudyProgressTrackerProvider);
+      final exportAfter = container.read(dashboardExportServiceProvider);
+
+      // The tracker provider rebuilds on locale change; because the
+      // export service watches it, the export service must rebuild too
+      // (with ref.read it kept wrapping the pre-switch tracker).
+      expect(trackerAfter, isNot(same(trackerBefore)));
+      expect(exportAfter, isNot(same(exportBefore)));
+      expect(rebuiltExports, contains(exportAfter));
     });
   });
 }

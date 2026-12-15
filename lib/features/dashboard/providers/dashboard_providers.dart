@@ -45,8 +45,11 @@ final dashboardInstrumentationServiceProvider = Provider<InstrumentationService>
 });
 
 final dashboardExportServiceProvider = Provider<ProgressExportService>((ref) {
+  // Watch (not read) the tracker: it rebuilds on every locale change, and
+  // a ref.read here would keep exporting badges through the pre-switch
+  // tracker's captured localization (#1743).
   return ProgressExportService(
-    tracker: ref.read(dashboardStudyProgressTrackerProvider),
+    tracker: ref.watch(dashboardStudyProgressTrackerProvider),
     masteryService: ref.read(masteryGraphServiceProvider),
     attemptRepo: ref.read(attemptRepositoryProvider),
   );

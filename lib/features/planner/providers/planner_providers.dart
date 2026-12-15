@@ -22,16 +22,31 @@ export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScop
 export 'adherence_providers.dart' show AdherenceSummaryData, TodayAdherenceData, adherenceSummaryProvider, todayAdherenceProvider;
 
 final plannerServiceProvider = Provider<PlannerService>((ref) {
-  final locale = ref.watch(localeProvider);
-  final l10n = ref.watch(l10nProvider);
-  return PlannerService(
+  // Do NOT watch locale/l10n here (#1735): watching them recreates this
+  // service on every language switch, `plannerProvider` watches this
+  // provider, so PlannerNotifier was recreated with const PlannerState()
+  // and the plan, roadmaps, pending actions, scheduled lessons, active
+  // tab and unsaved form input were silently dropped (the screen only
+  // loads data from initState). Read the initial locale instead and push
+  // later changes into the live instance via ref.listen, mirroring
+  // StudyProgressTracker.updateLocalization.
+  final service = PlannerService(
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
     idleExecutor: ref.watch(idleExecutorProvider),
-    localeName: locale.languageCode,
+    localeName: ref.read(localeProvider).languageCode,
     planOrchestrator: ref.watch(planOrchestratorProvider),
-    l10n: l10n,
+    l10n: ref.read(l10nProvider),
     notificationService: ref.watch(notificationServiceProvider),
   );
+  ref.listen(localeProvider, (_, next) {
+    service.updateLocaleName(next.languageCode);
+  });
+  ref.listen(l10nProvider, (_, next) {
+    if (next != null) {
+      service.updateLocalization(next);
+    }
+  });
+  return service;
 });
 
 /// Wall-clock used by time-dependent planner providers. Overridable

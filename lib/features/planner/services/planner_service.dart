@@ -84,7 +84,12 @@ class PlannerService {
   final PlannerAdvisorStrategy? advisor;
   final String? fixedStudentId;
   final Clock _clock;
-  final String _localeName;
+
+  /// Mutable so a language switch can push the new locale into this live
+  /// instance (see [updateLocaleName]) instead of rebuilding the service —
+  /// rebuilding it cascades into `plannerProvider` and drops planner
+  /// state (#1735).
+  String _localeName;
   final NotificationService? _notificationService;
 
   /// Daily study-cap source (minutes; 0 = disabled). Injectable so tests can
@@ -152,6 +157,25 @@ class PlannerService {
 
   String get studentId =>
       fixedStudentId ?? (StudentIdService.shared.getStudentId().data ?? '');
+
+  /// The locale language code this service currently generates content in.
+  String get localeName => _localeName;
+
+  /// Updates the locale used for generated lessons. Called when the app
+  /// locale changes (see `localeProvider`), mirroring
+  /// [updateLocalization], so the service never needs rebuilding on a
+  /// language switch (#1735).
+  void updateLocaleName(String languageCode) {
+    _localeName = languageCode;
+  }
+
+  /// Updates the [AppLocalizations] used for generated plan strings.
+  /// Called when the app locale changes (see `l10nProvider`), mirroring
+  /// `PlanAdherenceOrchestrator.updateLocalization`, so regenerated plans
+  /// use the new locale without re-creating the service (#1735).
+  void updateLocalization(AppLocalizations l10n) {
+    planService.updateLocalization(l10n);
+  }
 
   /// The student's configured daily study cap in minutes (0 = disabled).
   /// Fail-open: a broken cap source is logged and treated as disabled so a

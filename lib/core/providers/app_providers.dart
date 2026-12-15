@@ -32,7 +32,12 @@ final apiBaseUrlProvider = StateProvider<String>((ref) => ApiConfig.openRouterBa
 final selectedModelProvider = StateProvider<String>((ref) => '');
 
 final planOrchestratorProvider = Provider<PlanAdherenceOrchestrator>((ref) {
-  final l10n = ref.watch(l10nProvider);
+  // Read (not watch) l10nProvider: the ref.listen below already pushes
+  // locale updates into this live instance via updateLocalization.
+  // Watching would rebuild the orchestrator on every language switch,
+  // and plannerServiceProvider watches this provider, so the rebuild
+  // cascaded into PlannerNotifier and dropped all planner state (#1735).
+  final l10n = ref.read(l10nProvider);
   final orchestrator = PlanAdherenceOrchestrator(
     l10n: l10n ??
         (() {

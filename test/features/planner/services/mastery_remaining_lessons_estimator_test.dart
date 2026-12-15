@@ -122,6 +122,31 @@ void main() {
       expect(result.data!.lessonsRemaining, 48);
     });
 
+    test('covered > syllabusTopicCount: progress is the mean over covered records (#1740)', () {
+      // Two mastery records at 0.5 progress each but only one syllabus
+      // topic (e.g. a deleted topic's mastery outlived it). The old
+      // denominator (syllabusTopicCount = 1) inflated this to 1.0.
+      final result = MasteryRemainingLessonsEstimator.estimateForSubject(
+        [
+          const RemainingLessonsTopicInput(
+            masteryLevel: MasteryLevel.developing,
+            accuracy: 0.5,
+          ),
+          const RemainingLessonsTopicInput(
+            masteryLevel: MasteryLevel.developing,
+            accuracy: 0.5,
+          ),
+        ],
+        syllabusTopicCount: 1,
+      );
+      expect(result.isSuccess, isTrue);
+      // (0.5 + 0.5) / max(1, 2) = 0.5, not (0.5 + 0.5) / 1 clamped to 1.0.
+      expect(result.data!.masteryProgress, closeTo(0.5, 0.0001));
+      // Each developing topic: 2 levels * 4 = 8 base + 2 low-accuracy = 10;
+      // no uncovered topics (covered already exceeds the syllabus count).
+      expect(result.data!.lessonsRemaining, 20);
+    });
+
     test('averages progress across covered topics when no syllabus count', () {
       final result = MasteryRemainingLessonsEstimator.estimateForSubject([
         const RemainingLessonsTopicInput(

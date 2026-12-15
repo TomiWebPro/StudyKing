@@ -32,7 +32,28 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        localeProvider,
+        l10nProvider,
+        notificationServiceProvider,
+        planOrchestratorProvider;
+import 'package:studyking/core/providers/idle_executor_providers.dart'
+    show idleExecutorProvider;
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show lessonAgentServiceProvider;
+import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -397,6 +418,57 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   Future<Result<PersonalLearningPlan?>> suggestRegeneration({required String studentId, double? adjustmentFactor}) async {
     return Result.success(null);
   }
+}
+
+/// Never invoked by the locale-switch test (no lesson is scheduled);
+/// exists so the REAL plannerServiceProvider can be constructed without
+/// pulling the live LLM/settings provider chain into the widget test.
+class _FakeLessonAgentService extends LessonAgentService {
+  _FakeLessonAgentService()
+      : super(
+          llmService: LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'test-key',
+            ),
+          ),
+          modelId: 'test-model',
+          lessonRepository: LessonRepository(),
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+        );
+}
+
+/// App backed by the REAL plannerServiceProvider (unlike [_buildTestApp],
+/// which overrides it with a fixed instance and would therefore hide the
+/// #1735 provider-rebuild bug). Only the service's dependency providers
+/// are stubbed with hand-written fakes.
+Widget _buildLocaleSwitchApp({required IdleExecutor idleExecutor}) {
+  return ProviderScope(
+    overrides: [
+      lessonAgentServiceProvider.overrideWithValue(_FakeLessonAgentService()),
+      idleExecutorProvider.overrideWithValue(idleExecutor),
+      planOrchestratorProvider
+          .overrideWithValue(_FakePlanAdherenceOrchestrator()),
+      notificationServiceProvider.overrideWithValue(NotificationService()),
+      subjectRepositoryProvider.overrideWith((ref) => _FakeSubjectRepository()),
+      topicRepositoryProvider.overrideWith((ref) => _FakeTopicRepository()),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: const PlannerScreen(fixedStudentId: 'test-student'),
+    ),
+  );
 }
 
 Widget _buildTestApp({
@@ -2050,6 +2122,78 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         }
 
         expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+      });
+    });
+
+    group('Locale switch (#1735)', () {
+      testWidgets('switching locale keeps plan, active tab and form input', (tester) async {
+        final idleExecutor = IdleExecutor();
+        addTearDown(idleExecutor.dispose);
+
+        await tester.pumpWidget(_buildLocaleSwitchApp(idleExecutor: idleExecutor));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(PlannerScreen)),
+        );
+
+        await tester.enterText(find.byType(TextField).at(0), '30');
+        await tester.enterText(find.byType(TextField).at(1), '2');
+        await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
+        await tester.pump();
+
+        // Phase 1: unsaved form input survives a language switch.
+        // Flipping localeProvider/l10nProvider is exactly what the
+        // Profile screen + main.dart do; with the old watching
+        // plannerServiceProvider this recreated PlannerNotifier.
+        container.read(localeProvider.notifier).state = const Locale('es');
+        container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
+        expect(fields, hasLength(3));
+        expect(fields[0].controller?.text, '30');
+        expect(fields[1].controller?.text, '2');
+        expect(fields[2].controller?.text, 'Test Plan');
+
+        // Phase 2: loaded plan + selected tab survive switching back.
+        final notifier = container.read(plannerProvider.notifier);
+        notifier.setActiveTab(2);
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        );
+        notifier.currentState = notifier.currentState.copyWith(plan: plan);
+        // Not pumpAndSettle: with a plan loaded the screen may keep a
+        // perpetually animating widget, and this phase only asserts
+        // provider state, not a settled frame.
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        container.read(localeProvider.notifier).state = const Locale('en');
+        container.read(l10nProvider.notifier).state = _l10n;
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(tester.takeException(), isNull);
+        expect(container.read(plannerProvider.notifier), same(notifier));
+        expect(container.read(plannerProvider).activeTab, 2);
+        expect(container.read(plannerProvider).plan, same(plan));
+        expect(container.read(plannerServiceProvider).localeName, 'en');
       });
     });
 
