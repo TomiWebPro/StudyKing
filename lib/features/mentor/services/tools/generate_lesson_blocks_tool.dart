@@ -36,7 +36,7 @@ class GenerateLessonBlocksTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final lesson = await _lessonAgentService.generateLesson(
+    final lessonResult = await _lessonAgentService.generateLesson(
       subjectId: args['subjectId'] as String,
       topicId: args['topicId'] as String,
       topicTitle: args['topicTitle'] as String,
@@ -45,9 +45,13 @@ class GenerateLessonBlocksTool extends AgentTool {
 
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
-    if (lesson == null) {
-      return {'success': false, 'message': l10n.toolGenerateBlocksFail};
+    if (lessonResult.isFailure || lessonResult.data == null) {
+      return {
+        'success': false,
+        'message': lessonResult.error ?? l10n.toolGenerateBlocksFail
+      };
     }
+    final lesson = lessonResult.data!;
 
     return {
       'success': true,

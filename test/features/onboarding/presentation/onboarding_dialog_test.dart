@@ -1084,9 +1084,9 @@ void main() {
 
 class _SlowInMemoryStorage extends InMemoryOnboardingStorage {
   @override
-  Future<void> setBool(String key, bool value) async {
+  Future<Result<void>> setBool(String key, bool value) async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    await super.setBool(key, value);
+    return super.setBool(key, value);
   }
 }
 

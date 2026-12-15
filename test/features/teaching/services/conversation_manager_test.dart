@@ -45,6 +45,10 @@ class FakeLlmService extends LlmService {
   bool shouldThrowOnChat = false;
   bool shouldThrowStream = false;
 
+  /// When true, [chatStream] yields [streamChunks] and then throws,
+  /// simulating a mid-stream provider failure with partial content.
+  bool shouldThrowAfterChunks = false;
+
   /// Mock token counts passed to [onTokenUsage], simulating API-returned
   /// usage data so ConversationManager.totalTokensUsed can be validated
   /// against real counts rather than the chars/4 heuristic.
@@ -112,6 +116,7 @@ class FakeLlmService extends LlmService {
       for (final chunk in streamChunks!) {
         yield chunk;
       }
+      if (shouldThrowAfterChunks) throw Exception('Simulated mid-stream error');
       // Simulate onTokenUsage invoked from _recordCompletion after the
       // streaming response completes.
       onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
@@ -613,10 +618,25 @@ void main() {
       test('throws when LLM stream fails during sendMessage', () async {
         llmService.shouldThrowStream = true;
 
+        // Nothing arrived to preserve, so the failure surfaces to the
+        // caller (TutorScreen shows its init-error/retry UI, #1011)
+        // instead of silently ending an empty turn.
         expect(
           () => manager.sendMessage('Hello').toList(),
           throwsA(isA<Exception>()),
         );
+      });
+
+      test(
+          'completes gracefully with partial content when LLM stream '
+          'fails mid-reply', () async {
+        llmService.streamChunks = ['Partial reply'];
+        llmService.shouldThrowAfterChunks = true;
+
+        // Partial content is preserved, so the turn ends gracefully
+        // without rethrowing (log + preserved partial).
+        final chunks = await manager.sendMessage('Hello').toList();
+        expect(chunks.join(), contains('Partial reply'));
       });
 
       test('handles exercise evaluator throw gracefully with fallback result', () async {
@@ -1557,6 +1577,16 @@ void main() {
           () => manager.processImage('fakeBase64Data').toList(),
           throwsA(isA<Exception>()),
         );
+      });
+
+      test(
+          'completes gracefully with partial content when image stream '
+          'fails mid-reply', () async {
+        llmService.streamChunks = ['Partial image reply'];
+        llmService.shouldThrowAfterChunks = true;
+
+        final chunks = await manager.processImage('fakeBase64Data').toList();
+        expect(chunks.join(), contains('Partial image reply'));
       });
 
       test('attributes image-analysis tokens under the tutor task type', () async {

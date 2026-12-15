@@ -260,11 +260,31 @@ class ContentPipeline {
       if (_cancelled) return Result.failure('Pipeline cancelled');
       onProgress?.call(ProcessingStatus.extracting, _l10n.pipelineStageExtracting);
       updated = _updateStatus(updated, ProcessingStatus.extracting);
-      final extractionResult = await _documentExtractor.extractText(
+      final extractionOutcome = await _documentExtractor.extractText(
         rawContent: content,
         sourceType: type,
         sourceUrl: sourceUrl,
       );
+      if (extractionOutcome.isFailure || extractionOutcome.data == null) {
+        final userMsg = userFriendlyError(
+            extractionOutcome.error ?? 'Extraction failed');
+        _logger.w(
+          'Extraction failed for source ${source.id}: ${extractionOutcome.error}',
+        );
+        final failed = updated.copyWith(
+          processingStatus: ProcessingStatus.failed.name,
+          errorMessage: userMsg,
+        );
+        final failedSave = await _saveSource(failed);
+        if (failedSave.isFailure) {
+          _logger.w(
+            'Failed to persist failed source ${source.id}',
+            failedSave.error,
+          );
+        }
+        return Result.failure(userMsg);
+      }
+      final extractionResult = extractionOutcome.data!;
 
       // Vision integrity (agent_must_read.md §9, Vision Next-Term §3.1): never
       // persist a raw URL/path as `extractedText`. When extraction could not
@@ -569,22 +589,21 @@ class ContentPipeline {
       if (generateLessons && _lessonAgentService != null && updated.topicId.isNotEmpty) {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
         final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-        final lesson = await _lessonAgentService.generateLessonFromSource(
+        final lessonResult = await _lessonAgentService.generateLessonFromSource(
           subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
           topicId: updated.topicId,
           topicTitle: title,
           sourceContent: textForLesson,
           localeName: _localeName,
         );
-        if (lesson == null) {
-          // #825: a null lesson (LLM failure, empty blocks, or a failed
+        if (lessonResult.isFailure) {
+          // #825: a failed lesson (LLM failure, empty blocks, or a failed
           // repository create) must not be reported as a completed lesson.
           // Record a partial-failure marker on the source instead.
           const lessonFailureMessage =
               'Lesson generation failed for this source; no lesson was generated.';
           _logger.w(
-            'Stage 5 failed: lesson generation returned no lesson '
-            'for source ${updated.id}',
+            'Stage 5 failed: lesson was not persisted: ${lessonResult.error}',
           );
           updated = _withExtractionMeta(
             updated.copyWith(errorMessage: lessonFailureMessage),

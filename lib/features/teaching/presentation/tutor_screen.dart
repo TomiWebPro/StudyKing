@@ -182,7 +182,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
-      final manager = await _tutorService.startLesson(
+      final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,
         topicId: widget.topicId,
@@ -191,6 +191,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         scheduledSessionId: widget.scheduledSessionId,
         localeName: l10n.localeName,
       );
+      if (startResult.isFailure || startResult.data == null) {
+        _logger.w(
+            'Failed to initialize tutor conversation', startResult.error);
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
+        return;
+      }
+      final manager = startResult.data!;
 
       if (!mounted) return;
       _lessonPlan = manager.lessonPlan;

@@ -157,12 +157,13 @@ void main() {
 
     group('generateLesson', () {
       test('generates lesson from valid LLM JSON response', () async {
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Algebra Basics',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.subjectId, 'sub-1');
@@ -183,12 +184,13 @@ void main() {
           {'type': 'slide', 'content': chart, 'order': 0},
         ]);
         fakeLlm.setResult(Result.success('```json\n$json\n```'));
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Distance',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
         expect(lesson!.blocks.single.content, chart);
       });
 
@@ -210,12 +212,13 @@ void main() {
       test('falls back to generic blocks when LLM returns failure', () async {
         fakeLlm.setResult(Result.failure('LLM error'));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Calculus',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 2);
@@ -225,40 +228,46 @@ void main() {
       test('falls back when LLM returns empty data', () async {
         fakeLlm.setResult(Result.success('null'));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Physics',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 1);
       });
 
-      test('returns null when repository creation fails', () async {
+      test('returns failure when repository creation fails', () async {
         fakeLessonRepo.throwOnCreate = true;
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Chemistry',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
+        expect(lessonResult.isFailure, isTrue);
+        expect(lessonResult.error, isNotNull);
         expect(lesson, isNull);
       });
 
-      test('handles LLM service exception gracefully', () async {
+      test('returns failure when LLM service throws', () async {
         fakeLlm.setFailNext();
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Biology',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
+        expect(lessonResult.isFailure, isTrue);
         expect(lesson, isNull);
       });
     });
@@ -312,59 +321,100 @@ void main() {
           {'type': 'slide', 'content': 'Source-based slide', 'order': 0},
         ])));
 
-        final lesson = await service.generateLessonFromSource(
+        final lessonResult = await service.generateLessonFromSource(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'From Source',
           sourceContent: 'Chapter 1 content',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 1);
         expect(lesson.blocks[0].content, 'Source-based slide');
       });
 
-      test('returns null when LLM returns failure', () async {
+      test('returns failure when LLM returns failure for source', () async {
         fakeLlm.setResult(Result.failure('LLM error'));
 
-        final lesson = await service.generateLessonFromSource(
+        final lessonResult = await service.generateLessonFromSource(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Failed Source',
           sourceContent: 'Some content',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
+        expect(lessonResult.isFailure, isTrue);
         expect(lesson, isNull);
       });
 
-      test('returns null when repository creation fails', () async {
+      test('returns failure when repository creation fails for source',
+          () async {
         fakeLlm.setResult(Result.success(jsonEncode([
           {'type': 'text', 'content': 'Content', 'order': 0},
         ])));
         fakeLessonRepo.throwOnCreate = true;
 
-        final lesson = await service.generateLessonFromSource(
+        final lessonResult = await service.generateLessonFromSource(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Repo Fail',
           sourceContent: 'Content',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
+        expect(lessonResult.isFailure, isTrue);
         expect(lesson, isNull);
+      });
+
+      test('returns failure when LLM produces no blocks for source',
+          () async {
+        fakeLlm.setResult(Result.success('[]'));
+
+        final lessonResult = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Empty Source',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(lessonResult.isFailure, isTrue);
+        expect(lessonResult.error,
+            contains('Lesson generation produced no blocks'));
+        expect(lessonResult.data, isNull);
+      });
+
+      test('returns failure when LLM chat throws for source', () async {
+        fakeLlm.setFailNext();
+
+        final lessonResult = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Throwing Source',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(lessonResult.isFailure, isTrue);
+        expect(lessonResult.error, contains('LLM API error'));
+        expect(lessonResult.data, isNull);
       });
     });
 
     group('validationStatus', () {
       test('AI-generated lesson is flagged pending (not silently approved)', () async {
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Algebra',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.generatedBy, GeneratedBy.ai);
@@ -378,12 +428,13 @@ void main() {
         // as a trusted, completed lesson.
         fakeLlm.setResult(Result.failure('LLM error'));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Calculus',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.generatedBy, GeneratedBy.ai);
@@ -396,13 +447,14 @@ void main() {
           {'type': 'slide', 'content': 'Source-based slide', 'order': 0},
         ])));
 
-        final lesson = await service.generateLessonFromSource(
+        final lessonResult = await service.generateLessonFromSource(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'From Source',
           sourceContent: 'Chapter 1 content',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.generatedBy, GeneratedBy.ai);
@@ -425,12 +477,13 @@ void main() {
         final originalPrint = debugPrint;
         debugPrint = (String? message, {int? wrapWidth}) => records.add(message ?? '');
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Malformed Test',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         debugPrint = originalPrint;
 
@@ -460,12 +513,13 @@ void main() {
         final originalPrint = debugPrint;
         debugPrint = (String? message, {int? wrapWidth}) => records.add(message ?? '');
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'All Malformed',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         debugPrint = originalPrint;
 
@@ -486,12 +540,13 @@ void main() {
           '#slide: Intro\n#visual:\nflowchart TD\nA --> B',
         ));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Topic',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 2);
@@ -506,12 +561,13 @@ void main() {
           'visual:\nbarChart\nQ1 30',
         ));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Topic',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 1);
@@ -524,12 +580,13 @@ void main() {
           '#analogy:\nLife is like a box of chocolates',
         ));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Topic',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 1);
@@ -542,12 +599,13 @@ void main() {
           'analogy:\nLearning is like tending a garden',
         ));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Topic',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 1);
@@ -562,12 +620,13 @@ void main() {
           '#analogy:\nAnalogy text',
         ));
 
-        final lesson = await service.generateLesson(
+        final lessonResult = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Topic',
           localeName: 'en',
         );
+        final lesson = lessonResult.data;
 
         expect(lesson, isNotNull);
         expect(lesson!.blocks.length, 3);

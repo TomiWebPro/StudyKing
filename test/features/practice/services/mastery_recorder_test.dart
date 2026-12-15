@@ -561,7 +561,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastQuestionId, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -617,7 +617,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastQuestionId, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -644,7 +644,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastQuestionId, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -1014,6 +1014,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
   bool? lastIsCorrect;
+  String? lastQuestionId;
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
@@ -1033,6 +1034,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     DateTime? now,
   }) async {
     lastIsCorrect = isCorrect;
+    lastQuestionId = questionId;
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');

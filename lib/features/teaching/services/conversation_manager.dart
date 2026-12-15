@@ -515,7 +515,13 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
-      rethrow;
+      _logger.w('Tutor turn failed; partial content preserved', e);
+      // Nothing arrived to preserve: surface the failure so callers can
+      // show an error/retry (e.g. TutorScreen's greeting init-error card,
+      // #1011) instead of silently ending an empty turn. Partial replies
+      // stay graceful (log + preserved partial above).
+      if (partialContent.isEmpty) rethrow;
+      return;
     } finally {
       _cancelActiveTurn = null;
       // If the consumer cancelled this generator (e.g. the lesson route was
@@ -628,7 +634,10 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
-      rethrow;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      // Nothing arrived to preserve: surface the failure (see sendMessage).
+      if (partialContent.isEmpty) rethrow;
+      return;
     }
 
     final stopped = _stopRequested;

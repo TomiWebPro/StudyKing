@@ -131,7 +131,7 @@ class FakeQuestionRepoWithGet extends tool_fakes.FakeQuestionRepository {
 /// Fake [LessonAgentService] that returns a canned lesson without calling the
 /// LLM or persisting — used to isolate prep-tool trace coverage.
 class FakeLessonAgentServicePrep extends LessonAgentService {
-  Future<Lesson?> Function({
+  Future<Result<Lesson>> Function({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -162,7 +162,7 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -179,7 +179,7 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
         feature: feature,
       );
     }
-    return null;
+    return Result.failure('no lesson');
   }
 }
 
@@ -839,7 +839,7 @@ void main() {
           String localeName = 'en',
           String feature = 'lesson_agent',
         }) async {
-          return Lesson(
+          return Result.success(Lesson(
             id: 'lesson-123',
             subjectId: subjectId,
             title: topicTitle,
@@ -856,7 +856,7 @@ void main() {
             ],
             generatedBy: GeneratedBy.ai,
             createdAt: DateTime.now(),
-          );
+          ));
         };
 
         final tool = PreGenerateLessonTool(

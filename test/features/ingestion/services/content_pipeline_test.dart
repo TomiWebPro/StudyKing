@@ -157,13 +157,13 @@ class FakeDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
     extractTextCalled = true;
-    return resultToReturn;
+    return Result.success(resultToReturn);
   }
 
   @override
@@ -181,12 +181,12 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
-    throw TimeoutException('timed out');
+    return Result.failure('timed out');
   }
 
   @override
@@ -370,6 +370,18 @@ class FailingSaveSourceRepository extends FakeSourceRepository {
       Result.failure('simulated save failure');
 }
 
+/// Fails only saves of sources already marked "failed", so the
+/// extraction-failure persistence branch can be exercised in isolation.
+class FailFailedStatusSaveSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.processingStatus == ProcessingStatus.failed.name) {
+      return Result.failure('simulated failed-status save failure');
+    }
+    return super.save(key, item);
+  }
+}
+
 /// Fails only the final "completed"-status save so the completion gate can be
 /// exercised in isolation; every intermediate stage save still succeeds.
 class FailCompletedSaveSourceRepository extends FakeSourceRepository {
@@ -503,8 +515,8 @@ class FlakyCreateQuestionRepository extends FakeQuestionRepository {
   }
 }
 
-/// LessonAgentService stub returning a configurable lesson (or null, the
-/// failure signal of the real service) from `generateLessonFromSource` (#825).
+/// LessonAgentService stub returning a configurable lesson (or a failure
+/// Result when null) from `generateLessonFromSource` (#825).
 class FakeLessonAgentService extends LessonAgentService {
   final Lesson? lessonToReturn;
   int generateFromSourceCalls = 0;
@@ -527,7 +539,7 @@ class FakeLessonAgentService extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLessonFromSource({
+  Future<Result<Lesson>> generateLessonFromSource({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -537,7 +549,11 @@ class FakeLessonAgentService extends LessonAgentService {
     String? taskType,
   }) async {
     generateFromSourceCalls++;
-    return lessonToReturn;
+    final lesson = lessonToReturn;
+    if (lesson == null) {
+      return Result.failure('lesson generation returned no lesson');
+    }
+    return Result.success(lesson);
   }
 }
 
@@ -2572,6 +2588,47 @@ void main() {
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test(
+        'extraction failure is still returned when persisting the '
+        'failed source fails', () async {
+      final sourceRepo = FailFailedStatusSaveSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: ThrowingDocumentExtractor(),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        localeName: 'es',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('es'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.pipelineErrorTimeout);
+      // The failed-status save was rejected, so the stored source never
+      // reached the failed state — but the caller still gets the failure.
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus,
+          isNot(ProcessingStatus.failed.name));
     });
   });
 

@@ -14,55 +14,62 @@ class OnboardingService {
       : _storage = storage ?? HiveOnboardingStorage();
 
   Future<Result<bool>> isOnboardingNeeded() async {
-    try {
-      final completed = await _storage.getBool(onboardingKey);
-      final dontShow = await _storage.getBool(dontShowAgainKey);
-      return Result.success(!completed && !dontShow);
-    } catch (e) {
-      _logger.w('Failed to check onboarding needed: $e');
+    final completedResult = await _storage.getBool(onboardingKey);
+    if (completedResult.isFailure) {
+      _logger.w(
+          'Failed to check onboarding needed', completedResult.error);
       return Result.success(true);
     }
+    final dontShowResult = await _storage.getBool(dontShowAgainKey);
+    if (dontShowResult.isFailure) {
+      _logger.w(
+          'Failed to check onboarding dont-show flag', dontShowResult.error);
+      return Result.success(true);
+    }
+    final completed = completedResult.data ?? false;
+    final dontShow = dontShowResult.data ?? false;
+    return Result.success(!completed && !dontShow);
   }
 
   Future<Result<void>> markCompleted() async {
-    try {
-      await _storage.setBool(onboardingKey, true);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to mark onboarding completed', e);
-      return Result.failure(e.toString());
+    final result = await _storage.setBool(onboardingKey, true);
+    if (result.isFailure) {
+      _logger.w('Failed to mark onboarding completed', result.error);
+      return Result.failure(result.error);
     }
+    return Result.success(null);
   }
 
   Future<Result<void>> markDontShowAgain() async {
-    try {
-      await _storage.setBool(dontShowAgainKey, true);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to mark onboarding dont show again', e);
-      return Result.failure(e.toString());
+    final result = await _storage.setBool(dontShowAgainKey, true);
+    if (result.isFailure) {
+      _logger.w('Failed to mark onboarding dont show again', result.error);
+      return Result.failure(result.error);
     }
+    return Result.success(null);
   }
 
   Future<Result<bool>> isFirstLaunch() async {
-    try {
-      final completed = await _storage.getBool(onboardingKey);
-      return Result.success(!completed);
-    } catch (e) {
-      _logger.w('Failed to check first launch: $e');
+    final completedResult = await _storage.getBool(onboardingKey);
+    if (completedResult.isFailure) {
+      _logger.w('Failed to check first launch', completedResult.error);
       return Result.success(true);
     }
+    return Result.success(!(completedResult.data ?? false));
   }
 
   Future<Result<void>> resetOnboarding() async {
-    try {
-      await _storage.setBool(onboardingKey, false);
-      await _storage.setBool(dontShowAgainKey, false);
-      _logger.w('Onboarding has been reset');
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to reset onboarding: $e');
-      return Result.failure(e.toString());
+    final first = await _storage.setBool(onboardingKey, false);
+    if (first.isFailure) {
+      _logger.w('Failed to reset onboarding', first.error);
+      return Result.failure(first.error);
     }
+    final second = await _storage.setBool(dontShowAgainKey, false);
+    if (second.isFailure) {
+      _logger.w('Failed to reset onboarding', second.error);
+      return Result.failure(second.error);
+    }
+    _logger.w('Onboarding has been reset');
+    return Result.success(null);
   }
 }

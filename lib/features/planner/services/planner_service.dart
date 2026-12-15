@@ -744,37 +744,32 @@ class PlannerService {
             await _enqueueLessonPrep(executor, finalSession);
           }
         } else {
-          try {
-            final lesson = await lessonAgentService!.generateLesson(
-              subjectId: subjectId,
-              topicId: topicId,
-              topicTitle: topicTitle,
-              localeName: _localeName,
-              // Vision Next-Term §0/§4.1: even the degraded inline path is
-              // lesson preparation. Stamp the prep category explicitly so the
-              // tokens are not recorded under the live `generation` bucket
-              // (`lesson_agent` would otherwise resolve to it).
-              feature: PrepCategory.lessonPrep.taskTypeKey,
-              taskType: PrepCategory.lessonPrep.taskTypeKey,
-            );
-            finalSession = lesson != null
-                ? session.copyWith(
-                    lessonIds: [lesson.id],
-                    lessonReady: true,
-                  )
-                : session.copyWith(lessonReady: false);
-            lessonStateSaved = await _persistLessonState(
-              session.id,
-              finalSession,
-            );
-          } catch (e) {
-            _logger.w('Lesson generation failed', e);
-            finalSession = session.copyWith(lessonReady: false);
-            lessonStateSaved = await _persistLessonState(
-              session.id,
-              finalSession,
-            );
+          final lessonResult = await lessonAgentService!.generateLesson(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: _localeName,
+            // Vision Next-Term §0/§4.1: even the degraded inline path is
+            // lesson preparation. Stamp the prep category explicitly so the
+            // tokens are not recorded under the live `generation` bucket
+            // (`lesson_agent` would otherwise resolve to it).
+            feature: PrepCategory.lessonPrep.taskTypeKey,
+            taskType: PrepCategory.lessonPrep.taskTypeKey,
+          );
+          if (lessonResult.isFailure) {
+            _logger.w('Lesson generation failed', lessonResult.error);
           }
+          final lesson = lessonResult.data;
+          finalSession = lesson != null
+              ? session.copyWith(
+                  lessonIds: [lesson.id],
+                  lessonReady: true,
+                )
+              : session.copyWith(lessonReady: false);
+          lessonStateSaved = await _persistLessonState(
+            session.id,
+            finalSession,
+          );
         }
       }
 
@@ -829,7 +824,7 @@ class PlannerService {
       if (booked == null || booked.completed || booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
-      final lesson = await lessonAgentService!.generateLesson(
+      final lessonResult = await lessonAgentService!.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
         topicTitle: topicTitle,
@@ -837,12 +832,13 @@ class PlannerService {
         feature: PrepCategory.lessonPrep.taskTypeKey,
         taskType: PrepCategory.lessonPrep.taskTypeKey,
       );
-      if (lesson == null) {
+      if (lessonResult.isFailure || lessonResult.data == null) {
         return {
           'success': false,
-          'error': 'Lesson generation returned no lesson',
+          'error': lessonResult.error ?? 'Lesson generation returned no lesson',
         };
       }
+      final lesson = lessonResult.data!;
 
       final currentResult = await sessionRepo.get(session.id);
       final current = currentResult.data;

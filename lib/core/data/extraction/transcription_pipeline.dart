@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -34,25 +35,30 @@ class TranscriptionPipeline {
         _httpClient = httpClient ?? http.Client(),
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault;
 
-  Future<TranscriptionResult> transcribe({
+  Future<Result<TranscriptionResult>> transcribe({
     required String rawContent,
     String? sourceUrl,
   }) async {
-    final effectiveUrl = sourceUrl ?? rawContent;
+    return Result.capture(() async {
+      final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
-      return _transcribeYouTube(effectiveUrl);
-    }
+      if (effectiveUrl.contains('youtube.com') ||
+          effectiveUrl.contains('youtu.be')) {
+        return _transcribeYouTube(effectiveUrl);
+      }
 
-    if (effectiveUrl.startsWith('file://')) {
-      return _transcribeFile(effectiveUrl.substring(7));
-    }
+      if (effectiveUrl.startsWith('file://')) {
+        return _transcribeFile(effectiveUrl.substring(7));
+      }
 
-    if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
-      return _transcribeUrl(effectiveUrl);
-    }
+      if (effectiveUrl.startsWith('http://') ||
+          effectiveUrl.startsWith('https://')) {
+        return _transcribeUrl(effectiveUrl);
+      }
 
-    return _extractor.transcribeAudio(rawContent: rawContent, sourceUrl: sourceUrl);
+      return _extractor.transcribeAudio(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+    }, context: 'TranscriptionPipeline.transcribe');
   }
 
   Future<TranscriptionResult> _transcribeYouTube(String url) async {

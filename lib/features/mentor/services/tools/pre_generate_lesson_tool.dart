@@ -128,7 +128,7 @@ class PreGenerateLessonTool extends PrepTool {
     if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
 
     try {
-      final lesson = await _lessonAgentService.generateLesson(
+      final lessonResult = await _lessonAgentService.generateLesson(
         subjectId: subjectId,
         topicId: topicId,
         topicTitle: topicTitle,
@@ -144,15 +144,25 @@ class PreGenerateLessonTool extends PrepTool {
       );
 
       if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
-        );
+        if (lessonResult.isFailure) {
+          _taskManager?.failTask(taskId, lessonResult.error ?? 'Failed');
+        } else {
+          _taskManager?.completeTask(
+            taskId,
+            tokensUsed: estimatedInputTokens + estimatedOutputTokens,
+          );
+        }
       }
 
-      if (lesson == null) {
-        return {'success': false, 'message': 'Failed to generate lesson'};
+      if (lessonResult.isFailure || lessonResult.data == null) {
+        return {
+          'success': false,
+          'message': lessonResult.error == null
+              ? 'Failed to generate lesson'
+              : 'Failed to generate lesson: ${lessonResult.error}',
+        };
       }
+      final lesson = lessonResult.data!;
 
       // Vision Next-Term §4.1/§4.3 + agent_must_read.md:98 ("lesson
       // notifications"): when a pre-built lesson becomes available,
