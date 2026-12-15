@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "lessonStatusesLoadFailed": "No se pudo cargar el progreso de las lecciones.",
+  "@lessonStatusesLoadFailed": {
+    "description": "Could not load lesson progress."
+  },
   "roadmapsEmptyHelp": "Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.",
   "@roadmapsEmptyHelp": {
     "description": "Create a learning roadmap to organize your goals and track milestones."
@@ -509,6 +513,15 @@
   "correctAnswers": "Respuestas correctas",
   "@correctAnswers": {
     "description": "Label for correct answers stat in results"
+  },
+  "questionNumber": "Pregunta {number}",
+  "@questionNumber": {
+    "description": "Review card header for a question, regardless of correctness",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "accuracy": "Exactitud",
   "@accuracy": {
@@ -6771,6 +6784,10 @@
   "@searchInText": {
     "description": "Hint text for searching within extracted text"
   },
+  "noSearchMatches": "No se encontraron coincidencias en esta fuente",
+  "@noSearchMatches": {
+    "description": "Placeholder when a source text search has no matches"
+  },
   "noExtractedText": "No hay texto extraído disponible",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
@@ -9057,5 +9074,21 @@
   "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "confirmEndpoint": "¿Enviar una solicitud de prueba a este destino?",
   "localHttpWarning": "HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.",
-  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión."
+  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión.",
+  "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
+  "@acceptableAnswersLabel": {
+    "description": "Label for the optional acceptable answers field for non-choice questions"
+  },
+  "correctAnswerRequired": "Ingresa la respuesta correcta",
+  "@correctAnswerRequired": {
+    "description": "Validation message shown when a non-choice question is saved without a correct answer"
+  },
+  "questionsSavedFailedCount": "{saved,plural,=1{1 pregunta guardada} other{{saved} preguntas guardadas}} — {failed,plural,=1{1 no se pudo guardar} other{{failed} no se pudieron guardar}}",
+  "@questionsSavedFailedCount": {
+    "description": "Import feedback reporting saved and failed question counts",
+    "placeholders": {
+      "saved": { "type": "int" },
+      "failed": { "type": "int" }
+    }
+  }
 }

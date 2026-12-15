@@ -101,6 +101,69 @@ void main() {
         await box.deleteFromDisk();
       });
 
+      test('one malformed entry does not discard valid reminders on read (#770)', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('wellbeing_reminders', [
+          {'reminderType': 'bedtime', 'time': '22:00', 'enabled': true},
+          'not-a-map',
+          {42: 'non-string-key'},
+          123,
+          {'reminderType': 'break', 'time': '15:30', 'enabled': true},
+        ]);
+
+        final reminders = SettingsService.getWellbeingReminders();
+
+        expect(reminders, hasLength(2));
+        final types = reminders.map((r) => r['reminderType']).toSet();
+        expect(types, containsAll(['bedtime', 'break']));
+        // Each skipped entry is logged with its index/value for investigation.
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('skipping malformed reminder at index 1')),
+          isTrue,
+        );
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('non-String key')),
+          isTrue,
+        );
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('skipping malformed reminder at index 3')),
+          isTrue,
+        );
+
+        await box.deleteFromDisk();
+      });
+
+      test('next save after a malformed entry preserves valid reminders (#770)', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('wellbeing_reminders', [
+          {'reminderType': 'bedtime', 'time': '22:00', 'enabled': true},
+          'bogus-entry',
+          {'reminderType': 'break', 'time': '15:30', 'enabled': true},
+        ]);
+
+        final saved = await SettingsService.saveWellbeingReminder({
+          'reminderType': 'pacing',
+          'time': '00:30',
+          'enabled': true,
+        });
+        expect(saved, isTrue);
+
+        final reminders = SettingsService.getWellbeingReminders();
+        expect(reminders, hasLength(3));
+        final byType = {for (final r in reminders) r['reminderType']: r};
+        expect(byType.keys, containsAll(['bedtime', 'break', 'pacing']));
+        expect(byType['bedtime']!['time'], '22:00');
+        expect(byType['break']!['time'], '15:30');
+
+        await box.deleteFromDisk();
+      });
+
       test('stores multiple reminders of different types', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
         await box.delete('wellbeing_reminders');

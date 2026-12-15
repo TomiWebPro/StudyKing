@@ -36,7 +36,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
     ValidationStatus status,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_box_not_open');
       }
       final question = box.get(questionId);
@@ -56,7 +56,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
 
   Future<Result<List<Question>>> getByTopic(String topicId) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_box_not_open');
       }
       return Result.success(filterBy((q) => q.topicId, topicId));
@@ -69,7 +69,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
 
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       return Result.success(filterBy((q) => q.subjectId, subjectId));
@@ -84,7 +84,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
     String topicId,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final bySubject = filterBy((q) => q.subjectId, subjectId);
@@ -98,7 +98,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
 
   Future<Result<List<Question>>> getByType(QuestionType type) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       return Result.success(filterBy((q) => q.type, type));
@@ -113,7 +113,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
     QuestionType type,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final bySubject = filterBy((q) => q.subjectId, subjectId);
@@ -127,11 +127,13 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   Future<Result<List<QuestionWithMarkscheme>>> getQuestionsWithMarkschemes(
       String subjectId) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final questions = box.values.toList();
-      final filtered = questions.where((q) => q.markscheme != null).toList();
+      final filtered = questions
+          .where((q) => q.subjectId == subjectId && q.markscheme != null)
+          .toList();
 
       if (filtered.isEmpty) {
         return Result.failure(
@@ -157,7 +159,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// group id is empty or no questions belong to it.
   Future<Result<List<Question>>> getByVariantGroupId(String groupId) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       if (groupId.isEmpty) {
@@ -178,7 +180,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// [Question.variantGroupId].
   Future<Result<List<Question>>> getVariantFamily(String questionId) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final baseResult = await get(questionId);
@@ -215,7 +217,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
     required String groupId,
   }) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       if (baseId == variantId) {

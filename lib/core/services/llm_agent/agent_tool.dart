@@ -22,6 +22,25 @@ abstract class AgentTool {
     if (value is num) return value.toInt();
     return int.tryParse(value.toString());
   }
+
+  /// Parse an integer tool argument and clamp it to [[min], [max]].
+  ///
+  /// LLM-emitted numbers are untrusted: a negative `limit` makes
+  /// `Iterable.take` throw `RangeError`, and a huge one bypasses the
+  /// intended cap. Returns [fallback] (also clamped) when the argument
+  /// is absent or unparseable, so defaults are unchanged.
+  static int boundedIntArg(
+    Map<String, dynamic> args,
+    String key, {
+    required int fallback,
+    required int min,
+    required int max,
+  }) {
+    final value = intArg(args, key) ?? fallback;
+    if (value < min) return min;
+    if (value > max) return max;
+    return value;
+  }
 }
 
 class ToolRegistry {

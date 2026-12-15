@@ -1711,34 +1711,58 @@ class _AnimatedMessageItem extends StatefulWidget {
 
 class _AnimatedMessageItemState extends State<_AnimatedMessageItem>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
+  // Nullable: the controller only exists while motion is allowed. Message
+  // items are keyed by message id, so State survives a reduce-motion toggle
+  // (settings provider re-read on every rebuild, or an OS animation change);
+  // didUpdateWidget must create/dispose it to match.
+  AnimationController? _controller;
+  Animation<double>? _animation;
+
+  void _startAnimation() {
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _animation = CurvedAnimation(parent: _controller!, curve: Curves.easeIn);
+    _controller!.forward();
+  }
+
+  void _stopAnimation() {
+    _controller?.dispose();
+    _controller = null;
+    _animation = null;
+  }
 
   @override
   void initState() {
     super.initState();
     if (!widget.reduceMotion) {
-      _controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 300),
-      );
-      _animation = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
-      _controller.forward();
+      _startAnimation();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_AnimatedMessageItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reduceMotion == widget.reduceMotion) return;
+    if (widget.reduceMotion) {
+      _stopAnimation();
+    } else {
+      _startAnimation();
     }
   }
 
   @override
   void dispose() {
-    if (!widget.reduceMotion) {
-      _controller.dispose();
-    }
+    _stopAnimation();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.reduceMotion) return widget.child;
-    return FadeTransition(opacity: _animation, child: widget.child);
+    final animation = _animation;
+    if (widget.reduceMotion || animation == null) return widget.child;
+    return FadeTransition(opacity: animation, child: widget.child);
   }
 }
 

@@ -27,7 +27,8 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
+import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController, planOrchestratorProvider;
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -284,6 +285,9 @@ Widget sessionApp({
   QuestionVariantService? variantService,
   ReadinessScorer? readinessScorer,
   RouteFactory? onGenerateRoute,
+  MistakeReviewService? mistakeReviewService,
+  VoiceService? voiceService,
+  PlanAdherenceOrchestrator? planOrchestrator,
 }) {
   return ProviderScope(
     overrides: [
@@ -295,11 +299,13 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
-      mistakeReviewServiceProvider.overrideWithValue(FakeMistakeReviewService()),
+      mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),
       ),
-      voiceServiceProvider.overrideWithValue(FakeVoiceService()),
+      voiceServiceProvider.overrideWithValue(voiceService ?? FakeVoiceService()),
+      if (planOrchestrator != null)
+        planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
       if (srService != null)

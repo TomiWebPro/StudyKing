@@ -12,6 +12,7 @@ import 'package:studyking/features/questions/presentation/widgets/single_answer_
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/math_expression_widget.dart';
+import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
 import 'package:studyking/features/questions/presentation/widgets/file_upload_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -231,9 +232,11 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         return _buildMultiChoiceContent(context);
 
       case QuestionType.mathExpression:
-        return MathExpressionWidget(
+        return _MathExpressionAnswer(
           expression: question.text,
-          isSolution: false,
+          currentAnswer: currentAnswer,
+          isSubmitted: isSubmitted,
+          onAnswerSelected: onAnswerSelected,
         );
 
       case QuestionType.canvas:
@@ -274,6 +277,111 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       isSubmitted: isSubmitted,
       largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
       onAnswerSelected: onAnswerSelected,
+    );
+  }
+}
+
+/// Answer input for [QuestionType.mathExpression] practice questions.
+///
+/// Renders the prompt as a styled expression, then a symbol toolbar plus a
+/// text field bound to [onAnswerSelected], with a live preview of the typed
+/// answer. Previously the practice card rendered only a read-only
+/// [MathExpressionWidget], so math questions could never be answered by
+/// typing and Submit stayed disabled.
+class _MathExpressionAnswer extends StatefulWidget {
+  final String expression;
+  final String? currentAnswer;
+  final bool isSubmitted;
+  final ValueChanged<String?> onAnswerSelected;
+
+  const _MathExpressionAnswer({
+    required this.expression,
+    required this.currentAnswer,
+    required this.isSubmitted,
+    required this.onAnswerSelected,
+  });
+
+  @override
+  State<_MathExpressionAnswer> createState() => _MathExpressionAnswerState();
+}
+
+class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
+  late final TextEditingController _controller;
+  bool _applyingExternalAnswer = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.currentAnswer ?? '');
+    // A controller listener (rather than TextField.onChanged) also fires for
+    // programmatic edits from MathInputToolbar symbol inserts, so toolbar
+    // input reaches onAnswerSelected and enables Submit.
+    _controller.addListener(_emit);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MathExpressionAnswer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentAnswer != oldWidget.currentAnswer &&
+        widget.currentAnswer != _controller.text) {
+      // Applying the parent-driven answer fires the listener synchronously;
+      // suppress the echo so no setState lands mid-build.
+      _applyingExternalAnswer = true;
+      _controller.text = widget.currentAnswer ?? '';
+      _applyingExternalAnswer = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _emit() {
+    if (_applyingExternalAnswer) return;
+    final text = _controller.text;
+    widget.onAnswerSelected(text.trim().isEmpty ? null : text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MathExpressionWidget(
+          expression: widget.expression,
+          isSolution: false,
+        ),
+        const SizedBox(height: 12),
+        MathInputToolbar(controller: _controller),
+        const SizedBox(height: 8),
+        Semantics(
+          textField: true,
+          label: l10n.yourAnswer,
+          child: TextField(
+            controller: _controller,
+            enabled: !widget.isSubmitted,
+            decoration: InputDecoration(
+              labelText: l10n.yourAnswer,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+              filled: true,
+            ),
+            keyboardType: TextInputType.text,
+          ),
+        ),
+        if (_controller.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          MathExpressionWidget(
+            expression: _controller.text,
+            isSolution: false,
+          ),
+        ],
+      ],
     );
   }
 }

@@ -62,8 +62,20 @@ class GetLessonHistoryTool extends AgentTool {
     final studentId = _studentIdService.getStudentId().data ?? '';
     final subjectId = args['subjectId'] as String?;
     final topicId = args['topicId'] as String?;
-    final daysBack = AgentTool.intArg(args, 'daysBack') ?? 30;
-    final limit = AgentTool.intArg(args, 'limit') ?? 5;
+    final daysBack = AgentTool.boundedIntArg(
+      args,
+      'daysBack',
+      fallback: 30,
+      min: 1,
+      max: 365,
+    );
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 5,
+      min: 1,
+      max: 50,
+    );
     final includeContent = args['includeContent'] as bool? ?? false;
 
     final cutoff = DateTime.now().subtract(Duration(days: daysBack));

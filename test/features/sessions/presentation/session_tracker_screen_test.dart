@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
@@ -22,9 +24,19 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
+class _FixedClock implements Clock {
+  _FixedClock(this.fixed);
+
+  final DateTime fixed;
+
+  @override
+  DateTime now() => fixed;
+}
+
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository({
     List<Session>? seed,
+    super.clock,
     this.throwOnSave = false,
     this.failOnSave = false,
     this.throwOnGetAll = false,
@@ -54,6 +66,22 @@ class _FakeSessionRepository extends SessionRepository {
     sessions.removeWhere((s) => s.id == session.id);
     sessions.add(session);
     return Result.success(null);
+  }
+}
+
+/// Hand-written fake whose [save] future only completes when the test
+/// releases [saveGate], so a test can tap End twice while the session
+/// write is still in flight.
+class _GatedSaveSessionRepository extends _FakeSessionRepository {
+  int saveCalls = 0;
+  Completer<void>? saveGate;
+
+  @override
+  Future<Result<void>> save(String key, Session session) async {
+    saveCalls++;
+    final gate = saveGate;
+    if (gate != null) await gate.future;
+    return super.save(key, session);
   }
 }
 
@@ -476,6 +504,96 @@ void main() {
 
       expect(find.text('1 day'), findsOneWidget);
     });
+
+    testWidgets('planned zero-duration session does not extend the streak',
+        (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 10);
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'today', studentId: 'u1', subjectId: 'math',
+          startTime: today, actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed,
+        ),
+        // Planned/booked lesson: not completed, zero duration.
+        Session(
+          id: 'yesterday-planned', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime(today.year, today.month, today.day - 1, 10),
+          actualDurationMs: 0, completed: false,
+          status: SessionStatus.planned,
+        ),
+        Session(
+          id: 'two-days-ago', studentId: 'u1', subjectId: 'science',
+          startTime: DateTime(today.year, today.month, today.day - 2, 10),
+          actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 day'), findsOneWidget);
+    });
+
+    testWidgets('only a planned session today yields a zero streak',
+        (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 10);
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'today-planned', studentId: 'u1', subjectId: 'math',
+          startTime: today, actualDurationMs: 0, completed: false,
+          status: SessionStatus.planned,
+        ),
+        Session(
+          id: 'yesterday', studentId: 'u1', subjectId: 'science',
+          startTime: DateTime(today.year, today.month, today.day - 1, 10),
+          actualDurationMs: 600000, completed: true,
+          status: SessionStatus.completed,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 days'), findsOneWidget);
+    });
+
+    testWidgets('streak survives the DST spring-forward transition',
+        (tester) async {
+      // 2026-03-29 is the EU spring-forward day (23h long in
+      // DST-observing zones). A 24h-subtraction streak anchored at
+      // 00:30 on 2026-03-30 lands on the evening of 2026-03-28 and
+      // skips the transition day; calendar-day stepping counts all
+      // three days. The repository clock is pinned so the case is
+      // deterministic in any host timezone.
+      final repo = _FakeSessionRepository(
+        clock: _FixedClock(DateTime(2026, 3, 30, 0, 30)),
+        seed: [
+          Session(
+            id: 'd-2', studentId: 'u1', subjectId: 'math',
+            startTime: DateTime(2026, 3, 28, 10), actualDurationMs: 600000,
+            completed: true, status: SessionStatus.completed,
+          ),
+          Session(
+            id: 'transition', studentId: 'u1', subjectId: 'math',
+            startTime: DateTime(2026, 3, 29, 10), actualDurationMs: 600000,
+            completed: true, status: SessionStatus.completed,
+          ),
+          Session(
+            id: 'today', studentId: 'u1', subjectId: 'science',
+            startTime: DateTime(2026, 3, 30, 0, 15), actualDurationMs: 600000,
+            completed: true, status: SessionStatus.completed,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('3 days'), findsOneWidget);
+    });
   });
 
   group('SessionTrackerScreen - End session skip', () {
@@ -503,6 +621,10 @@ void main() {
       expect(repo.sessions.length, 1);
       expect(repo.sessions.single.questionsAnswered, 0);
       expect(repo.sessions.single.correctAnswers, 0);
+      // #759: a finished manual session must not persist with the model
+      // defaults (planned / incomplete).
+      expect(repo.sessions.single.completed, isTrue);
+      expect(repo.sessions.single.status, SessionStatus.completed);
       await tester.pumpAndSettle();
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
@@ -690,6 +812,93 @@ void main() {
 
       expect(find.text('Ocurrió un error. Intente de nuevo.'), findsOneWidget);
       expect(find.text('An error occurred. Please try again.'), findsNothing);
+    });
+  });
+
+  group('SessionTrackerScreen - end session idempotency (#454)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('double tap on End persists exactly one session', (tester) async {
+      final repo = _GatedSaveSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Hold the save open: while it is in flight End is disabled.
+      repo.saveGate = Completer<void>();
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Questions Answered'), '5');
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Correct Answers'), '2');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final endButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'End'));
+      expect(endButton.onPressed, isNull);
+
+      // A second tap while saving does nothing: no new dialog, no new save.
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'),
+          warnIfMissed: false);
+      await tester.pump();
+      expect(find.text('Session Complete'), findsNothing);
+      expect(repo.saveCalls, 1);
+
+      repo.saveGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(repo.saveCalls, 1);
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.questionsAnswered, 5);
+      expect(repo.sessions.single.correctAnswers, 2);
+      expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
+    });
+
+    testWidgets('dismissing the end dialog re-enables End without saving',
+        (tester) async {
+      final repo = _GatedSaveSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Dismiss via the modal barrier: nothing is persisted and End is
+      // enabled again with tracking still active.
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Session Complete'), findsNothing);
+      expect(repo.sessions, isEmpty);
+      expect(repo.saveCalls, 0);
+      expect(find.text('Current Session'), findsOneWidget);
+      final endButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'End'));
+      expect(endButton.onPressed, isNotNull);
+
+      // The re-enabled End still completes the session normally.
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(repo.sessions, hasLength(1));
+      expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
     });
   });
 }

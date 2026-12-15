@@ -14,6 +14,17 @@ class _ThrowingPlannerService extends FakePlannerService {
       throw Exception('forced failure');
 }
 
+/// Fake whose adjustPace claims success but persists nothing, proving the
+/// tool only reports success against the reloaded persisted target.
+class _NoPersistPlannerService extends FakePlannerService {
+  _NoPersistPlannerService(super.plan);
+
+  @override
+  Future<Result<void>> adjustPace(double newTargetMinutesPerDay,
+          {bool recalculateDuration = false}) async =>
+      Result.success(null);
+}
+
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
 /// proposal phase never touches the plan.
 class _NoMutationPlannerService extends FakePlannerService {
@@ -327,6 +338,124 @@ void main() {
         'newTargetMinutesPerDay': 'abc',
       });
       expect(result['success'], isFalse);
+    });
+
+    test('adjust_pace reports failure (no plan) when there is no active plan',
+        () async {
+      final tool = ModifyPlanTool(
+        plannerService: FakePlannerService(null),
+        localeName: 'en',
+      );
+
+      final result = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('No active plan'));
+      expect(result['requiresConfirmation'], isNot(isTrue));
+    });
+
+    test('adjust_pace reports failure when the current target is zero',
+        () async {
+      final zeroPlan = sampleLearningPlan().copyWith(targetMinutesPerDay: 0);
+      final zeroPlanner = FakePlannerService(zeroPlan);
+      final tool = ModifyPlanTool(plannerService: zeroPlanner, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('invalid'));
+      expect(zeroPlanner.plan!.targetMinutesPerDay, 0);
+    });
+
+    test('adjust_pace echoes the persisted target read back from the plan',
+        () async {
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isTrue);
+      expect(planner.plan!.targetMinutesPerDay, 40);
+      expect(result['newTargetMinutesPerDay'],
+          equals(planner.plan!.targetMinutesPerDay.round()));
+    });
+
+    test('adjust_pace reports failure when nothing was persisted', () async {
+      final noPersist = _NoPersistPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('not persisted'));
+      expect(noPersist.plan!.targetMinutesPerDay, 60);
+    });
+
+    test('a mismatched planId cannot silently modify the active plan',
+        () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final tripwire = _NoMutationPlannerService(plan);
+      final tool = ModifyPlanTool(plannerService: tripwire, localeName: 'en');
+
+      final result = await tool.execute({
+        'action': 'adjust_pace',
+        'planId': 'other-plan',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('does not match'));
+      expect(result['requestedPlanId'], equals('other-plan'));
+      expect(result['planId'], equals('plan-uuid-42'));
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(tripwire.mutatingCalls, 0);
+    });
+
+    test('a matching planId applies and names the plan actually modified',
+        () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final matchingPlanner = FakePlannerService(plan);
+      final tool =
+          ModifyPlanTool(plannerService: matchingPlanner, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'adjust_pace',
+        'planId': 'plan-uuid-42',
+        'newTargetMinutesPerDay': 40,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['planId'], equals('plan-uuid-42'));
+      expect(matchingPlanner.plan!.targetMinutesPerDay, 40);
+    });
+
+    test('proposal names the active plan even when planId is omitted',
+        () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final tool = ModifyPlanTool(
+        plannerService: FakePlannerService(plan),
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'action': 'extend',
+        'extendDays': 3,
+      });
+
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['planId'], equals('plan-uuid-42'));
+      expect(proposal['proposal']['planId'], equals('plan-uuid-42'));
     });
 
     test('logs warning and preserves user-facing message on exception', () async {

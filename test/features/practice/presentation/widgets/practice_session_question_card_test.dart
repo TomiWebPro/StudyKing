@@ -18,6 +18,7 @@ import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
+import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -320,6 +321,67 @@ void main() {
 
       expect(find.text('Math'), findsOneWidget);
       expect(find.text('What is 2+2?'), findsOneWidget);
+    });
+
+    testWidgets('renders math expression answer input with toolbar',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byType(MathInputToolbar), findsOneWidget);
+    });
+
+    testWidgets('typing a math answer reaches onAnswerSelected',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'x^2 + 1');
+      await tester.pump();
+
+      expect(captured, 'x^2 + 1');
+    });
+
+    testWidgets('toolbar symbol insert reaches onAnswerSelected',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.pump();
+      expect(captured, 'x');
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, 'x^');
     });
 
     testWidgets('shows no options available for single choice without options', (tester) async {

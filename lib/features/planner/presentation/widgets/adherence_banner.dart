@@ -18,7 +18,10 @@ class AdherenceBanner extends ConsumerWidget {
     final deviation = state.adherenceDeviation;
     if (deviation == null) return const SizedBox.shrink();
 
-    final missedMinutes = state.plan?.targetMinutesPerDay.toInt() ?? 60;
+    // Actual minutes missed over the low-adherence window, computed by
+    // checkAdherence from each affected day's planned-vs-actual minutes —
+    // never the plan's full daily target.
+    final missedMinutes = deviation.missedMinutes;
     final isAbsence = deviation is AbsenceDeviation;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;

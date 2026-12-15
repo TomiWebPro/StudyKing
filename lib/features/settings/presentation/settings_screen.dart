@@ -41,6 +41,7 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/models/task_model.dart';
+import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -256,9 +257,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
                   selected: {ref.watch(ocrModeProvider)},
-                  onSelectionChanged: (selected) {
-                    if (selected.isNotEmpty) {
-                      ref.read(ocrModeProvider.notifier).state = selected.first;
+                  onSelectionChanged: (selected) async {
+                    if (selected.isEmpty) return;
+                    final mode = selected.first;
+                    final scaffoldMessenger = ScaffoldMessenger.of(context);
+                    final result = await ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(SettingsUpdate(ocrMode: mode.name));
+                    if (!mounted) return;
+                    if (result.isFailure) {
+                      _logger.w('Failed to persist OCR mode', result.error);
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(content: Text(l10n.somethingWentWrong)),
+                      );
                     }
                   },
                   segments: [
@@ -1455,6 +1466,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
 
+      // Storage keys derived from the previous student id (availability and
+      // plan-context entries, agent-memory keys). Passed to applyRestore so
+      // restored records land under the current id instead of becoming
+      // invisible under the old one.
+      ({String previousId, String currentId})? studentIdRemap;
+      if (idMismatch) {
+        studentIdRemap =
+            (previousId: backupStudentId, currentId: currentStudentId);
+      }
+
       if (idMismatch) {
         final reconcileStudentId = await showDialog<bool>(
           context: context,
@@ -1494,6 +1515,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         filteredData,
         merge: restoreMethod == 'merge',
         deserialize: _deserializeRecord,
+        studentIdRemap: studentIdRemap,
       );
       if (restore.isFailure) {
         if (mounted) {
@@ -1652,8 +1674,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // ok: stored as raw Map<String, dynamic> — metric aggregates
         return json;
       case HiveBoxNames.masteryImprovementMetrics:
-        // ok: stored as raw Map<String, dynamic> — metric aggregates
-        return json;
+        return MasteryImprovementMetric.fromJson(json);
       case HiveBoxNames.conversations:
         return ConversationMessage.fromJson(json);
       case HiveBoxNames.tutorSessions:

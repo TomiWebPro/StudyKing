@@ -19,6 +19,7 @@ import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/services/settings_service.dart';
 import '../../../core/services/student_id_service.dart';
 import '../../../core/services/mastery_graph_service.dart';
 import '../../../core/services/plan_adherence_orchestrator.dart';
@@ -85,7 +86,17 @@ class PlannerService {
   final Clock _clock;
   final String _localeName;
   final NotificationService? _notificationService;
+
+  /// Daily study-cap source (minutes; 0 = disabled). Injectable so tests can
+  /// exercise cap enforcement without opening the settings Hive box; in
+  /// production it reads the student's configured cap via [SettingsService].
+  final int Function() _dailyCapMinutesProvider;
   ActionExecutor? _actionExecutor;
+
+  /// Action ids with an accept call currently in flight on this
+  /// instance; a second concurrent accept is refused instead of
+  /// executing the same pending action twice (double tap).
+  final Set<String> _acceptingPendingActionIds = {};
 
   ActionExecutor get actionExecutor {
     _actionExecutor ??= ActionExecutor(plannerService: this);
@@ -114,7 +125,10 @@ class PlannerService {
     AppLocalizations? l10n,
     Clock? clock,
     NotificationService? notificationService,
+    int Function()? dailyCapMinutesProvider,
   })  : _localeName = localeName,
+        _dailyCapMinutesProvider =
+            dailyCapMinutesProvider ?? SettingsService.getDailyCapMinutes,
         _notificationService = notificationService,
         planRepo = planRepo ?? PlanRepository(),
         masteryService = masteryService ?? MasteryGraphService(),
@@ -138,6 +152,42 @@ class PlannerService {
 
   String get studentId =>
       fixedStudentId ?? (StudentIdService.shared.getStudentId().data ?? '');
+
+  /// The student's configured daily study cap in minutes (0 = disabled).
+  /// Fail-open: a broken cap source is logged and treated as disabled so a
+  /// settings read failure never blocks all planning/booking.
+  int _resolveDailyCapMinutes() {
+    try {
+      return _dailyCapMinutesProvider();
+    } catch (e) {
+      _logger.w('Failed to resolve daily cap minutes; treating cap as disabled', e);
+      return 0;
+    }
+  }
+
+  /// Minutes already planned for [day] by not-yet-completed sessions
+  /// starting that calendar day (booked lessons). Completed/ended sessions
+  /// are excluded: their actual minutes count separately and must not be
+  /// double-counted against the cap.
+  Future<int> _plannedMinutesOn(DateTime day, {String? excludeSessionId}) async {
+    final result = await sessionRepo.getAll();
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to load sessions while checking planned minutes for ${day.dateOnly}',
+        result.error,
+      );
+      return 0;
+    }
+    final target = day.dateOnly;
+    var total = 0;
+    for (final s in result.data ?? const <Session>[]) {
+      if (s.id == excludeSessionId) continue;
+      if (s.completed || s.endTime != null) continue;
+      if (s.startTime.dateOnly != target) continue;
+      total += s.plannedDurationMinutes ?? 0;
+    }
+    return total;
+  }
 
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
     try {
@@ -215,16 +265,44 @@ class PlannerService {
       await planRepo.init();
       await planContextRepo.init();
       final plansResult = await planRepo.getAllPlansForStudent(studentId);
+      if (plansResult.isFailure) {
+        _logger.w(
+            'deletePlan failed to load plans for $studentId',
+            plansResult.error);
+        return Result.failure(plansResult.error);
+      }
       final plans = plansResult.data ?? [];
       final target = plans.where((p) => p.planId == planId).firstOrNull;
       if (target == null) {
         return Result.failure('Plan $planId does not belong to student');
       }
-      await planRepo.deletePlanById(planId);
+      // Read the active pointer before deleting anything: a read
+      // failure is an error (not "not active") and must leave both
+      // the plan and the pointer untouched.
       final activeIdResult = await planContextRepo.getActivePlanId(studentId);
-      final activeId = activeIdResult.isSuccess ? activeIdResult.data : null;
+      if (activeIdResult.isFailure) {
+        _logger.w(
+            'deletePlan failed to read active plan id for $studentId',
+            activeIdResult.error);
+        return Result.failure(activeIdResult.error);
+      }
+      final activeId = activeIdResult.data;
+      final deleteResult = await planRepo.deletePlanById(planId);
+      if (deleteResult.isFailure) {
+        _logger.w(
+            'deletePlan failed to delete plan $planId', deleteResult.error);
+        return Result.failure(deleteResult.error);
+      }
+      // Only clear the active pointer after a successful delete.
       if (activeId == planId) {
-        await planContextRepo.clearActivePlanId(studentId);
+        final clearResult =
+            await planContextRepo.clearActivePlanId(studentId);
+        if (clearResult.isFailure) {
+          _logger.w(
+              'deletePlan failed to clear active plan id for $studentId',
+              clearResult.error);
+          return Result.failure(clearResult.error);
+        }
       }
       return Result.success(null);
     } catch (e) {
@@ -418,7 +496,10 @@ class PlannerService {
         return Result.success(preservedNewPlan);
       }
 
-      return Result.success(result.data);
+      _logger.w('addSubjectToPlan plan generation failed: ${result.error}');
+      return Result.failure(
+        result.error ?? 'Plan could not be generated; nothing was saved',
+      );
     } catch (e) {
       _logger.w('addSubjectToPlan failed', e);
       return Result.failure(e.toString());
@@ -611,6 +692,24 @@ class PlannerService {
   }) async {
     try {
       await sessionRepo.init();
+      // Daily-cap gate (#814): never book workload that pushes the day's
+      // already-planned minutes past the student's configured cap.
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0) {
+        final alreadyPlanned = await _plannedMinutesOn(scheduledTime);
+        if (alreadyPlanned + durationMinutes > capMinutes) {
+          _logger.w(
+            'scheduleLesson blocked by daily cap: ${alreadyPlanned}min already '
+            'planned on ${scheduledTime.dateOnly} + ${durationMinutes}min new '
+            'exceeds cap ${capMinutes}min',
+          );
+          return Result.failure(
+            'Booking $durationMinutes minutes would exceed the daily study '
+            'cap of $capMinutes minutes '
+            '($alreadyPlanned minutes already planned that day)',
+          );
+        }
+      }
       final session = Session(
         id: const Uuid().v4(),
         studentId: studentId,
@@ -864,6 +963,27 @@ class PlannerService {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Daily-cap gate (#814): the moved lesson must not push the target
+      // day past the cap (its own current minutes are excluded).
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0) {
+        final alreadyPlanned = await _plannedMinutesOn(
+          newStartTime,
+          excludeSessionId: sessionId,
+        );
+        if (alreadyPlanned + durationMinutes > capMinutes) {
+          _logger.w(
+            'rescheduleLesson blocked by daily cap: ${alreadyPlanned}min '
+            'already planned on ${newStartTime.dateOnly} + '
+            '${durationMinutes}min rescheduled exceeds cap ${capMinutes}min',
+          );
+          return Result.failure(
+            'Rescheduling $durationMinutes minutes would exceed the daily '
+            'study cap of $capMinutes minutes '
+            '($alreadyPlanned minutes already planned that day)',
+          );
+        }
+      }
       final rescheduled = result.data!.copyWith(
         startTime: newStartTime,
         plannedDurationMinutes: durationMinutes,
@@ -883,6 +1003,22 @@ class PlannerService {
       return Result.success(saveResult.isSuccess);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Returns the planner [Session] with [sessionId], or null when absent.
+  ///
+  /// Mentor reschedule flows pass planner `Session` ids (see
+  /// `getScheduledLessons`); they must be resolved against this planner
+  /// repository, not the tutor-sessions box, whose `TutorSession` ids are
+  /// minted independently (`tutor_<ms>` vs `Uuid().v4()`) and never coincide.
+  Future<Result<Session?>> getSession(String sessionId) async {
+    try {
+      await sessionRepo.init();
+      return await sessionRepo.get(sessionId);
+    } catch (e) {
+      _logger.w('Failed to get session $sessionId', e);
       return Result.failure(e.toString());
     }
   }
@@ -952,14 +1088,52 @@ class PlannerService {
   }
 
   Future<Result<bool>> acceptPendingAction(String actionId) async {
+    if (!_acceptingPendingActionIds.add(actionId)) {
+      _logger.w(
+          'Pending action $actionId is already being accepted; refusing duplicate execution');
+      return Result.success(false);
+    }
     try {
       await pendingActionRepo.init();
       final actionResult = await pendingActionRepo.get(actionId);
+      if (actionResult.isFailure) {
+        _logger.w(
+          'Failed to load pending action $actionId',
+          actionResult.error,
+        );
+        return Result.failure(actionResult.error);
+      }
       final action = actionResult.data;
       if (action == null) return Result.success(false);
-      final executedResult = await actionExecutor.execute(action);
+      if (action.status != 'pending') {
+        _logger.w(
+            'Pending action $actionId is ${action.status}, not pending; refusing to execute again');
+        return Result.success(false);
+      }
+      // Claim the action (pending -> executing) BEFORE executing, so a
+      // concurrent/second accept can never execute it twice and a
+      // failed completion write cannot leave an already-executed
+      // action pending for replay.
+      final claimResult = await pendingActionRepo.markExecuting(actionId);
+      if (claimResult.isFailure) {
+        _logger.w(
+          'Failed to claim pending action $actionId for execution',
+          claimResult.error,
+        );
+        return Result.failure(claimResult.error);
+      }
+      final executedResult = await actionExecutor.execute(
+          action.copyWith(status: 'executing'));
       if (executedResult.isFailure) {
         _logger.w('Failed to execute pending action: ${executedResult.error}');
+        // Nothing was booked: revert the claim so the user can retry.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert pending action $actionId to pending after failed execution',
+            revertResult.error,
+          );
+        }
         return Result.failure(executedResult.error);
       }
       final executed = executedResult.data ?? false;
@@ -967,16 +1141,28 @@ class PlannerService {
         final completedResult = await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
           _logger.w(
-            'Failed to mark pending action completed: $actionId',
-            completedResult.error,
+            'Pending action $actionId was executed but failed to mark completed '
+            '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
           return Result.failure(completedResult.error);
+        }
+      } else {
+        // Executor ran but reported no booking; restore pending so a
+        // later retry is still possible.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert pending action $actionId to pending',
+            revertResult.error,
+          );
         }
       }
       return Result.success(executed);
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       return Result.failure(e.toString());
+    } finally {
+      _acceptingPendingActionIds.remove(actionId);
     }
   }
 
@@ -1066,13 +1252,36 @@ class PlannerService {
 
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay, {bool recalculateDuration = false}) async {
     try {
+      if (newTargetMinutesPerDay <= 0) {
+        _logger.w('adjustPace rejected non-positive target: $newTargetMinutesPerDay');
+        return Result.failure('newTargetMinutesPerDay must be positive');
+      }
+      // Daily-cap gate (#814): pacing the plan above the student's
+      // configured daily cap is blocked before anything is written.
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0 && newTargetMinutesPerDay > capMinutes) {
+        _logger.w(
+          'adjustPace blocked by daily cap: requested '
+          '${newTargetMinutesPerDay}min/day exceeds cap ${capMinutes}min/day',
+        );
+        return Result.failure(
+          'Pacing to ${newTargetMinutesPerDay.round()} minutes per day would '
+          'exceed the daily study cap of $capMinutes minutes',
+        );
+      }
       await planRepo.init();
       final result = await planRepo.loadPlan(studentId);
       final plan = result.data;
-      if (plan == null) return Result.success(null);
+      if (plan == null) {
+        _logger.w('adjustPace found no plan for student $studentId; nothing was written');
+        return Result.failure('No plan found for student $studentId');
+      }
 
       final oldTarget = plan.targetMinutesPerDay;
-      if (oldTarget <= 0) return Result.success(null);
+      if (oldTarget <= 0) {
+        _logger.w('adjustPace found invalid target $oldTarget on plan ${plan.planId}; nothing was written');
+        return Result.failure('Plan ${plan.planId} has invalid targetMinutesPerDay $oldTarget');
+      }
 
       final ratio = newTargetMinutesPerDay / oldTarget;
 
@@ -1107,7 +1316,14 @@ class PlannerService {
             dailyPlans: newPlans,
             planDurationDays: newTotalDays,
           );
-          await planRepo.savePlan(updatedPlan);
+          final saveResult = await planRepo.savePlan(updatedPlan);
+          if (saveResult.isFailure) {
+            _logger.w(
+              'adjustPace failed to save compressed plan ${updatedPlan.planId}',
+              saveResult.error,
+            );
+            return Result.failure(saveResult.error);
+          }
           return Result.success(null);
         }
       }
@@ -1129,7 +1345,14 @@ class PlannerService {
         dailyPlans: updatedPlans,
       );
 
-      await planRepo.savePlan(updatedPlan);
+      final saveResult = await planRepo.savePlan(updatedPlan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'adjustPace failed to save plan ${updatedPlan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('adjustPace failed', e);
@@ -1180,9 +1403,33 @@ class PlannerService {
         (sum, goal) => sum + goal.targetHoursPerDay * 60,
       );
 
+      // Daily-cap gate (#814): the summed per-subject target must not exceed
+      // the cap. Checked before any write so a blocked change leaves both
+      // the stored goals and the daily plans untouched.
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0 && totalMinutes > capMinutes) {
+        _logger.w(
+          'updateSyllabusGoalHours blocked by daily cap: summed target '
+          '${totalMinutes.round()}min/day exceeds cap ${capMinutes}min/day',
+        );
+        return Result.failure(
+          'Syllabus goals totalling ${totalMinutes.round()} minutes per day '
+          'would exceed the daily study cap of $capMinutes minutes',
+        );
+      }
+
       final metadata = Map<String, dynamic>.from(plan.metadata ?? {});
       metadata['syllabus_goals'] = updatedGoals.map((g) => g.toJson()).toList();
-      await planRepo.savePlan(plan.copyWith(metadata: metadata));
+      final saveResult = await planRepo.savePlan(plan.copyWith(metadata: metadata));
+      if (saveResult.isFailure) {
+        // #810: never rescale daily plans based on a goal change that was
+        // not persisted.
+        _logger.w(
+          'updateSyllabusGoalHours failed to save syllabus goals for plan ${plan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
 
       // Recompute the global pace as the sum of all per-subject goals
       // and rescale daily plans proportionally.
@@ -1249,7 +1496,17 @@ class PlannerService {
         return d;
       }).toList();
 
-      await planRepo.savePlan(plan.copyWith(dailyPlans: updatedPlans));
+      final saveResult =
+          await planRepo.savePlan(plan.copyWith(dailyPlans: updatedPlans));
+      if (saveResult.isFailure) {
+        // #810: never report a rest day as applied when the write failed;
+        // callers (e.g. ScheduleRestDayTool) read success from this Result.
+        _logger.w(
+          'markRestDay failed to save rest day for plan ${plan.planId} on $target',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
       return Result.success(true);
     } catch (e) {
       _logger.w('markRestDay failed', e);

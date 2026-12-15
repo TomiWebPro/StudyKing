@@ -42,6 +42,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   List<Session> _sortedSessions = [];
   int _currentStreak = 0;
   bool _isTrackingSession = false;
+  bool _isEndingSession = false;
   DateTime? _sessionStartTime;
   Timer? _timer;
   int _elapsedSeconds = 0;
@@ -123,7 +124,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
             ..sort((a, b) => b.startTime.millisecondsSinceEpoch.compareTo(a.startTime.millisecondsSinceEpoch));
           _isLoading = false;
         });
-        _calculateStats();
+        await _calculateStats();
       }
     } catch (e) {
       _logger.w('Error loading sessions', e);
@@ -136,23 +137,29 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     }
   }
 
-  void _calculateStats() {
-    final today = DateTime.now();
-
-    int streak = 0;
-    DateTime checkDate = today;
-
-    while (true) {
-      final hasSessionToday = _allSessions.any((s) => s.startTime.isSameDay(checkDate));
-      if (hasSessionToday) {
-        streak++;
-        checkDate = checkDate.subtract(Timeouts.day);
-      } else {
-        break;
+  Future<void> _calculateStats() async {
+    // Delegate to SessionRepository.getConsecutiveStudyDays, which
+    // filters to actually studied sessions (completed or with a
+    // positive duration, so planned/zero-duration rows do not extend
+    // the streak) and steps back by calendar day
+    // (DateTime(year, month, day - i)) instead of an exact 24h span.
+    // A 24h step lands on the previous evening across a DST
+    // spring-forward and skips the transition day.
+    try {
+      final streakResult = await _sessionRepository.getConsecutiveStudyDays();
+      if (!mounted) return;
+      if (streakResult.isFailure) {
+        _logger.w('Failed to load consecutive study days', streakResult.error);
+        setState(() => _currentStreak = 0);
+        return;
+      }
+      setState(() => _currentStreak = streakResult.data ?? 0);
+    } catch (e) {
+      _logger.w('Failed to calculate streak', e);
+      if (mounted) {
+        setState(() => _currentStreak = 0);
       }
     }
-
-    _currentStreak = streak;
   }
 
   void _startSession() {
@@ -174,7 +181,13 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     }
   }
 
+  void _resumeTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
+  }
+
   Future<void> _endSession() async {
+    if (_isEndingSession) return;
     _timer?.cancel();
 
     if (_sessionStartTime == null) return;
@@ -185,6 +198,11 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     if (!mounted) return;
 
+    // Set the in-flight flag before the dialog: a second tap while the
+    // save chain runs must not open another dialog and persist a second
+    // session for the same study period.
+    setState(() => _isEndingSession = true);
+
     final stats = await showDialog<_SessionEndStats>(
       context: context,
       builder: (context) => const _SessionEndDialog(),
@@ -192,8 +210,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     if (!mounted) return;
 
-    final questionsAnswered = stats?.questionsAnswered ?? 0;
-    final correctAnswers = stats?.correctAnswers ?? 0;
+    if (stats == null) {
+      // Dialog dismissed without saving: keep tracking and re-enable End.
+      setState(() => _isEndingSession = false);
+      _resumeTimer();
+      return;
+    }
+
+    final questionsAnswered = stats.questionsAnswered;
+    final correctAnswers = stats.correctAnswers;
     final studentId = widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? '');
 
     final id = IdGenerator.generate('session');
@@ -209,6 +234,8 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         studentId: studentId,
         subjectId: _selectedSubjectId,
         type: SessionType.manual,
+        completed: true,
+        status: SessionStatus.completed,
       );
       final saveResult =
           await _sessionRepository.save(session.id, session);
@@ -224,6 +251,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                   .failedToSaveSession(saveResult.error ?? '')),
             ),
           );
+          // Keep tracking so the period is not lost; re-enable End and
+          // resume the timer so the failure can be retried.
+          setState(() => _isEndingSession = false);
+          _resumeTimer();
         }
         // Skip adherence/mastery tracking for the session that was not
         // persisted.
@@ -235,6 +266,8 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(AppLocalizations.of(context)!.failedToSaveSession(''))),
         );
+        setState(() => _isEndingSession = false);
+        _resumeTimer();
       }
       return;
     }
@@ -293,6 +326,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     setState(() {
       _isTrackingSession = false;
       _sessionStartTime = null;
+      _isEndingSession = false;
     });
 
     await _loadSessions();
@@ -431,7 +465,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                         ),
                         if (_isTrackingSession)
                           ElevatedButton.icon(
-                            onPressed: _endSession,
+                            onPressed: _isEndingSession ? null : _endSession,
                             icon: const Icon(Icons.stop),
                             label: Text(l10n.end),
                             style: ElevatedButton.styleFrom(

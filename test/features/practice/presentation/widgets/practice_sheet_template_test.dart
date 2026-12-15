@@ -135,6 +135,41 @@ void main() {
       expect(find.text('Item 3'), findsOneWidget);
     });
 
+    testWidgets('sheet with many children scrolls to last without overflow',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () {
+              PracticeSheetTemplate.show(
+                context,
+                title: 'Many Items',
+                children: [
+                  for (var i = 1; i <= 20; i++) Text('Item $i'),
+                ],
+              );
+            },
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SingleChildScrollView), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Item 20'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Item 20'), findsOneWidget);
+      expect(tester.getCenter(find.text('Item 20')).dy,
+          lessThan(tester.getSize(find.byType(MaterialApp)).height));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('renders Column with min main axis size', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const PracticeSheetTemplate(

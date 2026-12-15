@@ -59,18 +59,51 @@ class SettingsService {
 
   /// Reads all persisted wellbeing reminders from the settings box.
   /// Returns an empty list when the box is closed or the key is absent.
+  ///
+  /// Entries are parsed one by one (#770): a malformed entry (not a map,
+  /// or a map with non-String keys) is logged with its index/value and
+  /// skipped, so one bad entry never discards the valid reminders — and
+  /// a following [saveWellbeingReminder] therefore preserves them.
   static List<Map<String, dynamic>> getWellbeingReminders() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return [];
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      _logger.w('getWellbeingReminders: settings box is not open, returning empty list');
+      return [];
+    }
     try {
       final box = Hive.box(HiveBoxNames.settings);
       final raw = box.get(_wellbeingRemindersKey);
-      if (raw is List) {
-        return raw
-            .cast<Map<dynamic, dynamic>>()
-            .map((m) => Map<String, dynamic>.from(m))
-            .toList();
+      if (raw == null) return [];
+      if (raw is! List) {
+        _logger.w(
+          'getWellbeingReminders: skipping malformed value (expected List, got ${raw.runtimeType}): $raw',
+        );
+        return [];
       }
-      return [];
+      final reminders = <Map<String, dynamic>>[];
+      for (var i = 0; i < raw.length; i++) {
+        final entry = raw[i];
+        if (entry is! Map) {
+          _logger.w(
+            'getWellbeingReminders: skipping malformed reminder at index $i (expected Map, got ${entry.runtimeType}): $entry',
+          );
+          continue;
+        }
+        Object? nonStringKey;
+        for (final key in entry.keys) {
+          if (key is! String) {
+            nonStringKey = key;
+            break;
+          }
+        }
+        if (nonStringKey != null) {
+          _logger.w(
+            'getWellbeingReminders: skipping malformed reminder at index $i (non-String key ${nonStringKey.runtimeType}: $nonStringKey): $entry',
+          );
+          continue;
+        }
+        reminders.add(Map<String, dynamic>.from(entry));
+      }
+      return reminders;
     } catch (e) {
       _logger.w('getWellbeingReminders failed, returning empty list', e);
       return [];
@@ -81,7 +114,10 @@ class SettingsService {
   /// `reminderType` already exists it is updated in place; otherwise the
   /// new reminder is appended.
   static Future<bool> saveWellbeingReminder(Map<String, dynamic> reminder) async {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      _logger.w('saveWellbeingReminder: settings box is not open, reminder not persisted: $reminder');
+      return false;
+    }
     try {
       final box = Hive.box(HiveBoxNames.settings);
       final existing = getWellbeingReminders();
