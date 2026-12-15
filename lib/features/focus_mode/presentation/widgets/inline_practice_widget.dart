@@ -61,7 +61,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isSubmitted = false;
   bool _isCorrect = false;
   bool _isLoading = true;
+  bool _hasLoadError = false;
+  bool _isSubmitting = false;
   bool _isComplete = false;
+  final Stopwatch _questionStopwatch = Stopwatch();
+  int _currentQuestionTimeSpentMs = 0;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
@@ -97,6 +101,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         subjectIds: subjectIds,
         limit: widget.questionCount,
       );
+      // A failed load must be distinguishable from genuinely having no
+      // questions (#1621): remember the failure instead of collapsing it
+      // into an empty list, so build() can show an error + retry card.
+      String? loadError;
+      if (questionsResult.isFailure) {
+        _logger.w(
+          'Failed to load questions for inline practice: ${questionsResult.error}',
+        );
+        loadError = questionsResult.error;
+      }
       final questions = questionsResult.data ?? [];
       var selected = questions.toList();
       if (widget.topicId != null && widget.topicId!.isNotEmpty) {
@@ -106,6 +120,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
         final dueResult = await srService.getQuestionsDueForReview();
+        if (dueResult.isFailure) {
+          _logger.w(
+            'Failed to load fallback due questions for inline practice: ${dueResult.error}',
+          );
+          loadError = dueResult.error;
+        } else {
+          // Fallback load succeeded; a primary failure it rescued no
+          // longer counts as a load error even if nothing was due.
+          loadError = null;
+        }
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
@@ -114,18 +138,43 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         selected = fallback.take(widget.questionCount).toList();
       }
 
+      if (selected.isNotEmpty) {
+        _questionStopwatch
+          ..reset()
+          ..start();
+      }
+
       if (mounted) {
         setState(() {
           _questions = selected;
           _isLoading = false;
+          _hasLoadError = loadError != null;
         });
       }
     } catch (e) {
       _logger.w('Failed to load questions for inline practice', e);
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {
+          _isLoading = false;
+          _hasLoadError = true;
+        });
       }
     }
+  }
+
+  void _retryLoadQuestions() {
+    setState(() {
+      _isLoading = true;
+      _hasLoadError = false;
+      _currentIndex = 0;
+    });
+    _loadQuestions();
+  }
+
+  @override
+  void dispose() {
+    _questionStopwatch.stop();
+    super.dispose();
   }
 
   @override
@@ -138,6 +187,12 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   void _submitAnswer() {
     if (_currentAnswer == null || _currentAnswer!.isEmpty) return;
+
+    // Stop the per-question stopwatch at submit time (#1622) so both the
+    // local answer record and the mastery attempt below carry the real
+    // elapsed time instead of zero.
+    _questionStopwatch.stop();
+    _currentQuestionTimeSpentMs = _questionStopwatch.elapsedMilliseconds;
 
     final question = _questions[_currentIndex];
     final result = _validationService.validateAnswerForQuestion(question, _currentAnswer!);
@@ -159,11 +214,18 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       questionType: question.type,
       userAnswer: _currentAnswer!,
       isCorrect: isCorrect,
-      timeSpent: Duration.zero,
+      timeSpent: Duration(milliseconds: _currentQuestionTimeSpentMs),
     ));
   }
 
   Future<void> _nextQuestion() async {
+    // Guard against re-entry while the mastery write is in flight
+    // (#1150/#1563): a second tap captured the same _currentIndex, so
+    // the attempt was recorded twice and both continuations advanced
+    // _currentIndex, skipping the following question.
+    if (_isSubmitting) return;
+    setState(() => _isSubmitting = true);
+
     try {
       final question = _questions[_currentIndex];
       var studentId = ref.read(studentIdValueProvider);
@@ -176,12 +238,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         subjectId: question.subjectId,
         topicId: question.topicId,
         isCorrect: _isCorrect,
-        timeSpentMs: 0,
+        timeSpentMs: _currentQuestionTimeSpentMs,
         confidence: _selectedConfidence,
         userAnswer: _currentAnswer ?? '',
       );
     } catch (e) {
       _logger.w('Failed to record attempt in inline practice', e);
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     }
 
     if (!mounted) return;
@@ -198,6 +264,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _isCorrect = false;
       _selectedConfidence = 3;
     });
+    _questionStopwatch
+      ..reset()
+      ..start();
   }
 
   void _finish() {
@@ -211,6 +280,28 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
     if (_isLoading) {
       return const LoadingIndicator();
+    }
+
+    if (_hasLoadError) {
+      return Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+              const SizedBox(height: 16),
+              Text(l10n.somethingWentWrong, style: theme.textTheme.titleMedium),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _retryLoadQuestions,
+                icon: const Icon(Icons.refresh),
+                label: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     if (_questions.isEmpty) {
@@ -314,7 +405,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _nextQuestion,
+              onPressed: _isSubmitting ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),
             ),

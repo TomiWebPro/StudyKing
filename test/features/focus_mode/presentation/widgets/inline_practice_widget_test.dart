@@ -79,10 +79,16 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 
 class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
+  bool failGetAll = false;
   _FakeQuestionRepository(this._questions);
 
   @override
-  Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
+  Future<Result<List<Question>>> getAll() async {
+    if (failGetAll) {
+      return Result.failure('fake question load failure');
+    }
+    return Result.success(List.from(_questions));
+  }
 }
 
 class _FakeMasteryRecorder extends MasteryRecorder {
@@ -90,6 +96,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   bool? lastIsCorrect;
   final List<int> recordedConfidences = [];
   final List<String> recordedQuestionIds = [];
+  final List<int> recordedTimeSpentMs = [];
   Completer<void>? recordAttemptGate;
 
   _FakeMasteryRecorder()
@@ -125,6 +132,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     lastIsCorrect = isCorrect;
     recordedConfidences.add(confidence);
     recordedQuestionIds.add(questionId);
+    recordedTimeSpentMs.add(timeSpentMs);
     return Result.success(null);
   }
 }
@@ -529,6 +537,113 @@ void main() {
 
       expect(recorder.recordAttemptCallCount, 1);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('double-tap on Next records exactly one attempt and advances one question (#1150/#1563)', (tester) async {
+      final gate = Completer<void>();
+      final recorder = _FakeMasteryRecorder()..recordAttemptGate = gate;
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      // First tap starts the (gated) mastery write; the button must
+      // disable while it is in flight so a second tap cannot re-enter.
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+      final nextButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Next'),
+      );
+      expect(nextButton.onPressed, isNull);
+
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      // Exactly one attempt recorded, exactly one question advanced:
+      // Q2 is now shown (progress 2 / 2), not skipped to completion.
+      expect(recorder.recordAttemptCallCount, 1);
+      expect(recorder.recordedQuestionIds, hasLength(1));
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+
+      // Answering the remaining question completes with both recorded.
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 2);
+      expect(recorder.recordedQuestionIds, unorderedEquals(['q1', 'q2']));
+      expect(find.textContaining('2 / 2'), findsOneWidget);
+    });
+
+    testWidgets('records real elapsed time instead of zero (#1622)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final questions = [typedQuestion(id: 'q1')];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // Let real wall-clock time pass so the per-question stopwatch
+      // measures a non-zero elapsed duration before submit.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordedTimeSpentMs, hasLength(1));
+      expect(recorder.recordedTimeSpentMs.single, greaterThan(0));
+      expect(recorder.recordedTimeSpentMs.single, greaterThanOrEqualTo(30));
+    });
+
+    testWidgets('failed question load shows error and retry instead of empty state (#1621)', (tester) async {
+      final repo = _FakeQuestionRepository([typedQuestion(id: 'q1')])..failGetAll = true;
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: repo,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.byType(PracticeSessionQuestionCard), findsNothing);
+
+      // Retry re-runs the load; once the repo recovers the question shows.
+      repo.failGetAll = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
     });
 
     testWidgets('filters questions by subjectId when provided', (tester) async {
