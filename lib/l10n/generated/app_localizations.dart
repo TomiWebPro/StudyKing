@@ -11019,6 +11019,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: duplicate upload with no known title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded. It was not uploaded again.'**
+  String get pipelineErrorDuplicate;
+
+  /// Content pipeline error: duplicate upload, naming the existing source title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
+  String pipelineErrorDuplicateTitle(String title);
+
   /// Content pipeline progress stage: extracting text
   ///
   /// In en, this message translates to:

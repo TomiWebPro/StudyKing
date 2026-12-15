@@ -119,6 +119,18 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// Maps a raw pipeline failure to its user-friendly localized message
+  /// (#944) so codes such as `DUPLICATE:<id>:<title>` never reach the UI.
+  /// Falls back to the raw message if the pipeline cannot be resolved.
+  String _friendlyUploadError(Object? error) {
+    try {
+      return _getPipeline().userFriendlyError(error ?? '');
+    } catch (e) {
+      _logger.w('Failed to map upload error to a friendly message', e);
+      return '$error';
+    }
+  }
+
   /// Resolves the current upload error against [l10n] at build time so the
   /// message follows a locale switch instead of caching the old translation.
   String _errorMessage(AppLocalizations l10n) {
@@ -536,7 +548,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = result.error ?? '';
+            _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -562,7 +574,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = result.error ?? '';
+            _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -627,7 +639,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
-        _errorDetail = '';
+        _errorDetail = _friendlyUploadError(e);
         _isUploading = false;
         _processingStage = null;
         _processingStageDescription = '';
