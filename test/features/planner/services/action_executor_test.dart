@@ -152,6 +152,27 @@ void main() {
           expect(plannerService.lastDurationMinutes, 45);
         });
 
+        // Regression (#1586): a stored `Z` ISO time must reach the
+        // planner as local time so it lands on the student's local day.
+        test('normalizes a UTC scheduledTime to local time', () async {
+          final action = createAction(
+            actionType: 'schedule',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-07-04T23:30:00Z',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(plannerService.lastScheduledTime, isNotNull);
+          expect(plannerService.lastScheduledTime!.isUtc, isFalse);
+          expect(
+            plannerService.lastScheduledTime!.millisecondsSinceEpoch,
+            DateTime.utc(2026, 7, 4, 23, 30).millisecondsSinceEpoch,
+          );
+        });
+
         test('uses default duration when not specified', () async {
           final action = createAction(
             actionType: 'schedule',

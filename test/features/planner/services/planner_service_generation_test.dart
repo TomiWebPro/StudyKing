@@ -368,7 +368,9 @@ void main() {
       expect(updated.data!.completionPercentage, greaterThan(0));
     });
 
-    test('uncompleting milestone reduces percentage', () async {
+    test(
+        'uncompleting the last milestone reduces percentage and demotes '
+        'a completed roadmap back to active', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn Physics',
         days: 7,
@@ -378,11 +380,13 @@ void main() {
 
       final firstId = roadmap.data!.milestones.first.id;
 
-      await service.toggleMilestoneCompletion(
+      final completed = await service.toggleMilestoneCompletion(
         roadmapId: roadmap.data!.id,
         milestoneId: firstId,
         isCompleted: true,
       );
+      expect(completed.data!.status, 'completed');
+      expect(completed.data!.completionPercentage, 100.0);
 
       final reverted = await service.toggleMilestoneCompletion(
         roadmapId: roadmap.data!.id,
@@ -391,6 +395,10 @@ void main() {
       );
 
       expect(reverted.data!.milestones.firstWhere((m) => m.id == firstId).isCompleted, false);
+      expect(reverted.data!.completionPercentage, 0.0);
+      // Regression (#1241): status must demote both ways, otherwise the
+      // roadmap stays in the completed list at 0%.
+      expect(reverted.data!.status, 'active');
     });
 
     test('returns null when roadmap does not exist', () async {
@@ -445,6 +453,69 @@ void main() {
       );
       expect(updated.data, isNotNull);
       expect(updated.data!.goal, 'Updated goal');
+    });
+
+    test('choosing None (null subjectId) clears the roadmap subject',
+        () async {
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: 'Motion',
+        syllabusText: 'IB Physics topic',
+      ));
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 7,
+        l10n: l10n,
+        subjectId: 'sub_physics',
+      );
+      expect(roadmap.data!.subjectId, 'sub_physics');
+
+      // Regression (#1252): the editor maps 'None' to null; that must
+      // clear the stored subject, not silently keep the old one.
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn IB Physics',
+        days: 7,
+        l10n: l10n,
+      );
+      expect(updated.data, isNotNull);
+      expect(updated.data!.subjectId, isNull);
+    });
+
+    test('selecting a subject replaces the roadmap subject', () async {
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: 'Motion',
+        syllabusText: 'IB Physics topic',
+      ));
+      topicRepo.addTopic(Topic(
+        id: 'topic-2',
+        subjectId: 'sub_chemistry',
+        title: 'Atoms',
+        description: 'Matter',
+        syllabusText: 'IB Chemistry topic',
+      ));
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 7,
+        l10n: l10n,
+        subjectId: 'sub_physics',
+      );
+      expect(roadmap.data!.subjectId, 'sub_physics');
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn IB Physics',
+        days: 7,
+        l10n: l10n,
+        subjectId: 'sub_chemistry',
+      );
+      expect(updated.data, isNotNull);
+      expect(updated.data!.subjectId, 'sub_chemistry');
     });
 
     test('target uses calendar days across spring-forward', () async {

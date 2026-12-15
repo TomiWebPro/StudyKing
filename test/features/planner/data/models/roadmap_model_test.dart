@@ -165,6 +165,22 @@ void main() {
         expect(copy.completionPercentage, 100.0);
         expect(copy.goal, goal);
       });
+
+      // Regression (#1252): null subjectId alone means "keep current"
+      // (copyWith convention); clearSubjectId is the explicit clear.
+      test('clearSubjectId clears the subject, plain copyWith keeps it',
+          () {
+        final r = RoadmapModel(
+          id: id,
+          studentId: studentId,
+          goal: goal,
+          createdAt: now,
+          subjectId: 'sub-1',
+        );
+        expect(r.copyWith().subjectId, 'sub-1');
+        expect(r.copyWith(subjectId: 'sub-2').subjectId, 'sub-2');
+        expect(r.copyWith(clearSubjectId: true).subjectId, isNull);
+      });
     });
   });
 

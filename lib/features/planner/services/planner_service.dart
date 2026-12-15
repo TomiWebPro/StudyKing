@@ -173,17 +173,20 @@ class PlannerService {
     final result = await sessionRepo.getAll();
     if (result.isFailure) {
       _logger.w(
-        'Failed to load sessions while checking planned minutes for ${day.dateOnly}',
+        'Failed to load sessions while checking planned minutes for ${day.toLocal().dateOnly}',
         result.error,
       );
       return 0;
     }
-    final target = day.dateOnly;
+    // Compare calendar days in local time on both sides: a UTC/offset
+    // booking (e.g. `2026-07-04T23:30:00Z` from the LLM) must be charged
+    // to the student's local day (2026-07-05 in UTC+2), not its UTC day.
+    final target = day.toLocal().dateOnly;
     var total = 0;
     for (final s in result.data ?? const <Session>[]) {
       if (s.id == excludeSessionId) continue;
       if (s.completed || s.endTime != null) continue;
-      if (s.startTime.dateOnly != target) continue;
+      if (s.startTime.toLocal().dateOnly != target) continue;
       total += s.plannedDurationMinutes ?? 0;
     }
     return total;
@@ -626,10 +629,15 @@ class PlannerService {
 
       final now = _clock.now();
       final targetDate = addCalendarDays(now, days);
+      // The roadmap editor always submits the full form: its 'None'
+      // subject choice arrives here as a null [subjectId] and must clear
+      // the stored subject rather than silently keeping it, so a null
+      // here passes `clearSubjectId` to copyWith.
       final updated = existing.copyWith(
         goal: goal,
         targetCompletionDate: targetDate,
         subjectId: subjectId,
+        clearSubjectId: subjectId == null,
       );
 
       await roadmapRepo.saveRoadmap(updated);
@@ -671,7 +679,12 @@ class PlannerService {
       final updated = roadmap.copyWith(
         milestones: updatedMilestones,
         completionPercentage: newPercentage,
-        status: newPercentage >= 100 ? 'completed' : roadmap.status,
+        // Derive status both ways: un-checking a milestone on a
+        // completed roadmap demotes it back to active so it leaves the
+        // completed list (and MentorContextBuilder sees it again).
+        status: newPercentage >= 100
+            ? 'completed'
+            : (roadmap.status == 'completed' ? 'active' : roadmap.status),
         plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
       );
 
@@ -692,15 +705,19 @@ class PlannerService {
   }) async {
     try {
       await sessionRepo.init();
+      // Normalize to local time at the boundary so a UTC/offset instant
+      // from the LLM is stored and cap-checked on the student's local
+      // calendar day, not its UTC day.
+      final localScheduledTime = scheduledTime.toLocal();
       // Daily-cap gate (#814): never book workload that pushes the day's
       // already-planned minutes past the student's configured cap.
       final capMinutes = _resolveDailyCapMinutes();
       if (capMinutes > 0) {
-        final alreadyPlanned = await _plannedMinutesOn(scheduledTime);
+        final alreadyPlanned = await _plannedMinutesOn(localScheduledTime);
         if (alreadyPlanned + durationMinutes > capMinutes) {
           _logger.w(
             'scheduleLesson blocked by daily cap: ${alreadyPlanned}min already '
-            'planned on ${scheduledTime.dateOnly} + ${durationMinutes}min new '
+            'planned on ${localScheduledTime.dateOnly} + ${durationMinutes}min new '
             'exceeds cap ${capMinutes}min',
           );
           return Result.failure(
@@ -716,7 +733,7 @@ class PlannerService {
         subjectId: subjectId,
         topicId: topicId,
         type: SessionType.tutoring,
-        startTime: scheduledTime,
+        startTime: localScheduledTime,
         plannedDurationMinutes: durationMinutes,
         completed: false,
         tutorMetadata: TutorMetadata(topicTitle: topicTitle),
@@ -963,18 +980,21 @@ class PlannerService {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Normalize to local time at the boundary (see scheduleLesson) so
+      // the cap is charged to the student's local calendar day.
+      final localNewStartTime = newStartTime.toLocal();
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
       if (capMinutes > 0) {
         final alreadyPlanned = await _plannedMinutesOn(
-          newStartTime,
+          localNewStartTime,
           excludeSessionId: sessionId,
         );
         if (alreadyPlanned + durationMinutes > capMinutes) {
           _logger.w(
             'rescheduleLesson blocked by daily cap: ${alreadyPlanned}min '
-            'already planned on ${newStartTime.dateOnly} + '
+            'already planned on ${localNewStartTime.dateOnly} + '
             '${durationMinutes}min rescheduled exceeds cap ${capMinutes}min',
           );
           return Result.failure(
@@ -985,7 +1005,7 @@ class PlannerService {
         }
       }
       final rescheduled = result.data!.copyWith(
-        startTime: newStartTime,
+        startTime: localNewStartTime,
         plannedDurationMinutes: durationMinutes,
         reminderScheduled: false,
       );

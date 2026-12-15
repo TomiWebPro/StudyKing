@@ -96,7 +96,11 @@ class ScheduleLessonTool extends AgentTool {
     DateTime? scheduledTime;
     if (scheduledTimeRaw is String && scheduledTimeRaw.isNotEmpty) {
       try {
-        scheduledTime = DateTime.parse(scheduledTimeRaw);
+        // Normalize at the boundary: an ISO string carrying `Z`/offset
+        // parses to a UTC DateTime; convert to local so the lesson is
+        // attributed to the student's local calendar day (daily cap,
+        // stored start time, and the time shown in the proposal).
+        scheduledTime = DateTime.parse(scheduledTimeRaw).toLocal();
       } catch (e) {
         _logger.w(
           'schedule_lesson received unparseable scheduledTime: '

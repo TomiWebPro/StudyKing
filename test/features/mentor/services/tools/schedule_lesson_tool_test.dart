@@ -76,6 +76,55 @@ void main() {
       },
     );
 
+    // Regression (#1586): a `Z`-suffixed ISO string parses to a UTC
+    // DateTime; the tool must normalize to local time so the booking is
+    // attributed to the student's local calendar day for the daily cap.
+    test('UTC scheduledTime is normalized to local time before booking',
+        () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+      const utcIso = '2026-07-04T23:30:00Z';
+      final utcInstant = DateTime.utc(2026, 7, 4, 23, 30);
+
+      final proposal = await tool.execute({
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        'scheduledTime': utcIso,
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      final proposalMap =
+          proposal['proposal'] as Map<String, dynamic>;
+      expect(
+        proposalMap['scheduledTime'],
+        utcInstant.toLocal().toIso8601String(),
+      );
+
+      final token = proposal['confirmationToken'] as String;
+      final result = await tool.execute({
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        'scheduledTime': utcIso,
+        'confirmationToken': token,
+      });
+
+      expect(result['success'], isTrue);
+      expect(planner.lastScheduledTime, isNotNull);
+      expect(planner.lastScheduledTime!.isUtc, isFalse);
+      expect(
+        planner.lastScheduledTime!.millisecondsSinceEpoch,
+        utcInstant.millisecondsSinceEpoch,
+      );
+      expect(
+        planner.lastScheduledTime!.toLocal().toIso8601String(),
+        utcInstant.toLocal().toIso8601String(),
+      );
+    });
+
     test('a confirmation token is single-use', () async {
       planner.scheduleResult = true;
       final tool = ScheduleLessonTool(

@@ -42,7 +42,9 @@ class ActionExecutor {
       return Result.failure('Missing required fields for schedule action');
     }
 
-    final scheduledTime = DateTime.tryParse(scheduledTimeStr);
+    // Normalize to local time: stored ISO strings may carry `Z`/offset,
+    // and the lesson must land on the student's local calendar day.
+    final scheduledTime = DateTime.tryParse(scheduledTimeStr)?.toLocal();
     if (scheduledTime == null) {
       _logger.w('Invalid scheduledTime for schedule action: $scheduledTimeStr');
       return Result.failure('Invalid scheduledTime: $scheduledTimeStr');
@@ -95,7 +97,9 @@ class ActionExecutor {
       return Result.failure('Missing required fields for reschedule action');
     }
 
-    final scheduledTime = DateTime.tryParse(scheduledTimeStr);
+    // Normalize to local time (see _executeSchedule) so the rescheduled
+    // lesson is charged to the student's local calendar day.
+    final scheduledTime = DateTime.tryParse(scheduledTimeStr)?.toLocal();
     if (scheduledTime == null) {
       _logger.w('Invalid scheduledTime for reschedule action: $scheduledTimeStr');
       return Result.failure('Invalid scheduledTime: $scheduledTimeStr');

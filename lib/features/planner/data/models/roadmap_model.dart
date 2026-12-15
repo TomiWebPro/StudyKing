@@ -56,6 +56,7 @@ class RoadmapModel extends HiveObject {
     String? status,
     String? subjectId,
     Map<String, double>? plannedVsActual,
+    bool clearSubjectId = false,
   }) {
     return RoadmapModel(
       id: id ?? this.id,
@@ -66,7 +67,7 @@ class RoadmapModel extends HiveObject {
       milestones: milestones ?? this.milestones,
       completionPercentage: completionPercentage ?? this.completionPercentage,
       status: status ?? this.status,
-      subjectId: subjectId ?? this.subjectId,
+      subjectId: clearSubjectId ? null : (subjectId ?? this.subjectId),
       plannedVsActual: plannedVsActual ?? this.plannedVsActual,
     );
   }

@@ -198,6 +198,33 @@ void main() {
       expect((await sessionRepo.getAll()).data, hasLength(2));
     });
 
+    // Regression (#1586): a booking instant carrying UTC (e.g. parsed
+    // from `2026-07-04T23:30:00Z` by the LLM tool) must be charged to
+    // the student's local calendar day. The seed is placed on the local
+    // day of the UTC instant (computed via toLocal(), so this also holds
+    // on UTC hosts, where the days coincide).
+    test('UTC booking is attributed to the local day for the daily cap',
+        () async {
+      final utcInstant = DateTime.utc(2026, 7, 4, 23, 30);
+      final local = utcInstant.toLocal();
+      final localDayStart = DateTime(local.year, local.month, local.day, 9);
+      await seedPlannedLesson(localDayStart, 40);
+
+      final result = await cappedService(60).scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: utcInstant,
+        durationMinutes: 30,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+      final all = (await sessionRepo.getAll()).data!;
+      expect(all, hasLength(1));
+      expect(all.single.id, 'already-booked-40');
+    });
+
     test('rescheduling past the daily cap is blocked and keeps the old slot',
         () async {
       final day = DateTime.now().add(const Duration(days: 2));
