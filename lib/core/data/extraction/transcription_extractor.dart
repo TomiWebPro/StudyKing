@@ -130,6 +130,14 @@ class TranscriptionExtractor {
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
         final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        // #1634: an ASR error (e.g. HTTP 429) is returned as-is — falling
+        // through would base64-encode the recording for a text LLM, which
+        // cannot hear audio and may hallucinate a transcript. Only an
+        // empty-but-successful result falls back to the LLM below.
+        if (asrResult.isError) {
+          _logger.w('ASR failed for $filePath: ${asrResult.errorMessage}');
+          return asrResult;
+        }
         if (asrResult.text.isNotEmpty) {
           return asrResult;
         }

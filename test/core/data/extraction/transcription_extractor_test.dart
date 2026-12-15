@@ -974,6 +974,51 @@ void main() {
         }
       });
 
+      test('returns ASR error as-is without LLM fallback (#1634)', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_429_test_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        var llmCalls = 0;
+        final asrEngine = _FakeAsrEngine(
+          isAvailable: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: '',
+              extractionMethod: 'whisper_api_error',
+              errorMessage: 'Whisper API error: 429',
+            );
+          },
+        );
+        final llm = _FakeLlmService(
+          onChat: () async {
+            llmCalls++;
+            return Result.success('llm hallucination');
+          },
+        );
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: asrEngine,
+        );
+
+        final result = await extractor.transcribeAudio(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.isError, isTrue);
+        expect(result.errorMessage, contains('429'));
+        expect(asrCalls, 1);
+        expect(llmCalls, 0);
+        extractor.dispose();
+      });
+
       test('skips ASR engine when not available', () async {
         final asrEngine = _FakeAsrEngine(
           isAvailable: false,

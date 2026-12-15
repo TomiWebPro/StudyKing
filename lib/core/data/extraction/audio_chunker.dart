@@ -1,3 +1,4 @@
+import 'dart:async' show StreamIterator;
 import 'dart:typed_data';
 
 /// Audio containers the chunker knows how to split safely.
@@ -14,6 +15,26 @@ class AudioChunk {
   final double durationSeconds;
 
   const AudioChunk(this.bytes, this.durationSeconds);
+}
+
+/// Outcome of streaming chunking via [AudioChunker.forEachChunk]: chunks are
+/// handed to the callback one at a time and never all materialized, so this
+/// summary carries only counts/durations — not the chunks themselves.
+class AudioChunkStreamSummary {
+  final int chunkCount;
+  final double totalDurationSeconds;
+  final double? estimatedDurationSeconds;
+  final String? errorMessage;
+
+  const AudioChunkStreamSummary({
+    this.chunkCount = 0,
+    this.totalDurationSeconds = 0.0,
+    this.estimatedDurationSeconds,
+    this.errorMessage,
+  });
+
+  /// True when chunking completed without an error and produced >= 1 chunk.
+  bool get isSuccess => errorMessage == null && chunkCount > 0;
 }
 
 /// Outcome of frame-aware chunking.
@@ -71,6 +92,300 @@ class AudioChunker {
           estimatedDurationSeconds: _estimateDurationFromSize(bytes),
         );
     }
+  }
+
+  /// Streaming counterpart of [chunk]: pulls [input] incrementally and
+  /// invokes [onChunk] with each frame-aware chunk as soon as it is complete,
+  /// awaiting the callback before producing the next chunk. Live memory is
+  /// bounded to one input window plus the single chunk being built — the
+  /// whole recording and all chunks are never held at once, so an oversized
+  /// file (the only case chunking runs on) cannot blow up memory. Errors
+  /// that [chunk] reports via [AudioChunkResult.errorMessage] are returned
+  /// in the [AudioChunkStreamSummary] instead; errors thrown by [input] or
+  /// [onChunk] propagate to the caller.
+  Future<AudioChunkStreamSummary> forEachChunk(
+    Stream<List<int>> input,
+    Future<void> Function(AudioChunk chunk) onChunk,
+  ) async {
+    final buffer = _StreamingBuffer();
+    final iterator = StreamIterator<List<int>>(input);
+    var exhausted = false;
+    var totalReceived = 0;
+
+    Future<bool> fill() async {
+      if (exhausted) return false;
+      if (await iterator.moveNext()) {
+        totalReceived += iterator.current.length;
+        buffer.append(iterator.current);
+        return true;
+      }
+      exhausted = true;
+      return false;
+    }
+
+    var chunkCount = 0;
+    var totalDuration = 0.0;
+    Future<void> emit(Uint8List bytes, double durationSeconds) async {
+      chunkCount++;
+      totalDuration += durationSeconds;
+      await onChunk(AudioChunk(bytes, durationSeconds));
+    }
+
+    AudioChunkStreamSummary summary({
+      String? errorMessage,
+      double? estimatedDurationSeconds,
+    }) => AudioChunkStreamSummary(
+      chunkCount: chunkCount,
+      totalDurationSeconds: totalDuration,
+      estimatedDurationSeconds: estimatedDurationSeconds,
+      errorMessage: errorMessage,
+    );
+
+    try {
+      // --- Container detection (mirrors [_detectContainer]) -----------------
+      AudioContainer? container;
+      var mp3Skip = 0;
+      while (container == null) {
+        final len = buffer.length;
+        final backing = buffer.backing;
+        final off = buffer.backingOffset;
+        if (len >= 12 &&
+            _startsWith(backing, off, 'RIFF') &&
+            _startsWith(backing, off + 8, 'WAVE')) {
+          container = AudioContainer.wav;
+          break;
+        }
+        if (len >= 3 && _startsWith(backing, off, 'ID3')) {
+          if (len < 10) {
+            if (await fill()) continue;
+            container = AudioContainer.unknown;
+            break;
+          }
+          final tagSize = _id3v2Size(backing, off) ?? 0;
+          final start = 10 + tagSize;
+          if (len >= start + 4) {
+            if (_parseMp3FrameHeader(backing, off + start) != null) {
+              container = AudioContainer.mp3;
+              mp3Skip = start;
+            } else {
+              container = AudioContainer.unknown;
+            }
+            break;
+          }
+          if (await fill()) continue;
+          container = AudioContainer.unknown;
+          break;
+        }
+        if (len >= 4 && _parseMp3FrameHeader(backing, off) != null) {
+          container = AudioContainer.mp3;
+          break;
+        }
+        // Not enough bytes yet to rule WAV in or out.
+        if (len >= 12 || exhausted) {
+          container = AudioContainer.unknown;
+          break;
+        }
+        if (!await fill()) {
+          container = AudioContainer.unknown;
+          break;
+        }
+      }
+
+      if (totalReceived == 0) {
+        return summary(errorMessage: 'Audio data is empty');
+      }
+      if (container == AudioContainer.unknown) {
+        return summary(
+          errorMessage:
+              'Unsupported audio format for chunked transcription; '
+              'convert to MP3 or WAV, or split the recording into shorter segments.',
+          estimatedDurationSeconds: _estimateDurationFromByteCount(
+            totalReceived,
+          ),
+        );
+      }
+
+      if (container == AudioContainer.mp3) {
+        return await _streamMp3(
+          buffer,
+          fill,
+          mp3Skip,
+          emit,
+          summary,
+          () => totalReceived,
+        );
+      }
+      return await _streamWav(buffer, fill, emit, summary, () => totalReceived);
+    } finally {
+      await iterator.cancel();
+    }
+  }
+
+  Future<AudioChunkStreamSummary> _streamMp3(
+    _StreamingBuffer buffer,
+    Future<bool> Function() fill,
+    int skip,
+    Future<void> Function(Uint8List bytes, double durationSeconds) emit,
+    AudioChunkStreamSummary Function({
+      String? errorMessage,
+      double? estimatedDurationSeconds,
+    })
+    summary,
+    int Function() totalReceived,
+  ) async {
+    if (skip > 0) buffer.consume(skip < buffer.length ? skip : buffer.length);
+    final current = BytesBuilder();
+    var accum = 0.0; // duration of frames since the current chunk started
+    var framesInCurrent = 0;
+    var totalFrames = 0;
+
+    // Mirrors [_buildFrames]: a frame that pushes the running duration to
+    // the target starts the next chunk; the previous run is flushed first.
+    while (true) {
+      if (buffer.length >= 4 && _isFrameSync(buffer[0], buffer[1])) {
+        final header = _parseMp3FrameHeader(
+          buffer.backing,
+          buffer.backingOffset,
+        );
+        if (header != null) {
+          if (buffer.length < header.size) {
+            if (await fill()) continue;
+            break; // truncated final frame: discard it, keep prior frames
+          }
+          final fdur = header.samples / header.sampleRate;
+          accum += fdur;
+          totalFrames++;
+          if (accum >= targetSeconds && framesInCurrent > 0) {
+            await emit(Uint8List.fromList(current.takeBytes()), accum - fdur);
+            current.add(buffer.peek(0, header.size));
+            framesInCurrent = 1;
+            accum = fdur;
+          } else {
+            current.add(buffer.peek(0, header.size));
+            framesInCurrent++;
+          }
+          buffer.consume(header.size);
+          continue;
+        }
+      }
+      if (buffer.length < 4) {
+        if (await fill()) continue;
+        break;
+      }
+      buffer.consume(1); // junk byte; scan forward to the next sync
+    }
+
+    if (totalFrames == 0) {
+      return summary(
+        errorMessage:
+            'No valid MP3 frames detected; '
+            'file may be corrupt, not actually MP3, or VBR with an unsupported header.',
+        estimatedDurationSeconds: _estimateDurationFromByteCount(
+          totalReceived(),
+        ),
+      );
+    }
+    if (framesInCurrent > 0) {
+      await emit(Uint8List.fromList(current.takeBytes()), accum);
+    }
+    return summary();
+  }
+
+  Future<AudioChunkStreamSummary> _streamWav(
+    _StreamingBuffer buffer,
+    Future<bool> Function() fill,
+    Future<void> Function(Uint8List bytes, double durationSeconds) emit,
+    AudioChunkStreamSummary Function({
+      String? errorMessage,
+      double? estimatedDurationSeconds,
+    })
+    summary,
+    int Function() totalReceived,
+  ) async {
+    // Header scan: buffer only until the fmt/data headers are located.
+    // Buffer start is still the file start here (nothing consumed yet).
+    (int, int)? fmt;
+    (int, int)? data;
+    while (fmt == null || data == null) {
+      final view = buffer.materialize();
+      fmt = _findWavChunk(view, 'fmt ');
+      data = _findWavChunk(view, 'data');
+      if (fmt != null && data != null) break;
+      if (!await fill()) {
+        return summary(
+          errorMessage: 'WAV file is missing a fmt or data chunk.',
+          estimatedDurationSeconds: _estimateDurationFromByteCount(
+            totalReceived(),
+          ),
+        );
+      }
+    }
+    final (dataOffset, dataSize) = data;
+    final (fmtOff, fmtSize) = fmt;
+    if (dataSize == 0) {
+      return summary(errorMessage: 'WAV file has an empty audio data chunk.');
+    }
+    final view = buffer.materialize();
+    final byteRate = _le(view, fmtOff + 8, 4);
+    final blockAlign = _le(view, fmtOff + 12, 2);
+    if (byteRate <= 0 || blockAlign <= 0) {
+      return summary(
+        errorMessage: 'WAV fmt chunk has invalid byte rate or block align.',
+        estimatedDurationSeconds: _estimateDurationFromByteCount(
+          totalReceived(),
+        ),
+      );
+    }
+    final fmtBytes = _slice(view, fmtOff, fmtOff + fmtSize);
+    final chunkSize = targetSeconds * byteRate;
+    final alignedChunk = chunkSize - (chunkSize % blockAlign);
+    if (alignedChunk <= 0) {
+      return summary(
+        errorMessage:
+            'WAV fmt chunk has invalid byte rate or block align '
+            '(chunk size aligns to zero).',
+        estimatedDurationSeconds: _estimateDurationFromByteCount(
+          totalReceived(),
+        ),
+      );
+    }
+
+    buffer.consume(dataOffset < buffer.length ? dataOffset : buffer.length);
+    final current = BytesBuilder();
+    var remaining = dataSize;
+    var emitted = 0;
+    while (remaining > 0) {
+      if (buffer.isEmpty) {
+        if (!await fill()) break;
+        continue;
+      }
+      final want = alignedChunk - current.length;
+      final take = buffer.length < want
+          ? (buffer.length < remaining ? buffer.length : remaining)
+          : (want < remaining ? want : remaining);
+      current.add(buffer.peek(0, take));
+      buffer.consume(take);
+      remaining -= take;
+      if (current.length >= alignedChunk) {
+        final slice = Uint8List.fromList(current.takeBytes());
+        emitted++;
+        await emit(_buildWav(fmtBytes, slice), slice.length / byteRate);
+      }
+    }
+    if (current.length > 0) {
+      final slice = Uint8List.fromList(current.takeBytes());
+      emitted++;
+      await emit(_buildWav(fmtBytes, slice), slice.length / byteRate);
+    }
+    if (emitted == 0) {
+      return summary(
+        errorMessage: 'WAV chunking made no progress (zero-size chunk).',
+        estimatedDurationSeconds: _estimateDurationFromByteCount(
+          totalReceived(),
+        ),
+      );
+    }
+    return summary(estimatedDurationSeconds: dataSize / byteRate);
   }
 
   // ---------------------------------------------------------------------------
@@ -159,9 +474,11 @@ class AudioChunker {
     return (i >= 0 && i < table.length) ? table[i] : 0;
   }
 
-  /// Parses a single valid MPEG audio frame header at [offset]. Returns null
-  /// if the bytes there are not a decodable frame header.
-  static _Mp3Frame? _parseMp3Frame(Uint8List b, int offset) {
+  /// Parses a single MPEG audio frame header at [offset] without requiring
+  /// the whole frame to be present in [b] yet (the streaming chunker needs
+  /// this to tell an incomplete frame from an invalid header). Returns null
+  /// if the 4 header bytes are not a decodable frame header.
+  static _Mp3Frame? _parseMp3FrameHeader(Uint8List b, int offset) {
     if (offset + 4 > b.length) return null;
     final b0 = b[offset];
     final b1 = b[offset + 1];
@@ -221,7 +538,7 @@ class AudioChunker {
       samples = isMpeg1 ? 1152 : 576;
     }
 
-    if (frameSize <= 0 || offset + frameSize > b.length) return null;
+    if (frameSize <= 0) return null;
 
     return _Mp3Frame(
       offset: offset,
@@ -229,6 +546,14 @@ class AudioChunker {
       samples: samples,
       sampleRate: sampleRate,
     );
+  }
+
+  /// Parses a complete MPEG frame at [offset]: a valid header whose frame
+  /// bytes are fully present in [b].
+  static _Mp3Frame? _parseMp3Frame(Uint8List b, int offset) {
+    final frame = _parseMp3FrameHeader(b, offset);
+    if (frame == null || offset + frame.size > b.length) return null;
+    return frame;
   }
 
   static bool _isFrameSync(int b0, int b1) =>
@@ -430,12 +755,54 @@ class AudioChunker {
 
   static List<int> _ascii(String s) => s.codeUnits;
 
-  static double _estimateDurationFromSize(Uint8List b) {
+  static double _estimateDurationFromSize(Uint8List b) =>
+      _estimateDurationFromByteCount(b.length);
+
+  static double _estimateDurationFromByteCount(int byteCount) {
     // Heuristic: assume a 128 kbps MP3 stream (a typical lecture recording).
     const bitsPerSecond = 128000;
-    return (b.length * 8) / bitsPerSecond;
+    return (byteCount * 8) / bitsPerSecond;
   }
 }
+
+/// Sliding byte window for streaming chunking: appends compact the consumed
+/// prefix, so the live window is one input chunk plus any incomplete
+/// frame/header bytes — never the whole recording.
+class _StreamingBuffer {
+  Uint8List _data = Uint8List(0);
+  int _start = 0;
+
+  Uint8List get backing => _data;
+  int get backingOffset => _start;
+  int get length => _data.length - _start;
+  bool get isEmpty => length == 0;
+
+  int operator [](int i) => _data[_start + i];
+
+  Uint8List peek(int offset, int count) =>
+      _data.sublist(_start + offset, _start + offset + count);
+
+  Uint8List materialize() => _data.sublist(_start);
+
+  void append(List<int> chunk) {
+    if (chunk.isEmpty) return;
+    final alive = materialize();
+    final next = Uint8List(alive.length + chunk.length)
+      ..setRange(0, alive.length, alive)
+      ..setRange(alive.length, alive.length + chunk.length, chunk);
+    _data = next;
+    _start = 0;
+  }
+
+  void consume(int count) {
+    _start += count;
+    if (_start >= _data.length && _start > 0) {
+      _data = Uint8List(0);
+      _start = 0;
+    }
+  }
+}
+
 
 class _Mp3Frame {
   final int offset;

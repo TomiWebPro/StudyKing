@@ -758,6 +758,220 @@ void main() {
       pipeline.dispose();
     });
 
+    test(
+      'small-file ASR error is returned as-is: no retry, no LLM (#1634)',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('pipeline_429_test_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90, 0x00]);
+
+        var asrCalls = 0;
+        var llmCalls = 0;
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: '',
+              extractionMethod: 'whisper_api_error',
+              errorMessage: 'Whisper API error: 429',
+            );
+          },
+        );
+        final llm = _FakeLlmService(
+          onChat: () async {
+            llmCalls++;
+            return Result.success('llm hallucination');
+          },
+        );
+        // Extractor shares the same ASR engine: a fall-through would cost a
+        // second ASR call (and then the LLM) — both are asserted absent.
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: asrEngine,
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          llmService: llm,
+        );
+        addTearDown(pipeline.dispose);
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+        );
+
+        expect(result.text, '');
+        expect(result.isError, isTrue);
+        expect(result.errorMessage, contains('429'));
+        expect(asrCalls, 1);
+        expect(llmCalls, 0);
+      },
+    );
+
+    test(
+      'chunked ASR keeps text when segments list is empty (#1521)',
+      () async {
+        final dir = Directory.systemTemp.createTempSync(
+          'pipeline_emptyseg_test_',
+        );
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final largeFile = File('${dir.path}/large.mp3');
+        await largeFile.writeAsBytes(
+          _buildSyntheticMp3(3444),
+        ); // ~90s -> 3 chunks
+
+        var callCount = 0;
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            final index = ++callCount;
+            return TranscriptionResult(
+              text: 'chunk text $index',
+              extractionMethod: 'whisper_api',
+              confidence: 0.90,
+              segments: const [],
+            );
+          },
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
+        addTearDown(pipeline.dispose);
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${largeFile.path}',
+        );
+
+        expect(result.extractionMethod, 'chunked_asr');
+        expect(result.text, contains('chunk text 1'));
+        expect(result.text, contains('chunk text 3'));
+        expect(result.segments, hasLength(3));
+        expect(result.segments!.first.text, 'chunk text 1');
+        expect(result.segments!.last.text, 'chunk text 3');
+      },
+    );
+
+    test(
+      'silent oversized recording reports no speech, not size limit (#1640)',
+      () async {
+        final dir = Directory.systemTemp.createTempSync(
+          'pipeline_silent_test_',
+        );
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final largeFile = File('${dir.path}/large.mp3');
+        await largeFile.writeAsBytes(
+          _buildSyntheticMp3(3444),
+        ); // ~90s -> 3 chunks
+
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async => const TranscriptionResult(
+            text: '',
+            extractionMethod: 'whisper_api',
+          ),
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
+        addTearDown(pipeline.dispose);
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${largeFile.path}',
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'chunked_asr_empty');
+        expect(result.extractionMethod, isNot('asr_file_too_large'));
+        expect(result.errorMessage, isNotNull);
+        expect(
+          result.errorMessage!.toLowerCase(),
+          contains('no speech detected'),
+        );
+        expect(result.errorMessage, isNot(contains('exceeds')));
+      },
+    );
+
+    test(
+      'chunked ASR deletes each chunk file before transcribing next (#1388)',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('pipeline_lazy_test_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final largeFile = File('${dir.path}/large.mp3');
+        await largeFile.writeAsBytes(
+          _buildSyntheticMp3(3444),
+        ); // ~90s -> 3 chunks
+        final totalBytes = await largeFile.length();
+
+        final previousDeletedAtCall = <bool>[];
+        final chunkSizesAtCall = <int>[];
+        String? previousPath;
+        var callCount = 0;
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (filePath) async {
+            if (previousPath != null) {
+              previousDeletedAtCall.add(!File(previousPath!).existsSync());
+            }
+            previousPath = filePath;
+            final index = ++callCount;
+            chunkSizesAtCall.add(await File(filePath).length());
+            return TranscriptionResult(
+              text: 'segment $index',
+              extractionMethod: 'whisper_api',
+              confidence: 0.90,
+            );
+          },
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
+        addTearDown(pipeline.dispose);
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${largeFile.path}',
+        );
+
+        expect(result.extractionMethod, 'chunked_asr');
+        expect(callCount, 3);
+        // Each chunk was dropped before the next was transcribed, so live
+        // chunk files never exceed one (streaming, bounded — see also the
+        // AudioChunker.forEachChunk laziness test).
+        expect(previousDeletedAtCall, [true, true]);
+        expect(chunkSizesAtCall, hasLength(3));
+        for (final size in chunkSizesAtCall) {
+          expect(size, lessThan(totalBytes));
+        }
+        // Chunk temp dir cleaned up afterwards.
+        expect(File(previousPath!).parent.existsSync(), isFalse);
+      },
+    );
+
     test('fails loud for an oversized unsupported format (no valid frames)',
         () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_unsupported_test_');
