@@ -641,8 +641,30 @@ class ContentPipeline {
           if (flashcardsSave.isFailure) {
             return Result.failure(flashcardsSave.error);
           }
+          _logger.d('Stage 7 complete: ${flashcardIds.length} flashcards generated from source');
+        } else {
+          // #1089: a failed flashcard stage must not be reported as a
+          // completed stage with 0 flashcards. Surface the failure on
+          // the source (mirroring the lesson gate above) while keeping
+          // any artefacts from earlier stages.
+          final flashcardFailureMessage =
+              'Flashcard generation failed for this source; '
+              'no flashcards were generated.'
+              '${flashcardResult.error != null ? ' ${flashcardResult.error}' : ''}';
+          _logger.w(
+            'Stage 7 failed: flashcard generation failed for source '
+            '${updated.id}: ${flashcardResult.error}',
+          );
+          updated = _withExtractionMeta(
+            updated.copyWith(errorMessage: flashcardFailureMessage),
+            'flashcardGenerationFailed',
+            true,
+          );
+          final flashcardSave = await _saveSource(updated);
+          if (flashcardSave.isFailure) {
+            return Result.failure(flashcardSave.error);
+          }
         }
-        _logger.d('Stage 7 complete: ${flashcardResult.data?.length ?? 0} flashcards generated from source');
       }
 
       // Surface chunk-level LLM failures regardless of which optional

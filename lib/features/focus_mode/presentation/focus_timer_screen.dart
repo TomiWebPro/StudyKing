@@ -1383,6 +1383,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: InlinePracticeWidget(
                   subjectId: subject?.id,
+                  // #993: when Focus was opened from a lesson, scope the
+                  // inline practice to that topic (the chip above already
+                  // promises lesson practice). The widget keeps the
+                  // subject filter as a fallback when the topic has no
+                  // questions.
+                  topicId: widget.preselectedTopicId,
                   questionCount: _inlinePracticeQuestionCount,
                   sessionType: _sessionType,
                   onComplete: _onInlinePracticeComplete,

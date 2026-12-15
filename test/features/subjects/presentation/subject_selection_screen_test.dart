@@ -52,6 +52,21 @@ class _FakeSecureApiKeyService extends SecureApiKeyService {
   Future<Result<String>> getApiKey() async => Result.success('test-api-key');
 }
 
+/// Key service whose read fails the way secure storage does when it is
+/// unavailable (#1113): a [Result.failure], never an empty success.
+class _FailingSecureApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async =>
+      Result.failure('secure storage unavailable');
+}
+
+/// Key service with a successfully-read but empty key: genuinely no API
+/// key configured (#1113).
+class _EmptySecureApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async => Result.success('');
+}
+
 class _FailingSubjectRepository extends SubjectRepository {
   _FailingSubjectRepository();
 
@@ -142,12 +157,16 @@ class _TestNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async => repo;
 }
 
-Widget _buildTestApp(SubjectRepository repo, {TestNavigatorObserver? navigatorObserver}) {
+Widget _buildTestApp(
+  SubjectRepository repo, {
+  TestNavigatorObserver? navigatorObserver,
+  SecureApiKeyService? keyService,
+}) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
       secureApiKeyServiceProvider
-          .overrideWith((ref) => _FakeSecureApiKeyService()),
+          .overrideWith((ref) => keyService ?? _FakeSecureApiKeyService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -291,6 +310,72 @@ void main() {
       expect(repo.attemptedCreates, hasLength(1));
       final subjects = await repo.getAll();
       expect(subjects.data, isEmpty);
+    });
+
+    testWidgets('shows error, not configure-key dialog, when API-key read fails (#1113)', (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        keyService: _FailingSecureApiKeyService(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'Mathematics');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // A secure-storage failure is an error, never "no API key
+      // configured": no configure-key dialog, no upload prompt.
+      expect(find.textContaining('Error saving subject:'), findsOneWidget);
+      expect(find.text('API Key Required'), findsNothing);
+      expect(
+        find.textContaining('configure an API key first'),
+        findsNothing,
+      );
+      expect(find.text('Configure API Key'), findsNothing);
+      expect(find.text('Subject created successfully'), findsNothing);
+      expect(find.text('No thanks'), findsNothing);
+
+      // The subject itself was saved before the key read failed.
+      final subjects = await repo.getAll();
+      expect(subjects.data, hasLength(1));
+    });
+
+    testWidgets('shows configure-key dialog when API key read succeeds empty (#1113)', (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        keyService: _EmptySecureApiKeyService(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'Mathematics');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // A successful read with an empty key is genuinely "no API key
+      // configured" and still gets the configure-key dialog.
+      expect(find.text('API Key Required'), findsOneWidget);
+      expect(find.textContaining('configure an API key first'), findsOneWidget);
+      expect(find.text('Configure API Key'), findsOneWidget);
+      expect(find.text('Subject created successfully'), findsNothing);
+
+      await tester.tap(find.text('Maybe Later'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final subjects = await repo.getAll();
+      expect(subjects.data, hasLength(1));
     });
 
     testWidgets('entering all fields and saving works', (tester) async {

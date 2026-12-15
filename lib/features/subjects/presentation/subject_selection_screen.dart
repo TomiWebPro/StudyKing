@@ -159,6 +159,20 @@ class _SubjectSelectionScreenState
       final subjectName = subject.name;
       final key = await ref.read(secureApiKeyServiceProvider).getApiKey();
       if(!mounted) return;
+
+      // #1113: a failed key read (secure storage unavailable) must not
+      // be presented as "no API key configured" — that would send the
+      // student to configure a key they may already have. The subject
+      // itself was saved, so surface the read error and leave the
+      // created subject in place. Only a successful read with an empty
+      // key shows the configure-API-key dialog below.
+      if (key.isFailure) {
+        _showSaveError('Failed to read API key', key.error);
+        if (!mounted) return;
+        Navigator.pop(context, true);
+        return;
+      }
+
       final hasApiKey = key.data?.isNotEmpty ?? false;
 
       if (!hasApiKey) {

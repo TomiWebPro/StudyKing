@@ -41,6 +41,10 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 
 class FakeLlmService extends LlmService {
   final String response;
@@ -541,6 +545,32 @@ class FakeLessonAgentService extends LessonAgentService {
   }
 }
 
+/// FlashcardGenerator stub whose generation always fails (#1089), so the
+/// pipeline's stage-7 failure surfacing can be exercised.
+class FailingFlashcardGenerator extends FlashcardGenerator {
+  int generateCalls = 0;
+
+  FailingFlashcardGenerator()
+      : super(
+          llmService: FakeLlmService(),
+          flashcardRepository: FlashcardRepository(),
+        );
+
+  @override
+  Future<Result<List<Flashcard>>> generateFlashcards({
+    required String content,
+    required String sourceId,
+    required String topicId,
+    required String subjectId,
+    required String modelId,
+    String localeName = 'en',
+    int maxCards = 20,
+  }) async {
+    generateCalls++;
+    return Result.failure('simulated flashcard failure');
+  }
+}
+
 /// Chunked processor whose per-chunk question generation returns two valid
 /// questions, exercising the chunked question-save path (#826).
 class ChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
@@ -601,6 +631,7 @@ ContentPipeline buildPipeline({
   QuestionRepository? questionRepository,
   SubjectRepository? subjectRepository,
   LessonAgentService? lessonAgentService,
+  FlashcardGenerator? flashcardGenerator,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -610,6 +641,7 @@ ContentPipeline buildPipeline({
     questionRepository: questionRepository ?? FakeQuestionRepository(),
     subjectRepository: subjectRepository,
     lessonAgentService: lessonAgentService,
+    flashcardGenerator: flashcardGenerator,
     documentExtractor: docExtractor,
     webScraper: webScraper,
     chunkedProcessor: chunked,
@@ -1418,7 +1450,7 @@ void main() {
   });
 
   // --- stage-failure surfacing (#825, #826, #827) ---
-  group('ContentPipeline stage-failure surfacing (#825,#826,#827)', () {
+  group('ContentPipeline stage-failure surfacing (#825,#826,#827,#1089)', () {
     Topic biologyTopic() => Topic(
           id: 'topic-1',
           subjectId: '',
@@ -1522,6 +1554,75 @@ void main() {
       expect(stored.errorMessage, isNot(contains('Lesson generation failed')));
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta.containsKey('lessonGenerationFailed'), isFalse);
+    });
+
+    test('failing flashcard generator surfaces errorMessage and is not '
+        'logged complete (#1089)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final flashcardGenerator = FailingFlashcardGenerator();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        flashcardGenerator: flashcardGenerator,
+      );
+
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      Logger.setVerbose(true);
+      late Result<Source> result;
+      try {
+        result = await pipeline.processFullPipeline(
+          title: 'T',
+          content: 'some content',
+          type: SourceType.pdf,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+          possibleTopics: ['Biology'],
+          generateFlashcards: true,
+        );
+      } finally {
+        debugPrint = originalDebugPrint;
+        Logger.setVerbose(false);
+      }
+
+      expect(flashcardGenerator.generateCalls, 1);
+      // The failure is surfaced on the source (mirroring the lesson
+      // gate), never masked as a completed stage with 0 flashcards.
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.errorMessage,
+          contains('Flashcard generation failed'));
+      expect(result.data!.errorMessage,
+          contains('simulated flashcard failure'));
+      expect(result.data!.generatedFlashcardIds, isEmpty);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.errorMessage, contains('Flashcard generation failed'));
+      expect(stored.errorMessage, isNotEmpty);
+      expect(stored.generatedFlashcardIds, isEmpty);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['flashcardGenerationFailed'], isTrue);
+      // Logged as a failure, not as "Stage 7 complete".
+      expect(
+        logs.any((l) => l.contains('[W]') && l.contains('Stage 7 failed')),
+        isTrue,
+      );
+      expect(
+        logs.any((l) => l.contains('Stage 7 complete')),
+        isFalse,
+      );
     });
 
     test('all question saves failing surfaces a failure, not silent completion (#826)',

@@ -8,6 +8,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
+import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
@@ -651,6 +652,41 @@ void main() {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(preselectedTopicId: 'topic-1'));
 
       expect(find.text('New Focus Session'), findsOneWidget);
+    });
+
+    testWidgets('scopes inline practice to the preselected topic (#993)', (tester) async {
+      final repo = _FakeSubjectRepo(subjects: [
+        Subject(id: 'sub-1', name: 'Mathematics'),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerScreen(preselectedTopicId: 'top-1'),
+        subjectRepo: repo,
+        settingsRepo: _FakeSettingsRepository(
+          box: SettingsBox(firstFocusVisit: false),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // The study hub lists the subject; tapping it offers quick
+      // (inline) practice for that subject.
+      await _scrollTap(tester, find.text('Mathematics'));
+      await tester.pumpAndSettle();
+
+      final quickPractice = find.widgetWithText(ListTile, 'Quick Practice');
+      expect(quickPractice, findsOneWidget);
+      await tester.tap(quickPractice);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      // Regression (#993): the inline practice must receive the
+      // preselected topic so it practices only that topic's questions,
+      // matching the lesson-practice chip the screen displays.
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+      final widget = tester.widget<InlinePracticeWidget>(
+        find.byType(InlinePracticeWidget),
+      );
+      expect(widget.topicId, 'top-1');
     });
 
     testWidgets('accepts defaultDurationMinutes parameter', (tester) async {

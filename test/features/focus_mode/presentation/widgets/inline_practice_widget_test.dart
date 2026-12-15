@@ -211,13 +211,16 @@ Question typedQuestion({
   String correctAnswer = 'Paris',
   String explanation = 'Paris is the capital of France.',
   DateTime? nextReview,
+  String subjectId = 'sub-1',
+  String topicId = 'top-1',
+  String text = 'What is the capital of France?',
 }) {
   return Question(
     id: id,
-    text: 'What is the capital of France?',
+    text: text,
     type: QuestionType.typedAnswer,
-    subjectId: 'sub-1',
-    topicId: 'top-1',
+    subjectId: subjectId,
+    topicId: topicId,
     markscheme: Markscheme(
       correctAnswer: correctAnswer,
       explanation: explanation,
@@ -542,6 +545,64 @@ void main() {
 
       expect(find.text('What is 2+2?'), findsOneWidget);
       expect(find.text('What is the capital of France?'), findsNothing);
+    });
+
+    testWidgets('filters questions by topicId when provided (#993)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(
+          id: 'q2',
+          text: 'What is 2+2?',
+          correctAnswer: '4',
+          topicId: 'top-2',
+        ),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          subjectId: 'sub-1',
+          topicId: 'top-2',
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // Only the preselected topic's question is practiced.
+      expect(find.text('What is 2+2?'), findsOneWidget);
+      expect(find.text('What is the capital of France?'), findsNothing);
+      final widget = tester.widget<InlinePracticeWidget>(
+        find.byType(InlinePracticeWidget),
+      );
+      expect(widget.topicId, 'top-2');
+    });
+
+    testWidgets('falls back to subject questions when topic has none (#993)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(
+          id: 'q2',
+          text: 'What is 2+2?',
+          correctAnswer: '4',
+          subjectId: 'sub-2',
+        ),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          subjectId: 'sub-1',
+          topicId: 'top-missing',
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // The topic has no questions: the subject filter is the fallback,
+      // so the subject's own question is practiced (and the other
+      // subject's is not).
+      expect(find.text('What is the capital of France?'), findsOneWidget);
+      expect(find.text('What is 2+2?'), findsNothing);
     });
 
     testWidgets('uses default questionCount of 10', (tester) async {

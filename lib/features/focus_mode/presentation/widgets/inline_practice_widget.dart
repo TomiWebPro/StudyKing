@@ -100,7 +100,24 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       final questions = questionsResult.data ?? [];
       var selected = questions.toList();
       if (widget.topicId != null && widget.topicId!.isNotEmpty) {
-        selected = selected.where((q) => q.topicId == widget.topicId).toList();
+        final topicQuestions =
+            selected.where((q) => q.topicId == widget.topicId).toList();
+        if (topicQuestions.isNotEmpty) {
+          selected = topicQuestions;
+        } else if (widget.subjectId != null &&
+            widget.subjectId!.isNotEmpty &&
+            widget.sessionType != FocusSessionType.weakAreaAttack) {
+          // #993: the preselected topic has no questions in this subject —
+          // keep the (already subject-scoped) questions as the fallback
+          // instead of showing an empty practice. Weak-area attack keeps
+          // its due-review fallback below.
+          _logger.w(
+            'No questions for topic ${widget.topicId} in subject '
+            '${widget.subjectId}; falling back to subject questions',
+          );
+        } else {
+          selected = topicQuestions;
+        }
       }
 
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
