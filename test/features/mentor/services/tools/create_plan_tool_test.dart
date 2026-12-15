@@ -170,6 +170,70 @@ void main() {
       expect(planner.lastGenerateHoursValue, equals(3));
     });
 
+    for (final badDays in [0, -3, 366]) {
+      test('rejects out-of-range daysValue=$badDays without calling planner',
+          () async {
+        final planner = FakePlannerService(sampleLearningPlan());
+        final tool = CreatePlanTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+
+        final result = await tool.execute({
+          'course': 'Mathematics',
+          'daysValue': badDays,
+          'hoursValue': 2,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('daysValue'));
+        expect(result['error'], contains('365'));
+        expect(planner.lastGenerateDaysValue, isNull,
+            reason: 'an out-of-range value must never reach the planner');
+      });
+    }
+
+    for (final badHours in [0, -1, 25]) {
+      test('rejects out-of-range hoursValue=$badHours without calling planner',
+          () async {
+        final planner = FakePlannerService(sampleLearningPlan());
+        final tool = CreatePlanTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+
+        final result = await tool.execute({
+          'course': 'Mathematics',
+          'daysValue': 7,
+          'hoursValue': badHours,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('hoursValue'));
+        expect(result['error'], contains('24'));
+        expect(planner.lastGenerateHoursValue, isNull,
+            reason: 'an out-of-range value must never reach the planner');
+      });
+    }
+
+    test('accepts boundary daysValue=365 and hoursValue=24', () async {
+      final planner = FakePlannerService(sampleLearningPlan());
+      final tool = CreatePlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await proposeAndConfirm(tool, {
+        'course': 'Mathematics',
+        'daysValue': 365,
+        'hoursValue': 24,
+      });
+
+      expect(result['success'], isTrue);
+      expect(planner.lastGenerateDaysValue, equals(365));
+      expect(planner.lastGenerateHoursValue, equals(24));
+    });
+
     test('reports a validation failure when daysValue is unparseable',
         () async {
       final planner = FakePlannerService(sampleLearningPlan());

@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
+import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
+import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -59,7 +63,50 @@ class _FakeSettingsRepository extends SettingsRepository {
     _currentProfile = null;
     return Result.success(null);
   }
+
+  bool clearSettingsCalled = false;
+  bool _shouldFailOnClearSettings = false;
+
+  void setFailOnClearSettings(bool val) => _shouldFailOnClearSettings = val;
+
+  @override
+  Future<Result<void>> clearSettings() async {
+    clearSettingsCalled = true;
+    if (_shouldFailOnClearSettings) {
+      return Result.failure('Simulated clear settings error');
+    }
+    return Result.success(null);
+  }
 }
+
+/// Hand-written fake for the study-data purge step of delete-account (#763).
+class _FakeDataBackupService extends DataBackupService {
+  bool clearStudyDataCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> clearStudyData() async {
+    clearStudyDataCalled = true;
+    if (shouldFail) return Result.failure('Simulated clear study data error');
+    return Result.success(null);
+  }
+}
+
+/// Hand-written fake for the secure-storage purge step of delete-account (#763).
+class _FakeSecureApiKeyService extends SecureApiKeyService {
+  bool clearAllCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> clearAll() async {
+    clearAllCalled = true;
+    if (shouldFail) return Result.failure('Simulated clear API keys error');
+    return Result.success(null);
+  }
+}
+
+late _FakeDataBackupService _fakeBackupService;
+late _FakeSecureApiKeyService _fakeSecureApiKeyService;
 
 Widget buildProfileScreen({
   TestNavigatorObserver? navigatorObserver,
@@ -69,6 +116,8 @@ Widget buildProfileScreen({
     overrides: [
       localeProvider.overrideWith((ref) => const Locale('en')),
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
+      dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+      secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -102,6 +151,8 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
     overrides: [
       localeProvider.overrideWith((ref) => const Locale('en')),
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
+      dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+      secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
     ],
     child: Consumer(
       builder: (context, ref, _) {
@@ -129,6 +180,8 @@ void main() {
 
   setUp(() {
     fakeRepo = _FakeSettingsRepository();
+    _fakeBackupService = _FakeDataBackupService();
+    _fakeSecureApiKeyService = _FakeSecureApiKeyService();
   });
 
   group('ProfileScreen', () {
@@ -690,6 +743,65 @@ void main() {
         expect(profileResult.isSuccess, isTrue);
         expect(profileResult.data, isNotNull);
         expect(profileResult.data!.name, equals('Cancel Delete Test'));
+      });
+
+      testWidgets('confirming delete purges study data, API keys, settings and profile (#763)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-test',
+          name: 'Purge Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Every promised purge step ran, not just the profile clear.
+        expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
+        expect(fakeRepo.clearSettingsCalled, isTrue);
+        final profileResult = await fakeRepo.getProfileData();
+        expect(profileResult.data!.id, equals('default_profile'),
+            reason: 'profile was cleared (fake falls back to the default profile)');
+        expect(find.text('Profile deleted successfully'), findsOneWidget);
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
+        _fakeBackupService.shouldFail = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-fail-test',
+          name: 'Purge Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open on purge failure');
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(_fakeSecureApiKeyService.clearAllCalled, isFalse,
+            reason: 'purge stops at the first failing step');
+        final profileResult = await fakeRepo.getProfileData();
+        expect(profileResult.data!.name, equals('Purge Fail Test'),
+            reason: 'profile is untouched when an earlier purge step fails');
       });
 
       testWidgets('delete button has danger styling', (tester) async {
@@ -1271,6 +1383,8 @@ void main() {
             overrides: [
               localeProvider.overrideWith((ref) => const Locale('en')),
               settingsRepositoryProvider.overrideWithValue(fakeRepo),
+              dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+              secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
             ],
             child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,

@@ -12,7 +12,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -27,7 +26,8 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
+import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController, planOrchestratorProvider;
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -148,7 +148,6 @@ class FakeMasteryRecorder extends MasteryRecorder {
           masteryGraphService: FakeMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: FakeAttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: FakeQuestionRepository(Result.success([])),
         );
 
@@ -183,7 +182,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<void>> init() async => Result.success(null);
   @override
-  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId}) async => Result.success(null);
+  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId, DateTime? sm2NextReview, DateTime? now}) async => Result.success(null);
 }
 
 class FakeReadinessScorer extends ReadinessScorer {
@@ -284,6 +283,9 @@ Widget sessionApp({
   QuestionVariantService? variantService,
   ReadinessScorer? readinessScorer,
   RouteFactory? onGenerateRoute,
+  MistakeReviewService? mistakeReviewService,
+  VoiceService? voiceService,
+  PlanAdherenceOrchestrator? planOrchestrator,
 }) {
   return ProviderScope(
     overrides: [
@@ -295,11 +297,13 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
-      mistakeReviewServiceProvider.overrideWithValue(FakeMistakeReviewService()),
+      mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),
       ),
-      voiceServiceProvider.overrideWithValue(FakeVoiceService()),
+      voiceServiceProvider.overrideWithValue(voiceService ?? FakeVoiceService()),
+      if (planOrchestrator != null)
+        planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
       if (srService != null)

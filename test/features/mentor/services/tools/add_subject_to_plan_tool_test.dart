@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -22,6 +23,7 @@ void main() {
     AddSubjectToPlanTool buildTool() {
       fake.recordedAddSubjectGoals.clear();
       fake.addSubjectToPlanShouldFail = false;
+      fake.addSubjectToPlanReturnNull = false;
       return AddSubjectToPlanTool(
         onAddSubject: ({required SyllabusGoal newGoal}) async {
           // Mirrors the production wiring (load existing plan -> addSubjectToPlan)
@@ -245,6 +247,56 @@ void main() {
       expect(fake.recordedAddSubjectGoals.first.subjectId, 'biology-hl');
     });
 
+    test('confirming succeeds when numbers are re-sent as strings', () async {
+      final tool = buildTool();
+
+      // Proposal sent with a raw-spelled id and a string-encoded integer;
+      // the proposal actually displayed (and fingerprinted) is normalized.
+      final proposal = await tool.execute({
+        'subjectId': '  Biology-HL ',
+        'targetDays': '90',
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['proposal']['targetDays'], 90);
+      expect(proposal['proposal']['targetHoursPerDay'], 1);
+
+      // The student taps Confirm in the app UI, then confirmation re-sends
+      // the displayed values as proper JSON types, omitting the defaulted
+      // targetHoursPerDay/subjectTitle fields.
+      expect(
+          tool.confirmProposal(proposal['confirmationToken'] as String), isTrue);
+      final result = await tool.execute({
+        'subjectId': 'biology-hl',
+        'targetDays': 90,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+      expect(fake.recordedAddSubjectGoals.first.subjectId, 'biology-hl');
+      expect(fake.recordedAddSubjectGoals.first.targetDays, 90);
+      expect(fake.recordedAddSubjectGoals.first.targetHoursPerDay, 1);
+    });
+
+    test('omitting a field the proposal set explicitly is rejected', () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+
+      // targetDays was proposed as 90; omitting it would silently apply
+      // the 30-day default, which is a different proposal.
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
     test('returns failure when subjectId is empty', () async {
       final tool = buildTool();
 
@@ -287,6 +339,44 @@ void main() {
       expect(result['success'], isFalse);
       expect(result['error'], contains('targetHoursPerDay'));
       expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('reports failure when planner returns Result.success(null)', () async {
+      final tool = buildTool();
+      fake.addSubjectToPlanReturnNull = true;
+
+      final result = await proposeAndConfirm(tool, {
+        'subjectId': 'biology',
+        'subjectTitle': 'Biology',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'],
+          contains('Plan could not be generated; nothing was saved'));
+      expect(result.containsKey('planId'), isFalse);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('reports failure when planner returns a plan with an empty id',
+        () async {
+      final emptyIdPlan = sampleLearningPlan(studentId: '');
+      final tool = AddSubjectToPlanTool(
+        onAddSubject: ({required SyllabusGoal newGoal}) async =>
+            // Result.success wrapping a non-null plan whose planId is ''.
+            Result<PersonalLearningPlan?>.success(emptyIdPlan),
+      );
+
+      final proposal = await tool.execute({'subjectId': 'biology'});
+      expect(
+          tool.confirmProposal(proposal['confirmationToken'] as String), isTrue);
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'],
+          contains('Plan could not be generated; nothing was saved'));
     });
 
     test('reports failure when addSubjectToPlan callback fails', () async {

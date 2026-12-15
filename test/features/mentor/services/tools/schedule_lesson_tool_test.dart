@@ -283,6 +283,87 @@ void main() {
       expect(planner.lastScheduledDurationMinutes, equals(45));
     });
 
+    for (final badDuration in [0, -30, 241]) {
+      test(
+        'rejects out-of-range durationMinutes=$badDuration without '
+        'proposing or scheduling',
+        () async {
+          final tool = ScheduleLessonTool(
+            plannerService: planner,
+            localeName: 'en',
+          );
+
+          final result = await tool.execute(
+            request(durationMinutes: badDuration),
+          );
+
+          expect(result['success'], isFalse);
+          expect(result['message'], contains('durationMinutes'));
+          expect(result['message'], contains('240'));
+          expect(result['requiresConfirmation'], isNot(isTrue),
+              reason: 'an invalid duration must not create a proposal');
+          expect(planner.scheduleLessonCallCount, 0);
+        },
+      );
+    }
+
+    test(
+      'confirmed call with an out-of-range duration never schedules',
+      () async {
+        planner.scheduleResult = true;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(
+            scheduledTime: scheduledTime,
+            durationMinutes: 999,
+            confirmationToken: token,
+          ),
+        );
+
+        expect(result['success'], isFalse);
+        expect(result['message'], contains('durationMinutes'));
+        expect(planner.scheduleLessonCallCount, 0);
+      },
+    );
+
+    test('accepts boundary durationMinutes=240', () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+      final scheduledTime = DateTime.now();
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime, durationMinutes: 240),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      final result = await confirmAndExecute(
+        tool,
+        (t) => request(
+          scheduledTime: scheduledTime,
+          durationMinutes: 240,
+          confirmationToken: t,
+        ),
+        token,
+      );
+
+      expect(result['success'], isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
+      expect(planner.lastScheduledDurationMinutes, equals(240));
+    });
+
     test('returns validation failure for a relative date string', () async {
       final tool = ScheduleLessonTool(
         plannerService: planner,

@@ -312,6 +312,47 @@ void main() {
       expect(physicsScope.masteryStates.first.topicId, 'phys-t1');
     });
 
+    test('refreshes when the active plan switches (#673)', () async {
+      final topics = [
+        Topic(id: 'math-t1', subjectId: 'math-101', title: 'Algebra', description: '', syllabusText: ''),
+        Topic(id: 'phys-t1', subjectId: 'phys-101', title: 'Mechanics', description: '', syllabusText: ''),
+      ];
+      final planA = createPlanWithGoals([
+        const SyllabusGoal(subjectId: 'math-101', subjectTitle: 'Mathematics'),
+      ]);
+      final planB = createPlanWithGoals([
+        const SyllabusGoal(subjectId: 'phys-101', subjectTitle: 'Physics'),
+      ]);
+
+      final service = _FakePlannerService()..setPlan(planA);
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          masteryGraphServiceProvider.overrideWithValue(
+            _FakeMasteryServiceForCards(),
+          ),
+          topicRepositoryProvider.overrideWithValue(
+            _FakeTopicRepoForCards(topics: topics),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(activePlanIdProvider.notifier).state = 'plan-a';
+      final first = await container.read(syllabusProgressForCardsProvider('test-student').future);
+      expect(first.keys, contains('math-101'));
+      expect(first.keys, isNot(contains('phys-101')));
+
+      // Simulate switchActivePlan: service now loads plan B and the
+      // active-plan signal changes. The same studentId family key must
+      // not keep serving plan A's subjects.
+      service.setPlan(planB);
+      container.read(activePlanIdProvider.notifier).state = 'plan-b';
+      final second = await container.read(syllabusProgressForCardsProvider('test-student').future);
+      expect(second.keys, contains('phys-101'));
+      expect(second.keys, isNot(contains('math-101')));
+    });
+
     test('returns empty map when no plan exists', () async {
       final container = ProviderContainer(
         overrides: [

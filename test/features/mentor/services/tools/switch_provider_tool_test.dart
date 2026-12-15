@@ -1,8 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
-
 void main() {
   group('SwitchProviderTool', () {
     late List<Map<String, dynamic>> receivedCalls;
@@ -253,6 +254,30 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['model'], 'llama3',
           reason: 'Should fall back to default model for ollama');
+      // The reported model must be the model actually applied via the
+      // callback, not the raw (absent) argument.
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['model'], 'llama3');
+      expect(receivedCalls.first['model'], result['model']);
+    });
+
+    test('applies the provider default model when model is omitted',
+        () async {
+      final tool = buildTool();
+
+      final result = await proposeAndConfirm(tool, {
+        'provider': 'openRouter',
+        'apiKey': 'sk-test-123',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], 'gemini-2.0-flash');
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['model'], 'gemini-2.0-flash');
+      expect(receivedCalls.first['model'], result['model'],
+          reason: 'reported model and applied model must agree');
+      expect(result['message'],
+          contains('Switched to openRouter with model gemini-2.0-flash'));
     });
 
     test('missing provider argument returns failure', () async {
@@ -277,6 +302,27 @@ void main() {
       expect(result['success'], isFalse);
       expect(result['error'], contains('Unknown provider'));
       expect(receivedCalls, isEmpty);
+    });
+
+    test('tool result never contains the raw API key', () async {
+      final tool = buildTool();
+      const rawKey = 'sk-live-secret-381';
+
+      final result = await proposeAndConfirm(tool, {
+        'provider': 'openRouter',
+        'apiKey': rawKey,
+        'model': 'gemini-2.0-flash',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result.containsKey('apiKey'), isFalse,
+          reason: 'The result is echoed to the model and persisted to '
+              'conversation memory, so it must never carry key material');
+      expect(jsonEncode(result), isNot(contains(rawKey)));
+      expect(result['apiKeySet'], isTrue);
+      // The confirmed switch still applies the key via the secure callback.
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['apiKey'], rawKey);
     });
   });
 }

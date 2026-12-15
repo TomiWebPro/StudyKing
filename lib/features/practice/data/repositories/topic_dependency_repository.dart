@@ -21,13 +21,12 @@ class TopicDependencyRepository {
 
   Future<Result<TopicDependency>> getTopicDependency(String topicId) async {
     try {
+      // Read-only: a missing dependency returns a transient default and
+      // must not be persisted, otherwise every queried id becomes a
+      // phantom row in getAllDependencies(). Explicit persistence goes
+      // through updateTopicDependency().
       final dep = _box.get(topicId);
-      if (dep != null) {
-        return Result.success(dep);
-      }
-      final newDep = TopicDependency(topicId: topicId);
-      await _box.put(topicId, newDep);
-      return Result.success(newDep);
+      return Result.success(dep ?? TopicDependency(topicId: topicId));
     } catch (e) {
       _logger.w('Error getting topic dependency', e);
       return Result.failure(e.toString());

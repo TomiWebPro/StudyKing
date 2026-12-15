@@ -201,13 +201,15 @@ class SwitchProviderTool extends AgentTool {
       provider: provider,
       apiKey: apiKey,
       baseUrl: baseUrl,
-      model: model,
+      model: effectiveModel,
     );
 
     return {
       'success': result.isSuccess,
       'provider': providerName,
       'model': effectiveModel,
+      // Never echo the raw key: the result is sent back to the model and
+      // persisted to conversation memory, so only a presence flag is safe.
       'apiKeySet': apiKey != null && apiKey.isNotEmpty,
       if (result.isSuccess)
         'message': 'Switched to $providerName with model $effectiveModel.'

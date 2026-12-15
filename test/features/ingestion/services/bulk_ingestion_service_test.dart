@@ -581,6 +581,37 @@ void main() {
         expect(captured.requiresHeavy, isTrue);
       });
 
+      test('supplies token estimates for enqueued pdf_ingestion tasks (#884)',
+          () async {
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/estimated.pdf',
+              fileName: 'estimated.pdf',
+              title: 'Estimated',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(executor.enqueuedPrepTools.length, 1);
+        final captured = executor.enqueuedPrepTools.first;
+        expect(captured.estimatedInputTokens,
+            equals(BulkIngestionService.estimatedIngestionInputTokens));
+        expect(captured.estimatedOutputTokens,
+            equals(BulkIngestionService.estimatedIngestionOutputTokens));
+        expect(
+          captured.estimatedInputTokens + captured.estimatedOutputTokens,
+          greaterThan(0),
+          reason: 'pdf_ingestion tasks must carry an estimate so the '
+              'prep-budget category cap can be checked before work starts',
+        );
+      });
+
       test('passes subjectId for per-subject opt-in enforcement', () async {
         await service.enqueueBulk(
           files: [
@@ -657,6 +688,10 @@ void main() {
         expect(retryCall.feature, PrepCategory.pdfIngestion.taskTypeKey);
         expect(retryCall.taskType, PrepCategory.pdfIngestion.taskTypeKey);
         expect(retryCall.subjectId, 'physics');
+        expect(retryCall.estimatedInputTokens,
+            equals(BulkIngestionService.estimatedIngestionInputTokens));
+        expect(retryCall.estimatedOutputTokens,
+            equals(BulkIngestionService.estimatedIngestionOutputTokens));
       });
 
       test('manual retryJob uses prep-tool attribution', () async {

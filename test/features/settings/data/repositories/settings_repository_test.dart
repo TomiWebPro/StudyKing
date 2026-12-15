@@ -233,6 +233,7 @@ void main() {
         expect(result.data, isNotNull);
         expect(result.data!.id, equals('default_profile'));
         expect(result.data!.name, equals(''));
+        expect(result.data!.language, equals(''));
       });
 
       test('returns null when only non-profile keys exist', () async {
