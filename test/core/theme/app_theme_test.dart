@@ -690,6 +690,26 @@ void main() {
     }
   });
 
+  test('slider inactive tracks have at least 3:1 contrast against the surface in all four theme variants', () {
+    for (final (name, theme) in [
+      ('light', AppTheme.lightTheme()),
+      ('dark', AppTheme.darkTheme()),
+      ('high-contrast light', AppTheme.highContrastLightTheme()),
+      ('high-contrast dark', AppTheme.highContrastDarkTheme()),
+    ]) {
+      final track = theme.sliderTheme.inactiveTrackColor!;
+      final surface = theme.colorScheme.surface;
+      final levels = [track.computeLuminance(), surface.computeLuminance()]
+        ..sort();
+
+      expect(
+        (levels.last + .05) / (levels.first + .05),
+        greaterThanOrEqualTo(3),
+        reason: '$name: inactiveTrackColor $track vs surface $surface',
+      );
+    }
+  });
+
   group('AppTheme edge cases', () {
     test('calling lightTheme multiple times returns consistent result', () {
       final theme1 = AppTheme.lightTheme();
