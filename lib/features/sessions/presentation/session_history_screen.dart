@@ -38,6 +38,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   List<Session> _filteredSessions = [];
   DateTime? _selectedDate;
   String? _selectedSubject;
+  String? _selectedSubjectName;
   bool _isLoading = true;
   bool _hasError = false;
 
@@ -105,6 +106,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     setState(() {
       _selectedDate = null;
       _selectedSubject = null;
+      _selectedSubjectName = null;
     });
     _filterSessions();
   }
@@ -449,7 +451,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                                 onPressed: () => _showSubjectFilter(),
                                 icon: Icon(Icons.folder, color: theme.colorScheme.primary),
                                 label: Text(
-                                  _selectedSubject != null ? _selectedSubject! : l10n.filterBySubject,
+                                  _selectedSubject != null
+                                      ? (_selectedSubjectName ?? _selectedSubject!)
+                                      : l10n.filterBySubject,
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: theme.colorScheme.primary,
@@ -786,6 +790,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     if (!mounted) return;
     setState(() {
       _selectedSubject = selected;
+      // Keep the resolved display name (picker already maps missing
+      // subjects to `l10n.unknown`) so the chip never shows a raw ID
+      // when a name is known.
+      _selectedSubjectName = selected == null ? null : subjectNames[selected];
     });
     _filterSessions();
   }

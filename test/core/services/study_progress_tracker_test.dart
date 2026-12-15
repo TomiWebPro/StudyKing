@@ -92,6 +92,7 @@ class FakeAttemptRepository extends AttemptRepository {
 
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions = [];
+  bool shouldThrow = false;
 
   void setSessions(List<Session> sessions) {
     _sessions.clear();
@@ -100,6 +101,7 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (shouldThrow) return Result.failure('repo_error');
     return Result.success(
         _sessions.where((s) => s.studentId == studentId).toList());
   }
@@ -979,6 +981,38 @@ void main() {
         final expectedRow = '"student1",${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)},"1"';
         expect(csv.data, contains(expectedRow));
       });
+
+      test('every row has a constant field count and no stray whitespace', () async {
+        int fieldCount(String row) {
+          var fields = 1;
+          var inQuotes = false;
+          for (var i = 0; i < row.length; i++) {
+            final ch = row[i];
+            if (ch == '"') {
+              if (inQuotes && i + 1 < row.length && row[i + 1] == '"') {
+                i++; // escaped quote
+              } else {
+                inQuotes = !inQuotes;
+              }
+            } else if (ch == ',' && !inQuotes) {
+              fields++;
+            }
+          }
+          return fields;
+        }
+
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = (await tracker.exportProgressCSV('student1')).data!;
+
+        expect(csv, isNot(contains('" ,')));
+        expect(csv, isNot(contains(' ,"')));
+        final counts = csv.split('\n').map(fieldCount).toSet();
+        expect(counts, equals({4}));
+      });
     });
 
     group('exportQuestionsAndAttemptsCSV', () {
@@ -1043,7 +1077,7 @@ void main() {
       });
 
       test('exportSessionHistoryCSV propagates failure when repo throws', () async {
-        mockRepo.shouldThrow = true;
+        mockSessionRepo.shouldThrow = true;
         final csv = await tracker.exportSessionHistoryCSV('student1');
         expect(csv.isFailure, isTrue);
       });
@@ -1178,15 +1212,59 @@ void main() {
     });
 
     group('exportSessionHistoryCSV', () {
-      test('returns CSV with session data', () async {
+      test('exports real session rows from the session repository', () async {
         final now = DateTime.now();
+        mockSessionRepo.setSessions([
+          Session(
+            id: 'sess-1', studentId: 'student1', subjectId: 'math',
+            type: SessionType.focus, startTime: now,
+            endTime: now.add(const Duration(minutes: 25)),
+            actualDurationMs: 1500000, questionsAnswered: 10,
+            correctAnswers: 8, completed: true,
+          ),
+          Session(
+            id: 'sess-other', studentId: 'other-student', subjectId: 'science',
+            startTime: now, actualDurationMs: 600000,
+            questionsAnswered: 5, correctAnswers: 5,
+          ),
+        ]);
+        // Attempts/mastery alone must not masquerade as session history.
         mockRepo.setAttempts([
           StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
         ]);
+
         final csv = await tracker.exportSessionHistoryCSV('student1');
+
         expect(csv.isSuccess, isTrue);
-        expect(csv.data, contains('Topic ID'));
-        expect(csv.data, contains('q1'));
+        expect(csv.data, contains('Session ID'));
+        expect(csv.data, contains('sess-1'));
+        expect(csv.data, contains('math'));
+        expect(csv.data, contains('focus'));
+        expect(csv.data, contains('1500000'));
+        expect(csv.data, isNot(contains('sess-other')));
+        expect(csv.data, isNot(contains('Topic ID')));
+      });
+
+      test('exports only the header when the student has no sessions', () async {
+        mockSessionRepo.setSessions([]);
+
+        final csv = await tracker.exportSessionHistoryCSV('student1');
+
+        expect(csv.isSuccess, isTrue);
+        expect(csv.data, contains('Session ID'));
+        expect(csv.data!.split('\n'), hasLength(1));
+      });
+
+      test('fails when no session repository is configured', () async {
+        final noRepoTracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          masteryService: mockMasteryService,
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final csv = await noRepoTracker.exportSessionHistoryCSV('student1');
+
+        expect(csv.isFailure, isTrue);
       });
     });
   });

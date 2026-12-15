@@ -115,6 +115,22 @@ Future<void> _seedSubjects() async {
       );
     }
   }
+  // Distinct id/name pair for the filter-chip regression test: the chip
+  // must show `Mathematics`, not the raw `subject-3` id. Seeded here
+  // (real async in setUpAll) because Hive writes inside testWidgets
+  // never complete under fake async.
+  if (box.get('subject-3') == null) {
+    await box.put(
+      'subject-3',
+      Subject(
+        id: 'subject-3',
+        name: 'Mathematics',
+        topicIds: const [],
+        color: '#2196F3',
+        createdAt: DateTime.now(),
+      ),
+    );
+  }
 }
 
 /// The comprehensive export flow constructs real repositories that
@@ -1108,6 +1124,52 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(OutlinedButton, 'physics'), findsOneWidget);
+    });
+
+    testWidgets('filter chip shows the subject name, not the raw subject id', (tester) async {
+      final now = DateTime.now();
+      // `subject-3` -> `Mathematics` is seeded in _seedSubjects (setUpAll).
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'subject-3',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mathematics'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(OutlinedButton, 'Mathematics'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'subject-3'), findsNothing);
+    });
+
+    testWidgets('filter chip shows Unknown fallback for a deleted subject', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'deleted-subject-xyz',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(OutlinedButton, 'Unknown'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'deleted-subject-xyz'), findsNothing);
+      expect(find.byType(Dismissible), findsOneWidget);
     });
   });
 

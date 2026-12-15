@@ -12,16 +12,37 @@ import '../data/hive_box_names.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 class MasteryImprovementTracker {
+  static final Logger _logger = const Logger('MasteryImprovementTracker');
   final Map<String, MasteryState> _previousStates = {};
   List<MasteryImprovementMetric> _metrics = [];
   late Box _box;
   bool _initialized = false;
 
+  /// (Re)loads metrics from the Hive box.
+  ///
+  /// Idempotent but reloadable: a second call re-reads the box instead of
+  /// returning early, so metrics recorded through a different
+  /// [InstrumentationService] instance (e.g. the session tracker) become
+  /// visible to a long-lived dashboard instance after a refresh.
   Future<void> init() async {
-    if (_initialized) return;
     _box = await HiveInitializer.box<MasteryImprovementMetric>(HiveBoxNames.masteryImprovementMetrics);
-    _metrics = _box.values.cast<MasteryImprovementMetric>().toList();
     _initialized = true;
+    _reloadFromBox();
+  }
+
+  /// Replaces the in-memory metrics with the box contents.
+  ///
+  /// Replacement (not append) keeps refreshes duplicate-free, and the
+  /// box-open guard keeps reads safe before [init] or after the box was
+  /// closed (e.g. in tests), falling back to the in-memory list.
+  void _reloadFromBox() {
+    if (!_initialized) return;
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.masteryImprovementMetrics)) return;
+      _metrics = _box.values.cast<MasteryImprovementMetric>().toList();
+    } catch (e) {
+      _logger.w('Failed to reload mastery improvement metrics', e);
+    }
   }
 
   void trackImprovement({
@@ -52,10 +73,12 @@ class MasteryImprovementTracker {
   }
 
   List<MasteryImprovementMetric> getImprovements(String studentId) {
+    _reloadFromBox();
     return _metrics.where((m) => m.studentId == studentId).toList();
   }
 
   List<MasteryImprovementMetric> getRecentImprovements(String studentId, {int days = 7}) {
+    _reloadFromBox();
     final cutoff = DateTime.now().subtract(Duration(days: days));
     return _metrics.where((m) =>
         m.studentId == studentId &&
@@ -64,10 +87,12 @@ class MasteryImprovementTracker {
   }
 
   int getLevelUpCount(String studentId) {
+    _reloadFromBox();
     return _metrics.where((m) => m.studentId == studentId && m.leveledUp).length;
   }
 
   double getAverageImprovement(String studentId) {
+    _reloadFromBox();
     final studentMetrics = _metrics.where((m) => m.studentId == studentId).toList();
     if (studentMetrics.isEmpty) return 0.0;
     return studentMetrics.map((m) => m.accuracyDelta).reduce((a, b) => a + b) / studentMetrics.length;
