@@ -422,7 +422,8 @@ void main() {
       expect(result!.id, startsWith('topic_'));
     });
 
-    testWidgets('new topic has empty subjectId and null parentId', (tester) async {
+    testWidgets('new topic carries the owning subjectId and null parentId '
+        '(#1320)', (tester) async {
       Topic? result;
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -434,6 +435,7 @@ void main() {
                 context: context,
                 builder: (_) => TopicEditDialog(
                   title: 'Add Topic',
+                  subjectId: 'sub-1',
                   existingTopics: [existingTopics.first],
                   existingDependencies: const [],
                 ),
@@ -454,7 +456,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(result, isNotNull);
-      expect(result!.subjectId, '');
+      expect(result!.subjectId, 'sub-1');
       expect(result!.parentId, isNull);
     });
 

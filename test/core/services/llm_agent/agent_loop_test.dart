@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -317,6 +318,8 @@ class _FakePrepTool extends PrepTool {
 /// change but returns the same redacted shape as the production tool (a
 /// presence flag, never the raw key).
 class _FakeSwitchProviderTool extends AgentTool {
+  bool executeCalled = false;
+
   @override
   String get name => 'switch_provider';
 
@@ -331,6 +334,7 @@ class _FakeSwitchProviderTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
+    executeCalled = true;
     return {
       'success': true,
       'provider': args['provider'],
@@ -644,6 +648,86 @@ void main() {
       for (final entry in fakeLlm.historyCalls[1]) {
         expect(entry['content'], isNot(contains(rawKey)));
       }
+    });
+
+    // #1333: jsonDecode's FormatException embeds the offending source, so
+    // logging `$e` on the parse-error path leaked the raw key. The log must
+    // carry only the exception type/offset — full key (short payload, where
+    // the exception shows the whole source) and any key fragment (long
+    // payload, where it shows a window around the offset) alike — and the
+    // malformed call must not execute the tool.
+    test('run() malformed switch_provider args never log the raw key (#1333)',
+        () async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      final tool = _FakeSwitchProviderTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-SECRETVALUE1333","model":}',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to OpenAI',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+      debugPrint = originalDebugPrint;
+
+      final joined = logs.join('\n');
+      expect(joined, contains('not valid JSON'));
+      expect(joined, isNot(contains('sk-live-SECRETVALUE1333')));
+      expect(joined, isNot(contains('SECRETVALUE1333')));
+      expect(tool.executeCalled, isFalse);
+      expect(response.toolCalls, isEmpty);
+    });
+
+    test('runStream() malformed switch_provider args never log the raw key '
+        '(#1333)', () async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      final tool = _FakeSwitchProviderTool();
+      final fakeLlm = _StreamingFakeLlmService([
+        // Long payload: the FormatException window shows only a fragment
+        // of the key (without its "apiKey": prefix), which a plain
+        // redactApiKeyValues(e.toString()) would miss.
+        'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-SECRETVALUE1333","note":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",}',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final seen = <AgentToolCall>[];
+      await loop.runStream(
+        userMessage: 'Switch to OpenAI',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async => seen.add(call),
+      ).toList();
+      debugPrint = originalDebugPrint;
+
+      final joined = logs.join('\n');
+      expect(joined, isNot(contains('sk-live-SECRETVALUE1333')));
+      expect(joined, isNot(contains('SECRETVALUE1333')));
+      expect(tool.executeCalled, isFalse);
+      expect(seen, isEmpty);
     });
   });
 

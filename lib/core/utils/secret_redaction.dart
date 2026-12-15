@@ -10,15 +10,17 @@ const String redactedApiKeyValue = '[REDACTED]';
 
 /// Replaces `"apiKey": "<value>"` JSON fragments in [input] with a redacted
 /// marker. Covers the exact shapes produced by `jsonEncode` and by raw LLM
-/// `ARGUMENTS` payloads (tolerating whitespace around the colon).
+/// `ARGUMENTS` payloads (tolerating whitespace around the colon). The
+/// closing quote is optional so a truncated fragment (e.g. the window a
+/// `FormatException` shows around its error offset) is still redacted.
 String redactApiKeyValues(String input) {
   return input
       .replaceAll(
-        RegExp(r'"apiKey"\s*:\s*"[^"]*"'),
+        RegExp(r'"apiKey"\s*:\s*"[^"]*"?'),
         '"apiKey":"$redactedApiKeyValue"',
       )
       .replaceAll(
-        RegExp(r"'apiKey'\s*:\s*'[^']*'"),
+        RegExp(r"'apiKey'\s*:\s*'[^']*'?"),
         "'apiKey':'$redactedApiKeyValue'",
       );
 }

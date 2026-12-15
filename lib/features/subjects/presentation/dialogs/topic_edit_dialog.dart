@@ -7,6 +7,11 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class TopicEditDialog extends StatefulWidget {
   final String title;
   final Topic? topic;
+
+  /// Owning subject for a newly created topic. When null (legacy callers),
+  /// a new topic keeps the historical empty subjectId and the caller is
+  /// responsible for stamping it before persisting.
+  final String? subjectId;
   final List<Topic> existingTopics;
   final List<TopicDependency> existingDependencies;
 
@@ -14,6 +19,7 @@ class TopicEditDialog extends StatefulWidget {
     super.key,
     required this.title,
     this.topic,
+    this.subjectId,
     required this.existingTopics,
     required this.existingDependencies,
   });
@@ -52,7 +58,13 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   Topic _buildTopic() {
     return Topic(
       id: _isEditing ? widget.topic!.id : IdGenerator.generate('topic'),
-      subjectId: _isEditing ? widget.topic!.subjectId : '',
+      // New topics belong to the subject they were created from; editing
+      // keeps the topic's subject, healing legacy orphans with an empty one.
+      subjectId: _isEditing
+          ? (widget.topic!.subjectId.isNotEmpty
+              ? widget.topic!.subjectId
+              : widget.subjectId ?? '')
+          : widget.subjectId ?? '',
       title: _titleController.text.trim(),
       description: _descriptionController.text.trim(),
       syllabusText: _syllabusController.text.trim(),

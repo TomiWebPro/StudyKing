@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:hive_flutter/hive_flutter.dart';
@@ -262,6 +264,19 @@ class BulkIngestionService extends ChangeNotifier {
   int get failedCount => _jobs.where((j) => j.isFailed).length;
   int get totalCount => _jobs.length;
 
+  /// Id of the job currently inside [_processJob], if any. The shared
+  /// [ContentPipeline] may only be cancelled when the job being cancelled
+  /// is this one — cancelling a queued job must not abort the running one.
+  String? _runningJobId;
+
+  /// Id of the job currently being processed (test/debug visibility).
+  @visibleForTesting
+  String? get runningJobId => _runningJobId;
+
+  /// Pending retry timers keyed by job id, so [cancelJob] can stop a
+  /// scheduled retry for exactly the cancelled job.
+  final Map<String, Timer> _retryTimers = {};
+
   // --- Hive persistence (Vision Next-Term §4.2: jobs survive termination) ---
   Box? _box;
   Future<void> _saveChain = Future<void>.value();
@@ -428,6 +443,12 @@ class BulkIngestionService extends ChangeNotifier {
   /// backoff. On permanent failure, the job status is set to
   /// [BulkJobStatus.failed] with the error captured.
   Future<Map<String, dynamic>> _processJob(BulkIngestionJob job) async {
+    // A job cancelled while queued (or while its retry timer was pending)
+    // must never run, even if its idle task survived in the queue.
+    if (job.isCancelled) {
+      return {'success': false, 'error': 'Cancelled'};
+    }
+    _runningJobId = job.id;
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -451,6 +472,7 @@ class BulkIngestionService extends ChangeNotifier {
           generateLessons: job.generateLessons,
           generateFlashcards: job.generateFlashcards,
           onProgress: (status, description) {
+            if (job.isCancelled) return;
             job.processingStage = status;
             job.description = description;
             notifyListeners();
@@ -464,6 +486,12 @@ class BulkIngestionService extends ChangeNotifier {
           studentId: job.studentId,
           subjectId: job.subjectId,
         );
+      }
+
+      // Cancelled while the pipeline was running: keep the `cancelled`
+      // status instead of overwriting it with completed/failed/pending.
+      if (job.isCancelled) {
+        return {'success': false, 'error': 'Cancelled'};
       }
 
       if (result.isSuccess && result.data != null) {
@@ -484,6 +512,9 @@ class BulkIngestionService extends ChangeNotifier {
         return {'success': true};
       }
     } catch (e) {
+      if (job.isCancelled) {
+        return {'success': false, 'error': 'Cancelled'};
+      }
       _logger.w('Job "${job.fileName}" failed: $e', e);
       job.error = e.toString();
       _handleTransientFailure(job);
@@ -492,6 +523,7 @@ class BulkIngestionService extends ChangeNotifier {
       }
       return {'success': true};
     } finally {
+      if (_runningJobId == job.id) _runningJobId = null;
       notifyListeners();
       _persistJobs();
     }
@@ -501,6 +533,8 @@ class BulkIngestionService extends ChangeNotifier {
   /// so schedules a retry via the [IdleExecutor]. Otherwise marks the job
   /// as permanently failed.
   void _handleTransientFailure(BulkIngestionJob job) {
+    // Never overwrite a user-cancelled job with failed/pending.
+    if (job.isCancelled) return;
     final isTransient = _isTransientError(job.error);
 
     if (isTransient && job.retryCount < maxRetries) {
@@ -512,9 +546,12 @@ class BulkIngestionService extends ChangeNotifier {
         'Job "${job.fileName}" will retry in ${delaySeconds}s '
         '(attempt ${job.retryCount}/$maxRetries)',
       );
-      Future.delayed(
+      _retryTimers[job.id]?.cancel();
+      _retryTimers[job.id] = Timer(
         Duration(seconds: delaySeconds),
         () async {
+          _retryTimers.remove(job.id);
+          if (job.isCancelled || _disposed) return;
           await _idleExecutor.enqueuePrepTool(
             'Retry "${job.fileName}"',
             () => _processJob(job),
@@ -573,12 +610,25 @@ class BulkIngestionService extends ChangeNotifier {
     }
     if (job.isCancelled || job.isCompleted) return Result.success(null);
 
+    // Only the running job owns the shared pipeline: cancelling a queued
+    // or retry-pending job must not abort whichever job is in flight.
+    final isRunningJob =
+        job.isRunning || _runningJobId == job.id;
+
     job.status = BulkJobStatus.cancelled;
     job.completedAt = DateTime.now();
     job.description = 'Cancelled';
-    // The pipeline's cooperative cancel flag will cause the in-flight
-    // pipeline to abort on its next cancellation checkpoint.
-    _pipeline.cancel();
+    _retryTimers.remove(job.id)?.cancel();
+    // Drop queued (not running) idle tasks for this job so it never runs;
+    // _processJob's cancelled guard is the backstop if one survives.
+    _idleExecutor.removeTasksWhere(
+      (task) => task.jobId == job.id && !task.isRunning,
+    );
+    if (isRunningJob) {
+      // The pipeline's cooperative cancel flag will cause the in-flight
+      // pipeline to abort on its next cancellation checkpoint.
+      _pipeline.cancel();
+    }
     notifyListeners();
     _persistJobs();
     return Result.success(null);
@@ -603,6 +653,10 @@ class BulkIngestionService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
     // Flush the current job list to disk so queued/failed jobs are not lost
     // when the service is torn down (Vision Next-Term §4.2). Best-effort:
     // no-op when no box is open (e.g. tests). The jobs themselves are NOT

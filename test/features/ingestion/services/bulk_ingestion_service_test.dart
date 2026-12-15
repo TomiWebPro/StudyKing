@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,21 @@ class FakeContentPipeline extends ContentPipeline {
   int callCount = 0;
   List<String> capturedTitles = [];
 
+  /// Number of times [cancel] was invoked on the shared pipeline (#1310).
+  int cancelCount = 0;
+
+  /// When set, [processFullPipeline] blocks until it completes (#1310).
+  Completer<void>? gate;
+
+  /// Completed when [processFullPipeline] is first entered (#1310).
+  Completer<void>? entered;
+
+  @override
+  void cancel() {
+    cancelCount++;
+    super.cancel();
+  }
+
   @override
   Future<Result<Source>> processFullPipeline({
     required String title,
@@ -65,6 +81,8 @@ class FakeContentPipeline extends ContentPipeline {
   }) async {
     callCount++;
     capturedTitles.add(title);
+    if (entered != null && !entered!.isCompleted) entered!.complete();
+    if (gate != null) await gate!.future;
 
     onProgress?.call(ProcessingStatus.extracting, 'Extracting content');
     onProgress?.call(ProcessingStatus.classifying, 'Classifying content');
@@ -193,6 +211,64 @@ class _SyncIdleExecutor extends IdleExecutor {
       payload: payload,
     ));
     await task();
+  }
+}
+
+/// Captured prep task that has NOT run yet, so tests can cancel queued
+/// jobs and then run specific tasks by hand (#1310).
+class _QueuedPrepTool {
+  final String description;
+  final String? jobId;
+  final Future<Map<String, dynamic>> Function() task;
+  _QueuedPrepTool({
+    required this.description,
+    required this.jobId,
+    required this.task,
+  });
+}
+
+/// Fake [IdleExecutor] that queues prep tasks without executing them.
+/// [removeTasksWhere] filters the captured queue (the real queue is
+/// unused), mirroring the real executor's queued-task semantics.
+class _QueuedIdleExecutor extends IdleExecutor {
+  final List<_QueuedPrepTool> queued = [];
+
+  @override
+  Future<void> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    queued.add(_QueuedPrepTool(
+      description: description,
+      jobId: jobId,
+      task: task,
+    ));
+  }
+
+  @override
+  void removeTasksWhere(bool Function(IdleTask task) test) {
+    queued.removeWhere((t) => test(IdleTask(
+          id: t.jobId ?? t.description,
+          description: t.description,
+          createdAt: DateTime.now(),
+          jobId: t.jobId,
+        )));
+    super.removeTasksWhere(test);
+  }
+
+  Future<void> runTaskForJob(String jobId) async {
+    final index = queued.indexWhere((t) => t.jobId == jobId);
+    if (index == -1) throw StateError('no queued task for job $jobId');
+    final entry = queued.removeAt(index);
+    await entry.task();
   }
 }
 
@@ -528,6 +604,138 @@ void main() {
 
         // Completed jobs can't be cancelled — cancelJob returns early.
         expect(job.isCompleted, isTrue);
+      });
+
+      test('cancelling a queued job does not abort the running one and '
+          'the cancelled job never runs (#1310)', () async {
+        final queuedExecutor = _QueuedIdleExecutor();
+        final queuedService = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: queuedExecutor,
+        );
+        addTearDown(queuedService.dispose);
+
+        final jobs = await queuedService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/a.pdf',
+              fileName: 'a.pdf',
+              title: 'Title A',
+              sourceType: SourceType.pdf,
+            ),
+            BulkUploadFile(
+              filePath: '/test/b.pdf',
+              fileName: 'b.pdf',
+              title: 'Title B',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        final jobA = jobs[0];
+        final jobB = jobs[1];
+        expect(queuedExecutor.queued.length, 2);
+
+        queuedService.cancelJob(jobA.id);
+
+        expect(jobA.isCancelled, isTrue);
+        // The shared pipeline belongs to no running job yet — and in
+        // particular job B's later run must not be aborted by A's cancel.
+        expect(pipeline.cancelCount, 0);
+        expect(
+          queuedExecutor.queued.any((t) => t.jobId == jobA.id),
+          isFalse,
+          reason: 'queued idle task for the cancelled job must be removed',
+        );
+
+        await queuedExecutor.runTaskForJob(jobB.id);
+
+        expect(pipeline.capturedTitles, ['Title B']);
+        expect(jobB.isCompleted, isTrue);
+        expect(pipeline.cancelCount, 0);
+        expect(queuedService.runningJobId, isNull);
+      });
+
+      test('cancelling the running job cancels the pipeline and keeps '
+          'the cancelled status (#1310)', () async {
+        final queuedExecutor = _QueuedIdleExecutor();
+        final queuedService = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: queuedExecutor,
+        );
+        addTearDown(queuedService.dispose);
+
+        pipeline.gate = Completer<void>();
+        pipeline.entered = Completer<void>();
+
+        final jobs = await queuedService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/running.pdf',
+              fileName: 'running.pdf',
+              title: 'Running',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        final job = jobs.first;
+
+        final running = queuedExecutor.runTaskForJob(job.id);
+        await pipeline.entered!.future;
+        expect(queuedService.runningJobId, job.id);
+        expect(job.isRunning, isTrue);
+
+        queuedService.cancelJob(job.id);
+        expect(pipeline.cancelCount, 1);
+        expect(job.isCancelled, isTrue);
+
+        // Pipeline returns success after the cancel — the job must stay
+        // cancelled, not flip to completed.
+        pipeline.gate!.complete();
+        await running;
+
+        expect(job.isCancelled, isTrue);
+        expect(job.isCompleted, isFalse);
+        expect(queuedService.runningJobId, isNull);
+      });
+
+      test('cancelling a retry-pending job stops its retry timer (#1310)',
+          () async {
+        pipeline.failCount = 100;
+        pipeline.failureError = '429 Too Many Requests';
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/retry_cancel.pdf',
+              fileName: 'retry_cancel.pdf',
+              title: 'Retry Cancel',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        final job = service.jobs.first;
+        expect(job.isPending, isTrue);
+        expect(pipeline.callCount, 1);
+
+        service.cancelJob(job.id);
+
+        // Wait past the 1s retry backoff: the cancelled retry must not fire.
+        await Future<void>.delayed(const Duration(milliseconds: 1400));
+        expect(pipeline.callCount, 1);
+        expect(job.isCancelled, isTrue);
       });
     });
 

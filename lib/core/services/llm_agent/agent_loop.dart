@@ -49,6 +49,20 @@ class AgentLoop {
   /// to assert on the set of registered tools (e.g. dry-run scenario audits).
   ToolRegistry get toolRegistry => _toolRegistry;
 
+  /// Log-safe description of a parse failure. A [FormatException]'s
+  /// `toString()` embeds the offending source text (whole payload, or a
+  /// window around the error offset that may show a partial API key
+  /// without its `"apiKey":` prefix), so it must never be interpolated
+  /// into a log line — malformed `switch_provider` arguments carry the
+  /// new provider's raw key. Log only the type and offset for format
+  /// errors; redact any other error text with [redactApiKeyValues].
+  static String _safeParseErrorDescription(Object e) {
+    if (e is FormatException) {
+      return 'FormatException(offset: ${e.offset})';
+    }
+    return '${e.runtimeType}: ${redactApiKeyValues(e.toString())}';
+  }
+
   Future<AgentResponse> run({
     required String userMessage,
     required String studentId,
@@ -129,7 +143,8 @@ class AgentLoop {
               ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
               : {};
         } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
+          _logger.w(
+              'Failed to parse tool arguments JSON: ${_safeParseErrorDescription(e)}');
           toolArgs = {};
         }
 
@@ -160,7 +175,8 @@ class AgentLoop {
         try {
           toolResult = await tool.execute(toolArgs);
         } catch (e) {
-          _logger.w('Tool execution failed: $e');
+          _logger.w(
+              'Tool execution failed: ${redactApiKeyValues(e.toString())}');
           toolResult = {'error': e.toString()};
         }
 
@@ -370,7 +386,8 @@ class AgentLoop {
               ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
               : {};
         } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
+          _logger.w(
+              'Failed to parse tool arguments JSON: ${_safeParseErrorDescription(e)}');
           toolArgs = {};
         }
 
@@ -404,7 +421,8 @@ class AgentLoop {
         try {
           toolResult = await tool.execute(toolArgs);
         } catch (e) {
-          _logger.w('Tool execution failed: $e');
+          _logger.w(
+              'Tool execution failed: ${redactApiKeyValues(e.toString())}');
           toolResult = {'error': e.toString()};
         }
 
@@ -587,7 +605,8 @@ class AgentLoop {
     try {
       decoded = jsonDecode(payload);
     } catch (e) {
-      _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
+      _logger.w(
+          'TOOL_CALL ARGUMENTS payload is not valid JSON: ${_safeParseErrorDescription(e)}');
       return _StrictToolCallMatch.markerOnly(markerStart);
     }
     if (decoded is! Map<String, dynamic>) {
@@ -695,7 +714,8 @@ class AgentLoop {
         }
       }
     } catch (e) {
-      _logger.w('Failed to parse inline JSON tool call: $e');
+      _logger.w(
+          'Failed to parse inline JSON tool call: ${_safeParseErrorDescription(e)}');
     }
 
     return null;

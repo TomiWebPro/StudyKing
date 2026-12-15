@@ -18,6 +18,15 @@ void main() {
       expect(redacted, contains(redactedApiKeyValue));
     });
 
+    test('redacts an unterminated apiKey value (truncated window)', () {
+      // FormatException windows can cut a payload mid-value with no
+      // closing quote; the fragment must still be redacted (#1333).
+      const input = '{"apiKey":"sk-live-truncated';
+      final redacted = redactApiKeyValues(input);
+      expect(redacted, isNot(contains('sk-live-truncated')));
+      expect(redacted, contains(redactedApiKeyValue));
+    });
+
     test('leaves text without an apiKey field untouched', () {
       const input = '{"success":true,"apiKeySet":true}';
       expect(redactApiKeyValues(input), input);

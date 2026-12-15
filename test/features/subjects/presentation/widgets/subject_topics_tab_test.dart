@@ -319,6 +319,33 @@ void main() {
       expect(find.textContaining('Topic "New Topic"'), findsOneWidget);
     });
 
+    testWidgets('created topic persists owning subjectId and appears immediately (#1320)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Owned Topic');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // Persisted with the tab's subjectId, so getBySubject finds it on
+      // reload and it shows up in the list right away.
+      final all = await fakeTopicRepo.getAll();
+      expect(all.data, hasLength(1));
+      expect(all.data!.single.title, 'Owned Topic');
+      expect(all.data!.single.subjectId, 'sub-1');
+      expect(find.text('Owned Topic'), findsOneWidget);
+    });
+
     testWidgets('delete topic shows confirmation dialog', (tester) async {
       fakeTopicRepo.seed(Topic(
         id: 't-1',

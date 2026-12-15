@@ -81,15 +81,20 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
   Future<void> _addTopic() async {
     final l10n = AppLocalizations.of(context)!;
-    final result = await showDialog<Topic>(
+    final dialogResult = await showDialog<Topic>(
       context: context,
       builder: (ctx) => TopicEditDialog(
         title: l10n.addTopicTitle,
+        subjectId: widget.subjectId,
         existingTopics: _topics,
         existingDependencies: _dependencies,
       ),
     );
-    if (result == null || !mounted) return;
+    if (dialogResult == null || !mounted) return;
+    // Stamp the owning subject before persisting so the topic is found by
+    // getBySubject(widget.subjectId) on reload, even if the dialog was
+    // built without a subjectId.
+    final result = dialogResult.copyWith(subjectId: widget.subjectId);
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
@@ -132,6 +137,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       builder: (ctx) => TopicEditDialog(
         title: l10n.editTopicTitle,
         topic: topic,
+        subjectId: widget.subjectId,
         existingTopics: _topics,
         existingDependencies: _dependencies,
       ),
