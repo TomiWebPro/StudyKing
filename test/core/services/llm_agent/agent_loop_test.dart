@@ -1038,12 +1038,21 @@ void main() {
         idleExecutor: idleExecutor,
       );
 
+      final notified = <AgentToolCall>[];
       final chunks = await loop.runStream(
         userMessage: 'Prepare knowledge chunks',
         studentId: 's1',
         systemPrompt: 'You are a tutor.',
         feature: 'mentor',
+        onToolCall: (call) async {
+          notified.add(call);
+        },
       ).toList();
+
+      // The caller is notified of the deferred invocation, result attached.
+      expect(notified, hasLength(1));
+      expect(notified.first.toolName, 'fake_prep_tool');
+      expect(notified.first.result, contains("I'll prepare this while you're away"));
 
       // The prep tool's execute() must NOT have run during the stream.
       expect(prepTool.executeCalled, isFalse);
@@ -1423,6 +1432,54 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('run executes an inline-JSON tool call with no TOOL_CALL marker', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        '{"tool":"echo","arguments":{"x":1}}',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(echo),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run it inline',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(echo.executeCount, 1);
+      expect(echo.receivedArgs, [
+        {'x': 1}
+      ]);
+    });
+
+    test('run executes an inline-JSON call with empty-string arguments as {}', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        '{"tool_call":"echo","arguments":""}',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(echo),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run it inline',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(echo.executeCount, 1);
+      expect(echo.receivedArgs, [{}]);
     });
   });
 }

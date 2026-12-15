@@ -768,8 +768,6 @@ class AgentLoop {
         final decoded = jsonDecode(parsed.toolArguments);
         if (decoded is Map<String, dynamic>) {
           decodedArgs = decoded;
-        } else if (decoded is Map) {
-          decodedArgs = Map<String, dynamic>.from(decoded);
         } else {
           failure = 'arguments JSON was not an object';
         }
