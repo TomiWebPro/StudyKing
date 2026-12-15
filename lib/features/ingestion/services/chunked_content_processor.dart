@@ -194,6 +194,7 @@ class ChunkedContentProcessor {
     if (possibleTopics.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
 
     final votes = <String, int>{};
+    var attemptedChunks = 0;
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
@@ -211,6 +212,9 @@ class ChunkedContentProcessor {
       );
 
       for (final result in results) {
+        // Failed chunks must stay in the confidence denominator (#1105):
+        // a mostly-failed classification is not fully confident.
+        attemptedChunks++;
         if (result.isNotEmpty) {
           votes[result] = (votes[result] ?? 0) + 1;
         }
@@ -227,7 +231,9 @@ class ChunkedContentProcessor {
       ..sort((a, b) => b.value.compareTo(a.value));
 
     final winningTopic = sortedVotes.first.key;
-    final confidence = sortedVotes.first.value / votes.values.reduce((a, b) => a + b);
+    final denominator = attemptedChunks > 0 ? attemptedChunks : 1;
+    final confidence =
+        (sortedVotes.first.value / denominator).clamp(0.0, 1.0).toDouble();
 
     return ClassificationResult(
       topicId: winningTopic,
@@ -324,11 +330,16 @@ class ChunkedContentProcessor {
         );
         if (result.isFailure) {
           _logger.w('Summary consolidation failed: ${result.error}');
+          // Count the failed consolidation (#1110) so the pipeline's
+          // partial-failure gate does not complete the source silently
+          // with no summary and no error.
+          failedChunkCount++;
           return Result.failure(result.error ?? 'Failed to consolidate summary');
         }
         return Result.success(result.data!.trim());
       } catch (e, stack) {
         _logger.w('Summary consolidation failed', e, stack);
+        failedChunkCount++;
         return Result.failure(e.toString());
       }
     } catch (e, stack) {

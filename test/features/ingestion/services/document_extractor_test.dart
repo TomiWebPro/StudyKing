@@ -769,7 +769,7 @@ void main() {
     test('skips images with empty bytes', () {
       final images = [
         PdfPageImage(pageNumber: 1, bytes: Uint8List(0), name: 'fig1'),
-        PdfPageImage(pageNumber: 2, bytes: Uint8List.fromList([1, 2, 3]), name: 'fig2'),
+        PdfPageImage(pageNumber: 2, bytes: Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), name: 'fig2'),
       ];
       final figures = DocumentExtractor.figuresFromPdfImages(images);
       expect(figures.length, 1);
@@ -797,7 +797,7 @@ void main() {
       final images = [
         PdfPageImage(
           pageNumber: 3,
-          bytes: Uint8List.fromList([1, 2, 3]),
+          bytes: Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
           filter: 'FlateDecode',
         ),
       ];
@@ -806,11 +806,22 @@ void main() {
       expect(figures[0].pageNumber, 3);
     });
 
+    test('skips raw samples mislabeled as PNG (#1088)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 3,
+          bytes: Uint8List.fromList([1, 2, 3]),
+          filter: 'FlateDecode',
+        ),
+      ];
+      expect(DocumentExtractor.figuresFromPdfImages(images), isEmpty);
+    });
+
     test('uses empty caption when image name is null', () {
       final images = [
         PdfPageImage(
           pageNumber: 1,
-          bytes: Uint8List.fromList([1]),
+          bytes: Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
           name: null,
         ),
       ];
@@ -935,7 +946,7 @@ void main() {
           ),
           PdfPageImage(
             pageNumber: 2,
-            bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            bytes: Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
             filter: 'FlateDecode',
             name: 'Figure 2: Diagram',
           ),

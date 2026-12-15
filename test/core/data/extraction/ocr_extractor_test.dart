@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -382,6 +383,7 @@ void main() {
       required _CappedFakeHttpClient client,
       Result<OcrEngineResult>? mlKitResult,
       OcrHostResolver? hostResolver,
+      Duration downloadTimeout = const Duration(seconds: 15),
     }) {
       final mlKit = FakeOcrEngine(
         'ml_kit',
@@ -395,6 +397,7 @@ void main() {
         localeName: 'en',
         httpClient: client,
         hostResolver: hostResolver ?? _publicHostResolver,
+        downloadTimeout: downloadTimeout,
       );
     }
 
@@ -611,6 +614,57 @@ void main() {
       expect(client.requestedFollowRedirects, [false, false]);
       extractor.dispose();
     });
+
+    test('hanging send times out instead of hanging forever (#1104)', () async {
+      final client = _CappedFakeHttpClient(
+        contentLength: 0,
+        chunks: const [],
+        hangOnSend: true,
+      );
+      final extractor = runBounded(
+        client: client,
+        downloadTimeout: const Duration(milliseconds: 100),
+      );
+      final stopwatch = Stopwatch()..start();
+      final result = await extractor
+          .extractText(
+            rawContent: 'https://example.com/slow.png',
+            sourceUrl: null,
+          )
+          .timeout(const Duration(seconds: 5));
+      stopwatch.stop();
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      // Download timed out and fell back (fast-mode engine then failed),
+      // surfacing an error instead of pending forever.
+      expect(result.text, isEmpty);
+      expect(result.isError, isTrue);
+      expect(client.requestedUrls, hasLength(1));
+      extractor.dispose();
+    });
+
+    test(
+      'hanging response stream times out instead of hanging forever (#1104)',
+      () async {
+        final client = _CappedFakeHttpClient(
+          contentLength: 10,
+          chunks: const [],
+          hangStream: true,
+        );
+        final extractor = runBounded(
+          client: client,
+          downloadTimeout: const Duration(milliseconds: 100),
+        );
+        final result = await extractor
+            .extractText(
+              rawContent: 'https://example.com/stall.jpg',
+              sourceUrl: null,
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(result.text, isEmpty);
+        expect(result.isError, isTrue);
+        extractor.dispose();
+      },
+    );
   });
 }
 
@@ -646,6 +700,8 @@ class _CappedFakeHttpClient extends http.BaseClient {
   final int? contentLength;
   final List<Uint8List> chunks;
   final List<_FakeResponse> queue;
+  final bool hangOnSend;
+  final bool hangStream;
   int consumedBytes = 0;
   final List<Uri> requestedUrls = [];
   final List<bool> requestedFollowRedirects = [];
@@ -655,18 +711,27 @@ class _CappedFakeHttpClient extends http.BaseClient {
     required this.contentLength,
     required this.chunks,
     this.queue = const [],
+    this.hangOnSend = false,
+    this.hangStream = false,
   });
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requestedUrls.add(request.url);
     requestedFollowRedirects.add(request.followRedirects);
+    if (hangOnSend) {
+      // Never completes: simulates a server that accepts but never replies.
+      return Completer<http.StreamedResponse>().future;
+    }
     final scripted = _queueIndex < queue.length ? queue[_queueIndex++] : null;
     final responseChunks = scripted?.chunks ?? chunks;
-    final stream = Stream<List<int>>.fromIterable(responseChunks).map((chunk) {
-      consumedBytes += chunk.length;
-      return chunk;
-    });
+    // A stream that never emits and never closes (#1104).
+    final Stream<List<int>> stream = hangStream
+        ? StreamController<List<int>>().stream
+        : Stream<List<int>>.fromIterable(responseChunks).map((chunk) {
+            consumedBytes += chunk.length;
+            return chunk;
+          });
     return http.StreamedResponse(
       stream,
       scripted?.statusCode ?? 200,

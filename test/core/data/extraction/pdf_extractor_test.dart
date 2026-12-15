@@ -147,6 +147,7 @@ Uint8List _buildPdfWithImage({
   String imageDictExtra = '',
   int width = 1,
   int height = 1,
+  String colorSpace = 'DeviceRGB',
 }) {
   final pagesBody = resourcesMode == 'inherited'
       ? '<< /Type /Pages /Kids [3 0 R] /Count 1 '
@@ -170,12 +171,56 @@ Uint8List _buildPdfWithImage({
     '<< >>',
     _streamBody(
       '/Type /XObject /Subtype /Image /Width $width /Height $height '
-      '/ColorSpace /DeviceRGB /BitsPerComponent 8 $imageDictExtra',
+      '/ColorSpace /$colorSpace /BitsPerComponent 8 $imageDictExtra',
       imageStreamBytes,
     ),
     resourcesMode == 'indirect' ? '<< /XObject 9 0 R >>' : '<< >>',
     resourcesMode == 'indirect' ? '<< /img_1 7 0 R >>' : '<< >>',
   ]);
+}
+
+/// Asserts [bytes] is a PNG and returns its decompressed scanline rows
+/// (filter bytes stripped), so tests can verify the actual pixels (#1088).
+List<List<int>> _pngRows(Uint8List bytes, {int? width, int? height}) {
+  expect(bytes.sublist(0, 8), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  final idat = <int>[];
+  var offset = 8;
+  int? pngWidth;
+  int? pngHeight;
+  while (offset + 8 <= bytes.length) {
+    final length =
+        (bytes[offset] << 24) |
+        (bytes[offset + 1] << 16) |
+        (bytes[offset + 2] << 8) |
+        bytes[offset + 3];
+    final type = String.fromCharCodes(bytes.sublist(offset + 4, offset + 8));
+    final data = bytes.sublist(offset + 8, offset + 8 + length);
+    if (type == 'IHDR') {
+      pngWidth =
+          (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
+      pngHeight =
+          (data[4] << 24) | (data[5] << 16) | (data[6] << 8) | data[7];
+    } else if (type == 'IDAT') {
+      idat.addAll(data);
+    } else if (type == 'IEND') {
+      break;
+    }
+    offset += 12 + length;
+  }
+  if (width != null) expect(pngWidth, width);
+  if (height != null) expect(pngHeight, height);
+  final raw = const ZLibDecoder().decodeBytes(idat);
+  final rowLength = (pngWidth ?? 0) * (pngHeight == 0 ? 0 : 1);
+  // Rows are filter-byte prefixed; each row holds width*channels bytes.
+  // Derive channels from the first row length and total height.
+  final h = pngHeight ?? 0;
+  if (h == 0) return const [];
+  final bytesPerRow = (raw.length - h) ~/ h;
+  expect(bytesPerRow, greaterThanOrEqualTo(rowLength * 0));
+  return [
+    for (var y = 0; y < h; y++)
+      raw.sublist(y * (bytesPerRow + 1) + 1, (y + 1) * (bytesPerRow + 1)),
+  ];
 }
 
 Uint8List _buildPdfWithFilteredContent({
@@ -337,7 +382,14 @@ void main() {
           expect(data.images, isNotNull);
           expect(data.images!.length, 1);
           expect(data.images!.single.name, 'img_1');
-          expect(data.images!.single.bytes, [9, 8, 7]);
+          // Raw 1x1 RGB samples are encoded as a real PNG (#1088), never
+          // persisted as bare samples mislabeled as image/png.
+          expect(
+            _pngRows(data.images!.single.bytes, width: 1, height: 1),
+            [
+              [9, 8, 7],
+            ],
+          );
         });
       }
 
@@ -424,7 +476,8 @@ void main() {
       });
 
       test('image with a filter array is decoded, never raw bytes', () async {
-        final compressed = const ZLibEncoder().encode(const [10, 20, 30, 40]);
+        const pixels = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        final compressed = const ZLibEncoder().encode(pixels);
         final result = await extractor.extractFromBytes(
           _buildPdfWithImage(
             resourcesMode: 'direct',
@@ -436,7 +489,13 @@ void main() {
         );
         final data = result.fold((d) => d, (_) => null);
         expect(data!.images, hasLength(1));
-        expect(data.images!.single.bytes, [10, 20, 30, 40]);
+        expect(
+          _pngRows(data.images!.single.bytes, width: 2, height: 2),
+          [
+            [10, 20, 30, 40, 50, 60],
+            [70, 80, 90, 100, 110, 120],
+          ],
+        );
         expect(data.images!.single.filter, 'ASCII85Decode,FlateDecode');
       });
 
@@ -471,12 +530,80 @@ void main() {
                 '/BitsPerComponent 8 >>',
             width: 2,
             height: 2,
+            colorSpace: 'DeviceGray',
           ),
         );
         final data = result.fold((d) => d, (_) => null);
         expect(data!.images, hasLength(1));
-        expect(data.images!.single.bytes, [10, 20, 11, 21]);
+        expect(
+          _pngRows(data.images!.single.bytes, width: 2, height: 2),
+          [
+            [10, 20],
+            [11, 21],
+          ],
+        );
       });
+
+      test(
+        'FlateDecode RGB image yields a valid PNG signature (#1088)',
+        () async {
+          const pixels = [255, 0, 0, 0, 255, 0];
+          final encoded = const ZLibEncoder().encode(pixels);
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              imageDictExtra: '/Filter /FlateDecode',
+              width: 2,
+              height: 1,
+            ),
+          );
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(
+            data.images!.single.bytes.sublist(0, 8),
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+          );
+          expect(
+            _pngRows(data.images!.single.bytes, width: 2, height: 1),
+            [pixels],
+          );
+        },
+      );
+
+      test('DCTDecode JPEG bytes are kept as-is (#1088)', () async {
+        const jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: jpeg,
+            imageDictExtra: '/Filter /DCTDecode',
+          ),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.images, hasLength(1));
+        expect(data.images!.single.bytes, jpeg);
+        expect(data.images!.single.filter, 'DCTDecode');
+      });
+
+      test(
+        'raw samples with mismatched size are skipped, not fake PNG (#1088)',
+        () async {
+          // 2x1 RGB needs 6 sample bytes; only 3 are provided.
+          final encoded = const ZLibEncoder().encode(const [1, 2, 3]);
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              imageDictExtra: '/Filter /FlateDecode',
+              width: 2,
+              height: 1,
+            ),
+          );
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, isEmpty);
+        },
+      );
     });
 
     group('indirect /Length (#930)', () {

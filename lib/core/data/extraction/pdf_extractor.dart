@@ -27,9 +27,11 @@ class PdfPageText {
 /// A single image (figure, chart, diagram) extracted from a PDF page.
 ///
 /// Created when the page's `/Resources /XObject` contains an image XObject
-/// (`/Subtype /Image`). The image bytes are the decoded pixel data; for
-/// `DCTDecode` (JPEG) streams the bytes are the raw JPEG file and for
-/// `FlateDecode` streams they are decompressed via zlib.
+/// (`/Subtype /Image`). The image bytes are an encoded, renderable image:
+/// for `DCTDecode` (JPEG) streams the raw JPEG file, and for raw-sample
+/// streams (Flate/LZW/RunLength/ASCII85/...) a PNG encoded from the
+/// decoded samples (#1088). Raw samples are never persisted mislabeled as
+/// PNG — images that cannot be encoded honestly are skipped instead.
 class PdfPageImage {
   final int pageNumber;
   final Uint8List bytes;
@@ -480,9 +482,36 @@ class _PdfParser {
       return null;
     }
 
+    final canonicalFilters = filters
+        .map(
+          (f) => _canonicalFilter(f.startsWith('/') ? f.substring(1) : f),
+        )
+        .toList();
+    final Uint8List encodedBytes;
+    if (canonicalFilters.contains('DCTDecode')) {
+      // JPEG bytes are self-describing and render as-is.
+      encodedBytes = decodedBytes;
+    } else {
+      // Raw samples are NOT a PNG file (#1088): encode them into a real
+      // PNG, or skip the figure instead of persisting undecodable bytes
+      // mislabeled as image/png.
+      final png = _encodeRawSamplesAsPng(
+        samples: decodedBytes,
+        width: width,
+        height: height,
+        bitsPerComponent: bitsPerComponent,
+        colorSpace: colorSpace,
+        colorSpaceValue: parsed['/ColorSpace'],
+        parsed: parsed,
+        context: 'image $name on page $pageNumber',
+      );
+      if (png == null) return null;
+      encodedBytes = png;
+    }
+
     return PdfPageImage(
       pageNumber: pageNumber,
-      bytes: decodedBytes,
+      bytes: encodedBytes,
       width: width ?? 0,
       height: height ?? 0,
       bitsPerComponent: bitsPerComponent ?? 0,
@@ -494,6 +523,290 @@ class _PdfParser {
                 .join(','),
       name: name,
     );
+  }
+
+  /// Encodes decoded raw image samples as a real PNG (signature, IHDR,
+  /// IDAT, IEND), or returns `null` (after logging) when the samples,
+  /// dimensions, bit depth, or color space cannot be encoded honestly
+  /// (#1088). Supports DeviceGray/RGB/CMYK and Indexed at 1/2/4/8 bpc
+  /// (plus 16 bpc Gray/RGB); CMYK is converted to RGB. Image masks and
+  /// ICCBased/Cal/Lab/Pattern spaces are skipped rather than misrendered.
+  Uint8List? _encodeRawSamplesAsPng({
+    required Uint8List samples,
+    required int? width,
+    required int? height,
+    required int? bitsPerComponent,
+    required String? colorSpace,
+    required dynamic colorSpaceValue,
+    required Map<String, dynamic> parsed,
+    required String context,
+  }) {
+    Uint8List? skip(String reason) {
+      PdfExtractor._logger.w(
+        'Skipping $context: cannot encode raw samples as PNG ($reason)',
+      );
+      return null;
+    }
+
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return skip('missing/invalid dimensions ${width}x$height');
+    }
+    if (parsed['/ImageMask'] == true) {
+      return skip('image masks are stencils, not standalone figures');
+    }
+    final bpc = bitsPerComponent;
+    if (bpc == null || ![1, 2, 4, 8, 16].contains(bpc)) {
+      return skip('unsupported BitsPerComponent $bpc');
+    }
+
+    final cs = colorSpace ?? '';
+    final int components;
+    final bool isIndexed;
+    switch (cs) {
+      case 'DeviceRGB' || 'RGB':
+        components = 3;
+        isIndexed = false;
+      case 'DeviceGray' || 'G' || 'Gray':
+        components = 1;
+        isIndexed = false;
+      case 'DeviceCMYK' || 'CMYK':
+        components = 4;
+        isIndexed = false;
+      case 'Indexed' || 'I':
+        components = 1;
+        isIndexed = true;
+      default:
+        return skip('unsupported ColorSpace /$cs');
+    }
+
+    // Palette (Indexed only): base components per lookup entry.
+    List<int>? palette;
+    var paletteComponents = 3;
+    if (isIndexed) {
+      if (colorSpaceValue is! List || colorSpaceValue.length < 4) {
+        return skip('Indexed color space without a lookup table');
+      }
+      final baseName = _nameValue(colorSpaceValue[1]);
+      paletteComponents = switch (baseName) {
+        'DeviceGray' || 'G' || 'Gray' => 1,
+        'DeviceCMYK' || 'CMYK' => 4,
+        'DeviceRGB' || 'RGB' => 3,
+        _ => 0,
+      };
+      if (paletteComponents == 0) {
+        return skip('unsupported Indexed base color space /$baseName');
+      }
+      final lookup = _indexedLookupBytes(colorSpaceValue[3]);
+      if (lookup == null || lookup.isEmpty) {
+        return skip('Indexed lookup table could not be read');
+      }
+      palette = lookup;
+    }
+
+    List<int> palettePixel(int index) {
+      final start = index * paletteComponents;
+      if (palette == null || start + paletteComponents > palette.length) {
+        return const [0, 0, 0];
+      }
+      final entry = palette.sublist(start, start + paletteComponents);
+      return switch (paletteComponents) {
+        1 => [entry[0], entry[0], entry[0]],
+        4 => _cmykToRgb(entry[0], entry[1], entry[2], entry[3]),
+        _ => entry,
+      };
+    }
+
+    if (bpc == 8) {
+      final rowBytes = width * components;
+      if (samples.length != rowBytes * height) {
+        return skip(
+          'sample length ${samples.length} != expected ${rowBytes * height} '
+          'for ${width}x$height x$components @8bpc',
+        );
+      }
+      final rows = <Uint8List>[];
+      for (var y = 0; y < height; y++) {
+        final rowStart = y * rowBytes;
+        if (components == 4 && !isIndexed) {
+          final row = Uint8List(width * 3);
+          for (var x = 0; x < width; x++) {
+            final rgb = _cmykToRgb(
+              samples[rowStart + x * 4],
+              samples[rowStart + x * 4 + 1],
+              samples[rowStart + x * 4 + 2],
+              samples[rowStart + x * 4 + 3],
+            );
+            row.setAll(x * 3, rgb);
+          }
+          rows.add(row);
+        } else if (isIndexed) {
+          final row = Uint8List(width * 3);
+          for (var x = 0; x < width; x++) {
+            row.setAll(x * 3, palettePixel(samples[rowStart + x]));
+          }
+          rows.add(row);
+        } else {
+          rows.add(Uint8List.sublistView(samples, rowStart, rowStart + rowBytes));
+        }
+      }
+      final colorType = components == 1 && !isIndexed ? 0 : 2;
+      return _encodePng(width, height, 8, colorType, rows);
+    }
+
+    if (bpc == 16) {
+      if (isIndexed || components == 4) {
+        return skip('unsupported 16bpc color space /$cs');
+      }
+      final rowBytes = width * components * 2;
+      if (samples.length != rowBytes * height) {
+        return skip(
+          'sample length ${samples.length} != expected ${rowBytes * height} '
+          'for ${width}x$height x$components @16bpc',
+        );
+      }
+      final rows = [
+        for (var y = 0; y < height; y++)
+          Uint8List.sublistView(samples, y * rowBytes, (y + 1) * rowBytes),
+      ];
+      return _encodePng(width, height, 16, components == 1 ? 0 : 2, rows);
+    }
+
+    // 1/2/4 bpc: unpack MSB-first per row (rows are byte-aligned in PDF),
+    // then expand to 8-bit (or through the palette for Indexed).
+    final pdfRowBytes = (width * components * bpc + 7) ~/ 8;
+    if (samples.length != pdfRowBytes * height) {
+      return skip(
+        'sample length ${samples.length} != expected ${pdfRowBytes * height} '
+        'for ${width}x$height x$components at ${bpc}bpc',
+      );
+    }
+    final maxSample = (1 << bpc) - 1;
+    final rows = <Uint8List>[];
+    for (var y = 0; y < height; y++) {
+      final rowStart = y * pdfRowBytes;
+      int sampleAt(int pixel, int component) {
+        final bitIndex = (pixel * components + component) * bpc;
+        final byteIndex = rowStart + (bitIndex ~/ 8);
+        final shift = 8 - bpc - (bitIndex % 8);
+        return (samples[byteIndex] >> shift) & maxSample;
+      }
+
+      if (isIndexed) {
+        final row = Uint8List(width * 3);
+        for (var x = 0; x < width; x++) {
+          row.setAll(x * 3, palettePixel(sampleAt(x, 0)));
+        }
+        rows.add(row);
+      } else if (components == 4) {
+        final row = Uint8List(width * 3);
+        for (var x = 0; x < width; x++) {
+          int scaled(int c) => sampleAt(x, c) * 255 ~/ maxSample;
+          row.setAll(
+            x * 3,
+            _cmykToRgb(scaled(0), scaled(1), scaled(2), scaled(3)),
+          );
+        }
+        rows.add(row);
+      } else {
+        final row = Uint8List(width * components);
+        for (var x = 0; x < width; x++) {
+          for (var c = 0; c < components; c++) {
+            row[x * components + c] = sampleAt(x, c) * 255 ~/ maxSample;
+          }
+        }
+        rows.add(row);
+      }
+    }
+    final colorType = components == 1 && !isIndexed ? 0 : 2;
+    return _encodePng(width, height, 8, colorType, rows);
+  }
+
+  static List<int> _cmykToRgb(int c, int m, int y, int k) => [
+    ((255 - c) * (255 - k)) ~/ 255,
+    ((255 - m) * (255 - k)) ~/ 255,
+    ((255 - y) * (255 - k)) ~/ 255,
+  ];
+
+  /// Lookup bytes of an Indexed color space: a literal/hex string, a byte
+  /// list, or a stream object holding the table.
+  List<int>? _indexedLookupBytes(dynamic lookup) {
+    if (lookup is String) {
+      final trimmed = lookup.trim();
+      if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+        return _literalStringBytes(trimmed.substring(1, trimmed.length - 1));
+      }
+      if (trimmed.startsWith('<') && trimmed.endsWith('>')) {
+        return _hexStringTokenBytes(trimmed.substring(1, trimmed.length - 1));
+      }
+      return trimmed.codeUnits;
+    }
+    if (lookup is List<int>) return lookup;
+    if (lookup is int) {
+      final obj = _objects[lookup];
+      final streamBytes = obj?.streamBytes;
+      if (streamBytes == null) return null;
+      return _decodeStreamBytes(streamBytes, obj!.dict);
+    }
+    return null;
+  }
+
+  static Uint8List _encodePng(
+    int width,
+    int height,
+    int bitDepth,
+    int colorType,
+    List<Uint8List> rows,
+  ) {
+    final raw = <int>[];
+    for (final row in rows) {
+      raw.add(0); // PNG filter: None
+      raw.addAll(row);
+    }
+    final ihdr = <int>[
+      (width >> 24) & 0xFF, (width >> 16) & 0xFF, (width >> 8) & 0xFF, width & 0xFF,
+      (height >> 24) & 0xFF, (height >> 16) & 0xFF, (height >> 8) & 0xFF, height & 0xFF,
+      bitDepth, colorType, 0, 0, 0,
+    ];
+    final out = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    out.addAll(_pngChunk('IHDR', ihdr));
+    out.addAll(_pngChunk('IDAT', const ZLibEncoder().encode(raw)));
+    out.addAll(_pngChunk('IEND', const []));
+    return Uint8List.fromList(out);
+  }
+
+  static List<int> _pngChunk(String type, List<int> data) {
+    final typeBytes = type.codeUnits;
+    final crcInput = [...typeBytes, ...data];
+    final crc = _crc32(crcInput);
+    return [
+      (data.length >> 24) & 0xFF, (data.length >> 16) & 0xFF,
+      (data.length >> 8) & 0xFF, data.length & 0xFF,
+      ...typeBytes,
+      ...data,
+      (crc >> 24) & 0xFF, (crc >> 16) & 0xFF, (crc >> 8) & 0xFF, crc & 0xFF,
+    ];
+  }
+
+  static final List<int> _crc32Table = _buildCrc32Table();
+
+  static List<int> _buildCrc32Table() {
+    final table = List<int>.filled(256, 0);
+    for (var i = 0; i < 256; i++) {
+      var c = i;
+      for (var k = 0; k < 8; k++) {
+        c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+      }
+      table[i] = c;
+    }
+    return table;
+  }
+
+  static int _crc32(List<int> data) {
+    var crc = 0xFFFFFFFF;
+    for (final b in data) {
+      crc = _crc32Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
   }
 
   static int? _intValue(dynamic value) {

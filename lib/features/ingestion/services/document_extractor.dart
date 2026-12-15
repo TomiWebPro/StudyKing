@@ -202,15 +202,55 @@ class DocumentExtractor {
     final result = <SourceFigure>[];
     for (final img in images) {
       if (img.bytes.isEmpty) continue;
+      final mimeType = _mimeTypeForPdfImage(img);
+      // Never persist bytes mislabeled with a MIME type they do not carry
+      // (#1088): PdfExtractor encodes raw samples as PNG and keeps DCT
+      // bytes as JPEG, so anything whose signature disagrees is skipped.
+      if (!_bytesMatchMimeType(img.bytes, mimeType)) {
+        _logger.w(
+          'Skipping PDF figure ${img.name ?? ''} on page ${img.pageNumber}: '
+          'bytes do not match $mimeType signature',
+        );
+        continue;
+      }
       result.add(SourceFigure(
         pageNumber: img.pageNumber,
         bytes: img.bytes,
         caption: img.name ?? '',
-        mimeType: _mimeTypeForPdfImage(img),
+        mimeType: mimeType,
         source: 'pdf',
       ));
     }
     return result;
+  }
+
+  static bool _bytesMatchMimeType(Uint8List bytes, String mimeType) {
+    switch (mimeType) {
+      case 'image/png':
+        return bytes.length >= 8 &&
+            bytes[0] == 0x89 &&
+            bytes[1] == 0x50 &&
+            bytes[2] == 0x4E &&
+            bytes[3] == 0x47 &&
+            bytes[4] == 0x0D &&
+            bytes[5] == 0x0A &&
+            bytes[6] == 0x1A &&
+            bytes[7] == 0x0A;
+      case 'image/jpeg':
+        return bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+      case 'image/jp2':
+        return bytes.length >= 12 &&
+            bytes[4] == 0x6A &&
+            bytes[5] == 0x50 &&
+            bytes[6] == 0x20 &&
+            bytes[7] == 0x20 &&
+            bytes[8] == 0x0D &&
+            bytes[9] == 0x0A &&
+            bytes[10] == 0x87 &&
+            bytes[11] == 0x0A;
+      default:
+        return false;
+    }
   }
 
   /// Derives a MIME type from a [PdfPageImage]'s filter and color space.

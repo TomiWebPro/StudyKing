@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/data/extraction/llm_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -51,6 +53,11 @@ class OcrExtractor {
   final http.Client _httpClient;
   final OcrHostResolver _hostResolver;
 
+  /// Deadline for each OCR image URL download attempt (send and body
+  /// stream), so a server that accepts but never responds cannot hang
+  /// ingestion forever (#1104). Injectable for tests.
+  final Duration _downloadTimeout;
+
   /// Whether [_httpClient] was created internally (and must be closed by
   /// [dispose]) rather than injected by the caller.
   final bool _ownsClient;
@@ -65,7 +72,9 @@ class OcrExtractor {
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
     OcrHostResolver? hostResolver,
-  }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
+    Duration downloadTimeout = Timeouts.apiCall,
+  }) : _downloadTimeout = downloadTimeout,
+       _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
        _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
        _llmEngine =
            llmEngine ??
@@ -247,6 +256,11 @@ class OcrExtractor {
           // Reject outright: falling back to URL passthrough would hand the
           // same internal URL to the LLM engine.
           return const _InputResolution.unreadable();
+        } on TimeoutException catch (e) {
+          _logger.w(
+            'Timed out after $_downloadTimeout downloading OCR image '
+            'URL $rawContent: $e',
+          );
         } catch (e) {
           _logger.w('Failed to download image for OCR: $e');
         }
@@ -336,7 +350,7 @@ class OcrExtractor {
       }
       final request = http.Request('GET', current);
       request.followRedirects = false;
-      final response = await _httpClient.send(request);
+      final response = await _httpClient.send(request).timeout(_downloadTimeout);
       // Note: `response.isRedirect` reports whether the client already
       // followed redirects, which is false here because followRedirects is
       // disabled — detect the redirect from the status code instead.
@@ -364,7 +378,7 @@ class OcrExtractor {
         throw _OversizeDownload();
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.stream) {
+      await for (final chunk in response.stream.timeout(_downloadTimeout)) {
         if (bytes.length + chunk.length > maxImageBytes) {
           throw _OversizeDownload();
         }

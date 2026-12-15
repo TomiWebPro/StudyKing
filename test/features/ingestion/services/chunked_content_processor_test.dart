@@ -130,6 +130,54 @@ void main() {
       expect(result.confidence, 1.0);
     });
 
+    test(
+      'failed chunks stay in the confidence denominator (#1105)',
+      () async {
+        final processor = ChunkedContentProcessor(
+          llmService: _SelectiveLlmService(failMarker: 'fail-chunk'),
+          localeName: 'en',
+          maxRetryAttempts: 1,
+          retryInitialDelay: Duration.zero,
+        );
+        final chunks = [
+          SourceChunk(chunkIndex: 0, text: 'good biology content'),
+          SourceChunk(chunkIndex: 1, text: 'fail-chunk content'),
+        ];
+
+        final result = await processor.classifyChunks(
+          chunks: chunks,
+          possibleTopics: ['Biology', 'Chemistry'],
+          modelId: 'm',
+          subjectId: '',
+        );
+
+        expect(result.topicId, 'Biology');
+        // 1 winning vote out of 2 attempted chunks, not 1.0.
+        expect(result.confidence, 0.5);
+        expect(processor.failedChunkCount, 1);
+      },
+    );
+
+    test('all chunks failing yields confidence 0 (#1105)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _SelectiveLlmService(failMarker: 'content'),
+        localeName: 'en',
+        maxRetryAttempts: 1,
+        retryInitialDelay: Duration.zero,
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'content one'),
+          SourceChunk(chunkIndex: 1, text: 'content two'),
+        ],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+      expect(result.topicId, '');
+      expect(result.confidence, 0);
+    });
+
     test('returns empty topic when the LLM fails', () async {
       final chunks = [SourceChunk(chunkIndex: 0, text: 'content')];
 
@@ -212,6 +260,27 @@ void main() {
       );
       expect(result.isFailure, isTrue);
     });
+
+    test(
+      'failed consolidation is counted as a failed chunk (#1110)',
+      () async {
+        final processor = ChunkedContentProcessor(
+          llmService: _ConsolidationFailingLlmService(),
+          localeName: 'en',
+          retryInitialDelay: Duration.zero,
+        );
+        final result = await processor.generateConsolidatedSummary(
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'one'),
+            SourceChunk(chunkIndex: 1, text: 'two'),
+          ],
+          modelId: 'm',
+        );
+        // Per-chunk summaries succeeded; only consolidation failed.
+        expect(result.isFailure, isTrue);
+        expect(processor.failedChunkCount, greaterThan(0));
+      },
+    );
 
     test('returns success with empty string for empty chunks', () async {
       final processor = ChunkedContentProcessor(
@@ -426,6 +495,65 @@ class _FailingLlmService extends LlmService {
   }) async {
     chatCalled = true;
     return Result.failure('llm down');
+  }
+}
+
+/// Fake LLM service that fails when the prompt contains [failMarker].
+class _SelectiveLlmService extends LlmService {
+  final String failMarker;
+
+  _SelectiveLlmService({required this.failMarker})
+      : super(config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ));
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    if (message.contains(failMarker)) return Result.failure('llm down');
+    return Result.success('Biology');
+  }
+}
+
+/// Fake LLM service whose per-chunk summaries succeed but whose final
+/// consolidation chat (prompted with `Section 1:` ...) fails (#1110).
+class _ConsolidationFailingLlmService extends LlmService {
+  _ConsolidationFailingLlmService()
+      : super(config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ));
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    if (message.contains('Section 1:')) {
+      return Result.failure('consolidation down');
+    }
+    return Result.success('chunk summary');
   }
 }
 
