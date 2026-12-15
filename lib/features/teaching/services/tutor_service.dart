@@ -666,11 +666,18 @@ class TutorService {
 
   /// Mean graded score of this lesson's evaluated exercises, clamped to 0–1.
   ///
+  /// Unevaluable exercises are excluded: the conversation manager records a
+  /// neutral placeholder score (0.5) for them so pacing/UI keep working, but
+  /// that placeholder must not pollute the learning-method signal (mirroring
+  /// `_recordMasteryAttempt`, which also filters on `evaluable`).
+  ///
   /// Falls back to the binary session accuracy when the manager has no
-  /// per-exercise grades (legacy/offline path), so the learning-method signal
-  /// still records something meaningful.
+  /// evaluable per-exercise grades (legacy/offline path), so the
+  /// learning-method signal still records something meaningful.
   double _lessonOutcomeScore(TutorSession session) {
-    final exercises = _currentManager?.evaluatedExercises ?? const [];
+    final exercises = (_currentManager?.evaluatedExercises ?? const [])
+        .where((exercise) => exercise.evaluable)
+        .toList();
     if (exercises.isEmpty) {
       return session.accuracy.clamp(0.0, 1.0).toDouble();
     }

@@ -160,6 +160,10 @@ class FakeLlmService extends LlmService {
 class FakeExerciseEvaluator extends ExerciseEvaluator {
   double score;
 
+  /// When true, [evaluate] fails so the conversation manager records an
+  /// unevaluable exercise with the neutral 0.5 placeholder (#1010).
+  bool shouldFail = false;
+
   FakeExerciseEvaluator({this.score = 0.8})
       : super(
           llmService: FakeLlmService(),
@@ -176,6 +180,9 @@ class FakeExerciseEvaluator extends ExerciseEvaluator {
     String? systemPrompt,
     String? userPrompt,
   }) async {
+    if (shouldFail) {
+      return Result.failure('Simulated evaluator failure');
+    }
     return Result.success(EvaluationResult(score: score, explanation: 'Good job.'));
   }
 }
@@ -2046,6 +2053,73 @@ void main() {
         expect(
           learningAnalytics.blockEngagements.single['quizScore'],
           closeTo(0.6, 0.0001),
+        );
+      });
+
+      test(
+          'excludes unevaluable exercises from the learning-method '
+          'outcome instead of averaging their 0.5 placeholder (#1010)',
+          () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        // Second answer cannot be evaluated: the manager records it with a
+        // neutral 0.5 placeholder, which must not drag the outcome down.
+        exerciseEvaluator.shouldFail = true;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises.first.evaluable, isTrue);
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+        expect(manager.evaluatedExercises.last.result.score, closeTo(0.5, 0.0001));
+
+        await tutorService.endLesson();
+
+        // Only the evaluable 0.9 counts; averaging the placeholder would
+        // give (0.9 + 0.5) / 2 = 0.7.
+        expect(
+          learningAnalytics.blockEngagements.single['quizScore'],
+          closeTo(0.9, 0.0001),
+        );
+        expect(
+          learningAnalytics.visualPreferences.single['quizScore'],
+          closeTo(0.9, 0.0001),
+        );
+      });
+
+      test(
+          'falls back to session accuracy when no exercise is evaluable '
+          'for the learning-method outcome (#1010)', () async {
+        exerciseEvaluator.shouldFail = true;
+        final manager = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+
+        expect(manager.evaluatedExercises.single.evaluable, isFalse);
+
+        await tutorService.endLesson();
+
+        // Session accuracy: the unevaluable placeholder 0.5 counts as
+        // incorrect in-lesson (below the 0.7 mastery threshold), so the
+        // recorded outcome falls back to 0 correct / 1 asked = 0.0 rather
+        // than the 0.5 placeholder.
+        expect(
+          learningAnalytics.blockEngagements.single['quizScore'],
+          closeTo(0.0, 0.0001),
         );
       });
 
