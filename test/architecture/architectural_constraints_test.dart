@@ -160,10 +160,6 @@ void main() {
         'lib/core/providers/llm_agent_providers.dart',
         'lib/core/providers/study_progress_provider.dart',
         'lib/core/data/database_service.dart',
-        // Central Hive type-id registry and migration runner: their job
-        // is wiring every feature adapter/migration into core storage.
-        'lib/core/data/hive_type_ids.dart',
-        'lib/core/data/database_migration.dart',
         // Core modules that intentionally reference feature types for wiring,
         // adapters, providers, and Hive boxes.
         'lib/core/providers/shared_providers.dart',
