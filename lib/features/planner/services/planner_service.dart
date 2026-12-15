@@ -897,38 +897,61 @@ class PlannerService {
   }
 
   /// Arms an OS-level upcoming-lesson reminder for [session] via
-  /// [NotificationService.scheduleLessonReminder]. Sets the persisted
-  /// `reminderScheduled` flag on successful scheduling so the foreground
-  /// `EngagementScheduler` can skip the lesson and avoid double-firing.
-  /// Past lessons are skipped — they are handled by the missed-lessons
-  /// flow, not upcoming reminders.
+  /// [NotificationService.scheduleLessonReminder]. Persists the
+  /// `reminderScheduled` flag before arming (and rolls it back if
+  /// arming fails) so the foreground `EngagementScheduler` can skip
+  /// the lesson and avoid double-firing — and so the flag and the OS
+  /// alarm can never diverge. Past lessons are skipped — they are
+  /// handled by the missed-lessons flow, not upcoming reminders.
   Future<void> _armLessonReminder(Session session) async {
     final ns = _notificationService;
     if (ns == null) return;
     if (!session.startTime.isAfter(DateTime.now())) return;
+    // Persist `reminderScheduled` BEFORE arming the OS alarm. The flag
+    // is the foreground scheduler's only dedupe signal: if the alarm
+    // were armed first and the flag save then failed, the persisted
+    // session would still look unreminded and the foreground timer
+    // would post a second reminder alongside the OS one. Persisting
+    // first means a failed save simply leaves the lesson unarmed
+    // (flag false, no alarm) and the foreground path covers it.
+    // Re-read before writing so a concurrent prep task that linked a
+    // lesson (lessonReady/lessonIds) is not overwritten by this stale
+    // snapshot.
+    final currentResult = await sessionRepo.get(session.id);
+    final current = currentResult.data ?? session;
+    final flagged = current.copyWith(reminderScheduled: true);
+    final saveResult = await sessionRepo.save(flagged.id, flagged);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled flag for session ${session.id}; '
+        'not arming OS lesson reminder',
+        saveResult.error,
+      );
+      return;
+    }
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
       lessonTitle:
           session.tutorMetadata?.topicTitle ?? session.topicId ?? 'Lesson',
       startTime: session.startTime,
     );
-    if (result.isSuccess) {
-      // Re-read before writing so a concurrent prep task that linked a lesson
-      // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
-      final currentResult = await sessionRepo.get(session.id);
-      final current = currentResult.data ?? session;
-      final updated = current.copyWith(reminderScheduled: true);
-      final saveResult = await sessionRepo.save(updated.id, updated);
-      if (saveResult.isFailure) {
-        _logger.w(
-          'Failed to persist reminderScheduled flag for session ${session.id}',
-          saveResult.error,
-        );
-      }
-    } else {
+    if (result.isSuccess) return;
+    _logger.w(
+      'Failed to arm OS lesson reminder for session ${session.id}; '
+      'rolling back reminderScheduled flag',
+      result.error,
+    );
+    // The alarm is not armed, so the persisted flag must not claim it
+    // is — otherwise the foreground scheduler would skip the lesson
+    // and no reminder would fire at all.
+    final rollbackResult = await sessionRepo.get(session.id);
+    final rollbackCurrent = rollbackResult.data ?? flagged;
+    final rolledBack = rollbackCurrent.copyWith(reminderScheduled: false);
+    final rollbackSave = await sessionRepo.save(rolledBack.id, rolledBack);
+    if (rollbackSave.isFailure) {
       _logger.w(
-        'Failed to arm OS lesson reminder for session ${session.id}',
-        result.error,
+        'Failed to roll back reminderScheduled flag for session ${session.id}',
+        rollbackSave.error,
       );
     }
   }

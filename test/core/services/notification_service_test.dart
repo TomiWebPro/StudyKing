@@ -264,10 +264,12 @@ void main() {
 
     group('nextDailyOccurrence DST wall-clock stability', () {
       late final tz.Location newYork;
+      late final tz.Location berlin;
 
       setUpAll(() {
         tz_data.initializeTimeZones();
         newYork = tz.getLocation('America/New_York');
+        berlin = tz.getLocation('Europe/Berlin');
       });
 
       test('returns today when the chosen time is still ahead', () {
@@ -332,6 +334,205 @@ void main() {
         expect(next.day, 2);
         expect(next.hour, 7);
         expect(next.minute, 45);
+      });
+
+      // #882: 02:30 does not exist on 2026-03-08 in America/New_York
+      // (02:00 EST jumps to 03:00 EDT). TZDateTime alone would
+      // normalize it to 03:30 — an hour after the gap ends.
+      group('spring-forward gap (#882)', () {
+        test('fires at the first valid instant after the gap, not '
+            'an hour late', () {
+          final now = tz.TZDateTime(newYork, 2026, 3, 8, 1, 0);
+          final next = NotificationService.nextDailyOccurrence(
+            now,
+            const TimeOfDay(hour: 2, minute: 30),
+          );
+          expect(next.year, 2026);
+          expect(next.month, 3);
+          expect(next.day, 8);
+          expect(next.hour, 3);
+          expect(next.minute, 0);
+          expect(next.timeZoneOffset, const Duration(hours: -4)); // EDT
+          expect(next.timeZoneName, 'EDT');
+        });
+
+        test('clamps a reminder set exactly at the gap start to the '
+            'gap end', () {
+          final now = tz.TZDateTime(newYork, 2026, 3, 8, 0, 30);
+          final next = NotificationService.nextDailyOccurrence(
+            now,
+            const TimeOfDay(hour: 2, minute: 0),
+          );
+          expect(next.day, 8);
+          expect(next.hour, 3);
+          expect(next.minute, 0);
+        });
+
+        test('rolls from the previous day into the gap-end instant', () {
+          final now = tz.TZDateTime(newYork, 2026, 3, 7, 10, 0);
+          final next = NotificationService.nextDailyOccurrence(
+            now,
+            const TimeOfDay(hour: 2, minute: 30),
+          );
+          expect(next.year, 2026);
+          expect(next.month, 3);
+          expect(next.day, 8);
+          expect(next.hour, 3);
+          expect(next.minute, 0);
+          expect(next.timeZoneOffset, const Duration(hours: -4));
+        });
+
+        test('rolls to the next day once the gap-end instant has '
+            'passed', () {
+          final now = tz.TZDateTime(newYork, 2026, 3, 8, 3, 15);
+          final next = NotificationService.nextDailyOccurrence(
+            now,
+            const TimeOfDay(hour: 2, minute: 30),
+          );
+          expect(next.year, 2026);
+          expect(next.month, 3);
+          expect(next.day, 9);
+          expect(next.hour, 2);
+          expect(next.minute, 30);
+        });
+
+        test('clamps in a positive-offset zone (Europe/Berlin)', () {
+          // Berlin springs forward 2026-03-29 02:00 CET -> 03:00 CEST.
+          final now = tz.TZDateTime(berlin, 2026, 3, 29, 1, 0);
+          final next = NotificationService.nextDailyOccurrence(
+            now,
+            const TimeOfDay(hour: 2, minute: 30),
+          );
+          expect(next.year, 2026);
+          expect(next.month, 3);
+          expect(next.day, 29);
+          expect(next.hour, 3);
+          expect(next.minute, 0);
+          expect(next.timeZoneOffset, const Duration(hours: 2)); // CEST
+        });
+
+        test('fall-back overlap behavior is unchanged', () {
+          // 01:30 occurs twice on 2026-11-01 in New York; the library
+          // resolves it to the first (EDT) occurrence. That must not
+          // change.
+          final now = tz.TZDateTime(newYork, 2026, 11, 1, 0, 30);
+          final next = NotificationService.nextDailyOccurrence(
+            now,
+            const TimeOfDay(hour: 1, minute: 30),
+          );
+          expect(next.year, 2026);
+          expect(next.month, 11);
+          expect(next.day, 1);
+          expect(next.hour, 1);
+          expect(next.minute, 30);
+          expect(next.timeZoneOffset, const Duration(hours: -4)); // EDT (1st)
+        });
+      });
+    });
+
+    // #881: a failed device-zone lookup must not silently arm alarms
+    // in UTC — it falls back to the device's current UTC offset so
+    // the chosen wall-clock time is preserved.
+    group('time zone resolution fallback (#881)', () {
+      NotificationService serviceWithThrowingLookup() {
+        return NotificationService(
+          localTimezoneIdProvider: () async =>
+              throw Exception('timezone plugin unavailable'),
+          deviceOffsetProvider: () => (
+            offset: const Duration(hours: 5, minutes: 30),
+            name: 'IST',
+          ),
+        );
+      }
+
+      test('a throwing lookup resolves to the device fixed offset, '
+          'not UTC', () async {
+        final service = serviceWithThrowingLookup();
+
+        final location = await service.resolveLocalLocation();
+
+        expect(location.name, 'GMT+05:30');
+        expect(location.name, isNot(tz.UTC.name));
+        final wall = tz.TZDateTime(location, 2026, 6, 1, 9, 30);
+        expect(wall.hour, 9);
+        expect(wall.minute, 30);
+        expect(
+          wall.timeZoneOffset,
+          const Duration(hours: 5, minutes: 30),
+        );
+        expect(wall.timeZoneName, 'IST');
+        // 09:30 at +05:30 is 04:00 UTC — the wall-clock meaning is kept.
+        expect(wall.toUtc().hour, 4);
+      });
+
+      test('an identifier missing from the tz database also falls '
+          'back to the device offset', () async {
+        final service = NotificationService(
+          localTimezoneIdProvider: () async => 'Not/AZone',
+          deviceOffsetProvider: () => (
+            offset: const Duration(hours: -5),
+            name: 'EST',
+          ),
+        );
+
+        final location = await service.resolveLocalLocation();
+
+        expect(location.name, 'GMT-05:00');
+        final wall = tz.TZDateTime(location, 2026, 6, 1, 9, 30);
+        expect(wall.hour, 9);
+        expect(wall.timeZoneOffset, const Duration(hours: -5));
+      });
+
+      test('fixedOffsetLocation preserves a negative half-hour '
+          'offset and names it as a GMT zone id', () {
+        final location = NotificationService.fixedOffsetLocation(
+          const Duration(hours: -3, minutes: -30),
+          abbreviation: '-0330',
+        );
+
+        expect(location.name, 'GMT-03:30');
+        final wall = tz.TZDateTime(location, 2026, 6, 1, 9, 30);
+        expect(wall.hour, 9);
+        expect(wall.minute, 30);
+        expect(
+          wall.timeZoneOffset,
+          const Duration(hours: -3, minutes: -30),
+        );
+      });
+
+      test('showDailyReminder with a throwing lookup still schedules '
+          'at the chosen local wall time (not UTC)', () async {
+        final notificationCalls = <MethodCall>[];
+        tz_data.initializeTimeZones();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            return methodCall.method == 'initialize' ? true : null;
+          },
+        );
+        final service = serviceWithThrowingLookup();
+        service.setAppLocalizations(AppLocalizationsEn());
+
+        final result = await service.showDailyReminder(
+          id: 42,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 30),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final zonedCalls = notificationCalls
+            .where((c) => c.method == 'zonedSchedule')
+            .toList();
+        expect(zonedCalls, hasLength(1));
+        final args = zonedCalls.single.arguments as Map<Object?, Object?>;
+        expect(args['timeZoneName'], 'GMT+05:30');
+        expect(args['timeZoneName'], isNot('UTC'));
+        final scheduled = DateTime.parse(args['scheduledDateTime'] as String);
+        expect(scheduled.hour, 9);
+        expect(scheduled.minute, 30);
       });
     });
 

@@ -15,7 +15,28 @@ import '../utils/number_format_utils.dart';
 class NotificationService {
   static final _logger = const Logger('NotificationService');
 
-  NotificationService();
+  /// [localTimezoneIdProvider] resolves the device IANA time-zone id;
+  /// tests inject a throwing lookup to exercise the fixed-offset fallback.
+  /// [deviceOffsetProvider] supplies the device's current UTC offset and
+  /// abbreviation for that fallback (defaults to the platform values).
+  NotificationService({
+    Future<String> Function()? localTimezoneIdProvider,
+    ({Duration offset, String name}) Function()? deviceOffsetProvider,
+  })  : _localTimezoneIdProvider =
+            localTimezoneIdProvider ?? _platformLocalTimezoneId,
+        _deviceOffsetProvider =
+            deviceOffsetProvider ?? _platformDeviceOffset;
+
+  static Future<String> _platformLocalTimezoneId() async =>
+      (await FlutterTimezone.getLocalTimezone()).identifier;
+
+  static ({Duration offset, String name}) _platformDeviceOffset() {
+    final now = DateTime.now();
+    return (offset: now.timeZoneOffset, name: now.timeZoneName);
+  }
+
+  final Future<String> Function() _localTimezoneIdProvider;
+  final ({Duration offset, String name}) Function() _deviceOffsetProvider;
 
   @visibleForTesting
   FlutterLocalNotificationsPlugin plugin = FlutterLocalNotificationsPlugin();
@@ -128,22 +149,87 @@ class NotificationService {
     }
   }
 
+  /// Formats [offset] as a zone id understood by `ZoneId.of` on Android
+  /// (and `NSTimeZone` on iOS), e.g. `GMT+05:30`.
+  static String _gmtOffsetName(Duration offset) {
+    if (offset == Duration.zero) return 'GMT';
+    final sign = offset.isNegative ? '-' : '+';
+    final abs = offset.abs();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final hours = two(abs.inHours);
+    final minutes = two(abs.inMinutes.remainder(60));
+    final seconds = abs.inSeconds.remainder(60);
+    final base = 'GMT$sign$hours:$minutes';
+    return seconds == 0 ? base : '$base:${two(seconds)}';
+  }
+
+  /// Builds a fixed-offset [tz.Location] from the device's current UTC
+  /// offset. Used only when the IANA lookup fails: the alarm then keeps
+  /// the device's current wall-clock time instead of silently shifting
+  /// to UTC. The location carries no DST rules, so a later DST change
+  /// is picked up only once the IANA lookup succeeds again (the next
+  /// scheduling call re-resolves the zone).
+  @visibleForTesting
+  static tz.Location fixedOffsetLocation(
+    Duration offset, {
+    String? abbreviation,
+  }) {
+    final gmtName = _gmtOffsetName(offset);
+    final abbr = abbreviation != null &&
+            abbreviation.isNotEmpty &&
+            abbreviation.length <= 5 &&
+            !abbreviation.contains(' ')
+        ? abbreviation
+        : gmtName;
+    return tz.Location(
+      gmtName,
+      [tz.minTime],
+      [0],
+      [
+        tz.TimeZone(
+          offset.inMilliseconds,
+          isDst: false,
+          abbreviation: abbr,
+        ),
+      ],
+    );
+  }
+
   /// Lazily initializes the embedded time zone database and resolves the
   /// device's current time zone so scheduled alarms fire at the wall-clock
   /// time the user picked (not 24 hours from "now").
+  ///
+  /// When the device zone cannot be resolved (plugin error, unsupported
+  /// platform, or an identifier missing from the bundled database) this
+  /// falls back to a fixed-offset location derived from the device's
+  /// current UTC offset — never to UTC — so a 09:30 reminder keeps its
+  /// 09:30 wall-clock meaning on the device.
   Future<tz.Location> _resolveLocalLocation() async {
-    if (!_timeZonesInitialized) {
-      tz_data.initializeTimeZones();
-      _timeZonesInitialized = true;
-    }
     try {
-      final timezone = await FlutterTimezone.getLocalTimezone();
-      return tz.getLocation(timezone.identifier);
+      if (!_timeZonesInitialized) {
+        tz_data.initializeTimeZones();
+        _timeZonesInitialized = true;
+      }
+      final timezoneId = await _localTimezoneIdProvider();
+      return tz.getLocation(timezoneId);
     } catch (e) {
-      _logger.w('Could not resolve device time zone, defaulting to UTC', e);
-      return tz.UTC;
+      final device = _deviceOffsetProvider();
+      final fallback = fixedOffsetLocation(
+        device.offset,
+        abbreviation: device.name,
+      );
+      _logger.w(
+        'Could not resolve device time zone; falling back to fixed '
+        'offset ${device.offset} (${fallback.name}) so alarms keep the '
+        'device wall-clock time instead of UTC',
+        e,
+      );
+      return fallback;
     }
   }
+
+  @visibleForTesting
+  Future<tz.Location> resolveLocalLocation() => _resolveLocalLocation();
 
   void _onNotificationResponse(NotificationResponse response) {
     _onNotificationTap?.call(response.payload);
@@ -196,31 +282,136 @@ class NotificationService {
   /// adding a 24-hour duration) keeps the wall-clock time stable
   /// across DST transitions, where a calendar day is 23 or 25 hours
   /// long.
+  ///
+  /// Spring-forward gap policy: a wall time inside the gap does not
+  /// exist (e.g. 02:30 in America/New_York on 2026-03-08, when clocks
+  /// jump 02:00 → 03:00). `tz.TZDateTime` would silently normalize it
+  /// to 03:30 — an hour late. Instead the reminder fires at the first
+  /// valid instant after the gap (03:00 EDT that day), so it is
+  /// neither dropped for the day nor delayed by the gap length. If
+  /// that instant has already passed, the usual roll-to-tomorrow
+  /// applies. The fall-back overlap is untouched: an ambiguous wall
+  /// time keeps whatever instant `tz.TZDateTime` resolves it to.
   @visibleForTesting
   static tz.TZDateTime nextDailyOccurrence(
     tz.TZDateTime now,
     TimeOfDay remindAt,
   ) {
     final location = now.location;
-    final today = tz.TZDateTime(
+    final today = _resolveDailyWallTime(
       location,
       now.year,
       now.month,
       now.day,
-      remindAt.hour,
-      remindAt.minute,
+      remindAt,
     );
     if (today.isBefore(now)) {
-      return tz.TZDateTime(
+      return _resolveDailyWallTime(
         location,
         now.year,
         now.month,
         now.day + 1,
-        remindAt.hour,
-        remindAt.minute,
+        remindAt,
       );
     }
     return today;
+  }
+
+  static int _wallClockMs(tz.TZDateTime t) => DateTime.utc(
+        t.year,
+        t.month,
+        t.day,
+        t.hour,
+        t.minute,
+        t.second,
+        t.millisecond,
+      ).millisecondsSinceEpoch;
+
+  /// Resolves [remindAt] on the calendar day ([year]-[month]-[day],
+  /// possibly overflowing into the next month). A nonexistent wall
+  /// time inside a spring-forward gap is clamped to the first valid
+  /// instant after the gap (see [nextDailyOccurrence]); if no such
+  /// instant can be found it rolls to the following calendar day.
+  static tz.TZDateTime _resolveDailyWallTime(
+    tz.Location location,
+    int year,
+    int month,
+    int day,
+    TimeOfDay remindAt,
+  ) {
+    var attemptDay = day;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final expected = DateTime.utc(
+        year,
+        month,
+        attemptDay,
+        remindAt.hour,
+        remindAt.minute,
+      );
+      final candidate = tz.TZDateTime(
+        location,
+        expected.year,
+        expected.month,
+        expected.day,
+        remindAt.hour,
+        remindAt.minute,
+      );
+      if (candidate.year == expected.year &&
+          candidate.month == expected.month &&
+          candidate.day == expected.day &&
+          candidate.hour == remindAt.hour &&
+          candidate.minute == remindAt.minute) {
+        return candidate;
+      }
+      // The wall time does not exist: `candidate` was normalized out
+      // of a spring-forward gap. Clamp to the transition instant
+      // itself — the first valid local time after the gap.
+      final gapEnd = _firstInstantAfterGap(location, expected);
+      if (gapEnd != null) {
+        _logger.w(
+          'Daily reminder for ${remindAt.hour}:${remindAt.minute.toString().padLeft(2, '0')} '
+          'falls in the DST spring-forward gap in ${location.name}; '
+          'firing at the first valid time after the gap: $gapEnd',
+        );
+        return gapEnd;
+      }
+      attemptDay++;
+    }
+    // Unresolvable (no transition describes the gap): return the
+    // library-normalized instant rather than dropping the reminder.
+    final expected = DateTime.utc(year, month, attemptDay);
+    return tz.TZDateTime(
+      location,
+      expected.year,
+      expected.month,
+      expected.day,
+      remindAt.hour,
+      remindAt.minute,
+    );
+  }
+
+  /// Returns the spring-forward transition instant enclosing the
+  /// nonexistent wall time [expectedWall] (interpreted as a UTC
+  /// wall-clock tuple), or null when no transition's gap contains it.
+  static tz.TZDateTime? _firstInstantAfterGap(
+    tz.Location location,
+    DateTime expectedWall,
+  ) {
+    final intendedMs = expectedWall.millisecondsSinceEpoch;
+    for (final t in location.transitionAt) {
+      if (t <= tz.minTime + 1) continue;
+      final before = tz.TZDateTime.fromMillisecondsSinceEpoch(location, t - 1);
+      final after = tz.TZDateTime.fromMillisecondsSinceEpoch(location, t);
+      // Spring-forward: wall clock jumps ahead at `t`, so the skipped
+      // wall times lie strictly between the wall times just before
+      // and just after the transition. (Fall-back transitions have
+      // after < before and can never satisfy this.)
+      if (_wallClockMs(before) < intendedMs &&
+          intendedMs < _wallClockMs(after)) {
+        return after;
+      }
+    }
+    return null;
   }
 
   Future<Result<void>> showDailyReminder({

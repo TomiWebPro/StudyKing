@@ -2,7 +2,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -1132,6 +1135,98 @@ void main() {
       expect(saved.startTime, newTime);
     });
 
+    // #883: the flag must be persisted BEFORE the OS alarm is armed,
+    // so a failed flag save cannot leave an armed alarm next to a
+    // persisted reminderScheduled == false (which made the foreground
+    // scheduler fire a second reminder).
+    test('a failed reminderScheduled save does not arm the OS alarm', () async {
+      // Save call 1 is the initial booking save in scheduleLesson;
+      // call 2 is the reminderScheduled flag save in _armLessonReminder.
+      sessionRepo.failSaveFromCall = 2;
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      // The OS alarm must NOT have been armed.
+      expect(notifService.scheduled, isEmpty);
+      expect(notifService.cancelled, isEmpty);
+      // The persisted session still looks unreminded, matching the
+      // (absent) alarm — the foreground scheduler will cover it once.
+      final saved = (await sessionRepo.getAll()).data!;
+      expect(saved.single.reminderScheduled, isFalse);
+    });
+
+    test('reminderScheduled is persisted before the OS alarm is armed', () async {
+      final recordingRepo = FakeSessionRepository();
+      final recordingNotif = _FlagRecordingNotificationService(recordingRepo);
+      final recordingSvc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: recordingRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: recordingNotif,
+      );
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+
+      final result = await recordingSvc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      // At the moment the OS alarm was armed, the persisted flag was
+      // already true (the old arm-then-save ordering recorded false).
+      expect(recordingNotif.flagAtArm, [true]);
+      final saved = (await recordingRepo.getAll()).data!;
+      expect(saved.single.reminderScheduled, isTrue);
+    });
+
+    test('a failed OS arm rolls the persisted flag back to false', () async {
+      final recordingRepo = FakeSessionRepository();
+      final recordingNotif = _FlagRecordingNotificationService(recordingRepo)
+        ..failOnSchedule = true;
+      final recordingSvc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: recordingRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: recordingNotif,
+      );
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+
+      final result = await recordingSvc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      // The flag was persisted before the (failed) arm attempt...
+      expect(recordingNotif.flagAtArm, [true]);
+      // ...and rolled back afterwards, so the foreground scheduler
+      // does not skip a lesson that has no OS alarm.
+      final saved = (await recordingRepo.getAll()).data!;
+      expect(saved.single.reminderScheduled, isFalse);
+    });
+
     test('scheduleLesson without notificationService does not arm reminders', () async {
       // A service created without a NotificationService should still work
       // and simply skip OS reminder arming.
@@ -1157,4 +1252,27 @@ void main() {
       expect(notifService.scheduled, isEmpty);
     });
   });
+}
+
+/// Hand-written [NotificationService] fake that records the persisted
+/// `reminderScheduled` flag at the moment the OS alarm is armed, so
+/// ordering tests can prove the flag was saved first (#883).
+class _FlagRecordingNotificationService extends NotificationService {
+  _FlagRecordingNotificationService(this._sessionRepo);
+
+  final SessionRepository _sessionRepo;
+  final List<bool?> flagAtArm = [];
+  bool failOnSchedule = false;
+
+  @override
+  Future<Result<void>> scheduleLessonReminder({
+    required String sessionId,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    final current = (await _sessionRepo.get(sessionId)).data;
+    flagAtArm.add(current?.reminderScheduled);
+    if (failOnSchedule) return Result.failure('arm failed');
+    return Result.success(null);
+  }
 }
