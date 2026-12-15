@@ -683,6 +683,29 @@ void main() {
       expect(find.text('New Focus Session'), findsOneWidget);
     });
 
+    testWidgets('lesson-practice chip shows topic title, never the id (#857)', (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(
+          preselectedTopicId: '3f2a9c1e-topic-uuid',
+          preselectedTopicTitle: 'Photosynthesis',
+        ),
+      );
+
+      expect(find.text('Lesson Practice: Photosynthesis'), findsOneWidget);
+      expect(find.textContaining('3f2a9c1e-topic-uuid'), findsNothing);
+    });
+
+    testWidgets('lesson-practice chip falls back to plain label without title (#857)', (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(preselectedTopicId: '3f2a9c1e-topic-uuid'),
+      );
+
+      expect(find.text('Lesson Practice'), findsOneWidget);
+      expect(find.textContaining('3f2a9c1e-topic-uuid'), findsNothing);
+    });
+
     testWidgets('accepts defaultDurationMinutes parameter', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(defaultDurationMinutes: 45));
 

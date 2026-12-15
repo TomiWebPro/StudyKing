@@ -503,6 +503,74 @@ void main() {
       expect(find.text('Mechanics'), findsNothing);
     });
 
+    // #945: the topic picker must scroll on a short screen instead of
+    // overflowing as an unscrollable Column.
+    testWidgets('topic picker sheet scrolls without overflow at 640dp and '
+        'last topic is selectable', (tester) async {
+      tester.view.physicalSize = const Size(400, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final topics = [
+        for (var i = 1; i <= 30; i++)
+          Topic(
+            id: 't$i',
+            subjectId: 'sub1',
+            title: 'Topic $i',
+            description: '',
+            syllabusText: '',
+          ),
+      ];
+      final sourceWithTopic = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        topicId: 't1',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithTopic});
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(topics),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final editButton = find.byIcon(Icons.edit);
+      await tester.ensureVisible(editButton);
+      await tester.pumpAndSettle();
+      await tester.tap(editButton);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListView),
+      );
+      expect(sheetList, findsOneWidget);
+      expect(find.text('Topic 30'), findsNothing);
+
+      await tester.drag(sheetList, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final lastTopic = find.text('Topic 30');
+      expect(lastTopic, findsOneWidget);
+      await tester.ensureVisible(lastTopic);
+      await tester.tap(lastTopic);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic 30'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('topic change save failure shows error snackbar and keeps original topic', (tester) async {
       final mechanics = Topic(
         id: 't1',

@@ -2431,6 +2431,20 @@ void main() {
           l10n.pipelineErrorMalformedResponse);
       expect(pipeline.userFriendlyError(Exception('Could not read pdf')),
           l10n.pipelineErrorUnreadableFile);
+      // Duplicate uploads (#944) never leak the raw DUPLICATE:<id>:<title>
+      // code; the existing title is named instead, colons included.
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:Chapter 5'),
+        l10n.pipelineErrorDuplicateTitle('Chapter 5'),
+      );
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:Chapter 5: Part 2'),
+        l10n.pipelineErrorDuplicateTitle('Chapter 5: Part 2'),
+      );
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:'),
+        l10n.pipelineErrorDuplicate,
+      );
       // Unknown errors pass through unchanged.
       expect(pipeline.userFriendlyError(Exception('boom')), 'Exception: boom');
     });
@@ -2451,6 +2465,10 @@ void main() {
           l10n.pipelineErrorMalformedResponse);
       expect(pipeline.userFriendlyError(Exception('Could not read pdf')),
           l10n.pipelineErrorUnreadableFile);
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:Chapter 5'),
+        l10n.pipelineErrorDuplicateTitle('Chapter 5'),
+      );
     });
 
     test('reports localized progress stage descriptions', () async {

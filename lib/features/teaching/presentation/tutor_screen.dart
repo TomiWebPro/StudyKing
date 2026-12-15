@@ -756,6 +756,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       arguments: FocusTimerScreenArgs(
         preselectedSubjectId: widget.subjectId,
         preselectedTopicId: widget.topicId,
+        preselectedTopicTitle: widget.topicTitle,
       ),
     );
   }

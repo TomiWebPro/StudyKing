@@ -14,6 +14,83 @@ void main() {
 
       expect(find.text('Hello'), findsOneWidget);
     });
+
+    testWidgets('shows fallback with retry when child builder throws (#856)',
+        (tester) async {
+      // Mirror main(): the boundary is notified via ErrorWidget.builder.
+      final prevBuilder = ErrorWidget.builder;
+      ErrorWidget.builder = AppErrorWidgetBuilder.build;
+      addTearDown(() => ErrorWidget.builder = prevBuilder);
+      var shouldThrow = true;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Row(
+            children: [
+              const Text('ShellNav'),
+              Expanded(
+                child: ErrorBoundary(
+                  child: Builder(
+                    builder: (_) {
+                      if (shouldThrow) throw Exception('boom');
+                      return const Text('Recovered');
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Framework caught the build throw and inflated the error widget,
+      // which forwarded it to the boundary.
+      expect(tester.takeException(), isNotNull);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // The rest of the shell around the boundary keeps working.
+      expect(find.text('ShellNav'), findsOneWidget);
+      expect(find.text('Recovered'), findsNothing);
+
+      shouldThrow = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recovered'), findsOneWidget);
+      expect(find.text('ShellNav'), findsOneWidget);
+    });
+
+    testWidgets('wired at app root, builder throw shows fallback (#856)',
+        (tester) async {
+      final prevBuilder = ErrorWidget.builder;
+      ErrorWidget.builder = AppErrorWidgetBuilder.build;
+      addTearDown(() => ErrorWidget.builder = prevBuilder);
+      var shouldThrow = true;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => ErrorBoundary(child: child!),
+        home: Builder(
+          builder: (_) {
+            if (shouldThrow) throw Exception('root boom');
+            return const Text('Root recovered');
+          },
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNotNull);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      shouldThrow = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Root recovered'), findsOneWidget);
+    });
   });
 
   group('AppErrorWidgetBuilder', () {
