@@ -145,7 +145,16 @@ class Session {
     this.reminderScheduled = false,
   }) : createdAt = createdAt ?? DateTime.now();
 
-  bool get isActive => !completed && endTime == null;
+  bool get isActive =>
+      !completed && endTime == null && status != SessionStatus.cancelled;
+
+  /// True when the lesson was explicitly cancelled (distinct from completed).
+  bool get isCancelled => status == SessionStatus.cancelled;
+
+  /// True when the lesson counts toward completion stats: finished and not
+  /// cancelled. Cancelled lessons must never inflate adherence/completion.
+  bool get isCompletedForStats =>
+      completed && status != SessionStatus.cancelled;
   Duration get actualDuration => Duration(milliseconds: actualDurationMs);
   Duration? get plannedDuration =>
       plannedDurationMinutes != null

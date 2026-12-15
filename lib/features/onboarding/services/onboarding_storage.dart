@@ -8,37 +8,31 @@ abstract class OnboardingStorage {
 }
 
 class HiveOnboardingStorage implements OnboardingStorage {
-  static final _logger = const Logger('HiveOnboardingStorage');
+  static final Logger _logger = const Logger('HiveOnboardingStorage');
 
   @override
   Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    try {
-      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      final value = box.get(key, defaultValue: defaultValue);
-      if (value is bool) return value;
-      if (value != null) {
-        _logger.w('Non-boolean value for key $key: $value');
-      }
-      return defaultValue;
-    } catch (e) {
-      _logger.w('Failed to read onboarding key', e);
-      return defaultValue;
+    final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+    final value = box.get(key, defaultValue: defaultValue);
+    if (value is bool) return value;
+    if (value != null) {
+      _logger.w('Non-boolean value for key $key: $value');
     }
+    return defaultValue;
   }
 
   @override
   Future<void> setBool(String key, bool value) async {
-    try {
-      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      await box.put(key, value);
-    } catch (e) {
-      _logger.w('Failed to write onboarding key', e);
-    }
+    final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+    // Awaited and flushed: fire-and-forget puts lose onboarding state on
+    // process kill. Let failures throw so OnboardingService surfaces them
+    // as Result.failure instead of a silent success.
+    await box.put(key, value);
   }
 }
 
 class InMemoryOnboardingStorage implements OnboardingStorage {
-  static final _logger = const Logger('InMemoryOnboardingStorage');
+  static final Logger _logger = const Logger('InMemoryOnboardingStorage');
 
   final Map<String, dynamic> _store;
 

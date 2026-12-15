@@ -113,21 +113,22 @@ void main() {
     });
 
     group('error-state: storage throwing', () {
-      test('getBool returns true on storage exception (fallback safe)', () async {
+      test('isOnboardingNeeded surfaces failure instead of silent true', () async {
         final svc = OnboardingService(
           storage: _ThrowingOnboardingStorage(),
         );
         final result = await svc.isOnboardingNeeded();
-        expect(result.data, isTrue);
+        expect(result.isFailure, isTrue);
       });
 
-      test('setBool does not propagate storage exceptions', () async {
+      test('markCompleted failure surfaces instead of silent success', () async {
         final svc = OnboardingService(
           storage: _ThrowingOnboardingStorage(),
         );
-        await svc.markCompleted();
+        final marked = await svc.markCompleted();
+        expect(marked.isFailure, isTrue);
         final result = await svc.isOnboardingNeeded();
-        expect(result.data, isTrue);
+        expect(result.isFailure, isTrue);
       });
     });
   });

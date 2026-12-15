@@ -723,7 +723,8 @@ class PlannerService {
       );
       final result = await sessionRepo.save(session.id, session);
       if (!result.isSuccess) {
-        return Result.success(false);
+        _logger.w('Failed to save scheduled lesson', result.error);
+        return Result.failure(result.error ?? 'Failed to save scheduled lesson');
       }
       var lessonStateSaved = true;
       Session finalSession = session;
@@ -782,7 +783,11 @@ class PlannerService {
       // fires even while the app is backgrounded or terminated.
       await _armLessonReminder(finalSession);
 
-      return Result.success(lessonStateSaved);
+      if (!lessonStateSaved) {
+        _logger.w('Failed to persist lesson state for session ${session.id}');
+        return Result.failure('Failed to persist lesson state for ${session.id}');
+      }
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to schedule lesson', e);
       return Result.failure(e.toString());
@@ -826,7 +831,10 @@ class PlannerService {
   ) async {
     try {
       final booked = (await sessionRepo.get(session.id)).data;
-      if (booked == null || booked.completed || booked.lessonReady == true) {
+      if (booked == null ||
+          booked.completed ||
+          booked.isCancelled ||
+          booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
       final lesson = await lessonAgentService!.generateLesson(
@@ -846,7 +854,10 @@ class PlannerService {
 
       final currentResult = await sessionRepo.get(session.id);
       final current = currentResult.data;
-      if (current == null || current.completed || current.lessonReady == true) {
+      if (current == null ||
+          current.completed ||
+          current.isCancelled ||
+          current.lessonReady == true) {
         return {'success': false, 'error': 'Session changed during preparation'};
       }
       final lessonIds = [...current.lessonIds];
@@ -937,8 +948,21 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
-      final cancelled = result.data!.copyWith(completed: true);
+      if (result.isFailure) {
+        _logger.w('Failed to load lesson $sessionId for cancel', result.error);
+        return Result.failure(result.error ?? 'Failed to load lesson $sessionId');
+      }
+      if (result.data == null) {
+        _logger.w('Cancel requested for missing lesson $sessionId');
+        return Result.failure('Lesson not found: $sessionId');
+      }
+      // Distinct cancelled state: never conflate with completed. Completed
+      // lessons count toward stats/adherence; cancelled lessons must not.
+      // Mirrors EngagementScheduler._autoFinalizeStaleSessions.
+      final cancelled = result.data!.copyWith(
+        completed: false,
+        status: SessionStatus.cancelled,
+      );
       final ns = _notificationService;
       if (ns != null) {
         final cancelResult = await ns.cancelLessonReminder(cancelled.id);
@@ -947,7 +971,11 @@ class PlannerService {
         }
       }
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
-      return Result.success(saveResult.isSuccess);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist cancelled lesson $sessionId', saveResult.error);
+        return Result.failure(saveResult.error ?? 'Failed to persist cancelled lesson');
+      }
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to cancel lesson', e);
       return Result.failure(e.toString());
@@ -962,7 +990,14 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w('Failed to load lesson $sessionId for reschedule', result.error);
+        return Result.failure(result.error ?? 'Failed to load lesson $sessionId');
+      }
+      if (result.data == null) {
+        _logger.w('Reschedule requested for missing lesson $sessionId');
+        return Result.failure('Lesson not found: $sessionId');
+      }
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
@@ -991,7 +1026,8 @@ class PlannerService {
       );
       final saveResult = await sessionRepo.save(rescheduled.id, rescheduled);
       if (!saveResult.isSuccess) {
-        return Result.success(false);
+        _logger.w('Failed to persist rescheduled lesson $sessionId', saveResult.error);
+        return Result.failure(saveResult.error ?? 'Failed to persist rescheduled lesson');
       }
       // Cancel the old OS alarm (same notification id since the
       // session id is unchanged) and re-arm for the new start time.
@@ -1000,7 +1036,7 @@ class PlannerService {
         await ns.cancelLessonReminder(rescheduled.id);
       }
       await _armLessonReminder(rescheduled);
-      return Result.success(saveResult.isSuccess);
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
       return Result.failure(e.toString());
@@ -1027,11 +1063,15 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
+      if (result.isFailure) {
+        _logger.w('Failed to load scheduled lessons', result.error);
+        return Result.failure(result.error ?? 'Failed to load scheduled lessons');
+      }
       final now = DateTime.now();
       final lessons = result.data!
           .where((s) =>
               !s.completed &&
+              s.status != SessionStatus.cancelled &&
               s.endTime == null &&
               !s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
           .toList()
@@ -1047,11 +1087,15 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
+      if (result.isFailure) {
+        _logger.w('Failed to load missed lessons', result.error);
+        return Result.failure(result.error ?? 'Failed to load missed lessons');
+      }
       final now = DateTime.now();
       final lessons = result.data!
           .where((s) =>
               !s.completed &&
+              s.status != SessionStatus.cancelled &&
               s.endTime == null &&
               s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
           .toList()
@@ -1070,7 +1114,12 @@ class PlannerService {
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
       for (final session in missed) {
-        final dismissed = session.copyWith(completed: true);
+        // Dismissed missed lessons are abandoned, not completed: keep them
+        // out of completion stats via a distinct cancelled state.
+        final dismissed = session.copyWith(
+          completed: false,
+          status: SessionStatus.cancelled,
+        );
         final saveResult = await sessionRepo.save(dismissed.id, dismissed);
         if (saveResult.isFailure) {
           _logger.w(
@@ -1192,11 +1241,18 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w('Failed to load sessions for conflict check', result.error);
+        return Result.failure(result.error ?? 'Failed to load sessions');
+      }
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       for (final session in sessions) {
-        if (session.completed || session.endTime != null) continue;
+        if (session.completed ||
+            session.status == SessionStatus.cancelled ||
+            session.endTime != null) {
+          continue;
+        }
         if (session.id == excludeSessionId) continue;
         final plannedDur = session.plannedDurationMinutes ?? durationMinutes;
         final sessionEnd = session.startTime

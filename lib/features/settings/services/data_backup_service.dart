@@ -137,7 +137,10 @@ class DataBackupService {
   ///
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
-  /// rolled back to their snapshots before the failure is returned.
+  /// rolled back to their snapshots before the failure is returned, so a
+  /// crash or mid-restore failure never leaves merged/duplicated data
+  /// (put-then-delete is crash-safe only with rollback; delete-then-put
+  /// would lose data on failure).
   Future<Result<void>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,

@@ -321,11 +321,15 @@ void main() {
 
     test('aggregates multiple sessions correctly', () async {
       final now = DateTime.now();
+      // Anchor to noon today (not now-minus-minutes) so the fixture never
+      // straddles midnight when the suite runs in the first minutes of a
+      // day — s1/s2 must fall on today's date for getByDate(now).
+      final todayNoon = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(minutes: 30)),
+        startTime: todayNoon.subtract(const Duration(minutes: 30)),
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -334,7 +338,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: now.subtract(const Duration(minutes: 10)),
+        startTime: todayNoon.subtract(const Duration(minutes: 10)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
@@ -343,7 +347,7 @@ void main() {
         id: 's3',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(days: 1)),
+        startTime: todayNoon.subtract(const Duration(days: 1)),
         actualDurationMs: 3600000,
       );
       final fakeRepo = _FakeSessionRepository(seed: [session1, session2, session3]);

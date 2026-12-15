@@ -588,10 +588,18 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<bool> cancelLesson(String sessionId, AppLocalizations l10n) async {
     try {
       final successResult = await _service.cancelLesson(sessionId);
+      if (successResult.isFailure) {
+        _logger.w('Failed to cancel lesson $sessionId: ${successResult.error}');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       final success = successResult.data ?? false;
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.sessionDeleted);
+      } else {
+        _logger.w('Cancel lesson reported no booking for $sessionId');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -613,12 +621,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         newStartTime: newStartTime,
         durationMinutes: durationMinutes,
       );
+      if (successResult.isFailure) {
+        _logger.w('Failed to reschedule lesson $sessionId: ${successResult.error}');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       final success = successResult.data ?? false;
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.lessonScheduled);
-      } else if (successResult.isFailure) {
-        _logger.w('Failed to reschedule lesson', successResult.error);
+      } else {
+        _logger.w('Reschedule reported no booking for $sessionId');
         state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
