@@ -280,6 +280,66 @@ void main() {
       expect(restored.interval, entry.interval);
       expect(restored.nextReview, entry.nextReview);
     });
+
+    test('serialized timestamps carry a UTC offset (#1726)', () {
+      final entry = ReviewLogEntry(
+        questionId: 'q1',
+        timestamp: DateTime(2026, 1, 1, 12, 30),
+        grade: 4,
+        easeFactor: 2.6,
+        interval: const Duration(days: 6),
+        nextReview: DateTime(2026, 1, 7, 12, 30),
+      );
+      final json = entry.toJson();
+      expect((json['timestamp'] as String).endsWith('Z'), isTrue);
+      expect((json['nextReview'] as String).endsWith('Z'), isTrue);
+    });
+
+    test('round-trip preserves the exact instant (#1726)', () {
+      final entry = ReviewLogEntry(
+        questionId: 'q1',
+        timestamp: DateTime.utc(2026, 6, 15, 8, 0),
+        grade: 3,
+        easeFactor: 2.4,
+        interval: const Duration(days: 1),
+        nextReview: DateTime.utc(2026, 6, 16, 8, 0),
+      );
+      final restored = ReviewLogEntry.fromJson(entry.toJson());
+      expect(restored.timestamp.isAtSameMomentAs(entry.timestamp), isTrue);
+      expect(restored.nextReview.isAtSameMomentAs(entry.nextReview), isTrue);
+      // Parsed back to local, so equality with a local original holds.
+      expect(restored.timestamp, entry.timestamp.toLocal());
+    });
+
+    test('legacy offset-less payloads still deserialize (#1726)', () {
+      final restored = ReviewLogEntry.fromJson({
+        'questionId': 'q1',
+        'timestamp': '2026-01-01T12:00:00.000',
+        'grade': 4,
+        'easeFactor': 2.6,
+        'intervalMs': 518400000,
+        'nextReview': '2026-01-07T12:00:00.000',
+      });
+      expect(restored.timestamp, DateTime(2026, 1, 1, 12, 0));
+      expect(restored.nextReview, DateTime(2026, 1, 7, 12, 0));
+    });
+
+    test('epoch-millis payloads deserialize (#1726)', () {
+      final ts = DateTime.utc(2026, 1, 1, 12, 0);
+      final restored = ReviewLogEntry.fromJson({
+        'questionId': 'q1',
+        'timestamp': ts.millisecondsSinceEpoch,
+        'grade': 4,
+        'easeFactor': 2.6,
+        'intervalMs': 518400000,
+        'nextReview': ts.millisecondsSinceEpoch + 518400000,
+      });
+      expect(restored.timestamp.isAtSameMomentAs(ts), isTrue);
+      expect(
+        restored.nextReview,
+        ts.add(const Duration(days: 6)).toLocal(),
+      );
+    });
   });
 
   group('QuestionSRData serialization', () {

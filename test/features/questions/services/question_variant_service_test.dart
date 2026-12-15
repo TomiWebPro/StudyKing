@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -254,6 +256,49 @@ void main() {
       expect(repo.store[source.id]!.variantIds, contains(variants[1].id));
       // Source preserved.
       expect(repo.store[source.id]!.text, source.text);
+    });
+
+    test('links are symmetric within the family for count=3 (#1752)',
+        () async {
+      const threeVariantJson = '''
+[
+  {"text": "What is 3 + 4?", "options": ["6", "7", "8", "9"], "correctAnswer": "7", "explanation": "e1"},
+  {"text": "What is 5 + 1?", "options": ["5", "6", "7", "8"], "correctAnswer": "6", "explanation": "e2"},
+  {"text": "What is 1 + 1?", "options": ["1", "2", "3", "4"], "correctAnswer": "2", "explanation": "e3"}
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(threeVariantJson)],
+      );
+      final source = buildSourceQuestion();
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(source, count: 3);
+
+      expect(result.isSuccess, isTrue);
+      final variants = result.data!;
+      expect(variants.length, 3);
+      final ids = variants.map((v) => v.id).toSet();
+      for (final v in variants) {
+        // Persisted copy and returned copy both carry the full links.
+        final stored = repo.store[v.id]!;
+        expect(stored.variantIds, contains(source.id));
+        for (final other in ids) {
+          if (other == v.id) {
+            expect(stored.variantIds, isNot(contains(other)));
+          } else {
+            expect(stored.variantIds, contains(other));
+            expect(v.variantIds, contains(other));
+          }
+        }
+        expect(v.variantIds, contains(source.id));
+      }
+      expect(repo.store[source.id]!.variantIds.toSet(), ids);
     });
 
     test('variants preserve concept fields (type, difficulty, subject, topic)',
@@ -653,6 +698,44 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.id, 'v2');
+    });
+
+    test('retry from earliest variant can pick later siblings (#1752)',
+        () async {
+      const threeVariantJson = '''
+[
+  {"text": "What is 3 + 4?", "options": ["6", "7", "8", "9"], "correctAnswer": "7", "explanation": "e1"},
+  {"text": "What is 5 + 1?", "options": ["5", "6", "7", "8"], "correctAnswer": "6", "explanation": "e2"},
+  {"text": "What is 1 + 1?", "options": ["1", "2", "3", "4"], "correctAnswer": "2", "explanation": "e3"}
+]
+''';
+      final repo = FakeQuestionRepository();
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: FakeLlmService(
+          queuedResponses: [Result.success(threeVariantJson)],
+        ),
+        modelId: 'model-x',
+        random: Random(7),
+      );
+      final source = buildSourceQuestion();
+      final generated =
+          (await service.generateVariants(source, count: 3)).data!;
+      final v1 = repo.store[generated[0].id]!;
+      final laterIds = generated.skip(1).map((v) => v.id).toSet();
+
+      // Exclude the source so picks land only on later siblings; with a
+      // seeded Random, repeated picks must surface every later sibling.
+      final picked = <String>{};
+      for (var i = 0; i < 100 && picked.length < laterIds.length; i++) {
+        final result = await service.selectVariantForRetry(
+          v1,
+          excludeVariantId: source.id,
+        );
+        expect(result.isSuccess, isTrue);
+        picked.add(result.data!.id);
+      }
+      expect(picked, laterIds);
     });
 
     test('falls back to original when linked variant is missing', () async {

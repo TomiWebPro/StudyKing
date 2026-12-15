@@ -220,7 +220,9 @@ class ChatBubble extends StatelessWidget {
   Widget _buildEvaluationContent(BuildContext context, String content) {
     try {
       final data = jsonDecode(content) as Map<String, dynamic>;
-      final score = (data['score'] as num).toDouble();
+      // Clamp once (#1750) so the percent label, icon thresholds, progress
+      // bar, and semantics label all agree on an out-of-range LLM score.
+      final score = ((data['score'] as num).toDouble()).clamp(0.0, 1.0);
       final explanation = data['explanation'] as String? ?? '';
       final cs = Theme.of(context).colorScheme;
       final evalColor = score >= 0.7

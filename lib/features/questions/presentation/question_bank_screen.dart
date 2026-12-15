@@ -491,13 +491,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         var saved = 0;
         var failed = 0;
         for (final q in importResult.data!) {
-          final saveResult = await _questionRepo.create(q);
+          // User-supplied imports carry no model; approve them like
+          // dialog-created questions so they are not mislabelled AI /
+          // "Needs Review" (#1751). Model-carrying imports stay pending.
+          final toSave = q.model == null
+              ? q.copyWith(validationStatus: ValidationStatus.approved)
+              : q;
+          final saveResult = await _questionRepo.create(toSave);
           if (saveResult.isSuccess) {
             saved++;
-            _allQuestions.add(q);
+            _allQuestions.add(toSave);
           } else {
             failed++;
-            _logger.w('Failed to save imported question ${q.id}', saveResult.error);
+            _logger.w('Failed to save imported question ${toSave.id}', saveResult.error);
           }
         }
         // Defer to next frame: see the import-failure branch above.
@@ -560,13 +566,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     var saved = 0;
     var failed = 0;
     for (final q in csvResult.questions) {
-      final saveResult = await _questionRepo.create(q);
+      // See _batchImportQuestions: no-model imports are user-supplied,
+      // so approve them instead of storing them pending/AI (#1751).
+      final toSave = q.model == null
+          ? q.copyWith(validationStatus: ValidationStatus.approved)
+          : q;
+      final saveResult = await _questionRepo.create(toSave);
       if (saveResult.isSuccess) {
         saved++;
-        _allQuestions.add(q);
+        _allQuestions.add(toSave);
       } else {
         failed++;
-        _logger.w('Failed to save imported question ${q.id}', saveResult.error);
+        _logger.w('Failed to save imported question ${toSave.id}', saveResult.error);
       }
     }
     if (!mounted) return;

@@ -199,6 +199,89 @@ void main() {
         expect(mistakes.isSuccess, isTrue);
         expect(mistakes.data, hasLength(1));
       });
+
+      test('newest incorrect attempt per question wins (#1725)', () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
+
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong-oldest',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'wrong-newest',
+        ));
+
+        final mistakes = await service.getMistakesFromSession(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(mistakes.isSuccess, isTrue);
+        expect(mistakes.data, hasLength(1));
+        expect(mistakes.data!.first.attempt!.id, 'a2');
+        expect(mistakes.data!.first.attempt!.userAnswer, 'wrong-newest');
+      });
+
+      test('newest mistakes come first so take(N) keeps newest (#1725)',
+          () async {
+        for (final id in ['q1', 'q2', 'q3']) {
+          questionRepo.addQuestion(_createQuestion(id: id));
+        }
+        // Oldest-first insertion order, as Hive would return them.
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong1',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's1',
+          questionId: 'q2',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'wrong2',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a3',
+          studentId: 's1',
+          questionId: 'q3',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 3),
+          userAnswer: 'wrong3',
+        ));
+
+        final mistakes = await service.getMistakesFromSession(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(mistakes.isSuccess, isTrue);
+        expect(
+          mistakes.data!.map((m) => m.attempt!.questionId).toList(),
+          ['q3', 'q2', 'q1'],
+        );
+        expect(
+          mistakes.data!.take(2).map((m) => m.attempt!.questionId).toList(),
+          ['q3', 'q2'],
+        );
+      });
     });
 
     group('getPendingMistakes', () {

@@ -356,6 +356,65 @@ void main() {
       expect(find.byIcon(Icons.cancel), findsOneWidget);
     });
 
+    testWidgets('out-of-range high score clamps to 100% (#1750)',
+        (tester) async {
+      final evalData = {
+        'type': 'evaluation',
+        'score': 8,
+        'explanation': 'Inflated score.',
+      };
+
+      await tester.pumpWidget(wrapApp(
+        ChatBubble(
+          message: ConversationMessage(
+            id: '12-high',
+            sessionId: 's1',
+            role: MessageRole.system,
+            type: MessageType.feedback,
+            content: jsonEncode(evalData),
+            timestamp: now,
+          ),
+        ),
+      ));
+
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('800%'), findsNothing);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, 1.0);
+    });
+
+    testWidgets('out-of-range negative score clamps to 0% (#1750)',
+        (tester) async {
+      final evalData = {
+        'type': 'evaluation',
+        'score': -2.5,
+        'explanation': 'Negative score.',
+      };
+
+      await tester.pumpWidget(wrapApp(
+        ChatBubble(
+          message: ConversationMessage(
+            id: '12-neg',
+            sessionId: 's1',
+            role: MessageRole.system,
+            type: MessageType.feedback,
+            content: jsonEncode(evalData),
+            timestamp: now,
+          ),
+        ),
+      ));
+
+      expect(find.text('0%'), findsOneWidget);
+      expect(find.byIcon(Icons.cancel), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, 0.0);
+    });
+
     testWidgets('evaluation with empty explanation hides body', (tester) async {
       final evalData = {
         'type': 'evaluation',

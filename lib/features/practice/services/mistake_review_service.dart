@@ -70,6 +70,13 @@ class MistakeReviewService {
         incorrectAttempts = incorrectAttempts.where((a) => a.timestamp.isAfter(after)).toList();
       }
 
+      // Newest-first (#1725): the newest wrong attempt per question wins
+      // the dedupe below, and downstream `.take(limit)` surfaces the
+      // newest mistakes instead of the oldest. Mirrors getPendingMistakes.
+      incorrectAttempts.sort(
+        (a, b) => b.timestamp.compareTo(a.timestamp),
+      );
+
       final mistakes = <MistakeEntry>[];
       final processedQuestions = <String>{};
 

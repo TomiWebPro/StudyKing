@@ -92,31 +92,76 @@ class QuestionVariantService {
         return Result.failure('LLM returned no usable variants');
       }
 
-      final generated = <Question>[];
-      final siblingIds = [...source.variantIds];
-
+      // Build every usable variant first (#1752), then persist each with
+      // the complete sibling list so variantIds is symmetric within the
+      // family: every variant links to the source, any pre-existing
+      // siblings, and every other newly generated variant (not just the
+      // ones generated before it).
+      final built = <Question>[];
       for (final raw in parsed) {
         final variant = _buildVariant(
           source,
           raw,
           groupId: groupId,
-          siblingIds: siblingIds,
+          siblingIds: source.variantIds,
         );
-        if (variant == null) {
-          continue;
+        if (variant != null) {
+          built.add(variant);
         }
-        final saveResult = await _questionRepo.create(variant);
+      }
+
+      final generated = <Question>[];
+      var hadPersistFailure = false;
+      for (final variant in built) {
+        final linked = variant.copyWith(
+          variantIds: _completeSiblingIds(
+            source: source,
+            selfId: variant.id,
+            generatedIds: built.map((v) => v.id).toList(),
+          ),
+        );
+        final saveResult = await _questionRepo.create(linked);
         if (saveResult.isFailure) {
+          hadPersistFailure = true;
           _logger.w('Failed to persist variant ${variant.id}', saveResult.error);
           continue;
         }
-        generated.add(variant);
-        siblingIds.add(variant.id);
+        generated.add(linked);
       }
 
       if (generated.isEmpty) {
         return Result.failure('Failed to persist any generated variants');
       }
+
+      // A failed create left the survivors linking to a non-persisted id;
+      // re-save them with the corrected (survivors-only) sibling list.
+      if (hadPersistFailure && generated.length > 1) {
+        final survivorIds = generated.map((v) => v.id).toList();
+        for (var i = 0; i < generated.length; i++) {
+          final corrected = generated[i].copyWith(
+            variantIds: _completeSiblingIds(
+              source: source,
+              selfId: generated[i].id,
+              generatedIds: survivorIds,
+            ),
+          );
+          final relink = await _questionRepo.save(corrected.id, corrected);
+          if (relink.isSuccess) {
+            generated[i] = corrected;
+          } else {
+            _logger.w(
+              'Failed to relink variant ${corrected.id} after persist failure',
+              relink.error,
+            );
+          }
+        }
+      }
+
+      final siblingIds = <String>[
+        ...source.variantIds,
+        for (final v in generated)
+          if (!source.variantIds.contains(v.id)) v.id,
+      ];
 
       // Ensure the base question is also tagged with the family group id and
       // links back to every generated variant.
@@ -342,6 +387,31 @@ class QuestionVariantService {
   /// Choice questions cannot be graded without options.
   bool _requiresOptions(QuestionType type) =>
       type == QuestionType.singleChoice || type == QuestionType.multiChoice;
+
+  /// Complete, deduplicated sibling list for a variant in [source]'s
+  /// family: the source itself, any pre-existing siblings, and every
+  /// generated sibling except [selfId] (#1752).
+  List<String> _completeSiblingIds({
+    required Question source,
+    required String selfId,
+    required List<String> generatedIds,
+  }) {
+    final seen = <String>{};
+    final result = <String>[];
+    void add(String id) {
+      if (id == selfId || !seen.add(id)) return;
+      result.add(id);
+    }
+
+    add(source.id);
+    for (final id in source.variantIds) {
+      add(id);
+    }
+    for (final id in generatedIds) {
+      add(id);
+    }
+    return result;
+  }
 
   /// Content comparison for variant id lists. `List ==` checks identity, so
   /// it always reports a change and forces a redundant source save.

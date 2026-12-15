@@ -1803,6 +1803,129 @@ void main() {
       expect(find.text('AI generated question'), findsOneWidget);
       expect(find.text('Student wrote this'), findsNothing);
     });
+
+    testWidgets('text import with no model shows Manual, not Needs review (#1751)',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(PopupMenuButton<String>),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Brand new imported question?',
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(stored, hasLength(1));
+      expect(stored.single.model, isNull);
+      expect(stored.single.validationStatus, ValidationStatus.approved);
+      expect(find.text('Brand new imported question?'), findsOneWidget);
+      expect(find.text('Manual'), findsWidgets);
+      expect(find.text('Needs review'), findsNothing);
+
+      // Appears under the Manual filter.
+      await tester.tap(find.text('All types').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manual').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Brand new imported question?'), findsOneWidget);
+    });
+
+    testWidgets('CSV import: no-model row is Manual, model row needs review (#1751)',
+        (tester) async {
+      await tester.runAsync(() async {
+        final tempDir =
+            Directory.systemTemp.createTempSync('csv_import_provenance_1751');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final csvFile = File('${tempDir.path}/questions.csv');
+        await csvFile.writeAsString(
+          'id,text,type,difficulty,subjectId,topicId,sourceIds,options,'
+          'correctAnswer,explanation,model,createdAt,updatedAt\n'
+          'qman,Imported manual question?,0,1,sub1,t1,,,4,,,2024-01-01T00:00:00,'
+          '2024-01-01T00:00:00\n'
+          'qai,Imported AI question?,0,1,sub1,t1,,,4,,gpt-x,2024-01-01T00:00:00,'
+          '2024-01-01T00:00:00\n',
+        );
+
+        const pickerChannel =
+            MethodChannel('miguelruivo.flutter.plugins.filepicker');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, (call) async => [
+                  {
+                    'path': csvFile.path,
+                    'name': 'questions.csv',
+                    'size': csvFile.lengthSync(),
+                  },
+                ]);
+        addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+            .defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, null));
+
+        final stored = <Question>[];
+        final repo = _FakeQuestionRepo(stored);
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup (CSV)'));
+        await tester.pumpAndSettle();
+
+        final feedbackText = AppLocalizationsEn().questionsCount(2);
+        for (var i = 0;
+            i < 100 && find.text(feedbackText).evaluate().isEmpty;
+            i++) {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        await tester.pumpAndSettle();
+
+        expect(stored, hasLength(2));
+        final manual =
+            stored.firstWhere((q) => q.id == 'qman');
+        final ai = stored.firstWhere((q) => q.id == 'qai');
+        expect(manual.model, isNull);
+        expect(manual.validationStatus, ValidationStatus.approved);
+        expect(ai.model, 'gpt-x');
+        expect(ai.validationStatus, ValidationStatus.pending);
+
+        expect(find.text('Imported manual question?'), findsOneWidget);
+        expect(find.text('Imported AI question?'), findsOneWidget);
+        expect(find.text('Manual'), findsWidgets);
+        expect(find.text('AI-generated'), findsWidgets);
+        // Only the model-carrying import is flagged for review.
+        expect(find.text('Needs review'), findsOneWidget);
+      });
+    });
   });
 
   group('QuestionBankScreen - edit/create dialog regressions (#872,#1003,#1004,#1005)', () {

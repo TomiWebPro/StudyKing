@@ -28,22 +28,33 @@ class ReviewLogEntry {
     required this.nextReview,
   });
 
+  // Persist timestamps in UTC so the serialized form carries an offset
+  // (`Z`) and denotes the same instant regardless of the device zone/DST
+  // at read time (#1726). Epoch-millis values are also accepted for
+  // robustness; legacy offset-less ISO strings still parse as local time.
   Map<String, dynamic> toJson() => {
     'questionId': questionId,
-    'timestamp': timestamp.toIso8601String(),
+    'timestamp': timestamp.toUtc().toIso8601String(),
     'grade': grade,
     'easeFactor': easeFactor,
     'intervalMs': interval.inMilliseconds,
-    'nextReview': nextReview.toIso8601String(),
+    'nextReview': nextReview.toUtc().toIso8601String(),
   };
+
+  static DateTime _parseLogDateTime(dynamic value) {
+    if (value is num) {
+      return DateTime.fromMillisecondsSinceEpoch(value.toInt()).toLocal();
+    }
+    return DateTime.parse(value as String).toLocal();
+  }
 
   factory ReviewLogEntry.fromJson(Map<String, dynamic> json) => ReviewLogEntry(
     questionId: json['questionId'],
-    timestamp: DateTime.parse(json['timestamp']),
+    timestamp: _parseLogDateTime(json['timestamp']),
     grade: json['grade'],
     easeFactor: (json['easeFactor'] as num).toDouble(),
     interval: Duration(milliseconds: json['intervalMs']),
-    nextReview: DateTime.parse(json['nextReview']),
+    nextReview: _parseLogDateTime(json['nextReview']),
   );
 }
 
