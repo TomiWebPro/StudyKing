@@ -10,9 +10,49 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
+import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+
+/// Wraps a real [RestoreTarget] but throws on write, simulating a disk or
+/// Hive failure mid-restore.
+class _ThrowingRestoreTarget implements RestoreTarget {
+  _ThrowingRestoreTarget(this.inner);
+
+  final RestoreTarget inner;
+
+  @override
+  bool accepts(Object? value) => inner.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      throw StateError('injected write failure');
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
+class _FailingRestoreService extends DataBackupService {
+  _FailingRestoreService(this.failBox);
+
+  final String failBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    return name == failBox ? _ThrowingRestoreTarget(target) : target;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -266,6 +306,68 @@ void main() {
         expect(sessions.get(42), '{"id":"session-1","duration":120}');
       });
 
+      test(
+        'round trips mastery improvement metrics (#974 restore regression)',
+        () async {
+          if (!Hive.isAdapterRegistered(31)) {
+            Hive.registerAdapter(MasteryImprovementMetricAdapter());
+          }
+          final metrics = await Hive.openBox<MasteryImprovementMetric>(
+            HiveBoxNames.masteryImprovementMetrics,
+          );
+          final metric = MasteryImprovementMetric(
+            date: DateTime.utc(2025, 1, 15, 12),
+            studentId: 'stu1',
+            topicId: 'topic1',
+            previousAccuracy: 0.5,
+            currentAccuracy: 0.8,
+            accuracyDelta: 0.3,
+            previousMasteryLevel: 0.4,
+            currentMasteryLevel: 0.7,
+            previousLevel: MasteryLevel.browsing,
+            currentLevel: MasteryLevel.proficient,
+            metadata: {'source': 'backup'},
+          );
+          await metrics.put('m1', metric);
+
+          final data = service.collectAllBoxData();
+          expect(data[HiveBoxNames.masteryImprovementMetrics], hasLength(1));
+
+          final exported = await service.exportAllData(boxData: data);
+          expect(exported.isSuccess, isTrue);
+          await metrics.clear();
+          final restored = await service.restoreData(exported.data!);
+          expect(restored.isSuccess, isTrue);
+          // Mirrors SettingsScreen._deserializeRecord: previously this
+          // returned the raw Map, which the typed box rejected in
+          // applyRestore ('Invalid backup record in ...').
+          final applied = await service.applyRestore(
+            restored.data!,
+            merge: false,
+            deserialize: (boxName, record) =>
+                boxName == HiveBoxNames.masteryImprovementMetrics
+                ? MasteryImprovementMetric.fromJson(record)
+                : record,
+          );
+
+          expect(applied.error, isNull);
+          final restoredMetric = metrics.get('m1');
+          expect(restoredMetric, isA<MasteryImprovementMetric>());
+          expect(restoredMetric!.studentId, 'stu1');
+          expect(restoredMetric.topicId, 'topic1');
+          expect(restoredMetric.previousAccuracy, 0.5);
+          expect(restoredMetric.currentAccuracy, 0.8);
+          expect(restoredMetric.previousLevel, MasteryLevel.browsing);
+          expect(restoredMetric.currentLevel, MasteryLevel.proficient);
+          expect(restoredMetric.leveledUp, isTrue);
+          expect(restoredMetric.metadata, {'source': 'backup'});
+          expect(
+            restoredMetric.date.millisecondsSinceEpoch,
+            metric.date.millisecondsSinceEpoch,
+          );
+        },
+      );
+
       test('round trips DateTime values without turning them into strings', () async {
         final box = await Hive.openBox(HiveBoxNames.dashboardLayoutPrefs);
         final timestamp = DateTime.utc(2026, 1, 2, 3, 4, 5);
@@ -324,6 +426,147 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(attempts.toMap(), {'old': 'keep attempt'});
         expect(sessions.toMap(), {'existing': 'keep session'});
+      });
+
+      test('a write failure rolls back boxes already written', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await sessions.put('keep', 'original-session');
+        await attempts.put('keep', 'original-attempt');
+
+        final failing = _FailingRestoreService(HiveBoxNames.attempts);
+        final result = await failing.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'keep', '_backupValue': 'new-session'},
+            {'_backupKey': 'added', '_backupValue': 'added-session'},
+          ],
+          HiveBoxNames.attempts: [
+            {'_backupKey': 'keep', '_backupValue': 'new-attempt'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isFailure, isTrue);
+        expect(sessions.toMap(), {'keep': 'original-session'});
+        expect(attempts.toMap(), {'keep': 'original-attempt'});
+      });
+
+      test('round trips the plan_context box with its student key', () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        await planContext.put('student-1', 'plan-123');
+
+        final data = service.collectAllBoxData();
+        expect(data[HiveBoxNames.planContext], hasLength(1));
+
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+        await planContext.clear();
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: (_, record) => record,
+        );
+        expect(applied.error, isNull);
+        expect(planContext.get('student-1'), 'plan-123');
+      });
+
+      test('cross-device restore remaps student-id-derived keys', () async {
+        if (!Hive.isAdapterRegistered(35)) {
+          Hive.registerAdapter(StudentAvailabilityModelAdapter());
+        }
+        final availability = await Hive.openBox<StudentAvailabilityModel>(
+          HiveBoxNames.studentAvailability,
+        );
+        await Hive.openBox(HiveBoxNames.agentMemory);
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        const remap = (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        );
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.studentAvailability: [
+              {
+                '_backupKey': 'old-student',
+                'studentId': 'current-student',
+                'preferredStudyDays': [1, 2, 3],
+                'preferredStartHour': 8,
+                'preferredEndHour': 20,
+                'maxSessionsPerDay': 2,
+                'defaultSessionDurationMinutes': 45,
+                'blackoutDates': <String>[],
+              },
+            ],
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_fact_old-student_theme', '_backupValue': 'dark'},
+              {
+                '_backupKey': 'agent_session_old-student_s1',
+                '_backupValue': 'summary',
+              },
+              {
+                '_backupKey': 'agent_sessions_old-student',
+                '_backupValue': '["s1"]',
+              },
+              {
+                '_backupKey': 'agent_profile_old-student',
+                '_backupValue': '{"grade":"A"}',
+              },
+            ],
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'old-student', '_backupValue': 'plan-123'},
+            ],
+          },
+          merge: false,
+          deserialize: (boxName, record) => boxName == HiveBoxNames.studentAvailability
+              ? StudentAvailabilityModel.fromJson(record)
+              : record,
+          studentIdRemap: remap,
+        );
+
+        expect(result.error, isNull);
+
+        final repository = StudentAvailabilityRepository();
+        repository.attachBox(availability);
+        final restoredAvailability = await repository.getByStudent(
+          'current-student',
+        );
+        expect(restoredAvailability.isSuccess, isTrue);
+        expect(restoredAvailability.data, isNotNull);
+        expect(restoredAvailability.data!.preferredStartHour, 8);
+        expect((await repository.getByStudent('old-student')).data, isNull);
+
+        final store = AgentMemoryStore();
+        await store.init();
+        expect(store.recallFact('current-student', 'theme'), 'dark');
+        expect(store.getSessionSummary('current-student', 's1'), 'summary');
+        expect(store.getSessionIds('current-student'), ['s1']);
+        expect(store.getStudentProfile('current-student'), {'grade': 'A'});
+
+        expect(planContext.get('current-student'), 'plan-123');
+        expect(planContext.get('old-student'), isNull);
+      });
+    });
+
+    group('clearStudyData', () {
+      test('removes the active plan selection along with study data', () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await planContext.put('student-1', 'plan-123');
+        await sessions.put('s1', '{"id":"s1"}');
+
+        final result = await service.clearStudyData();
+
+        expect(result.error, isNull);
+        expect(planContext.isEmpty, isTrue);
+        expect(sessions.isEmpty, isTrue);
       });
     });
 

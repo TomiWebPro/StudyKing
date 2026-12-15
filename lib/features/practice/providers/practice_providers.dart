@@ -89,7 +89,6 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     masteryGraphService: ref.watch(masteryGraphServiceProvider),
     srEngine: ref.watch(spacedRepetitionEngineProvider),
     attemptRepo: ref.watch(attemptRepositoryProvider),
-    questionMasteryRepo: ref.watch(questionMasteryStateRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
   );

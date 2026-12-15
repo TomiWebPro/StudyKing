@@ -32,6 +32,13 @@ class EngagementNudgeModel extends HiveObject {
   @HiveField(9)
   final double? hoursStudied;
 
+  /// Day count computed when the nudge was created (days since last
+  /// practice for revision nudges, consecutive low-adherence days for
+  /// plan-adjustment nudges). Carried on the model so notification
+  /// senders never re-parse it out of the localized [message].
+  @HiveField(10)
+  final int? dayCount;
+
   EngagementNudgeModel({
     required this.id,
     required this.studentId,
@@ -43,6 +50,7 @@ class EngagementNudgeModel extends HiveObject {
     this.wasActedUpon = false,
     this.actedUponAt,
     this.hoursStudied,
+    this.dayCount,
   }) : sentAt = sentAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
@@ -56,6 +64,7 @@ class EngagementNudgeModel extends HiveObject {
     'wasActedUpon': wasActedUpon,
     'actedUponAt': actedUponAt?.toIso8601String(),
     'hoursStudied': hoursStudied,
+    'dayCount': dayCount,
   };
 
   factory EngagementNudgeModel.fromJson(Map<String, dynamic> json) => EngagementNudgeModel(
@@ -69,6 +78,7 @@ class EngagementNudgeModel extends HiveObject {
     wasActedUpon: json['wasActedUpon'] as bool? ?? false,
     actedUponAt: json['actedUponAt'] != null ? DateTime.parse(json['actedUponAt'] as String) : null,
     hoursStudied: (json['hoursStudied'] as num?)?.toDouble(),
+    dayCount: (json['dayCount'] as num?)?.toInt(),
   );
 
   EngagementNudgeModel copyWith({
@@ -82,6 +92,7 @@ class EngagementNudgeModel extends HiveObject {
     bool? wasActedUpon,
     DateTime? actedUponAt,
     double? hoursStudied,
+    int? dayCount,
   }) {
     return EngagementNudgeModel(
       id: id ?? this.id,
@@ -94,6 +105,7 @@ class EngagementNudgeModel extends HiveObject {
       wasActedUpon: wasActedUpon ?? this.wasActedUpon,
       actedUponAt: actedUponAt ?? this.actedUponAt,
       hoursStudied: hoursStudied ?? this.hoursStudied,
+      dayCount: dayCount ?? this.dayCount,
     );
   }
 }

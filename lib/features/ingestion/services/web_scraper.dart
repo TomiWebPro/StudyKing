@@ -4,6 +4,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
@@ -61,6 +62,13 @@ class WebScraper {
         await response.stream.listen(null).cancel();
         return Result.failure('Web page exceeds the download size limit');
       }
+      final mediaType = _tryParseMediaType(response.headers['content-type']);
+      if (mediaType != null && !_isSupportedMediaType(mediaType)) {
+        await response.stream.listen(null).cancel();
+        final mimeType = mediaType.mimeType.normalized;
+        _logger.w('Rejected unsupported Content-Type: $mimeType');
+        return Result.failure('Unsupported content type: $mimeType');
+      }
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
         if (bytes.length + chunk.length > _maxResponseBytes) {
@@ -68,18 +76,19 @@ class WebScraper {
         }
         bytes.add(chunk);
       }
-      final body = _decodeBody(
-        bytes.takeBytes(),
-        response.headers['content-type'],
-      );
-      final extracted = DocumentExtractor.stripHtmlToText(body);
+      final body = _decodeBody(bytes.takeBytes(), mediaType);
+      final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
+      final extracted =
+          isPlainText ? body.trim() : DocumentExtractor.stripHtmlToText(body);
       if (extracted.isEmpty) {
         return Result.failure(
           'No readable content found on the page',
         );
       }
 
-      final metadata = DocumentExtractor.extractPageMetadata(body);
+      final metadata = isPlainText
+          ? const PageMetadata()
+          : DocumentExtractor.extractPageMetadata(body);
       final page = ScrapedPage(content: extracted, metadata: metadata);
 
       if (_cache != null) {
@@ -93,22 +102,44 @@ class WebScraper {
     }
   }
 
+  /// Parses the Content-Type header, or null when it is absent/empty or
+  /// unparseable. An absent header keeps the legacy text-decoding behaviour;
+  /// an unparseable one is logged and treated the same way.
+  MediaType? _tryParseMediaType(String? contentType) {
+    if (contentType == null || contentType.normalized.isEmpty) return null;
+    try {
+      return MediaType.parse(contentType);
+    } catch (e) {
+      _logger.w('Could not parse Content-Type; treating response as text', e);
+      return null;
+    }
+  }
+
+  /// Whether [mediaType] denotes readable page text rather than a binary
+  /// payload. Allows HTML/XHTML/plain text and XML media types (including
+  /// structured `+xml` suffix types such as Atom/RSS feeds).
+  bool _isSupportedMediaType(MediaType mediaType) {
+    final mimeType = mediaType.mimeType.normalized;
+    if (mimeType == 'text/html' ||
+        mimeType == 'text/plain' ||
+        mimeType == 'application/xhtml+xml') {
+      return true;
+    }
+    final slash = mimeType.indexOf('/');
+    if (slash < 0) return false;
+    final subtype = mimeType.substring(slash + 1);
+    return subtype == 'xml' || subtype.endsWith('+xml');
+  }
+
   /// Decodes the response body respecting any charset declared in the
   /// Content-Type header (e.g. ISO-8859-1, windows-1252). Falls back to UTF-8
   /// so non-UTF8 pages render correctly instead of producing mojibake.
-  String _decodeBody(List<int> bytes, String? contentType) {
+  String _decodeBody(List<int> bytes, MediaType? mediaType) {
     Encoding encoding = utf8;
-    if (contentType != null) {
-      try {
-        final mediaType = MediaType.parse(contentType);
-        final charset = mediaType.parameters['charset'];
-        if (charset != null) {
-          final resolved = Encoding.getByName(charset);
-          if (resolved != null) encoding = resolved;
-        }
-      } catch (e) {
-        _logger.w('Could not parse Content-Type charset; using UTF-8', e);
-      }
+    final charset = mediaType?.parameters['charset'];
+    if (charset != null && charset.normalized.isNotEmpty) {
+      final resolved = Encoding.getByName(charset);
+      if (resolved != null) encoding = resolved;
     }
     return encoding == utf8
         ? utf8.decode(bytes, allowMalformed: true)

@@ -34,8 +34,17 @@ class EvaluationResult {
       parsedOptions = optionsRaw.cast<String>();
     }
 
+    // A missing or non-numeric score is a parse failure, not a genuine
+    // 0.5 partial grade: callers (ExerciseEvaluator) catch the
+    // FormatException and report the answer as unevaluable instead of
+    // recording a fabricated mastery attempt.
+    final scoreRaw = json['score'];
+    if (scoreRaw is! num || scoreRaw.isNaN || scoreRaw.isInfinite) {
+      throw FormatException('EvaluationResult missing or invalid score', json);
+    }
+
     return EvaluationResult(
-      score: (json['score'] as num?)?.toDouble() ?? 0.5,
+      score: scoreRaw.toDouble(),
       explanation: json['explanation'] as String? ?? '',
       partialCredit: (json['partialCredit'] as num?)?.toDouble(),
       conceptBreakdown: json['conceptBreakdown'] != null

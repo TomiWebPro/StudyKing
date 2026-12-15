@@ -41,6 +41,34 @@ class _FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecuting(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'pending');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
     if (action != null) {
@@ -184,6 +212,61 @@ void main() {
       });
     });
 
+    group('markExecuting/markPending', () {
+      test('claims a pending action as executing', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        final result = await repository.markExecuting('a1');
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('a1')).data?.status, 'executing');
+        // Claimed actions are no longer pending.
+        expect((await repository.getPending('s1')).data, isEmpty);
+      });
+
+      test('second claim fails and does not change status', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        await repository.markExecuting('a1');
+        final second = await repository.markExecuting('a1');
+        expect(second.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'executing');
+      });
+
+      test('completed action cannot be claimed again', () async {
+        await repository.create(
+            createTestAction(id: 'a1', studentId: 's1', status: 'completed'));
+        final result = await repository.markExecuting('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'completed');
+      });
+
+      test('rejected action cannot be claimed', () async {
+        await repository.create(
+            createTestAction(id: 'a1', studentId: 's1', status: 'rejected'));
+        final result = await repository.markExecuting('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'rejected');
+      });
+
+      test('missing action cannot be claimed', () async {
+        final result = await repository.markExecuting('none');
+        expect(result.isFailure, isTrue);
+      });
+
+      test('markPending reverts an executing action to pending', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        await repository.markExecuting('a1');
+        final result = await repository.markPending('a1');
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('a1')).data?.status, 'pending');
+      });
+
+      test('markPending fails for a non-executing action', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        final result = await repository.markPending('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'pending');
+      });
+    });
+
     group('delete', () {
       test('removes an action', () async {
         await repository.create(createTestAction(id: 'a1'));
@@ -267,6 +350,20 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('markExecuting returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.markExecuting('any');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('markPending returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.markPending('any');
+      expect(result.isFailure, isTrue);
+    });
+
     test('hasPending returns failure when box throws', () async {
       final repo = PendingActionRepository();
       repo.attachBox(_ThrowingPendingActionBox());
@@ -300,6 +397,15 @@ void main() {
       final repo = PendingActionRepository();
       repo.attachBox(box);
       final result = await repo.clearAll('s1');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('markExecuting returns failure when the write fails', () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.markExecuting('a1');
       expect(result.isFailure, isTrue);
     });
 
@@ -367,6 +473,15 @@ void main() {
       expect((await repository.get('ca1')).data, isNull);
       expect((await repository.get('ca2')).data, isNull);
       expect((await repository.get('ca3')).data, isNotNull);
+    });
+
+    test('markExecuting claims once and markPending reverts (Hive)', () async {
+      await repository.create(createTestAction(id: 'c1', studentId: 's1'));
+      expect((await repository.markExecuting('c1')).isSuccess, isTrue);
+      expect((await repository.get('c1')).data?.status, 'executing');
+      expect((await repository.markExecuting('c1')).isFailure, isTrue);
+      expect((await repository.markPending('c1')).isSuccess, isTrue);
+      expect((await repository.get('c1')).data?.status, 'pending');
     });
 
     test('hasPending returns true when pending actions exist', () async {

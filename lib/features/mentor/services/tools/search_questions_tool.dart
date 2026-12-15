@@ -37,7 +37,13 @@ class SearchQuestionsTool extends AgentTool {
     final subjectId = args['subjectId'] as String?;
     final topicId = args['topicId'] as String?;
     final keyword = args['keyword'] as String?;
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
 
     List<Question> questions = [];
     if (subjectId != null && subjectId.isNotEmpty) {

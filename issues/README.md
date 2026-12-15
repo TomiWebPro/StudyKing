@@ -1,40 +1,34 @@
-# StudyKing local issue tracker
+# StudyKing issues live on GitHub
 
-Issues live ONLY here — never in git (`issues/open/` and `issues/closed/` are
-untracked; the nightly push explicitly excludes them). `claim.py` and this file
-ARE versioned so every agent runs the same protocol.
+**GitHub Issues is the single source of truth:**
+`TomiWebPro/StudyKing` — https://github.com/TomiWebPro/StudyKing/issues
 
-## States: open → claimed → done
+All work (find, claim, fix, close) happens there with `gh`:
 
-| State | Where | Meaning |
-|---|---|---|
-| open | `open/<slug>.md` with `Status: open` (or no `Status:` line yet) | needs a fix, nobody working on it |
-| claimed | `open/<slug>.md` with `Status: claimed by <owner> at <time>` | one agent owns it |
-| done | `closed/<slug>.md` | fixed, verified |
+- List: `gh issue list --repo TomiWebPro/StudyKing`
+- View: `gh issue view <n> --repo TomiWebPro/StudyKing`
+- Claim (before editing any code, one issue per run): check no assignee /
+  no `claimed` label, then
+  `gh issue edit <n> --repo TomiWebPro/StudyKing --add-assignee @me --add-label claimed`
+  and comment `Claimed by <owner>`.
+- Release: `gh issue edit <n> --repo TomiWebPro/StudyKing --remove-assignee @me --remove-label claimed`
+- Close (only after the fix is verified): remove assignee/`claimed`, then
+  `gh issue close <n> --repo TomiWebPro/StudyKing --comment "<evidence>"`
+- File new issues (search first so nothing is re-filed):
+  `gh issue list --search "<keywords>" --state all --repo TomiWebPro/StudyKing`
+  `gh issue create --repo TomiWebPro/StudyKing --title "<title>" --body-file <file>`
 
-This mirrors the other project's `open → claimed → done` flow: **claim ONE
-issue per run**, solve it, close it with evidence.
+## What happened to the local files (2026-12-14 migration)
 
-## Commands (run from the repo root)
-
-- `python3 issues/claim.py list` — open issues with claim status
-- `python3 issues/claim.py claim <slug> <owner>` — claim it (exit 1 = someone
-  else holds it, pick another; exit 2 = no such issue)
-- `python3 issues/claim.py release <slug> <owner>` — give up without closing
-- `python3 issues/claim.py close <slug> <owner>` — move to `closed/` and
-  release the lock (only the owner may close)
-
-`<slug>` accepts `foo` or `foo.md`. `<owner>` defaults to `user@host:pid`.
-
-## Rules for automation (binding)
-
-1. Claim BEFORE editing any code. If the claim fails, the issue is taken —
-   pick another, never work an issue you have not claimed.
-2. Only the lock owner may close that issue. `close` refuses otherwise, so a
-   concurrent run can neither steal nor double-close your issue.
-3. Locks older than 2h are stale (max agent run is 90min) and may be taken
-   over; the takeover is recorded on the `Status:` line.
-4. Finders: every new issue file must carry a `Status: open` line right after
-   the title; skip slugs present in `open/` (claimed or not) or `closed/`;
-   never edit another issue's `Status:` line; never touch `closed/`.
-5. Never `git add`, `git mv`, or commit anything under `open/` or `closed/`.
+- The 100 files that were in `issues/open/` were migrated to GitHub issues
+  #205–304 (label `migrated-local`; the 24 that were claimed locally also
+  carry the `claimed` label and a claim comment naming the previous owner).
+  The local `issues/open/*.md` files were then deleted. Do not recreate them.
+- `issues/closed/` (827 files) was NOT migrated: it stays on disk purely as
+  a pre-migration archive. It is not a source of truth, nothing new may be
+  added to it, and finders must dedupe against GitHub (open + closed), not
+  against this folder.
+- `claim.py` and `issue_loop.py` in this directory are deprecated leftovers
+  of the old local protocol. Do not use them.
+- Stray finder logs (`issues/find-*.md`, root `finder_*.md`) were removed
+  as cleanup on 2026-12-14.

@@ -221,9 +221,12 @@ void main() {
       expect(todayMs.data!, 60000);
     });
 
-    test('propagates getByDate failure through getTodayDurationMs', () async {
+    test('propagates getAll failure through getTodayDurationMs', () async {
+      // SessionRepository.getTodayDurationMs now computes the
+      // interval-clipped today total from getAll() (so running and
+      // cross-midnight sessions count), so its failure surface is getAll.
       final fakeRepo = FakeSessionRepository();
-      fakeRepo.throwOnGetByDate = true;
+      fakeRepo.throwOnGetAll = true;
       final container = ProviderContainer(
         overrides: [
           sessionRepositoryProvider.overrideWithValue(fakeRepo),
