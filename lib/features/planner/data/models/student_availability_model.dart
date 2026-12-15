@@ -74,11 +74,18 @@ class StudentAvailabilityModel extends HiveObject {
   }
 
   bool isAvailableOn(DateTime date) {
-    if (blackoutDates.any((b) =>
-        b.year == date.year && b.month == date.month && b.day == date.day)) {
+    // Compare local calendar days: a blackout parsed from a UTC ISO string
+    // (restore/import) must block the matching local day, not its UTC day.
+    final localDate = date.toLocal();
+    if (blackoutDates.any((b) {
+      final localBlackout = b.toLocal();
+      return localBlackout.year == localDate.year &&
+          localBlackout.month == localDate.month &&
+          localBlackout.day == localDate.day;
+    })) {
       return false;
     }
-    return preferredStudyDays.contains(date.weekday);
+    return preferredStudyDays.contains(localDate.weekday);
   }
 
   int get preferredStudyHoursPerDay => preferredEndHour - preferredStartHour;

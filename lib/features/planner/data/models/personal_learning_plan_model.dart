@@ -1,7 +1,9 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 @HiveType(typeId: 19)
 class PersonalLearningPlan extends HiveObject {
+  static final Logger _logger = const Logger('PersonalLearningPlan');
   @HiveField(0)
   final String studentId;
 
@@ -80,19 +82,88 @@ class PersonalLearningPlan extends HiveObject {
   }
 
   List<SyllabusGoal> get syllabusGoals {
-    if (metadata == null || !metadata!.containsKey('syllabus_goals')) return [];
-    return (metadata!['syllabus_goals'] as List)
-        .map((e) => SyllabusGoal.fromJson(Map<String, dynamic>.from(e)))
-        .toList();
+    // `metadata` is free-form persisted/backup JSON: never blind-cast it,
+    // this getter runs during widget build and must not throw.
+    final raw = metadata?['syllabus_goals'];
+    if (raw == null) return [];
+    if (raw is! List) {
+      _logger.w(
+        'PersonalLearningPlan.syllabusGoals: expected List, '
+        'got ${raw.runtimeType}; ignoring syllabus_goals metadata',
+      );
+      return [];
+    }
+    final goals = <SyllabusGoal>[];
+    for (final entry in raw) {
+      if (entry is! Map) {
+        _logger.w(
+          'PersonalLearningPlan.syllabusGoals: skipping non-Map entry '
+          '(${entry.runtimeType})',
+        );
+        continue;
+      }
+      try {
+        goals.add(SyllabusGoal.fromJson(Map<String, dynamic>.from(entry)));
+      } catch (error) {
+        _logger.w(
+          'PersonalLearningPlan.syllabusGoals: skipping undecodable entry: $error',
+        );
+      }
+    }
+    return goals;
   }
 
   Map<String, List<DailyPlan>> get subjectPlans {
-    if (metadata == null || !metadata!.containsKey('subject_plans')) return {};
-    final raw = metadata!['subject_plans'] as Map;
-    return raw.map((key, value) => MapEntry(
-      key as String,
-      (value as List).map((e) => DailyPlan.fromJson(Map<String, dynamic>.from(e))).toList(),
-    ));
+    final raw = metadata?['subject_plans'];
+    if (raw == null) return {};
+    if (raw is! Map) {
+      _logger.w(
+        'PersonalLearningPlan.subjectPlans: expected Map, '
+        'got ${raw.runtimeType}; ignoring subject_plans metadata',
+      );
+      return {};
+    }
+    final plans = <String, List<DailyPlan>>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is! String) {
+        _logger.w(
+          'PersonalLearningPlan.subjectPlans: skipping entry with '
+          'non-String key (${key.runtimeType})',
+        );
+        continue;
+      }
+      final value = entry.value;
+      if (value is! List) {
+        _logger.w(
+          'PersonalLearningPlan.subjectPlans: skipping "$key": expected '
+          'List, got ${value.runtimeType}',
+        );
+        continue;
+      }
+      final subjectPlans = <DailyPlan>[];
+      for (final planEntry in value) {
+        if (planEntry is! Map) {
+          _logger.w(
+            'PersonalLearningPlan.subjectPlans: skipping non-Map entry '
+            'for "$key" (${planEntry.runtimeType})',
+          );
+          continue;
+        }
+        try {
+          subjectPlans.add(
+            DailyPlan.fromJson(Map<String, dynamic>.from(planEntry)),
+          );
+        } catch (error) {
+          _logger.w(
+            'PersonalLearningPlan.subjectPlans: skipping undecodable '
+            'entry for "$key": $error',
+          );
+        }
+      }
+      plans[key] = subjectPlans;
+    }
+    return plans;
   }
 
   Map<String, dynamic> toJson() => {
@@ -148,11 +219,21 @@ class SyllabusGoal {
   };
 
   factory SyllabusGoal.fromJson(Map<String, dynamic> json) => SyllabusGoal(
-    subjectId: json['subjectId'] as String,
-    subjectTitle: json['subjectTitle'] as String? ?? '',
-    syllabusCode: json['syllabusCode'] as String? ?? '',
-    targetDays: json['targetDays'] as int? ?? 30,
-    targetHoursPerDay: json['targetHoursPerDay'] as int? ?? 1,
+    subjectId: json['subjectId'] is String
+        ? json['subjectId'] as String
+        : (json['subjectId']?.toString() ?? ''),
+    subjectTitle: json['subjectTitle'] is String
+        ? json['subjectTitle'] as String
+        : '',
+    syllabusCode: json['syllabusCode'] is String
+        ? json['syllabusCode'] as String
+        : '',
+    targetDays: json['targetDays'] is num
+        ? (json['targetDays'] as num).toInt()
+        : 30,
+    targetHoursPerDay: json['targetHoursPerDay'] is num
+        ? (json['targetHoursPerDay'] as num).toInt()
+        : 1,
   );
 }
 

@@ -253,6 +253,67 @@ void main() {
         expect(goals[1].subjectId, 'sub-2');
         expect(goals[1].targetDays, 60);
       });
+
+      test('returns empty list when syllabus_goals is a map, not a list', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': {'subjectId': 'sub-1'},
+          },
+        );
+        expect(plan.syllabusGoals, []);
+      });
+
+      test('returns empty list when syllabus_goals is a string', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {'syllabus_goals': 'sub-1'},
+        );
+        expect(plan.syllabusGoals, []);
+      });
+
+      test('skips non-map entries but keeps decodable goals', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              'not-a-map',
+              {'subjectId': 'sub-1', 'subjectTitle': 'IB Physics'},
+              42,
+            ],
+          },
+        );
+        final goals = plan.syllabusGoals;
+        expect(goals.length, 1);
+        expect(goals.single.subjectId, 'sub-1');
+      });
+
+      test('coerces num targetDays/targetHoursPerDay from JSON', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              {
+                'subjectId': 'sub-1',
+                'subjectTitle': 'IB Physics',
+                'targetDays': 60.0,
+                'targetHoursPerDay': 2.9,
+              },
+            ],
+          },
+        );
+        final goals = plan.syllabusGoals;
+        expect(goals.single.targetDays, 60);
+        expect(goals.single.targetHoursPerDay, 2);
+      });
     });
 
     group('subjectPlans', () {
@@ -324,6 +385,86 @@ void main() {
         expect(plans['sub-1']!.first.dayNumber, 1);
         expect(plans['sub-2']!.first.dayNumber, 2);
         expect(plans['sub-2']!.first.targetQuestions, 15);
+      });
+
+      test('returns empty map when subject_plans is a list, not a map', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': [
+              {'date': now.toIso8601String()},
+            ],
+          },
+        );
+        expect(plan.subjectPlans, {});
+      });
+
+      test('skips subjects whose value is a single map, not a list', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': {
+              'sub-1': {'date': now.toIso8601String()},
+              'sub-2': [
+                {
+                  'date': now.toIso8601String(),
+                  'dayNumber': 3,
+                  'priorityTopics': [],
+                  'reviewQuestionIds': [],
+                  'stretchGoalQuestionIds': [],
+                  'targetQuestions': 12,
+                  'targetMinutes': 40,
+                },
+              ],
+            },
+          },
+        );
+        final plans = plan.subjectPlans;
+        expect(plans.keys, ['sub-2']);
+        expect(plans['sub-2']!.first.dayNumber, 3);
+      });
+
+      test('skips non-map entries but keeps decodable daily plans', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': {
+              'sub-1': [
+                'not-a-map',
+                {
+                  'date': now.toIso8601String(),
+                  'dayNumber': 1,
+                  'priorityTopics': [],
+                  'reviewQuestionIds': [],
+                  'stretchGoalQuestionIds': [],
+                  'targetQuestions': 10,
+                  'targetMinutes': 30,
+                },
+              ],
+            },
+          },
+        );
+        final plans = plan.subjectPlans;
+        expect(plans['sub-1']!.length, 1);
+        expect(plans['sub-1']!.first.dayNumber, 1);
+      });
+
+      test('returns empty map for non-string subject keys', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': <dynamic, dynamic>{1: []},
+          },
+        );
+        expect(plan.subjectPlans, {});
       });
     });
   });
