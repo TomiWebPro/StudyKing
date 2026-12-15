@@ -1012,6 +1012,14 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('returns failure when the parent read throws', () async {
+      final repo = _ThrowingGetTopicRepository();
+      final result =
+          await repo.addParent(createTestTopic(id: 'child'), 'parent');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated read error'));
+    });
+
     test('succeeds and inherits the parent subject when the write succeeds',
         () async {
       final repo = _RecordingTopicRepository(
@@ -1032,6 +1040,18 @@ class _GetFailingTopicRepository extends TopicRepository {
   @override
   Future<Result<Topic?>> get(String id) async =>
       Result.failure('simulated read failure');
+
+  @override
+  Future<Result<void>> create(Topic topic) async => Result.success(null);
+}
+
+class _ThrowingGetTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String id) async =>
+      throw Exception('simulated read error');
 
   @override
   Future<Result<void>> create(Topic topic) async => Result.success(null);

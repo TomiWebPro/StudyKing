@@ -3,7 +3,6 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
-import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
 
@@ -42,6 +41,21 @@ class _FailingDeletePlanRepository extends FakePlanRepository {
       Result.failure('simulated delete failure');
 }
 
+/// Mirrors the real `PlanRepository.savePlan`, which never throws: a failed
+/// write comes back as `Result.failure` (see `Repository.put`). Tests using
+/// this fake therefore exercise the `isFailure` early-returns in
+/// `PlannerService` instead of the outer catch — they fail on code that
+/// discards the save `Result`.
+class _FailingSavePlanRepository extends FakePlanRepository {
+  bool failSaves = false;
+
+  @override
+  Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
+    if (failSaves) return Result.failure('simulated save failure');
+    return super.savePlan(plan);
+  }
+}
+
 class _StubGenerationPlanService extends PersonalLearningPlanService {
   _StubGenerationPlanService()
       : super(
@@ -71,39 +85,39 @@ class _StubGenerationPlanService extends PersonalLearningPlanService {
 }
 
 void main() {
-  late FakePlanRepository planRepo;
   late FakePlanContextRepository contextRepo;
-  late PlannerService service;
 
   setUp(() {
-    planRepo = FakePlanRepository();
     contextRepo = FakePlanContextRepository();
-    service = createPlannerService(
-      planRepo: planRepo,
-      planContextRepo: contextRepo,
-      planService: _StubGenerationPlanService(),
-      roadmapRepo: FakeRoadmapRepository(),
-      sessionRepo: FakeSessionRepository(),
-      pendingActionRepo: FakePendingActionRepository(),
-      adherenceRepo: FakeAdherenceRepo(),
-      planOrchestrator: FakePlanAdherenceOrchestrator(),
-    );
   });
 
   group('markRestDay result propagation', () {
     test('returns failure and leaves the plan unchanged when save fails',
         () async {
-      await planRepo.savePlan(_planWithDay());
-      planRepo.throwOnSave = true;
+      final failingRepo = _FailingSavePlanRepository();
+      await failingRepo.savePlan(_planWithDay());
+      final failingService = createPlannerService(
+        planRepo: failingRepo,
+        planContextRepo: contextRepo,
+        planService: _StubGenerationPlanService(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
+      failingRepo.failSaves = true;
 
-      final result = await service.markRestDay(
+      final result = await failingService.markRestDay(
         DateTime(2026, 1, 10),
         l10n: AppLocalizationsEn(),
       );
       expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated save failure');
 
-      planRepo.throwOnSave = false;
-      final day = (await service.loadExistingPlan()).data!.dailyPlans.single;
+      failingRepo.failSaves = false;
+      final day =
+          (await failingService.loadExistingPlan()).data!.dailyPlans.single;
       expect(day.isRestDay, isFalse);
       expect(day.targetMinutes, 60);
     });
@@ -112,23 +126,92 @@ void main() {
   group('generatePlan result propagation', () {
     test('returns failure and does not set the active id when save fails',
         () async {
-      planRepo.throwOnSave = true;
+      final failingRepo = _FailingSavePlanRepository()..failSaves = true;
+      final failingContext = FakePlanContextRepository();
+      final failingService = createPlannerService(
+        planRepo: failingRepo,
+        planContextRepo: failingContext,
+        planService: _StubGenerationPlanService(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
 
-      final result = await service.generatePlan(
+      final result = await failingService.generatePlan(
         course: 'Math',
         daysValue: 7,
         hoursValue: 2,
       );
       expect(result.isFailure, isTrue);
-      expect((await service.getActivePlanId()).data, isNull);
+      expect(result.error, 'simulated save failure');
+      expect((await failingService.getActivePlanId()).data, isNull);
+      expect((await failingService.getPlans()).data, isEmpty);
+    });
+  });
+
+  group('generatePlanFromSyllabus result propagation', () {
+    test('returns failure and keeps the existing plan when the save fails',
+        () async {
+      final failingRepo = _FailingSavePlanRepository();
+      await failingRepo
+          .savePlan(_planWithDay(planId: 'plan-existing').copyWith(name: 'Original'));
+      final failingContext = FakePlanContextRepository();
+      await failingContext.setActivePlanId('test-student', 'plan-existing');
+      final failingService = createPlannerService(
+        planRepo: failingRepo,
+        planContextRepo: failingContext,
+        planService: _StubGenerationPlanService(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
+      failingRepo.failSaves = true;
+
+      final result = await failingService.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'physics',
+            subjectTitle: 'Physics',
+            syllabusCode: 'IB',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 7,
+        hoursValue: 2,
+        existingPlanId: 'plan-existing',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated save failure');
+      expect((await failingService.getActivePlanId()).data, 'plan-existing');
+
+      failingRepo.failSaves = false;
+      final stored = (await failingService.getPlans()).data!.single;
+      expect(stored.planId, 'plan-existing');
+      expect(stored.name, 'Original');
     });
   });
 
   group('addSubjectToPlan result propagation', () {
     test('returns failure when the plan save fails', () async {
-      planRepo.throwOnSave = true;
+      final failingRepo = _FailingSavePlanRepository()..failSaves = true;
+      final failingContext = FakePlanContextRepository();
+      final failingService = createPlannerService(
+        planRepo: failingRepo,
+        planContextRepo: failingContext,
+        planService: _StubGenerationPlanService(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
 
-      final result = await service.addSubjectToPlan(
+      final result = await failingService.addSubjectToPlan(
         newGoal: const SyllabusGoal(
           subjectId: 'physics',
           subjectTitle: 'Physics',
@@ -139,7 +222,9 @@ void main() {
         existingPlan: _planWithDay(),
       );
       expect(result.isFailure, isTrue);
-      expect((await service.getActivePlanId()).data, isNull);
+      expect(result.error, 'simulated save failure');
+      expect((await failingService.getActivePlanId()).data, isNull);
+      expect((await failingService.getPlans()).data, isEmpty);
     });
   });
 

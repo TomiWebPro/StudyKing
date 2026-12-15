@@ -209,6 +209,29 @@ void main() {
       expect(variant.variantGroupId, isEmpty);
       expect(variant.variantIds, isEmpty);
     });
+
+    test('linkVariant returns the base failure when the rollback write fails',
+        () async {
+      final failing = _RollbackFailingQuestionBox();
+      final repo = QuestionRepository()..attachBox(failing);
+      await failing.seed(_q('base'));
+      await failing.seed(_q('v1'));
+
+      final result = await repo.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g-new',
+      );
+      expect(result.isFailure, isTrue);
+
+      final base = (await repo.get('base')).data!;
+      expect(base.variantGroupId, isEmpty);
+      expect(base.variantIds, isEmpty);
+      // The rollback write also failed, so the variant keeps the link that
+      // was written first (best-effort rollback, failure is logged).
+      final variant = (await repo.get('v1')).data!;
+      expect(variant.variantGroupId, 'g-new');
+    });
   });
 }
 
@@ -225,6 +248,29 @@ class _FailingPutQuestionBox extends _FakeQuestionBox {
   Future<void> put(dynamic key, Question value) async {
     if (failKeys.contains(key.toString())) {
       throw Exception('Simulated write failure for $key');
+    }
+    await super.put(key, value);
+  }
+}
+
+/// Box where the base write always fails and the variant write fails on its
+/// second [put] (the rollback), so the rollback-failure path is exercised.
+class _RollbackFailingQuestionBox extends _FakeQuestionBox {
+  int _variantPuts = 0;
+
+  Future<void> seed(Question value) => super.put(value.id, value);
+
+  @override
+  Future<void> put(dynamic key, Question value) async {
+    final k = key.toString();
+    if (k == 'base') {
+      throw Exception('Simulated base write failure');
+    }
+    if (k == 'v1') {
+      _variantPuts++;
+      if (_variantPuts > 1) {
+        throw Exception('Simulated rollback write failure');
+      }
     }
     await super.put(key, value);
   }

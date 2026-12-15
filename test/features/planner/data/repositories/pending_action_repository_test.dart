@@ -432,6 +432,13 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('init returns failure when opening the box fails', () async {
+      final repo = _FailingOpenPendingActionRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated open failure'));
+    });
+
     test('resetStaleExecutingActions succeeds when nothing is stale', () async {
       final box = _WriteFailingPendingActionBox();
       box.seed(createTestAction(id: 'a1', studentId: 's1'));
@@ -542,6 +549,12 @@ void main() {
       expect((await repository.getPending('s1')).data, isEmpty);
     });
   });
+}
+
+class _FailingOpenPendingActionRepository extends PendingActionRepository {
+  @override
+  Future<void> openBox(String boxName) async =>
+      throw Exception('simulated open failure');
 }
 
 class _ThrowingPendingActionBox implements Box<PendingActionModel> {
