@@ -49,13 +49,35 @@ class FocusSessionRepository {
   Future<Result<List<FocusSession>>> getAll() async {
     try {
       final sessions = <FocusSession>[];
+      final skippedKeys = <String>[];
       for (final entry in _ensureBox.toMap().entries) {
         try {
           final decoded = jsonDecode(entry.value) as Map<String, dynamic>;
           sessions.add(FocusSession.fromJson(decoded));
         } catch (e) {
+          skippedKeys.add(entry.key);
           _logger.w('Failed to decode focus session ${entry.key}: $e');
         }
+      }
+      if (skippedKeys.isNotEmpty) {
+        // Surface corruption instead of silently dropping records: return
+        // a failure naming the skipped keys, and quarantine (remove) the
+        // undecodable entries so later reads are not permanently poisoned.
+        for (final key in skippedKeys) {
+          try {
+            await _ensureBox.delete(key);
+            _logger.w(
+              'Quarantined undecodable focus session $key (removed from box)',
+            );
+          } catch (e) {
+            _logger.w('Failed to quarantine focus session $key: $e');
+          }
+        }
+        return Result.failure(
+          'FocusSessionRepository.getAll: skipped ${skippedKeys.length} '
+          'undecodable focus session(s) ${skippedKeys.join(', ')} '
+          '(quarantined)',
+        );
       }
       sessions.sort((a, b) => b.startTime.compareTo(a.startTime));
       return Result.success(sessions);
