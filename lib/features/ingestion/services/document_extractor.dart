@@ -31,6 +31,37 @@ class DocumentExtractor {
   /// safe limits for downstream classification/summarization/generation.
   static const int maxCharsPerSource = 250000;
 
+  /// Hard ceiling on the uploaded file size, checked with
+  /// [File.lengthSync] *before* any bytes are read (#1514). A file larger
+  /// than this is rejected with a readable error and never read into
+  /// memory, so an oversized upload cannot OOM the app before the
+  /// character ceiling above gets a chance to truncate. Aliases
+  /// [PdfExtractor.maxFileBytes] so the document and PDF paths share one
+  /// limit.
+  static const int maxBytesPerSource = PdfExtractor.maxFileBytes;
+
+  /// Ceiling on a single extracted figure's bytes (#1514). Larger figures
+  /// (decoded PDF samples or embedded office assets) are skipped with a
+  /// warning instead of being persisted.
+  static const int maxFigureBytes = PdfExtractor.maxDecodedImageBytes;
+
+  /// File extensions whose content may be read as plain text via the
+  /// `file_read` path (#1304). Anything else (binary formats, unknown
+  /// types) is never UTF-8-decoded into the source text.
+  static const Set<String> _textFileExtensions = {
+    'txt',
+    'text',
+    'md',
+    'markdown',
+    'log',
+    'csv',
+    'json',
+    'xml',
+    'html',
+    'htm',
+    'tex',
+  };
+
   /// Per-chunk ceiling mirroring [ChunkedContentProcessor.maxCharsPerChunk].
   /// Extraction chunks are pre-split to this size so the pipeline never
   /// builds a single giant prompt from one oversized chunk, and the capped
@@ -197,31 +228,149 @@ class DocumentExtractor {
 
   /// Converts PDF image XObjects into [SourceFigure]s so figures survive
   /// ingestion. `null`/empty image lists produce an empty list.
+  ///
+  /// The bytes handed to the renderer must match the declared MIME type
+  /// (#1635): `PdfPageImage.bytes` holds *decoded samples* (for
+  /// `FlateDecode` and friends, zlib-inflated pixel data), not a PNG file,
+  /// so sample data is re-wrapped into a real PNG container whenever its
+  /// dimensions allow it. Samples that cannot be wrapped (unknown color
+  /// space, missing dimensions, CMYK, CCITT fax data, ...) are labelled
+  /// `application/octet-stream` — explicitly non-renderable — instead of
+  /// lying about the format. Self-describing streams (`DCTDecode` JPEG,
+  /// `JPXDecode`, `JBIG2Decode`) pass through unchanged. Figures above
+  /// [maxFigureBytes] are skipped (#1514).
   static List<SourceFigure> figuresFromPdfImages(List<PdfPageImage>? images) {
     if (images == null || images.isEmpty) return const [];
     final result = <SourceFigure>[];
     for (final img in images) {
       if (img.bytes.isEmpty) continue;
+      if (img.bytes.length > maxFigureBytes) {
+        _logger.w(
+          'Skipping PDF figure on page ${img.pageNumber}: '
+          '${img.bytes.length} bytes exceeds figure limit $maxFigureBytes',
+        );
+        continue;
+      }
+      final (mimeType, bytes) = _renderablePdfImage(img);
       result.add(SourceFigure(
         pageNumber: img.pageNumber,
-        bytes: img.bytes,
+        bytes: bytes,
         caption: img.name ?? '',
-        mimeType: _mimeTypeForPdfImage(img),
+        mimeType: mimeType,
         source: 'pdf',
       ));
     }
     return result;
   }
 
-  /// Derives a MIME type from a [PdfPageImage]'s filter and color space.
-  static String _mimeTypeForPdfImage(PdfPageImage img) {
-    final filter = img.filter ?? '';
-    final f = filter.normalized;
-    if (f.contains('dct') || f.contains('jpeg')) return 'image/jpeg';
-    if (f.contains('jpx')) return 'image/jp2';
-    if (f.contains('jbig')) return 'image/jbig2';
-    if (f.contains('ccitt')) return 'image/tiff';
-    return 'image/png';
+  /// Maps a [PdfPageImage] to (MIME type, renderer-ready bytes) whose
+  /// format honestly matches the bytes (#1635). See [figuresFromPdfImages].
+  static (String, Uint8List) _renderablePdfImage(PdfPageImage img) {
+    final filters = (img.filter ?? '')
+        .split(',')
+        .map((f) => f.trim().normalized)
+        .where((f) => f.isNotEmpty)
+        .toList();
+    final last = filters.isEmpty ? '' : filters.last;
+    // Self-describing compressed formats: the decoded bytes already are a
+    // complete file of the declared type, so they pass through untouched.
+    if (last.contains('dct') || last.contains('jpeg')) {
+      return ('image/jpeg', img.bytes);
+    }
+    if (last.contains('jpx')) return ('image/jp2', img.bytes);
+    if (last.contains('jbig')) return ('image/jbig2', img.bytes);
+    // CCITT fax data is G3/G4 bitonal fax code, not a TIFF (or PNG) file.
+    if (filters.any((f) => f.contains('ccitt'))) {
+      return ('application/octet-stream', img.bytes);
+    }
+    // Everything else (Flate/LZW/RunLength/ASCII85/ASCIIHex chains and
+    // unfiltered streams) leaves raw pixel samples: wrap them in a PNG.
+    final png = _encodePngFromSamples(img);
+    if (png != null) return ('image/png', png);
+    return ('application/octet-stream', img.bytes);
+  }
+
+  /// Wraps raw decoded samples in a PNG container (signature + IHDR +
+  /// zlib-compressed IDAT with filter-0 scanlines + IEND), or returns
+  /// `null` when the samples cannot be represented as PNG: unknown
+  /// geometry, a color space PNG cannot express (CMYK, Lab, Indexed), an
+  /// unsupported bit depth combination, or fewer bytes than the declared
+  /// dimensions require. Extra trailing bytes are ignored.
+  static Uint8List? _encodePngFromSamples(PdfPageImage img) {
+    final width = img.width;
+    final height = img.height;
+    if (width <= 0 || height <= 0) return null;
+    final bitsPerComponent = img.bitsPerComponent == 0 ? 8 : img.bitsPerComponent;
+    if (!{1, 2, 4, 8, 16}.contains(bitsPerComponent)) return null;
+
+    final colorSpace = img.colorSpace.normalized;
+    final (components, pngColorType) = switch (colorSpace) {
+      'devicegray' || 'gray' || 'g' => (1, 0),
+      'devicergb' || 'rgb' => (3, 2),
+      _ => (0, 0),
+    };
+    if (components == 0) return null;
+    // PNG allows only 8/16-bit samples for truecolor data.
+    if (pngColorType == 2 && bitsPerComponent != 8 && bitsPerComponent != 16) {
+      return null;
+    }
+
+    final rowBytes = (width * components * bitsPerComponent + 7) ~/ 8;
+    final expected = rowBytes * height;
+    if (img.bytes.length < expected) return null;
+
+    final scanlines = BytesBuilder(copy: false);
+    for (var row = 0; row < height; row++) {
+      scanlines.addByte(0); // PNG filter type None for every row.
+      final start = row * rowBytes;
+      scanlines.add(img.bytes.sublist(start, start + rowBytes));
+    }
+    final compressed = ZLibEncoder().encode(scanlines.takeBytes());
+
+    final out = BytesBuilder(copy: false);
+    out.add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    final ihdr = BytesBuilder(copy: false)
+      ..add(_uint32(width))
+      ..add(_uint32(height))
+      ..addByte(bitsPerComponent)
+      ..addByte(pngColorType)
+      ..add(const [0, 0, 0]); // compression, filter, interlace
+    out.add(_pngChunk('IHDR', ihdr.takeBytes()));
+    out.add(_pngChunk('IDAT', Uint8List.fromList(compressed)));
+    out.add(_pngChunk('IEND', Uint8List(0)));
+    return out.takeBytes();
+  }
+
+  static Uint8List _uint32(int value) => Uint8List.fromList([
+        (value >> 24) & 0xFF,
+        (value >> 16) & 0xFF,
+        (value >> 8) & 0xFF,
+        value & 0xFF,
+      ]);
+
+  static Uint8List _pngChunk(String type, Uint8List data) {
+    final typeBytes = Uint8List.fromList(type.codeUnits);
+    final crcInput = BytesBuilder(copy: false)
+      ..add(typeBytes)
+      ..add(data);
+    final chunk = BytesBuilder(copy: false)
+      ..add(_uint32(data.length))
+      ..add(typeBytes)
+      ..add(data)
+      ..add(_uint32(_crc32(crcInput.takeBytes())));
+    return chunk.takeBytes();
+  }
+
+  /// CRC-32 (IEEE, as used by PNG chunks) over [data].
+  static int _crc32(Uint8List data) {
+    var crc = 0xFFFFFFFF;
+    for (final byte in data) {
+      crc ^= byte;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+      }
+    }
+    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
   }
 
   /// Reads the bytes of an embedded office asset at [resolvedPath] inside the
@@ -245,6 +394,15 @@ class DocumentExtractor {
       }
     }
     if (!found || archiveFile.size == 0) return null;
+    // Per-figure byte ceiling (#1514): oversized embedded assets are
+    // skipped rather than materialised as figures.
+    if (archiveFile.size > maxFigureBytes) {
+      _logger.w(
+        'Skipping office figure $resolvedPath: ${archiveFile.size} bytes '
+        'exceeds figure limit $maxFigureBytes',
+      );
+      return null;
+    }
     final content = archiveFile.content;
     if (content is! List<int>) return null;
     final bytes = Uint8List.fromList(content);
@@ -297,9 +455,14 @@ class DocumentExtractor {
     SourceType sourceType,
   ) async {
     if (kIsWeb && rawContent.startsWith('file://')) {
+      // A local path is not readable content on the web either (#1305):
+      // surface an explicit error instead of persisting the path itself.
       return ExtractionResult(
-        text: rawContent,
+        text: '',
         extractionMethod: 'pdf_web_unsupported',
+        errorMessage: 'Local files cannot be read in the browser build. '
+            'Open the app on a device with file access, or paste the '
+            'material directly.',
       );
     }
 
@@ -308,98 +471,14 @@ class DocumentExtractor {
     }
 
     if (rawContent.startsWith('file://')) {
-      final filePath = rawContent.substring(7);
-      final file = File(filePath);
-      if (file.existsSync()) {
-        try {
-          final bytes = file.readAsBytesSync();
-          final isZip = bytes.length >= 4 &&
-              bytes[0] == 0x50 && bytes[1] == 0x4B &&
-              bytes[2] == 0x03 && bytes[3] == 0x04;
-
-          if (isZip) {
-            final extension = filePath.split('.').last.normalized;
-            try {
-              final (text, figures) = _extractFromZip(bytes, extension);
-              if (text.isNotEmpty || figures.isNotEmpty) {
-                final chunks = _chunkContent(text);
-                return ExtractionResult(
-                  text: stripImagePlaceholders(text),
-                  extractionMethod: '${extension}_parsed',
-                  pageCount: chunks.isNotEmpty ? chunks.length : null,
-                  chunks: chunks,
-                  figures: figures,
-                );
-              }
-            } catch (e) {
-              _logger.w('Failed to parse $extension archive: $e');
-              return ExtractionResult(
-                text: '',
-                extractionMethod: '${extension}_parse_failed',
-                errorMessage: 'Failed to extract text from $extension file: $e',
-              );
-            }
-          }
-
-          final extension = filePath.split('.').last.normalized;
-          if (extension == 'rtf') {
-            final content = utf8.decode(bytes, allowMalformed: true);
-            if (content.startsWith('{\\rtf') || content.length > 50) {
-              final text = _extractRtf(content);
-              if (text.isNotEmpty) {
-                final chunks = _chunkContent(text);
-                return ExtractionResult(
-                  text: text,
-                  extractionMethod: 'rtf_parsed',
-                  pageCount: chunks.isNotEmpty ? chunks.length : null,
-                  chunks: chunks,
-                );
-              }
-            }
-          }
-
-          if (!isZip) {
-            final pdfResult = await _pdfExtractor.extractFromFile(filePath);
-            final extracted = pdfResult.fold(
-              (data) {
-                if (data.text.isNotEmpty) {
-                  final chunks = _chunkContent(data.text);
-                  return ExtractionResult(
-                    text: data.text,
-                    extractionMethod: data.extractionMethod,
-                    pageCount: data.pageCount,
-                    chunks: chunks,
-                    figures: figuresFromPdfImages(data.images),
-                  );
-                }
-                return null;
-              },
-              (_) => null,
-            );
-            if (extracted != null) return extracted;
-          }
-
-          final content = utf8.decode(bytes, allowMalformed: true);
-          if (content.length > 50) {
-            final chunks = _chunkContent(content);
-            return ExtractionResult(
-              text: content,
-              extractionMethod: 'file_read',
-              pageCount: chunks.isNotEmpty ? chunks.length : null,
-              chunks: chunks,
-            );
-          }
-        } catch (e) {
-          _logger.w('Failed to read file: $e');
-        }
-      }
+      return _extractFromFileUri(rawContent.substring(7));
     }
 
+    // Pasted / inline text: chunk it directly. (`file://` inputs never
+    // reach here any more — they are fully handled, success or explicit
+    // error, by [_extractFromFileUri] (#1305).)
     final split = _splitFallbackText(rawContent);
     final heading = _detectHeading(rawContent);
-    final extractionMethod = rawContent.startsWith('file://')
-        ? 'pdf_file_fallback'
-        : 'pdf_text_direct';
     if (split.isNotEmpty) {
       // Preserve the historical single-chunk shape (page range + heading)
       // when the content fits in one chunk.
@@ -416,15 +495,283 @@ class DocumentExtractor {
           : split;
       return ExtractionResult(
         text: rawContent,
-        extractionMethod: extractionMethod,
+        extractionMethod: 'pdf_text_direct',
         pageCount: chunks.length > 1 ? chunks.length : null,
         chunks: chunks,
       );
     }
     return ExtractionResult(
       text: rawContent,
-      extractionMethod: extractionMethod,
+      extractionMethod: 'pdf_text_direct',
     );
+  }
+
+  /// Handles a `file://` document input end-to-end. Every outcome is an
+  /// explicit success with real extracted text or an explicit error —
+  /// the `file://` path itself is never returned as content (#1305), a
+  /// failed PDF never degrades into UTF-8-decoded binary garbage (#1304),
+  /// and oversized files are rejected from their metadata length before
+  /// a single byte is read (#1514).
+  Future<ExtractionResult> _extractFromFileUri(String filePath) async {
+    final file = File(filePath);
+    if (!file.existsSync()) {
+      _logger.w('Document file not found: $filePath');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_not_found',
+        errorMessage: 'The selected file could not be found. It may have '
+            'been moved or deleted; please choose it again.',
+      );
+    }
+
+    // Byte ceiling from metadata, before any read (#1514).
+    final int fileLength;
+    try {
+      fileLength = file.lengthSync();
+    } catch (e) {
+      _logger.w('Failed to stat document file $filePath: $e');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_read_error',
+        errorMessage: 'The selected file could not be read: $e',
+      );
+    }
+    if (fileLength > maxBytesPerSource) {
+      _logger.w(
+        'Document file too large: $filePath is $fileLength bytes '
+        '(limit $maxBytesPerSource); rejecting before read',
+      );
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_too_large',
+        errorMessage: 'This file is too large to ingest '
+            '($fileLength bytes; limit $maxBytesPerSource bytes). '
+            'Please choose a smaller file.',
+      );
+    }
+
+    final Uint8List bytes;
+    try {
+      bytes = file.readAsBytesSync();
+    } catch (e) {
+      _logger.w('Failed to read document file $filePath: $e');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_read_error',
+        errorMessage: 'The selected file could not be read: $e',
+      );
+    }
+
+    final extension = _extensionOf(filePath);
+    final isZip = bytes.length >= 4 &&
+        bytes[0] == 0x50 &&
+        bytes[1] == 0x4B &&
+        bytes[2] == 0x03 &&
+        bytes[3] == 0x04;
+    final isPdfMagic = bytes.length >= 4 &&
+        bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46; // "%PDF"
+
+    if (isZip) {
+      try {
+        final (text, figures) = _extractFromZip(bytes, extension);
+        if (text.isNotEmpty) {
+          final chunks = _chunkContent(text);
+          return ExtractionResult(
+            text: stripImagePlaceholders(text),
+            extractionMethod: '${extension}_parsed',
+            pageCount: chunks.isNotEmpty ? chunks.length : null,
+            chunks: chunks,
+            figures: figures,
+          );
+        }
+        // No readable text came out of the archive parser: an explicit
+        // error, never a UTF-8 decode of the ZIP bytes themselves (#1304).
+        _logger.w(
+          'No text extracted from $extension archive at $filePath',
+        );
+        return ExtractionResult(
+          text: '',
+          extractionMethod: '${extension}_no_text',
+          errorMessage: 'No readable text could be extracted from this '
+              '$extension file. It may be empty, corrupted, or use an '
+              'unsupported internal format.',
+          figures: figures,
+        );
+      } catch (e) {
+        _logger.w('Failed to parse $extension archive: $e');
+        return ExtractionResult(
+          text: '',
+          extractionMethod: '${extension}_parse_failed',
+          errorMessage: 'Failed to extract text from $extension file: $e',
+        );
+      }
+    }
+
+    if (extension == 'pdf' || isPdfMagic) {
+      // Propagate the PDF extractor's verdict (#1304): a scanned /
+      // image-only PDF surfaces its "needs OCR" failure as an error
+      // result instead of falling through to a binary-artifact decode.
+      final pdfResult = await _pdfExtractor.extractFromFile(filePath);
+      return pdfResult.fold(
+        (data) {
+          if (data.text.isNotEmpty) {
+            final chunks = _chunkContent(data.text);
+            return ExtractionResult(
+              text: data.text,
+              extractionMethod: data.extractionMethod,
+              pageCount: data.pageCount,
+              chunks: chunks,
+              figures: figuresFromPdfImages(data.images),
+            );
+          }
+          if (data.extractionMethod == 'file_not_found') {
+            return ExtractionResult(
+              text: '',
+              extractionMethod: 'file_not_found',
+              errorMessage: 'The selected file could not be found. It may '
+                  'have been moved or deleted; please choose it again.',
+            );
+          }
+          _logger.w(
+            'PDF extraction produced no text ($filePath); refusing to '
+            'persist an empty/binary fallback',
+          );
+          return ExtractionResult(
+            text: '',
+            extractionMethod: 'pdf_no_text',
+            errorMessage: 'No extractable text was found in this PDF. '
+                'It may be a scanned document; OCR is not available.',
+          );
+        },
+        (error) {
+          _logger.w('PDF extraction failed for $filePath: $error');
+          return ExtractionResult(
+            text: '',
+            extractionMethod: 'pdf_extract_failed',
+            errorMessage: 'Could not extract readable text from this PDF '
+                '($error). If this is a scanned document, OCR is not '
+                'available; try a PDF with a text layer.',
+          );
+        },
+      );
+    }
+
+    if (extension == 'rtf') {
+      final content = utf8.decode(bytes, allowMalformed: true);
+      final text = _extractRtf(content);
+      if (text.isNotEmpty) {
+        final chunks = _chunkContent(text);
+        return ExtractionResult(
+          text: text,
+          extractionMethod: 'rtf_parsed',
+          pageCount: chunks.isNotEmpty ? chunks.length : null,
+          chunks: chunks,
+        );
+      }
+      _logger.w('RTF file produced no text: $filePath');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'rtf_no_text',
+        errorMessage: 'No readable text could be extracted from this '
+            'rich-text file.',
+      );
+    }
+
+    if (_textFileExtensions.contains(extension)) {
+      // Plausibly-text files only (#1304), at any length (#1305): a short
+      // text file returns its actual content, never its path.
+      if (bytes.isEmpty) {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_empty',
+          errorMessage: 'The selected file is empty.',
+        );
+      }
+      if (!_looksLikeTextBytes(bytes)) {
+        _logger.w(
+          'Refusing to ingest binary-looking content as text: $filePath',
+        );
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_binary',
+          errorMessage: 'This file looks like binary data, not text, and '
+              'cannot be ingested as a document.',
+        );
+      }
+      final content = utf8.decode(bytes, allowMalformed: true);
+      if (content.trim().isEmpty) {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_empty',
+          errorMessage: 'The selected file contains no readable text.',
+        );
+      }
+      final chunks = _chunkContent(content);
+      return ExtractionResult(
+        text: content,
+        extractionMethod: 'file_read',
+        pageCount: chunks.isNotEmpty ? chunks.length : null,
+        chunks: chunks,
+      );
+    }
+
+    _logger.w(
+      'Unsupported document file type ".$extension" at $filePath; '
+      'refusing binary fallback decode',
+    );
+    return ExtractionResult(
+      text: '',
+      extractionMethod: 'file_unsupported_type',
+      errorMessage: extension.isEmpty
+          ? 'This file type cannot be ingested. Please choose a PDF, '
+              'office document, or text file.'
+          : '".${extension.toUpperCase()}" files cannot be ingested. '
+              'Please choose a PDF, office document, or text file.',
+    );
+  }
+
+  /// Lower-cased extension of [path]'s final segment, or `''` when the
+  /// file name has no extension. Dots in directory names are ignored.
+  static String _extensionOf(String path) {
+    final slash = path.lastIndexOf('/');
+    final name = slash >= 0 ? path.substring(slash + 1) : path;
+    final dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length - 1) return '';
+    return name.substring(dot + 1).normalized;
+  }
+
+  /// Binary sniff for the `file_read` path (#1304): known binary magics
+  /// (PDF/ZIP/PNG/JPEG) are rejected outright, as is any sample containing
+  /// NUL bytes or more than 5% control characters. High bytes are allowed
+  /// (UTF-8 text in any language).
+  static bool _looksLikeTextBytes(Uint8List bytes) {
+    if (bytes.isEmpty) return false;
+    bool startsWith(List<int> magic) {
+      if (bytes.length < magic.length) return false;
+      for (var i = 0; i < magic.length; i++) {
+        if (bytes[i] != magic[i]) return false;
+      }
+      return true;
+    }
+
+    if (startsWith(const [0x25, 0x50, 0x44, 0x46])) return false; // %PDF
+    if (startsWith(const [0x50, 0x4B, 0x03, 0x04])) return false; // ZIP
+    if (startsWith(const [0x89, 0x50, 0x4E, 0x47])) return false; // PNG
+    if (startsWith(const [0xFF, 0xD8, 0xFF])) return false; // JPEG
+
+    final sampleEnd = bytes.length < 8192 ? bytes.length : 8192;
+    var control = 0;
+    for (var i = 0; i < sampleEnd; i++) {
+      final b = bytes[i];
+      if (b == 0) return false;
+      if ((b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D) || b == 0x7F) {
+        control++;
+      }
+    }
+    return control * 20 <= sampleEnd;
   }
 
   /// Splits pasted/plain-document text into chunks of at most

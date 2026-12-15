@@ -69,6 +69,44 @@ class ConfigurablePdfExtractor extends PdfExtractor {
       Result.success(result);
 }
 
+/// PDF extractor fake that fails the way the real one does for a
+/// scanned/image-only PDF (`no_text_found`, needs OCR) and counts
+/// invocations so tests can prove a file was rejected before the
+/// extractor was ever reached (#1514).
+class FailingPdfExtractor extends PdfExtractor {
+  int callCount = 0;
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
+    callCount++;
+    return Result.failure(
+      'no_text_found: no extractable text; OCR not available',
+    );
+  }
+}
+
+/// Parses PNG chunks into (type, data) pairs for structural assertions.
+List<(String, Uint8List)> parsePngChunks(Uint8List png) {
+  const signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+  expect(png.length, greaterThan(signature.length));
+  expect(png.sublist(0, 8), signature);
+  final chunks = <(String, Uint8List)>[];
+  var offset = 8;
+  while (offset + 8 <= png.length) {
+    final length = (png[offset] << 24) |
+        (png[offset + 1] << 16) |
+        (png[offset + 2] << 8) |
+        png[offset + 3];
+    final type = String.fromCharCodes(png.sublist(offset + 4, offset + 8));
+    final data =
+        png.sublist(offset + 8, offset + 8 + length);
+    chunks.add((type, Uint8List.fromList(data)));
+    offset += 12 + length;
+    if (type == 'IEND') break;
+  }
+  return chunks;
+}
+
 class FakeTranscriptionExtractor extends TranscriptionExtractor {
   FakeTranscriptionExtractor() : super(modelId: 'm', localeName: 'en');
 
@@ -793,7 +831,11 @@ void main() {
       expect(figures[0].hasBytes, isTrue);
     });
 
-    test('defaults to image/png for unknown filter', () {
+    test('marks undimensioned Flate samples as non-renderable octet-stream '
+        '(#1635)', () {
+      // Raw decoded samples without geometry cannot be wrapped in a PNG,
+      // so they must never be labelled image/png: the MIME type has to
+      // match the actual byte format.
       final images = [
         PdfPageImage(
           pageNumber: 3,
@@ -802,8 +844,72 @@ void main() {
         ),
       ];
       final figures = DocumentExtractor.figuresFromPdfImages(images);
-      expect(figures[0].mimeType, 'image/png');
+      expect(figures[0].mimeType, 'application/octet-stream');
+      expect(figures[0].bytes, [1, 2, 3]);
       expect(figures[0].pageNumber, 3);
+    });
+
+    test('wraps Flate samples with dimensions into a real PNG (#1635)', () {
+      // 2x2 RGB, 8 bits/component: red, green / blue, white.
+      final pixels = Uint8List.fromList([
+        255, 0, 0, 0, 255, 0, //
+        0, 0, 255, 255, 255, 255,
+      ]);
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: pixels,
+          width: 2,
+          height: 2,
+          bitsPerComponent: 8,
+          colorSpace: 'DeviceRGB',
+          filter: 'FlateDecode',
+          name: 'chart',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures, hasLength(1));
+      expect(figures[0].mimeType, 'image/png');
+
+      final chunks = parsePngChunks(figures[0].bytes);
+      expect(chunks.map((c) => c.$1), ['IHDR', 'IDAT', 'IEND']);
+      final ihdr = chunks[0].$2;
+      int be32(int i) =>
+          (ihdr[i] << 24) | (ihdr[i + 1] << 16) | (ihdr[i + 2] << 8) | ihdr[i + 3];
+      expect(be32(0), 2, reason: 'IHDR width');
+      expect(be32(4), 2, reason: 'IHDR height');
+      expect(ihdr[8], 8, reason: 'IHDR bit depth');
+      expect(ihdr[9], 2, reason: 'IHDR color type (truecolor)');
+
+      final idat = chunks.firstWhere((c) => c.$1 == 'IDAT').$2;
+      final inflated = ZLibDecoder().decodeBytes(idat);
+      expect(inflated, [
+        0, 255, 0, 0, 0, 255, 0, // row 0: filter byte + red, green
+        0, 0, 0, 255, 255, 255, 255, // row 1: filter byte + blue, white
+      ]);
+    });
+
+    test('maps CCITT filter to octet-stream, never image/tiff (#1635)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          filter: 'CCITTFaxDecode',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures[0].mimeType, 'application/octet-stream');
+    });
+
+    test('skips figures above the byte ceiling (#1514)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List(DocumentExtractor.maxFigureBytes + 1),
+          filter: 'DCTDecode',
+        ),
+      ];
+      expect(DocumentExtractor.figuresFromPdfImages(images), isEmpty);
     });
 
     test('uses empty caption when image name is null', () {
@@ -935,7 +1041,13 @@ void main() {
           ),
           PdfPageImage(
             pageNumber: 2,
-            bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            // Real decoded samples (2x1 RGB), not PNG-magic bytes: the
+            // extractor must wrap them into an actual PNG container (#1635).
+            bytes: Uint8List.fromList([255, 0, 0, 0, 255, 0]),
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            colorSpace: 'DeviceRGB',
             filter: 'FlateDecode',
             name: 'Figure 2: Diagram',
           ),
@@ -965,10 +1077,17 @@ void main() {
 
         expect(result.isError, isFalse);
         expect(result.figures.length, 2);
-      expect(result.figures[0].pageNumber, 1);
-      expect(result.figures[0].mimeType, 'image/jpeg');
+        expect(result.figures[0].pageNumber, 1);
+        expect(result.figures[0].mimeType, 'image/jpeg');
+        expect(result.figures[0].bytes, jpegBytes);
         expect(result.figures[1].pageNumber, 2);
+        // The FlateDecode samples were re-wrapped into a real PNG (#1635):
+        // the bytes start with the PNG signature, not the raw samples.
         expect(result.figures[1].mimeType, 'image/png');
+        expect(
+          result.figures[1].bytes.sublist(0, 4),
+          [0x89, 0x50, 0x4E, 0x47],
+        );
       } finally {
         await dir.delete(recursive: true);
       }
@@ -1642,6 +1761,213 @@ void main() {
           chunk.text.length,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
         );
+      }
+    });
+  });
+
+  // --- #1304/#1305/#1514: the file:// branch must never persist binary
+  // garbage or the path itself, and must reject oversized files before
+  // reading them. ---
+  group('DocumentExtractor file branch guards (#1304, #1305, #1514)', () {
+    DocumentExtractor extractorWithPdf(PdfExtractor pdfExtractor) {
+      return DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: pdfExtractor,
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+    }
+
+    Future<Directory> tempDir(String prefix) =>
+        Directory.systemTemp.createTemp(prefix);
+
+    test('missing file yields an error, never its path as content (#1305)',
+        () async {
+      final dir = await tempDir('sk_missing_1305');
+      try {
+        final missingPath = '${dir.path}/no_such_file.pdf';
+        final extractor = extractorWithPdf(FailingPdfExtractor());
+        final result = await extractor.extractText(
+          rawContent: 'file://$missingPath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_not_found');
+        expect(result.text, isEmpty);
+        expect(result.text, isNot(contains(missingPath)));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('unreadable file (directory) yields an error, not its path (#1305)',
+        () async {
+      final dir = await tempDir('sk_unreadable_1305');
+      try {
+        final extractor = extractorWithPdf(FailingPdfExtractor());
+        // A directory "exists" but cannot be read/stat-ed as a file.
+        final result = await extractor.extractText(
+          rawContent: 'file://${dir.path}',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.text, isNot(contains(dir.path)));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('short (10-char) text file yields its text, not its path (#1305)',
+        () async {
+      final dir = await tempDir('sk_short_1305');
+      try {
+        final path = '${dir.path}/notes.txt';
+        await File(path).writeAsString('Short text'); // exactly 10 chars
+        final extractor = extractorWithPdf(FailingPdfExtractor());
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.extractionMethod, 'file_read');
+        expect(result.text, 'Short text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('scanned-PDF failure surfaces the needs-OCR error (#1304)',
+        () async {
+      final dir = await tempDir('sk_scanned_1304');
+      try {
+        final path = '${dir.path}/scan.pdf';
+        await File(path).writeAsBytes([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]);
+        final failing = FailingPdfExtractor();
+        final extractor = extractorWithPdf(failing);
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'pdf_extract_failed');
+        expect(result.errorMessage, contains('OCR'));
+        expect(result.text, isEmpty);
+        expect(failing.callCount, 1);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('PDF success with empty text is an OCR error, not binary (#1304)',
+        () async {
+      final dir = await tempDir('sk_empty_pdf_1304');
+      try {
+        final path = '${dir.path}/doc.pdf';
+        await File(path).writeAsBytes([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]);
+        // FakePdfExtractor succeeds with empty text (extractionMethod
+        // 'fake_pdf'): the extractor must convert it to an error.
+        final extractor = extractorWithPdf(FakePdfExtractor());
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'pdf_no_text');
+        expect(result.errorMessage, contains('OCR'));
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('ZIP archive yielding no text is an error, never decoded (#1304)',
+        () async {
+      final dir = await tempDir('sk_zip_no_text_1304');
+      try {
+        // A DOCX whose document.xml is empty yields ('', []) from the
+        // ZIP parser; previously the raw ZIP bytes were UTF-8-decoded.
+        final archive = Archive()
+          ..addFile(ArchiveFile('word/document.xml', 0, <int>[]));
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/empty.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = extractorWithPdf(FakePdfExtractor());
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'docx_no_text');
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('binary content in a .txt file is rejected, not decoded (#1304)',
+        () async {
+      final dir = await tempDir('sk_binary_1304');
+      try {
+        final path = '${dir.path}/notes.txt';
+        // NUL-laden binary garbage masquerading as text (no PDF magic, so
+        // the text-file sniff — not the PDF branch — must reject it).
+        await File(path).writeAsBytes([
+          0x01, 0x02, 0x03, 0x00, 0xFF, 0xFE, 0x00, 0x07,
+          ...List<int>.filled(80, 0x00),
+        ]);
+        final extractor = extractorWithPdf(FakePdfExtractor());
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_binary');
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('oversized file is rejected before any read (#1514)', () async {
+      final dir = await tempDir('sk_oversized_1514');
+      try {
+        final path = '${dir.path}/huge.pdf';
+        final file = File(path)..createSync();
+        // Sparse: logical size above the cap without writing 50 MB.
+        final raf = file.openSync(mode: FileMode.write);
+        raf.truncateSync(DocumentExtractor.maxBytesPerSource + 1);
+        raf.closeSync();
+        expect(file.lengthSync(), DocumentExtractor.maxBytesPerSource + 1);
+
+        final counting = FailingPdfExtractor();
+        final extractor = extractorWithPdf(counting);
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('too large'));
+        expect(result.text, isEmpty);
+        // The PDF extractor (and therefore the file read feeding it)
+        // was never reached: rejection happened from metadata alone.
+        expect(counting.callCount, 0);
+      } finally {
+        await dir.delete(recursive: true);
       }
     });
   });
