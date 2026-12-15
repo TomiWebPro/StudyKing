@@ -60,6 +60,38 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   }
 
   @override
+  Future<Result<double>> getAverageAdherenceForPlan(
+      String studentId, String planId) async {
+    if (failOnGetAverage) return Result.failure('adherence avg read failed');
+    final metrics = _storage
+        .where((m) =>
+            m.studentId == studentId &&
+            PlanAdherenceRepository.matchesPlan(m, planId))
+        .toList();
+    if (metrics.isEmpty) return Result.success(0.0);
+    return Result.success(metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length);
+  }
+
+  @override
+  Future<Result<int>> getConsecutiveLowAdherenceDaysForPlan(
+      String studentId, String planId, {double threshold = 0.5}) async {
+    final metrics = _storage
+        .where((m) =>
+            m.studentId == studentId &&
+            PlanAdherenceRepository.matchesPlan(m, planId))
+        .toList();
+    int consecutive = 0;
+    for (final metric in metrics) {
+      if (metric.adherenceScore < threshold) {
+        consecutive++;
+      } else {
+        break;
+      }
+    }
+    return Result.success(consecutive);
+  }
+
+  @override
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async {
     return Result.success(_storage.where((m) => m.studentId == studentId).toList());
   }
@@ -207,6 +239,54 @@ void main() {
         expect(result.data!.consecutiveLowDays, 7);
         expect(result.data!.requiresRegeneration, true);
         expect(result.data!.requiresEscalation, true);
+      });
+
+      test('checkAdherence ignores another plan low days (#1800)', () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          planId: 'plan-a',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 0, totalMinutes: 0, newTopics: 0,
+            reviewTopics: 0, estimatedCoverage: 0.0, focusAreas: [],
+          ),
+          recommendations: const [],
+        );
+        // Abandoned plan: three low days that would force regeneration
+        // if blended into the active plan's streak/average.
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'old_low_$i',
+            studentId: 'student-1',
+            planId: 'plan-b',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.2,
+          ));
+        }
+        // Active plan: two good days.
+        await adherenceRepo.create(PlanAdherenceModel(
+          id: 'new_1',
+          studentId: 'student-1',
+          planId: 'plan-a',
+          date: DateTime.now(),
+          adherenceScore: 0.9,
+        ));
+        await adherenceRepo.create(PlanAdherenceModel(
+          id: 'new_2',
+          studentId: 'student-1',
+          planId: 'plan-a',
+          date: DateTime.now().subtract(const Duration(days: 1)),
+          adherenceScore: 0.8,
+        ));
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.consecutiveLowDays, 0);
+        expect(result.data!.averageAdherence, closeTo(0.85, 0.001));
+        expect(result.data!.missedMinutes, 0);
+        expect(result.data!.requiresRegeneration, false);
       });
 
       test('missedMinutes is the actual shortfall for partial adherence '

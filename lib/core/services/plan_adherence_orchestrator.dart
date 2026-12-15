@@ -1,7 +1,9 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import '../utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -51,6 +53,7 @@ class PlanAdherenceOrchestrator {
 
   PlanAdherenceRepository get adherenceRepository => _adherenceRepository;
   final PlanRepository _planRepository;
+  final PlanContextRepository _planContextRepository;
   final PersonalLearningPlanService _planService;
   final StudentIdService? _studentIdService;
   AppLocalizations? _l10n;
@@ -58,15 +61,76 @@ class PlanAdherenceOrchestrator {
   PlanAdherenceOrchestrator({
     PlanAdherenceRepository? adherenceRepository,
     PlanRepository? planRepository,
+    PlanContextRepository? planContextRepository,
     PersonalLearningPlanService? planService,
     MasteryGraphService? masteryService,
     AppLocalizations? l10n,
     StudentIdService? studentIdService,
   })  : _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _planRepository = planRepository ?? PlanRepository(),
+        _planContextRepository = planContextRepository ?? PlanContextRepository(),
         _planService = planService ?? PersonalLearningPlanService(l10n: l10n),
         _studentIdService = studentIdService,
         _l10n = l10n;
+
+  /// Active plan id for [studentId] from the persisted plan-context
+  /// pointer, falling back to the loaded plan's id. Null when no plan
+  /// is active — callers then use the student-wide (legacy) reads.
+  /// Resolution failures are logged and fall through instead of
+  /// failing the adherence read.
+  Future<String?> _resolveActivePlanId(String studentId) async {
+    try {
+      await _planContextRepository.init();
+      final activeResult =
+          await _planContextRepository.getActivePlanId(studentId);
+      final activeId = activeResult.data;
+      if (activeResult.isSuccess &&
+          activeId != null &&
+          activeId.isNotEmpty) {
+        return activeId;
+      }
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from plan context', e);
+    }
+    try {
+      final planResult = await _planRepository.loadPlan(studentId);
+      final planId = planResult.data?.planId;
+      if (planId != null && planId.isNotEmpty) return planId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from loaded plan', e);
+    }
+    return null;
+  }
+
+  // Plan-scoped adherence reads (#1800): when [planId] is null these
+  // delegate to the student-wide repository methods unchanged.
+  Future<Result<List<PlanAdherenceModel>>> _recordsForPlan(
+      String studentId, String? planId) {
+    return planId != null
+        ? _adherenceRepository.getByPlan(studentId, planId)
+        : _adherenceRepository.getByStudent(studentId);
+  }
+
+  Future<Result<double>> _averageForPlan(
+      String studentId, String? planId) {
+    return planId != null
+        ? _adherenceRepository.getAverageAdherenceForPlan(studentId, planId)
+        : _adherenceRepository.getAverageAdherence(studentId);
+  }
+
+  Future<Result<int>> _lowDaysForPlan(String studentId, String? planId) {
+    return planId != null
+        ? _adherenceRepository.getConsecutiveLowAdherenceDaysForPlan(
+            studentId, planId)
+        : _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+  }
+
+  Future<Result<List<PlanAdherenceModel>>> _weeklyForPlan(
+      String studentId, String? planId) {
+    return planId != null
+        ? _adherenceRepository.getWeeklyForPlan(studentId, planId)
+        : _adherenceRepository.getWeekly(studentId);
+  }
 
   /// Updates the [AppLocalizations] used for adherence deviation and daily
   /// feedback messages. Called when the app locale changes (see
@@ -94,12 +158,13 @@ class PlanAdherenceOrchestrator {
         return Result.success(absenceDeviation);
       }
 
-      final lowDaysResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
-      final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final lowDaysResult = await _lowDaysForPlan(studentId, planId);
+      final avgAdherenceResult = await _averageForPlan(studentId, planId);
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
       final missedMinutes =
-          await _computeMissedMinutes(studentId, lowDays);
+          await _computeMissedMinutes(studentId, lowDays, planId);
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -150,10 +215,11 @@ class PlanAdherenceOrchestrator {
   /// rest days). Only when a day has no planned-minutes data at all does it
   /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
   /// daily target alone is never used as the missed amount.
-  Future<int> _computeMissedMinutes(String studentId, int lowDays) async {
+  Future<int> _computeMissedMinutes(
+      String studentId, int lowDays, String? planId) async {
     if (lowDays <= 0) return 0;
     try {
-      final recordsResult = await _adherenceRepository.getByStudent(studentId);
+      final recordsResult = await _recordsForPlan(studentId, planId);
       final records = recordsResult.data ?? [];
       if (records.isEmpty) return 0;
 
@@ -280,7 +346,8 @@ class PlanAdherenceOrchestrator {
   Future<Result<Map<String, dynamic>>> getAdherenceReport(String studentId) async {
     try {
       await _adherenceRepository.init();
-      final metricsResult = await _adherenceRepository.getByStudent(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final metricsResult = await _recordsForPlan(studentId, planId);
       final metrics = metricsResult.data ?? [];
       if (metrics.isEmpty) {
         return Result.success({
@@ -293,7 +360,7 @@ class PlanAdherenceOrchestrator {
 
       final avgAdherence = metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length;
       final lowDays = metrics.where((m) => m.adherenceScore < 0.5).length;
-      final weeklyResult = await _adherenceRepository.getWeekly(studentId);
+      final weeklyResult = await _weeklyForPlan(studentId, planId);
       final weekly = weeklyResult.data ?? [];
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
@@ -338,7 +405,8 @@ class PlanAdherenceOrchestrator {
         }
       }
 
-      final todayResult = await _adherenceRepository.getByStudent(studentId);
+      final todayResult =
+          await _adherenceRepository.getByPlan(studentId, plan.planId);
       if (todayResult.isFailure) {
         _logger.w('getDailyAdherenceFeedback failed', todayResult.error);
         return Result.failure(todayResult.error);
@@ -416,7 +484,8 @@ class PlanAdherenceOrchestrator {
         return Result.failure(
             initResult.error ?? 'Failed to init adherence repository');
       }
-      final avgResult = await _adherenceRepository.getAverageAdherence(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final avgResult = await _averageForPlan(studentId, planId);
       if (avgResult.isFailure) {
         _logger.w('_calculateAdjustmentFactor failed to read average '
             'adherence', avgResult.error);

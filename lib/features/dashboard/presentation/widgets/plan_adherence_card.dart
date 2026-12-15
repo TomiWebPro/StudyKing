@@ -11,12 +11,34 @@ class PlanAdherenceCard extends StatelessWidget {
   final double weeklyAdherence;
   final int daysSinceLastActivity;
 
+  /// Adherence-summary extras (#1801), all optional so existing
+  /// callers/tests that only pass the two headline percentages keep
+  /// rendering unchanged. The summary section is shown when any of
+  /// these is supplied (a non-empty [weeklyTrend] counts, even when
+  /// every day scored 0).
+  final int currentStreak;
+  final int bestStreak;
+  final int lowAdherenceDays;
+
+  /// Mean adherence per day for the last 7 days, oldest first.
+  final List<double> weeklyTrend;
+
   const PlanAdherenceCard({
     super.key,
     required this.averageAdherence,
     required this.weeklyAdherence,
     this.daysSinceLastActivity = 0,
+    this.currentStreak = 0,
+    this.bestStreak = 0,
+    this.lowAdherenceDays = 0,
+    this.weeklyTrend = const [],
   });
+
+  bool get _showSummary =>
+      weeklyTrend.isNotEmpty ||
+      currentStreak > 0 ||
+      bestStreak > 0 ||
+      lowAdherenceDays > 0;
 
   @override
   Widget build(BuildContext context) {
@@ -82,6 +104,89 @@ class PlanAdherenceCard extends StatelessWidget {
             ),
           ],
         ),
+        if (_showSummary) ...[
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _buildCountMetric(
+                  context,
+                  l10n.currentStreakLabel,
+                  currentStreak,
+                ),
+              ),
+              Expanded(
+                child: _buildCountMetric(
+                  context,
+                  l10n.bestStreak,
+                  bestStreak,
+                ),
+              ),
+              Expanded(
+                child: _buildCountMetric(
+                  context,
+                  l10n.lowAdherenceDays,
+                  lowAdherenceDays,
+                ),
+              ),
+            ],
+          ),
+          if (weeklyTrend.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              l10n.adherenceWeeklyTrend,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            _buildTrendBars(context, l10n),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCountMetric(BuildContext context, String label, int value) {
+    return Column(
+      children: [
+        Text(value.toString(), style: AppTheme.kpiStyle(context)),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+  }
+
+  Widget _buildTrendBars(BuildContext context, AppLocalizations l10n) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final score in weeklyTrend)
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  height: 6 + 42 * score.clamp(0.0, 1.0),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  decoration: BoxDecoration(
+                    color: score >= 0.5
+                        ? colorScheme.primary
+                        : colorScheme.error,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  formatPercent(
+                    score * 100,
+                    l10n.localeName,
+                    minFractionDigits: 0,
+                    maxFractionDigits: 0,
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }

@@ -2107,6 +2107,14 @@
   "@thisWeek": {
     "description": "Label for current week activity stat"
   },
+  "lowAdherenceDays": "Low Days",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "7-Day Trend",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
   "totalTopics": "Total Topics",
   "@totalTopics": {
     "description": "Label for total topics stat"

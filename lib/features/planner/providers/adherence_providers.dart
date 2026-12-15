@@ -2,7 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
-import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
+import 'planner_providers.dart'
+    show plannerServiceProvider, clockProvider, activePlanIdProvider;
 
 final _logger = const Logger('AdherenceProviders');
 
@@ -38,6 +39,9 @@ class AdherenceSummaryData {
 
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
+  // Recompute when the active plan switches; PlannerService.getAdherenceRecords
+  // already scopes to the active plan, so this only re-binds the summary.
+  ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final recordsResult = await service.getAdherenceRecords();
   if (recordsResult.isFailure) {

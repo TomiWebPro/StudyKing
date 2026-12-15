@@ -138,11 +138,31 @@ final dashboardFocusStatsProvider =
 final dashboardAdherenceDataProvider =
     FutureProvider.family<AdherenceData, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
+  // Recompute when the active plan switches so the card never blends
+  // an abandoned plan's adherence into the active plan's (#1800).
+  final activePlanId = ref.watch(activePlanIdProvider);
   try {
     final adherenceRepo = ref.watch(engagementAdherenceRepoProvider);
-    final avgResult = await adherenceRepo.getAverageAdherence(studentId);
+    // Resolve the persisted active plan when no switch has been
+    // published to activePlanIdProvider yet (cold start on dashboard).
+    String? planId = activePlanId;
+    if (planId == null || planId.isEmpty) {
+      try {
+        final plannerService = ref.watch(plannerServiceProvider);
+        final planResult = await plannerService.loadExistingPlan();
+        final loadedId = planResult.data?.planId;
+        if (loadedId != null && loadedId.isNotEmpty) planId = loadedId;
+      } catch (e) {
+        _dashboardLogger.w('Failed to resolve active plan for dashboard adherence', e);
+      }
+    }
+    final avgResult = planId != null
+        ? await adherenceRepo.getAverageAdherenceForPlan(studentId, planId)
+        : await adherenceRepo.getAverageAdherence(studentId);
     final averageAdherence = avgResult.data ?? 0.0;
-    final weeklyResult = await adherenceRepo.getWeekly(studentId);
+    final weeklyResult = planId != null
+        ? await adherenceRepo.getWeeklyForPlan(studentId, planId)
+        : await adherenceRepo.getWeekly(studentId);
     final weeklyRecords = weeklyResult.data ?? [];
     final weeklyAdherence = weeklyRecords.isEmpty
         ? 0.0

@@ -1157,4 +1157,115 @@ void main() {
       expect(notifService.scheduled, isEmpty);
     });
   });
+  group('student-scoped session queries (#1732)', () {
+    Session seeded(
+      String id,
+      String studentId,
+      DateTime startTime, {
+      int minutes = 60,
+      bool completed = false,
+    }) {
+      return Session(
+        id: id,
+        studentId: studentId,
+        subjectId: 'sub_physics',
+        topicId: 'topic-$id',
+        startTime: startTime,
+        plannedDurationMinutes: minutes,
+        completed: completed,
+        type: SessionType.tutoring,
+        status: completed ? SessionStatus.completed : SessionStatus.planned,
+        tutorMetadata: TutorMetadata(topicTitle: id),
+      );
+    }
+
+    test('scheduled lessons only include the current student', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+          'own-1', seeded('own-1', 'test-student', now.add(const Duration(hours: 1))));
+      await sessionRepo.save(
+          'other-1', seeded('other-1', 'other-student', now.add(const Duration(hours: 2))));
+
+      final lessons = (await service.getScheduledLessons()).data!;
+      expect(lessons.map((s) => s.id), ['own-1']);
+    });
+
+    test('missed lessons only include the current student', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+          'own-missed', seeded('own-missed', 'test-student', now.subtract(const Duration(hours: 3))));
+      await sessionRepo.save(
+          'other-missed', seeded('other-missed', 'other-student', now.subtract(const Duration(hours: 4))));
+
+      final missed = (await service.getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), ['own-missed']);
+    });
+
+    test('dismissAllMissed never completes another student lesson', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+          'own-missed', seeded('own-missed', 'test-student', now.subtract(const Duration(hours: 3))));
+      await sessionRepo.save(
+          'other-missed', seeded('other-missed', 'other-student', now.subtract(const Duration(hours: 3))));
+
+      final result = await service.dismissAllMissed();
+      expect(result.isSuccess, isTrue);
+      expect((await sessionRepo.get('own-missed')).data?.completed, isTrue);
+      expect((await sessionRepo.get('other-missed')).data?.completed, isFalse);
+    });
+
+    test('scheduling conflict ignores another student sessions', () async {
+      final now = DateTime.now();
+      final start = now.add(const Duration(hours: 1));
+      await sessionRepo.save(
+          'other-1', seeded('other-1', 'other-student', start));
+
+      final conflict = await service.hasSchedulingConflict(
+        startTime: start.add(const Duration(minutes: 30)),
+        durationMinutes: 30,
+      );
+      expect(conflict.data, isFalse);
+
+      await sessionRepo.save(
+          'own-1', seeded('own-1', 'test-student', start));
+      final ownConflict = await service.hasSchedulingConflict(
+        startTime: start.add(const Duration(minutes: 30)),
+        durationMinutes: 30,
+      );
+      expect(ownConflict.data, isTrue);
+    });
+
+    test('daily cap ignores another student planned minutes', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final dayStart = DateTime(day.year, day.month, day.day, 9);
+      await sessionRepo.save(
+        'other-booked',
+        seeded('other-booked', 'other-student', dayStart, minutes: 40),
+      );
+
+      final capped = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        dailyCapMinutesProvider: () => 60,
+      );
+
+      // 40min already booked for the OTHER student must not block a
+      // 30min booking under this student's 60min cap.
+      final result = await capped.scheduleLesson(
+        topicId: 'topic-own',
+        topicTitle: 'Own Topic',
+        subjectId: 'sub_physics',
+        scheduledTime: dayStart.add(const Duration(hours: 2)),
+        durationMinutes: 30,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+    });
+  });
+
 }

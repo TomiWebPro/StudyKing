@@ -260,6 +260,102 @@ void main() {
       });
     });
 
+    group('plan-scoped queries (#1800)', () {
+      test('getByPlan returns only the requested plan plus legacy rows', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a', adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b', adherenceScore: 0.1));
+        await repository.create(createTestAdherence(
+          id: 'legacy', studentId: 's1', adherenceScore: 0.5));
+        await repository.create(createTestAdherence(
+          id: 'other-student', studentId: 's2', planId: 'plan-a',
+          adherenceScore: 0.9));
+
+        final result = await repository.getByPlan('s1', 'plan-a');
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((m) => m.id).toSet(),
+            containsAll(<String>['a1', 'legacy']));
+        expect(result.data!.map((m) => m.id), isNot(contains('b1')));
+        expect(result.data!.map((m) => m.id), isNot(contains('other-student')));
+      });
+
+      test('getAverageAdherenceForPlan does not blend two plans', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a', adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', planId: 'plan-a', adherenceScore: 0.7));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b', adherenceScore: 0.1));
+        await repository.create(createTestAdherence(
+          id: 'legacy', studentId: 's1', adherenceScore: 0.5));
+
+        // Active plan + legacy: (0.9 + 0.7 + 0.5) / 3, not the
+        // student-wide blend (2.2 / 4 = 0.55).
+        expect((await repository.getAverageAdherenceForPlan('s1', 'plan-a')).data,
+            closeTo(0.7, 0.001));
+        expect((await repository.getAverageAdherenceForPlan('s1', 'plan-b')).data,
+            closeTo(0.3, 0.001));
+      });
+
+      test('getConsecutiveLowAdherenceDaysForPlan ignores other plan low days',
+          () async {
+        // Fake clock is fixed at 2024-06-03.
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'b2', studentId: 's1', planId: 'plan-b',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.3));
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.8));
+
+        expect(
+          (await repository.getConsecutiveLowAdherenceDaysForPlan(
+                  's1', 'plan-a'))
+              .data,
+          0,
+        );
+        expect(
+          (await repository.getConsecutiveLowAdherenceDaysForPlan(
+                  's1', 'plan-b'))
+              .data,
+          2,
+        );
+      });
+
+      test('getWeeklyForPlan returns only the requested plan this week',
+          () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a',
+          date: DateTime.now().subtract(const Duration(days: 2))));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b',
+          date: DateTime.now().subtract(const Duration(days: 2))));
+        await repository.create(createTestAdherence(
+          id: 'a-old', studentId: 's1', planId: 'plan-a',
+          date: DateTime.now().subtract(const Duration(days: 10))));
+
+        final result = await repository.getWeeklyForPlan('s1', 'plan-a');
+        expect(result.data!.map((m) => m.id), ['a1']);
+      });
+
+      test('student-wide reads stay unscoped for export/backup', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a', adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b', adherenceScore: 0.1));
+
+        expect((await repository.getByStudent('s1')).data, hasLength(2));
+        expect((await repository.getAverageAdherence('s1')).data,
+            closeTo(0.5, 0.001));
+      });
+    });
+
     group('getConsecutiveLowAdherenceDays', () {
       test('counts consecutive low adherence days', () async {
         await repository.create(createTestAdherence(

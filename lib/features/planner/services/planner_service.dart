@@ -170,7 +170,9 @@ class PlannerService {
   /// are excluded: their actual minutes count separately and must not be
   /// double-counted against the cap.
   Future<int> _plannedMinutesOn(DateTime day, {String? excludeSessionId}) async {
-    final result = await sessionRepo.getAll();
+    // Student-scoped (#1732): another student's booked lessons in the
+    // shared box must never eat into this student's daily cap.
+    final result = await sessionRepo.getByStudent(studentId);
     if (result.isFailure) {
       _logger.w(
         'Failed to load sessions while checking planned minutes for ${day.dateOnly}',
@@ -1026,7 +1028,7 @@ class PlannerService {
   Future<Result<List<Session>>> getScheduledLessons() async {
     try {
       await sessionRepo.init();
-      final result = await sessionRepo.getAll();
+      final result = await sessionRepo.getByStudent(studentId);
       if (result.isFailure) return Result.success([]);
       final now = DateTime.now();
       final lessons = result.data!
@@ -1046,7 +1048,7 @@ class PlannerService {
   Future<Result<List<Session>>> getMissedLessons() async {
     try {
       await sessionRepo.init();
-      final result = await sessionRepo.getAll();
+      final result = await sessionRepo.getByStudent(studentId);
       if (result.isFailure) return Result.success([]);
       final now = DateTime.now();
       final lessons = result.data!
@@ -1070,6 +1072,16 @@ class PlannerService {
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
       for (final session in missed) {
+        // Defence in depth (#1732): re-verify ownership immediately
+        // before mutating, so a stale/unscoped list can never
+        // complete another student's lesson.
+        if (session.studentId != studentId) {
+          _logger.w(
+            'dismissAllMissed skipped lesson ${session.id} owned by '
+            'another student',
+          );
+          continue;
+        }
         final dismissed = session.copyWith(completed: true);
         final saveResult = await sessionRepo.save(dismissed.id, dismissed);
         if (saveResult.isFailure) {
@@ -1191,7 +1203,7 @@ class PlannerService {
   }) async {
     try {
       await sessionRepo.init();
-      final result = await sessionRepo.getAll();
+      final result = await sessionRepo.getByStudent(studentId);
       if (result.isFailure) return Result.success(false);
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
@@ -1212,11 +1224,43 @@ class PlannerService {
     }
   }
 
+  /// The active plan's id, or null when no plan is active (student-wide
+  /// legacy read). Resolution failures fall through to the next source
+  /// instead of failing the adherence read: a broken plan-context box
+  /// must not blank the dashboard.
+  Future<String?> _resolveActivePlanId() async {
+    try {
+      final activeResult = await getActivePlanId();
+      final activeId = activeResult.data;
+      if (activeId != null && activeId.isNotEmpty) return activeId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from plan context', e);
+    }
+    try {
+      final planResult = await loadExistingPlan();
+      final planId = planResult.data?.planId;
+      if (planId != null && planId.isNotEmpty) return planId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from existing plan', e);
+    }
+    return null;
+  }
+
+  /// Adherence records for the active plan only (#1800), plus legacy
+  /// rows with no plan id. Falls back to the student-wide read when no
+  /// plan is active so pre-plan histories stay visible.
+  Future<Result<List<PlanAdherenceModel>>> _scopedAdherenceRecords() async {
+    final planId = await _resolveActivePlanId();
+    if (planId != null) {
+      return adherenceRepo.getByPlan(studentId, planId);
+    }
+    return adherenceRepo.getByStudent(studentId);
+  }
+
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
     try {
       await adherenceRepo.init();
-      final result = await adherenceRepo.getByStudent(studentId);
-      return result;
+      return await _scopedAdherenceRecords();
     } catch (e) {
       _logger.w('getAdherenceRecords failed', e);
       return Result.failure(e.toString());
@@ -1226,7 +1270,16 @@ class PlannerService {
   Future<Result<Map<String, int>>> getAdherenceMetrics() async {
     try {
       await adherenceRepo.init();
-      final recordsResult = await adherenceRepo.getByStudent(studentId);
+      final recordsResult = await _scopedAdherenceRecords();
+      if (recordsResult.isFailure) {
+        _logger.w(
+          'getAdherenceMetrics failed to read adherence records',
+          recordsResult.error,
+        );
+        return Result.failure(
+          recordsResult.error ?? 'Failed to read adherence records',
+        );
+      }
       final records = recordsResult.data ?? [];
       final now = DateTime.now();
       final todayStart = now.dateOnly;
