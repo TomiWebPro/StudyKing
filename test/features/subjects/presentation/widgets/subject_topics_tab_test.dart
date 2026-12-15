@@ -136,6 +136,7 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 
 class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   final Map<String, TopicDependency> _storage = {};
+  bool getAllReturnsFailure = false;
 
   void seed(TopicDependency dep) => _storage[dep.topicId] = dep;
   TopicDependency? stored(String topicId) => _storage[topicId];
@@ -159,6 +160,7 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
 
   @override
   Future<Result<List<TopicDependency>>> getAllDependencies() async {
+    if (getAllReturnsFailure) return Result.failure('dependencies box broken');
     return Result.success(_storage.values.toList());
   }
 }
@@ -824,6 +826,62 @@ void main() {
       expect(fakeDepRepo.stored('t-1')?.prerequisites, contains('t-2'));
       expect(fakeDepRepo.stored('t-2')?.downstreamTopics, contains('t-1'));
       expect(fakeDepRepo.hasRow('t-3'), isFalse);
+    });
+
+    testWidgets(
+        'failed dependency read blocks dialog save and leaves stored row unchanged (#1775)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      final stored = TopicDependency(
+        topicId: 't-1',
+        prerequisites: const ['t-2'],
+        downstreamTopics: const ['t-2'],
+        syllabusWeight: 2.5,
+        dependencyWeights: const {'t-2': 0.7},
+        estimatedQuestions: 42,
+        estimatedMinutes: 99,
+        masteryThreshold: 0.6,
+        isRequired: false,
+      );
+      fakeDepRepo.seed(stored);
+      fakeDepRepo.getAllReturnsFailure = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // Error surfaced and the pre-existing row was not overwritten with
+      // dialog defaults.
+      expect(find.textContaining('Failed to update dependencies'),
+          findsWidgets);
+      expect(fakeDepRepo.stored('t-1'), same(stored));
+      expect(fakeDepRepo.stored('t-1')?.estimatedQuestions, 42);
+      expect(fakeDepRepo.stored('t-1')?.prerequisites, ['t-2']);
     });
   });
 }

@@ -151,6 +151,7 @@ Widget _buildTestApp() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -164,6 +165,7 @@ Widget _buildTestAppMinimal() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubjectMinimal,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -178,6 +180,7 @@ Widget _buildTestAppWithObserver(TestNavigatorObserver observer) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -192,6 +195,7 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
       home: SubjectDetailScreen(
         sessionRepository: sessionRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -206,6 +210,7 @@ Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
       home: SubjectDetailScreen(
         sourceRepository: sourceRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -222,6 +227,7 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -335,6 +341,7 @@ void main() {
               sessionRepository: _FakeSessionRepository([
                 _session(id: 's1', subjectId: 'test-id'),
               ]),
+              fixedStudentId: 'student-1',
             ),
           ),
         ),
