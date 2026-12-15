@@ -4179,6 +4179,10 @@
   "@regeneratePlan": {
     "description": "Button label to regenerate study plan"
   },
+  "regeneratePlanConfirm": "¿Regenerar este plan? Su cronograma y ritmo actuales se reemplazarán y esto no se puede deshacer.",
+  "@regeneratePlanConfirm": {
+    "description": "Confirmation message before regenerating (overwriting) the current study plan"
+  },
   "viewAllLessons": "Ver todas las lecciones",
   "@viewAllLessons": {
     "description": "Button to view all scheduled lessons"
@@ -4945,6 +4949,10 @@
   "redistribute": "Redistribuir",
   "@redistribute": {
     "description": "Button label to redistribute workload"
+  },
+  "redistributeConfirm": "¿Redistribuir la carga de trabajo pendiente? Esto cambiará su cronograma próximo.",
+  "@redistributeConfirm": {
+    "description": "Confirmation message before redistributing missed workload over the upcoming schedule"
   },
   "topicCount": "{count, plural, =1{1 tema} other{{count} temas}}",
   "@topicCount": {

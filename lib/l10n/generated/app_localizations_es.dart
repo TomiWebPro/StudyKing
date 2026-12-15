@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3256,6 +3255,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get regeneratePlan => 'Regenerar plan';
 
   @override
+  String get regeneratePlanConfirm =>
+      '¿Regenerar este plan? Su cronograma y ritmo actuales se reemplazarán y esto no se puede deshacer.';
+
+  @override
   String get viewAllLessons => 'Ver todas las lecciones';
 
   @override
@@ -3429,7 +3432,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one:
+          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -3822,6 +3826,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get redistribute => 'Redistribuir';
 
   @override
+  String get redistributeConfirm =>
+      '¿Redistribuir la carga de trabajo pendiente? Esto cambiará su cronograma próximo.';
+
+  @override
   String topicCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4097,7 +4105,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one:
+          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4109,7 +4118,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one:
+          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
