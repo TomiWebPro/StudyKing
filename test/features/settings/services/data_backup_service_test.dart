@@ -39,6 +39,36 @@ class _ThrowingRestoreTarget implements RestoreTarget {
 
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+
+  @override
+  Future<void> clear() => inner.clear();
+}
+
+/// Wraps a real [RestoreTarget] but throws on clear, simulating a disk or
+/// Hive failure mid-clear.
+class _ThrowingClearTarget implements RestoreTarget {
+  _ThrowingClearTarget(this.inner);
+
+  final RestoreTarget inner;
+
+  @override
+  bool accepts(Object? value) => inner.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      inner.writeAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+
+  @override
+  Future<void> clear() => throw StateError('injected clear failure');
 }
 
 class _FailingRestoreService extends DataBackupService {
@@ -50,6 +80,18 @@ class _FailingRestoreService extends DataBackupService {
   RestoreTarget openRestoreTarget(String name) {
     final target = super.openRestoreTarget(name);
     return name == failBox ? _ThrowingRestoreTarget(target) : target;
+  }
+}
+
+class _FailingClearService extends DataBackupService {
+  _FailingClearService(this.failBox);
+
+  final String failBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    return name == failBox ? _ThrowingClearTarget(target) : target;
   }
 }
 
@@ -566,6 +608,26 @@ void main() {
         expect(result.error, isNull);
         expect(planContext.isEmpty, isTrue);
         expect(sessions.isEmpty, isTrue);
+      });
+
+      test('a failure mid-clear restores every box and names the failing box',
+          () async {
+        // Regression (#920): boxes were cleared one by one with no
+        // rollback, so a mid-loop failure left a partially wiped database.
+        // `attempts` precedes `sessions` in allStudyDataBoxes, so attempts
+        // is cleared first and must be restored when sessions throws.
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await attempts.put('a1', 'keep-attempt');
+        await sessions.put('s1', 'keep-session');
+
+        final failing = _FailingClearService(HiveBoxNames.sessions);
+        final result = await failing.clearStudyData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains(HiveBoxNames.sessions));
+        expect(attempts.toMap(), {'a1': 'keep-attempt'});
+        expect(sessions.toMap(), {'s1': 'keep-session'});
       });
     });
 

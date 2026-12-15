@@ -333,9 +333,9 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<int>> getConsecutiveStudyDays() async {
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
     return Result.capture(() async {
-      final allResult = await getAll();
-      if (allResult.isFailure) return 0;
       final all = allResult.data!;
       if (all.isEmpty) return 0;
       final studyDays = all.where((s) =>
