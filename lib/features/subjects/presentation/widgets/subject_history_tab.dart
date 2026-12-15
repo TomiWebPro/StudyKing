@@ -6,11 +6,10 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-final _logger = const Logger('SubjectHistoryTab');
-
-class SubjectHistoryTab extends StatelessWidget {
+class SubjectHistoryTab extends StatefulWidget {
   final String subjectId;
   final void Function(Session session) onSessionTap;
   final SessionRepository? sessionRepository;
@@ -23,24 +22,84 @@ class SubjectHistoryTab extends StatelessWidget {
   });
 
   @override
+  State<SubjectHistoryTab> createState() => _SubjectHistoryTabState();
+}
+
+class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
+  static final Logger _logger = const Logger('SubjectHistoryTab');
+
+  late Future<List<Session>> _sessionsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessionsFuture = _loadSessions();
+  }
+
+  @override
+  void didUpdateWidget(covariant SubjectHistoryTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.subjectId != widget.subjectId ||
+        oldWidget.sessionRepository != widget.sessionRepository) {
+      _sessionsFuture = _loadSessions();
+    }
+  }
+
+  Future<List<Session>> _loadSessions() async {
+    try {
+      final sessionRepo = widget.sessionRepository ?? SessionRepository();
+      final result = await sessionRepo.getAll();
+      if (result.isFailure) {
+        throw Exception(result.error ?? 'Failed to load sessions');
+      }
+      final sessions = result.data ?? [];
+      return sessions.where((s) => s.subjectId == widget.subjectId).toList();
+    } catch (e) {
+      _logger.w('Failed to load subject sessions', e);
+      rethrow;
+    }
+  }
+
+  void _retry() {
+    setState(() {
+      _sessionsFuture = _loadSessions();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final sessionRepo = sessionRepository ?? SessionRepository();
-
-    Future<List<Session>> loadSessions() async {
-      try {
-        final result = await sessionRepo.getAll();
-        final sessions = result.data ?? [];
-        return sessions.where((s) => s.subjectId == subjectId).toList();
-      } catch (e) {
-        _logger.w('Failed to load subject sessions', e);
-        return [];
-      }
-    }
 
     return FutureBuilder<List<Session>>(
-      future: loadSessions(),
+      future: _sessionsFuture,
       builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LoadingIndicator();
+        }
+        if (snapshot.hasError) {
+          return Semantics(
+            label: l10n.errorOccurred,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.error_outline, size: 48, color: Theme.of(context).colorScheme.error),
+                    const SizedBox(height: 12),
+                    Text(l10n.errorOccurred, style: Theme.of(context).textTheme.bodyMedium),
+                    const SizedBox(height: 12),
+                    FilledButton.tonalIcon(
+                      onPressed: _retry,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(l10n.retry),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
         final subjectSessions = snapshot.data ?? [];
 
         if (subjectSessions.isEmpty) {
@@ -127,7 +186,7 @@ class SubjectHistoryTab extends StatelessWidget {
                       ),
                   ],
                 ),
-                onTap: () => onSessionTap(session),
+                onTap: () => widget.onSessionTap(session),
               ),
             );
           },

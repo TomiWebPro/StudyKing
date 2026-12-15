@@ -301,6 +301,34 @@ class _FakePendingActionRepo extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecuting(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'pending');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _actions[id];
     if (action != null) {
@@ -1704,10 +1732,41 @@ void main() {
 
     group('adjustPace', () {
       test('sets success message on successful adjustment', () async {
+        // Seed a real plan so the service adjustment genuinely succeeds;
+        // with no plan the service returns a failure Result, which the
+        // notifier must surface as an error (never a success message).
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          planId: 'pace-plan',
+          generatedAt: DateTime(2026, 1, 1),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+          targetQuestionsPerDay: 15,
+        ));
+
         await notifier.adjustPace(45, l10n);
 
         expect(notifier.currentState.successMessage, l10n.planAdjusted);
         expect(notifier.currentState.error, isNull);
+      });
+
+      test('sets error (not success) when service returns a failure result',
+          () async {
+        // No plan seeded: adjustPace returns Result.failure, and the
+        // notifier must not claim the pace was adjusted (#810/#814).
+        await notifier.adjustPace(45, l10n);
+
+        expect(notifier.currentState.error, l10n.failedToAdjustPlan);
+        expect(notifier.currentState.successMessage, isNull);
       });
 
       test('sets error and logs exception when service throws', () async {

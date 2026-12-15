@@ -30,6 +30,7 @@ void main() {
         wasActedUpon: true,
         actedUponAt: actedAt,
         hoursStudied: 4.5,
+        dayCount: 5,
       );
 
       final writer = BinaryWriterImpl(registry);
@@ -47,6 +48,7 @@ void main() {
       expect(restored.wasActedUpon, true);
       expect(restored.actedUponAt!.millisecondsSinceEpoch, actedAt.millisecondsSinceEpoch);
       expect(restored.hoursStudied, 4.5);
+      expect(restored.dayCount, 5);
     });
 
     test('write/read with null optionals and defaults', () {
@@ -76,6 +78,7 @@ void main() {
       expect(restored.wasActedUpon, false);
       expect(restored.actedUponAt, isNull);
       expect(restored.hoursStudied, isNull);
+      expect(restored.dayCount, isNull);
     });
 
     test('write/read with edge values (empty strings, zero-length)', () {

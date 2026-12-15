@@ -153,6 +153,84 @@ void main() {
       expect(lessons.first['id'], equals('l1'));
     });
 
+    test('clamps daysBack -5 and 0 to 1 day without throwing', () async {
+      lessonRepo = FakeLessonRepository([
+        _lesson('l1', DateTime.now().subtract(const Duration(hours: 2))),
+        _lesson('l2', DateTime.now().subtract(const Duration(days: 10))),
+      ]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+      for (final value in [-5, 0]) {
+        final result = await tool.execute({'daysBack': value});
+        expect(result['totalFound'], equals(1), reason: 'daysBack=$value');
+        expect((result['lessons'] as List).first['id'], equals('l1'));
+      }
+    });
+
+    test('clamps daysBack 10^6 to 365 days', () async {
+      lessonRepo = FakeLessonRepository([
+        _lesson('recent', DateTime.now()),
+        _lesson(
+          'old',
+          DateTime.now().subtract(const Duration(days: 400)),
+        ),
+      ]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+      final result = await tool.execute({'daysBack': 1000000});
+      expect(result['totalFound'], equals(1));
+      expect((result['lessons'] as List).first['id'], equals('recent'));
+    });
+
+    test('clamps limit -5 and 0 to 1, and 10^6 to 50', () async {
+      lessonRepo = FakeLessonRepository([
+        for (var i = 0; i < 60; i++)
+          _lesson('l$i', DateTime.now().subtract(Duration(minutes: i))),
+      ]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+      for (final value in [-5, 0]) {
+        final result = await tool.execute({'limit': value});
+        expect(result['totalFound'], equals(1), reason: 'limit=$value');
+      }
+      final huge = await tool.execute({'limit': 1000000});
+      expect(huge['totalFound'], equals(50));
+    });
+
+    test('uses defaults (daysBack 30, limit 5) when arguments absent',
+        () async {
+      lessonRepo = FakeLessonRepository([
+        for (var i = 0; i < 10; i++)
+          _lesson(
+            'l$i',
+            DateTime.now().subtract(Duration(days: i)),
+          ),
+        _lesson(
+          'too-old',
+          DateTime.now().subtract(const Duration(days: 40)),
+        ),
+      ]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+      final result = await tool.execute({});
+      expect(result['totalFound'], equals(5));
+      final ids =
+          (result['lessons'] as List).map((l) => l['id']).toList();
+      expect(ids, isNot(contains('too-old')));
+    });
+
     test('degrades gracefully when no lessons match', () async {
       final tool = GetLessonHistoryTool(
         lessonRepository: lessonRepo,

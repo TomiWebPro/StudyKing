@@ -70,15 +70,28 @@ class ActionExecutor {
   }
 
   Future<Result<bool>> _executeReschedule(PendingActionModel action) async {
-    final sessionId = action.payload['sessionId'] as String?;
+    // Producers (MentorScheduleHandler, long-term memory) store the id on
+    // the model field; only legacy rows carry it in the payload.
+    final payloadSessionId = action.payload['sessionId'];
+    final sessionId = (action.sessionId != null && action.sessionId!.isNotEmpty)
+        ? action.sessionId
+        : (payloadSessionId is String && payloadSessionId.isNotEmpty
+            ? payloadSessionId
+            : null);
     final topicId = action.payload['topicId'] as String?;
     final subjectId = action.payload['subjectId'] as String?;
     final topicTitle = action.topicTitle;
     final scheduledTimeStr = action.payload['scheduledTime'] as String?;
 
-    // Validate before mutating: a malformed payload must never cancel the
-    // original lesson (atomicity: fail fast, no side effects).
-    if (topicId == null || subjectId == null || scheduledTimeStr == null) {
+    // Validate every replacement field before booking or cancelling
+    // anything, so invalid replacement data never loses the original
+    // lesson (atomicity: fail fast, no side effects).
+    if (topicId == null ||
+        topicId.isEmpty ||
+        subjectId == null ||
+        subjectId.isEmpty ||
+        scheduledTimeStr == null ||
+        scheduledTimeStr.isEmpty) {
       _logger.w('Missing required fields for reschedule action: topicId=$topicId, subjectId=$subjectId, scheduledTime=$scheduledTimeStr');
       return Result.failure('Missing required fields for reschedule action');
     }

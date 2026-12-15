@@ -182,6 +182,21 @@ class IngestPdfToKbTool extends PrepTool {
 
     try {
       final result = await _parseText(textContent, subjectId, topicId, localeName);
+      if (result.isFailure) {
+        // Unparseable/empty LLM output (or a failed LLM call) must not be
+        // reported as a successful ingestion of zero chunks.
+        final error = result.error ?? 'Failed to parse document into chunks';
+        _logger.w('PDF ingestion failed: $error');
+        if (taskId.isNotEmpty) _taskManager?.failTask(taskId, error);
+        return {
+          'success': false,
+          'error': error,
+          'chunkCount': 0,
+          'sourceId': '',
+          'subjectId': subjectId,
+          'topicId': topicId,
+        };
+      }
       final chunks = result.data ?? const <Map<String, String>>[];
 
       // Vision Next-Term §4.1/§4.3: the parsed chunks must become a durable
@@ -354,29 +369,52 @@ class IngestPdfToKbTool extends PrepTool {
       return Result.failure(llmResult.error ?? 'LLM call failed');
     }
 
-    final chunks = _parseChunks(llmResult.data ?? '');
-    return Result.success(chunks);
+    return _parseChunks(llmResult.data ?? '');
   }
 
-  List<Map<String, String>> _parseChunks(String response) {
+  /// Parses the LLM response into usable chunks. A non-empty response that
+  /// does not decode to a list of chunk maps, and a list that yields zero
+  /// usable chunks (both heading and content empty), are failures — the
+  /// caller has already rejected empty input text, so returning success
+  /// with zero chunks would falsely report a completed ingestion.
+  Result<List<Map<String, String>>> _parseChunks(String response) {
+    Object? decoded;
     try {
       final cleaned = response
           .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
           .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
           .trim();
-      final decoded = jsonDecode(cleaned);
-      if (decoded is List) {
-        return decoded
-            .whereType<Map<String, dynamic>>()
-            .map((m) => {
-                  'heading': (m['heading'] as String? ?? '').toString(),
-                  'content': (m['content'] as String? ?? '').toString(),
-                })
-            .toList();
-      }
+      decoded = jsonDecode(cleaned);
     } catch (e) {
       _logger.w('Failed to parse KB chunk JSON: $e', e);
+      return Result.failure('LLM returned unparseable chunk JSON: $e');
     }
-    return [];
+    if (decoded is! List) {
+      _logger.w(
+        'Failed to parse KB chunk JSON: expected a JSON array, '
+        'got ${decoded.runtimeType}',
+      );
+      return Result.failure(
+        'LLM returned unparseable chunk JSON: expected a JSON array '
+        'of {"heading","content"} objects',
+      );
+    }
+    final chunks = decoded
+        .whereType<Map>()
+        .map((m) => {
+              'heading': m['heading']?.toString() ?? '',
+              'content': m['content']?.toString() ?? '',
+            })
+        .where((c) =>
+            c['heading']!.trim().isNotEmpty ||
+            c['content']!.trim().isNotEmpty)
+        .toList();
+    if (chunks.isEmpty) {
+      _logger.w(
+        'Failed to parse KB chunk JSON: no usable chunks in LLM response',
+      );
+      return Result.failure('LLM returned no usable chunks for the document');
+    }
+    return Result.success(chunks);
   }
 }

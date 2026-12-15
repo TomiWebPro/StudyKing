@@ -119,6 +119,37 @@ void main() {
       expect(result['count'], equals(2));
     });
 
+    test('clamps limit -5 and 0 to 1 without throwing', () async {
+      questionRepo.setQuestions([
+        _q('q1', 'a', 's1', 't1'),
+        _q('q2', 'b', 's1', 't1'),
+        _q('q3', 'c', 's1', 't1'),
+      ]);
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      for (final value in [-5, 0]) {
+        final result = await tool.execute({'limit': value});
+        expect(result['count'], equals(1), reason: 'limit=$value');
+      }
+    });
+
+    test('clamps limit 10^6 to 50', () async {
+      questionRepo.setQuestions([
+        for (var i = 0; i < 60; i++) _q('q$i', 'q$i', 's1', 't1'),
+      ]);
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({'limit': 1000000});
+      expect(result['count'], equals(50));
+    });
+
+    test('uses default limit 10 when limit is absent', () async {
+      questionRepo.setQuestions([
+        for (var i = 0; i < 15; i++) _q('q$i', 'q$i', 's1', 't1'),
+      ]);
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({});
+      expect(result['count'], equals(10));
+    });
+
     test('degrades gracefully with no matching questions', () async {
       questionRepo.setQuestions(const []);
 

@@ -286,6 +286,12 @@ class PrepBudgetService {
   int remainingFor(PrepCategory category) =>
       budget.remainingFor(category, _meter.getTotalTokensPerTaskType());
 
+  /// Whether the "Prepare while I'm away" master switch is on. The
+  /// [IdleExecutor] consults this independently of any per-task token
+  /// estimate (issue #884): when it is false no prep task may run, even one
+  /// that carries no estimate for the category-cap check.
+  bool get isEnabled => budget.enabled;
+
   /// Whether [tokens] more can be spent in [category] without exceeding its
   /// cap (and only when the budget is enabled).
   bool canSpend(PrepCategory category, int tokens) =>

@@ -99,6 +99,16 @@ class FakeLlmService extends LlmService {
   }
 }
 
+/// Hand-written fake of [QuestionRepository] whose source-link save fails
+/// while variant creation succeeds, used to verify the source-link failure
+/// is surfaced instead of masked as success.
+class FailingSourceSaveRepository extends FakeQuestionRepository {
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    return Result.failure('Source save failed');
+  }
+}
+
 /// Hand-written fake of [QuestionRepository] whose storage methods throw,
 /// used to exercise the service's caught-and-handled error paths.
 class ThrowingQuestionRepository extends QuestionRepository {
@@ -268,6 +278,114 @@ void main() {
         expect(v.topicId, source.topicId);
         expect(v.markscheme, isNotNull);
       }
+    });
+
+    test('skips variants with empty or malformed fields, persists valid ones',
+        () async {
+      const mixedJson = '''
+[
+  {
+    "text": "What is 3 + 4?",
+    "options": ["6", "7", "8", "9"],
+    "correctAnswer": "7",
+    "explanation": "3 + 4 = 7"
+  },
+  {
+    "text": "Ungradable variant",
+    "options": ["1", "2"],
+    "correctAnswer": "",
+    "explanation": "empty answer"
+  },
+  {
+    "text": "Malformed options variant",
+    "options": "not-a-list",
+    "correctAnswer": "x"
+  },
+  {
+    "text": "Missing options variant",
+    "correctAnswer": "y"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(mixedJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 4);
+
+      expect(result.isSuccess, isTrue);
+      // Only the fully valid variant is persisted; the empty-answer,
+      // non-list-options, and options-less choice variants are skipped.
+      expect(result.data!.length, 1);
+      expect(repo.created.length, 1);
+      expect(result.data!.first.markscheme!.correctAnswer, '7');
+    });
+
+    test('returns failure when every variant is invalid', () async {
+      const allInvalidJson = '''
+[
+  {"text": "No answer", "options": ["1"], "correctAnswer": ""},
+  {"text": "Bad options", "options": 42, "correctAnswer": "x"}
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(allInvalidJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isFailure, isTrue);
+      expect(repo.created, isEmpty);
+    });
+
+    test('surfaces source-link save failure instead of success', () async {
+      final repo = FailingSourceSaveRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Source save failed'));
+    });
+
+    test('updates the source link exactly once per generation', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(repo.savedSourceIds.length, 1);
     });
   });
 

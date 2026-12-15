@@ -317,9 +317,37 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               content: Text(l10n.sessionDeleted),
               action: SnackBarAction(
                 label: l10n.undo,
-                onPressed: () {
-                  _sessionRepository.save(session.id, session);
-                  _loadSessions();
+                onPressed: () async {
+                  try {
+                    final saveResult =
+                        await _sessionRepository.save(session.id, session);
+                    if (saveResult.isFailure) {
+                      _logger.w(
+                          'Failed to restore session on undo', saveResult.error);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(l10n.failedToSaveSession(
+                                saveResult.error ?? l10n.somethingWentWrong)),
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                  } catch (e) {
+                    _logger.w('Failed to restore session on undo', e);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.failedToSaveSession(
+                              l10n.somethingWentWrong)),
+                        ),
+                      );
+                    }
+                    return;
+                  }
+                  if (!mounted) return;
+                  await _loadSessions();
                 },
               ),
             ),
