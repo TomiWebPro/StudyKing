@@ -456,7 +456,11 @@ class DataBackupService {
       } finally {
         try {
           if (await stagingFile.exists()) await stagingFile.delete();
-          await stagingDir.delete();
+        } on FileSystemException catch (e) {
+          _logger.w('Could not remove backup staging file', e);
+        }
+        try {
+          await stagingDir.delete(recursive: true);
         } on FileSystemException catch (e) {
           _logger.w('Could not remove backup staging directory', e);
         }
@@ -465,6 +469,40 @@ class DataBackupService {
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Runs [share] for the backup at [filePath] and, only after the share
+  /// completes successfully, deletes the (temporary) backup file so a full
+  /// copy of the study database does not linger in the temp directory
+  /// (#921). When [share] throws, the file is kept so the user can retry,
+  /// and the failure is returned as a [Result] for the caller to surface.
+  /// A cleanup failure after a successful share is logged, not surfaced:
+  /// the user already has their backup.
+  Future<Result<void>> shareBackupFileAndCleanup({
+    required String filePath,
+    required Future<void> Function() share,
+  }) async {
+    try {
+      await share();
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not share backup file; keeping it for retry',
+        e,
+        stackTrace,
+      );
+      return Result.failure('Could not share backup: $e');
+    }
+    await _deleteBackupFile(filePath);
+    return Result.success(null);
+  }
+
+  Future<void> _deleteBackupFile(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (await file.exists()) await file.delete();
+    } on FileSystemException catch (e) {
+      _logger.w('Could not delete shared backup file $filePath', e);
     }
   }
 

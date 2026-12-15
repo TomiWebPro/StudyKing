@@ -260,7 +260,13 @@ class AppTheme {
       sliderTheme: SliderThemeData(
         trackHeight: 4,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+        // The slider sizes itself to the overlay's preferred height
+        // (2 * overlayRadius), so the radius must stay at the 48dp
+        // Material touch target (56dp with large touch targets) even
+        // though the visual thumb remains 8dp (#995).
+        overlayShape: RoundSliderOverlayShape(
+          overlayRadius: largeTouchTargets ? 28 : 24,
+        ),
         activeTrackColor: colorScheme.primary,
         inactiveTrackColor: colorScheme.outlineVariant,
       ),

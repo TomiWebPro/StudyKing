@@ -1272,14 +1272,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   : '$fileSize B';
         }
         final shareText = l10n.exportBackup;
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(filePath)],
-            text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
-                ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
+        // The export lives in the temp directory; delete it once the
+        // share completes so the full backup does not linger there. A
+        // failed share keeps the file so the user can retry (#921).
+        final shareResult = await backupService.shareBackupFileAndCleanup(
+          filePath: filePath,
+          share: () => SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(filePath)],
+              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
+                  ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
+            ),
           ),
         );
-        if (mounted) {
+        if (shareResult.isFailure) {
+          _logger.w('Backup share failed', shareResult.error);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
+                ),
+              ),
+            );
+          }
+        } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.backupExported)),
           );

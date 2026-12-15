@@ -232,6 +232,56 @@ void main() {
       });
     });
 
+    group('shareBackupFileAndCleanup (#921)', () {
+      test('deletes the temp backup file after a successful share', () async {
+        final exported = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1'},
+          ],
+        });
+        expect(exported.isSuccess, isTrue);
+        final file = File(exported.data!);
+        expect(await file.exists(), isTrue);
+
+        var shared = false;
+        var presentDuringShare = false;
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async {
+            shared = true;
+            presentDuringShare = await file.exists();
+          },
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(shared, isTrue);
+        expect(presentDuringShare, isTrue);
+        expect(await file.exists(), isFalse,
+            reason: 'no backup archive may remain in the temp directory '
+                'after a successful share');
+      });
+
+      test('keeps the temp backup file when the share fails', () async {
+        final exported = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1'},
+          ],
+        });
+        expect(exported.isSuccess, isTrue);
+        final file = File(exported.data!);
+        expect(await file.exists(), isTrue);
+
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => throw StateError('share unavailable'),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(await file.exists(), isTrue,
+            reason: 'a failed share keeps the file so the user can retry');
+      });
+    });
+
     group('authenticated backup', () {
       test('requires a password and rejects modified ciphertext', () async {
         const name = 'encrypted-roundtrip';
