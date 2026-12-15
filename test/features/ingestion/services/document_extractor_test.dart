@@ -1220,15 +1220,17 @@ void main() {
           ),
         ))
         ..addFile(ArchiveFile(
-          'ppt/_rels/presentation.xml.rels',
+          // Real decks scope picture ids to the slide's own rels part,
+          // with targets relative to ppt/slides/ (#1306).
+          'ppt/slides/_rels/slide1.xml.rels',
           utf8.encode(
             '<Relationships xmlns="r">'
-            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
+            '<Relationship Id="rId2" Type="image" Target="../media/image1.png"/>'
             '</Relationships>',
           ).length,
           utf8.encode(
             '<Relationships xmlns="r">'
-            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
+            '<Relationship Id="rId2" Type="image" Target="../media/image1.png"/>'
             '</Relationships>',
           ),
         ))
@@ -1644,5 +1646,247 @@ void main() {
         );
       }
     });
+  });
+  // --- #1306: PPTX picture ids live in ppt/slides/_rels/slideN.xml.rels,
+  // not presentation.xml.rels. ---
+  group('DocumentExtractor PPTX slide-level image rels (#1306)', () {
+    void addPart(Archive archive, String path, Object content) {
+      final bytes = content is String
+          ? utf8.encode(content)
+          : content as List<int>;
+      archive.addFile(ArchiveFile(path, bytes.length, bytes));
+    }
+
+    Future<ExtractionResult> extractPptxResult(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_pptx_1306');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/deck.pptx';
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    const slideXml =
+        '<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r">'
+        '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId2"/></p:pic>'
+        '</p:sld>';
+
+    test(
+      'resolves slide picture against slide rels, not presentation rels',
+      () async {
+        final realBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+        final decoyBytes = Uint8List.fromList([0xDE, 0xC0, 0xDE]);
+        final archive = Archive();
+        addPart(archive, 'ppt/slides/slide1.xml', slideXml);
+        // The real relationship, scoped to the slide part.
+        addPart(
+          archive,
+          'ppt/slides/_rels/slide1.xml.rels',
+          '<Relationships xmlns="r">'
+              '<Relationship Id="rId2" Type="image" Target="../media/image1.png"/>'
+              '</Relationships>',
+        );
+        // A decoy sharing the same id in presentation.xml.rels: resolving
+        // against presentation rels (the bug) would attach this part instead.
+        addPart(
+          archive,
+          'ppt/_rels/presentation.xml.rels',
+          '<Relationships xmlns="r">'
+              '<Relationship Id="rId2" Type="image" Target="media/decoy.png"/>'
+              '</Relationships>',
+        );
+        addPart(archive, 'ppt/media/image1.png', realBytes);
+        addPart(archive, 'ppt/media/decoy.png', decoyBytes);
+
+        final result = await extractPptxResult(archive);
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.figures.length, 1);
+        expect(
+          result.figures[0].bytes,
+          realBytes,
+          reason: 'figure must come from the slide-level ../media target',
+        );
+        expect(result.figures[0].mimeType, 'image/png');
+      },
+    );
+
+    test('a presentation.xml.rels-only deck yields no figure', () async {
+      final archive = Archive();
+      addPart(archive, 'ppt/slides/slide1.xml', slideXml);
+      addPart(
+        archive,
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
+            '</Relationships>',
+      );
+      addPart(
+        archive,
+        'ppt/media/image1.png',
+        Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+      );
+
+      final result = await extractPptxResult(archive);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.figures, isEmpty);
+      expect(result.text, contains('Slide 1 text'));
+    });
+  });
+
+  // --- #1307: XLSX empty cells keep their column; inlineStr cells survive. ---
+  group('DocumentExtractor XLSX empty cells and inline strings (#1307)', () {
+    Future<ExtractionResult> extractXlsxResult(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_1307');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addPart(Archive archive, String path, String content) {
+      archive.addFile(
+        ArchiveFile(path, utf8.encode(content).length, utf8.encode(content)),
+      );
+    }
+
+    test('gaps pad columns and inlineStr values are extracted', () async {
+      final archive = Archive();
+      addPart(
+        archive,
+        'xl/sharedStrings.xml',
+        '<sst><si><t>Math</t></si></sst>',
+      );
+      addPart(
+        archive,
+        'xl/worksheets/sheet1.xml',
+        '<worksheet><sheetData>'
+            // Row 1: B1 is omitted entirely; A1 is a rich-run inlineStr.
+            '<row r="1">'
+            '<c r="A1" t="inlineStr"><is><r><t>Na</t></r><r><t>me</t></r></is></c>'
+            '<c r="C1" t="inlineStr"><is><t>Score</t></is></c>'
+            '<c r="D1"><v>42</v></c>'
+            '</row>'
+            // Row 2: B2 is present but empty; C2 is a shared string.
+            '<row r="2">'
+            '<c r="A2"><v>10</v></c>'
+            '<c r="B2"/>'
+            '<c r="C2" t="s"><v>0</v></c>'
+            '</row>'
+            '</sheetData></worksheet>',
+      );
+
+      final result = await extractXlsxResult(archive);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      final lines = result.text.split('\n').where((l) => l.trim().isNotEmpty);
+      expect(lines, ['Name\t\tScore\t42', '10\t\tMath'], reason: result.text);
+    });
+  });
+
+  // --- #1308: EPUB chapters decode entities, drop script/style, and keep
+  // block elements separated. ---
+  group('DocumentExtractor EPUB chapter text cleaning (#1308)', () {
+    Future<ExtractionResult> extractEpubResult(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_1308');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test(
+      'entities decoded, script/style dropped, paragraphs separated',
+      () async {
+        void addPart(Archive archive, String path, String content) {
+          archive.addFile(
+            ArchiveFile(
+              path,
+              utf8.encode(content).length,
+              utf8.encode(content),
+            ),
+          );
+        }
+
+        final archive = Archive();
+        addPart(
+          archive,
+          'META-INF/container.xml',
+          '<container><rootfiles>'
+              '<rootfile full-path="OEBPS/content.opf"/>'
+              '</rootfiles></container>',
+        );
+        addPart(
+          archive,
+          'OEBPS/content.opf',
+          '<package><manifest>'
+              '<item id="c1" href="Text/ch1.xhtml"/>'
+              '</manifest><spine><itemref idref="c1"/></spine></package>',
+        );
+        addPart(
+          archive,
+          'OEBPS/Text/ch1.xhtml',
+          '<html><head><title>HeadTitleSecret</title>'
+              '<style>.headstyle{color:red}</style></head><body>'
+              '<script>var x = "SCRIPT_SECRET";</script>'
+              '<style>.bodystyle{color:blue}</style>'
+              '<h1>Tom &amp; Jerry</h1>'
+              '<p>First para caf&#233; tea&nbsp;time.</p>'
+              '<p>Second &eacute;tude &lt;tags&gt; here.</p>'
+              '</body></html>',
+        );
+
+        final result = await extractEpubResult(archive);
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        // Entities decoded (named, numeric, nbsp, lt/gt).
+        expect(result.text, contains('Tom & Jerry'));
+        expect(result.text, contains('caf\u00E9 tea time.'));
+        expect(result.text, contains('\u00E9tude <tags> here.'));
+        // Script/style contents and head boilerplate never leak in.
+        expect(result.text, isNot(contains('SCRIPT_SECRET')));
+        expect(result.text, isNot(contains('bodystyle')));
+        expect(result.text, isNot(contains('headstyle')));
+        expect(result.text, isNot(contains('HeadTitleSecret')));
+        // Blocks stay separated instead of fusing into one line.
+        expect(result.text, contains('tea time.\n\nSecond'));
+        expect(result.text, isNot(contains('time.Second')));
+        expect(result.text, isNot(contains('&amp;')));
+      },
+    );
   });
 }

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
-import 'package:html/dom.dart' show Document, Element;
+import 'package:html/dom.dart' show Document, Element, Node, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
@@ -1227,22 +1227,96 @@ class DocumentExtractor {
     return _normalizeZipPath('$opfDir$decoded');
   }
 
-  (String, List<SourceFigure>) _extractEpub(Archive archive) {
-    String stripHtmlTags(String html) {
-      final buffer = StringBuffer();
-      var inTag = false;
-      for (var i = 0; i < html.length; i++) {
-        final char = html[i];
-        if (char == '<') {
-          inTag = true;
-        } else if (char == '>') {
-          inTag = false;
-        } else if (!inTag) {
-          buffer.write(char);
-        }
+  /// Subtrees whose text is never study material in an EPUB chapter.
+  static const _epubSkipTags = {'script', 'style', 'noscript', 'template'};
+
+  /// Container elements that bound blocks of EPUB chapter text: stray
+  /// inline text directly inside them is flushed as its own block, and
+  /// terminal blocks nested inside (_terminalBlockTags) are emitted in
+  /// document order instead of being merged into a neighbouring block.
+  static const _epubBlockTags = {
+    'html',
+    'body',
+    'div',
+    'section',
+    'article',
+    'main',
+    'ul',
+    'ol',
+    'table',
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'figure',
+    'figcaption',
+  };
+
+  /// Converts one EPUB chapter's XHTML to plain text with the `html`
+  /// package DOM parser (#1308). Parsing (rather than naively stripping
+  /// `<...>` spans) decodes HTML entities (`&amp;`, `&#233;`, `&nbsp;`),
+  /// drops `<script>`/`<style>` subtrees entirely instead of ingesting
+  /// their contents as material, and emits a blank line between block
+  /// elements so `<p>First</p><p>Second</p>` stays two paragraphs.
+  /// Unlike [stripHtmlToText] every block is kept: chapters are book
+  /// body matter, not web boilerplate to be scored and pruned.
+  static String _epubXhtmlToText(String xhtml) {
+    try {
+      final doc = parse(xhtml);
+      for (final tag in _epubSkipTags) {
+        doc.querySelectorAll(tag).forEach((e) => e.remove());
       }
-      return buffer.toString().trim();
+      final root = doc.body ?? doc.documentElement;
+      if (root == null) return '';
+
+      final blocks = <String>[];
+      final inline = StringBuffer();
+
+      String collapse(String value) =>
+          value.replaceAll('\u00A0', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+      void flushInline() {
+        final text = collapse(inline.toString());
+        inline.clear();
+        if (text.isNotEmpty) blocks.add(text);
+      }
+
+      void walk(Node node) {
+        if (node is Text) {
+          inline.write(node.text);
+          return;
+        }
+        if (node is! Element) return;
+        final tag = node.localName?.toLowerCase();
+        if (tag == null || _epubSkipTags.contains(tag)) return;
+        if (tag == 'br') {
+          inline.write(' ');
+          return;
+        }
+        if (_terminalBlockTags.contains(tag)) {
+          flushInline();
+          final text = tag == 'pre' ? node.text.trim() : collapse(node.text);
+          if (text.isNotEmpty) blocks.add(text);
+          return;
+        }
+        final isBlock = _epubBlockTags.contains(tag);
+        if (isBlock) flushInline();
+        for (final child in node.nodes) {
+          walk(child);
+        }
+        if (isBlock) flushInline();
+      }
+
+      walk(root);
+      flushInline();
+      return blocks.join('\n\n');
+    } catch (e, stackTrace) {
+      _logger.w('EPUB chapter HTML parse failed; falling back to tag strip', e, stackTrace);
+      return _fallbackStripTags(xhtml);
     }
+  }
+
+  (String, List<SourceFigure>) _extractEpub(Archive archive) {
 
     String readFileContent(Archive archive, String path) {
       final file = archive.files.firstWhere(
@@ -1314,7 +1388,7 @@ class DocumentExtractor {
         // without one are still text content: strip tags when markup is
         // present and keep the raw text otherwise instead of dropping it.
         final stripped =
-            content.contains('<') ? stripHtmlTags(content) : content.trim();
+            content.contains('<') ? _epubXhtmlToText(content) : content.trim();
         if (stripped.isEmpty) {
           _logger.w(
             'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
@@ -1354,6 +1428,20 @@ class DocumentExtractor {
     return match != null ? int.parse(match.group(1)!) : null;
   }
 
+  /// Zero-based column index from an XLSX cell reference's leading letters
+  /// (`A1` -> 0, `Z9` -> 25, `AA3` -> 26), or null when [reference] has no
+  /// leading letters (#1307).
+  static int? _xlsxColumnIndex(String? reference) {
+    if (reference == null) return null;
+    final match = RegExp(r'^([A-Za-z]+)').firstMatch(reference.trim());
+    if (match == null) return null;
+    var column = 0;
+    for (final unit in match.group(1)!.toUpperCase().codeUnits) {
+      column = column * 26 + (unit - 0x40); // 'A' is 1 in A1 notation.
+    }
+    return column - 1;
+  }
+
   (String, List<SourceFigure>) _extractXlsx(Archive archive) {
     String readFile(Archive archive, String path) {
       final file = archive.files.firstWhere(
@@ -1387,18 +1475,52 @@ class DocumentExtractor {
         final sheet = XmlDocument.parse(sheetXml);
 
         for (final row in sheet.findAllElements('row')) {
-          final cells = <String>[];
+          // Keyed by column index (#1307): a cell's `r` reference (A1, C12,
+          // AA3) fixes its column, so omitted/empty cells pad as gaps
+          // instead of shifting every later value one column left. Cells
+          // without a parseable reference fall back to the next free column.
+          final cellValues = <int, String>{};
+          var nextColumn = 0;
           for (final cell in row.findAllElements('c')) {
-            final type = cell.getAttribute('t');
-            final value = cell.findElements('v').firstOrNull;
-            if (value == null) continue;
+            final column = _xlsxColumnIndex(cell.getAttribute('r')) ?? nextColumn;
+            nextColumn = column + 1;
 
-            if (type == 's') {
-              final ssIndex = int.tryParse(value.innerText) ?? -1;
-              cells.add(sharedStrings[ssIndex] ?? '');
+            final type = cell.getAttribute('t');
+            final inlineString = cell.findElements('is').firstOrNull;
+            var value = '';
+            if (type == 'inlineStr' || inlineString != null) {
+              // inlineStr cells carry their text in <is><t> (possibly split
+              // across rich-text runs) and have no <v> at all.
+              if (inlineString != null) {
+                value = inlineString
+                    .findAllElements('t')
+                    .map((t) => t.innerText)
+                    .join();
+              }
             } else {
-              cells.add(value.innerText);
+              final v = cell.findElements('v').firstOrNull;
+              if (v != null) {
+                if (type == 's') {
+                  final ssIndex = int.tryParse(v.innerText) ?? -1;
+                  value = sharedStrings[ssIndex] ?? '';
+                } else {
+                  value = v.innerText;
+                }
+              }
             }
+            cellValues[column] = value;
+          }
+          if (cellValues.isEmpty) continue;
+          final maxColumn =
+              cellValues.keys.fold<int>(0, (max, c) => c > max ? c : max);
+          final cells = List<String>.generate(
+            maxColumn + 1,
+            (i) => cellValues[i] ?? '',
+          );
+          // Trailing empty cells carry no alignment information; interior
+          // gaps are kept so columns stay aligned.
+          while (cells.isNotEmpty && cells.last.isEmpty) {
+            cells.removeLast();
           }
           if (cells.isNotEmpty) {
             buffer.writeln(cells.join('\t'));
@@ -1467,7 +1589,7 @@ class DocumentExtractor {
 
       final slideImages = extractSlideImages(xmlContent);
       for (final rId in slideImages) {
-        final imagePath = _resolvePptxImagePath(archive, rId);
+        final imagePath = _resolvePptxImagePath(archive, rId, slideFile.name);
         if (imagePath.isNotEmpty) {
           final figure = figureFromArchiveAsset(
             archive,
@@ -1487,9 +1609,22 @@ class DocumentExtractor {
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
   }
 
-  String _resolvePptxImagePath(Archive archive, String rId) {
+  /// Resolves a slide picture's `r:embed` id against that slide's own
+  /// relationships part (`ppt/slides/_rels/slideN.xml.rels`, #1306).
+  /// Slide picture ids are scoped to the slide part — `presentation.xml.rels`
+  /// holds slide/theme rels, never picture rels — so looking ids up there
+  /// dropped every real PPTX figure (and could attach a non-image part on
+  /// an id collision). Targets are relative to the slide part, e.g.
+  /// `../media/image1.png` against `ppt/slides/`.
+  String _resolvePptxImagePath(Archive archive, String rId, String slidePath) {
+    final slash = slidePath.lastIndexOf('/');
+    if (slash < 0) return '';
+    final slideDir = slidePath.substring(0, slash + 1); // e.g. ppt/slides/
+    final slideBase = slidePath.substring(slash + 1); // e.g. slide1.xml
+    final relsPath = '${slideDir}_rels/$slideBase.rels';
+
     final relsFile = archive.files.firstWhere(
-      (f) => f.name == 'ppt/_rels/presentation.xml.rels',
+      (f) => f.name == relsPath,
       orElse: () => ArchiveFile('', 0, 0),
     );
     if (relsFile.size == 0) return '';
@@ -1497,12 +1632,14 @@ class DocumentExtractor {
     try {
       final rels = XmlDocument.parse(utf8.decode(relsFile.content));
       for (final rel in rels.findAllElements('Relationship')) {
-        if (rel.getAttribute('Id') == rId) {
-          final target = rel.getAttribute('Target') ?? '';
-          if (target.isNotEmpty) {
-            return target.startsWith('media/') ? 'ppt/$target' : target;
-          }
+        if (rel.getAttribute('Id') != rId) continue;
+        if (rel.getAttribute('TargetMode') == 'External') return '';
+        final target = rel.getAttribute('Target') ?? '';
+        if (target.isEmpty) return '';
+        if (target.startsWith('/')) {
+          return _normalizeZipPath(target);
         }
+        return _normalizeZipPath('$slideDir$target');
       }
     } catch (e) {
       _logger.w('Failed to resolve PPTX image relationship: $e');
