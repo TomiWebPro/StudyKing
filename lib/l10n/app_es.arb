@@ -8839,6 +8839,22 @@
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
   },
+  "prepBudgetBarDetail": "{cost} · quedan {remaining} tokens",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Presupuesto excedido",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
+  },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {
     "description": "Section title listing off-period prep jobs that are waiting to run"

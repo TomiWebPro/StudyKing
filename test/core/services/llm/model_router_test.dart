@@ -199,6 +199,13 @@ void main() {
         LlmTaskType.fromFeature('planner_advisor_plan_generation (fallback)'),
         equals(LlmTaskType.mentor),
       );
+      // ReconstructChartTool (a mentor tool) calls the LLM with feature
+      // 'chart_reconstruction' and no explicit taskType; it must attribute
+      // to 'mentor', not fall into the 'unknown' bucket (issue #899).
+      expect(
+        LlmTaskType.fromFeature('chart_reconstruction'),
+        equals(LlmTaskType.mentor),
+      );
       // Image analysis during tutoring is a live visual-tutoring modality
       // (ConversationManager.processImage). Its tokens must attribute to the
       // tutor task type instead of leaking into the 'unknown' bucket, so the

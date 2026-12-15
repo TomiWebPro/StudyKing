@@ -197,7 +197,10 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       result = result.where((t) => t.taskType == _selectedTaskType).toList();
     }
     if (_selectedSessionId != null) {
-      result = result.where((t) => t.sessionId == _selectedSessionId).toList();
+      // Tasks without a sessionId are always shown (see the
+      // _SessionFilterDropdown doc contract); only tasks that carry a
+      // sessionId are constrained by the selected session.
+      result = result.where((t) => t.sessionId == null || t.sessionId == _selectedSessionId).toList();
     }
     return result;
   }
@@ -582,6 +585,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   ) {
     final budget = service.budget;
     final spending = service.spendingByCategory();
+    final costs = service.costByCategory();
     final cs = Theme.of(context).colorScheme;
 
     return Container(
@@ -621,7 +625,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 category,
                 budget,
                 spending[category] ?? 0,
-                service.remainingFor(category))),
+                service.remainingFor(category),
+                costs[category] ?? 0.0)),
           ],
         ],
       ),
@@ -635,9 +640,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     PrepBudget budget,
     int spent,
     int remaining,
+    double estimatedCost,
   ) {
     final cap = budget.caps[category] ?? 0;
     final spentRatio = cap > 0 ? (spent / cap).clamp(0.0, 1.0) : 0.0;
+    final isOverBudget = cap > 0 && spent >= cap;
     final color = spent >= cap
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
@@ -647,18 +654,28 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Single-line header: category, then "spent / cap · cost ·
+          // remaining" counters (issue #896). Keeping the cost/remaining on
+          // the existing line avoids growing the fixed-height body column.
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _prepCategoryLabel(category, l10n),
-                style: Theme.of(context).textTheme.bodySmall,
+              Expanded(
+                child: Text(
+                  _prepCategoryLabel(category, l10n),
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
-              Text(
-                '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)} · ${l10n.prepBudgetBarDetail(formatCurrency(estimatedCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2), formatCompactNumber(remaining, l10n.localeName))}',
+                  textAlign: TextAlign.end,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
               ),
             ],
           ),
@@ -675,6 +692,23 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
           ),
+          if (isOverBudget) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 14, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 4),
+                Text(
+                  l10n.prepBudgetOverBudget,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.error,
+                        fontWeight: AppWeight.medium,
+                      ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

@@ -789,6 +789,48 @@ void main() {
       expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
     });
 
+    test('stream ending in a partial TOOL_CALL marker does not leak it', () async {
+      // Regression (issue #898): a trailing strict prefix of `TOOL_CALL:`
+      // held back during streaming must be dropped at end of stream, not
+      // flushed to the caller as normal text.
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Hello TOOL'],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks.join(), 'Hello ');
+      expect(chunks.join(), isNot(contains('TOOL')));
+    });
+
+    test('stream ending in TOOL_CALL: prefix alone yields nothing', () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL_CALL'],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks.join(), isEmpty);
+    });
+
     test('invokes onToolCall callback for each executed tool', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',

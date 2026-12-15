@@ -11,8 +11,12 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeMeter extends LlmUsageMeter {
   final Map<String, int> _perTaskTypeTokens;
+  final Map<String, double> _perTaskTypeCost;
 
-  _FakeMeter(this._perTaskTypeTokens);
+  _FakeMeter(
+    this._perTaskTypeTokens, {
+    Map<String, double> perTaskTypeCost = const {},
+  }) : _perTaskTypeCost = perTaskTypeCost;
 
   @override
   Future<void> init() async {}
@@ -21,8 +25,10 @@ class _FakeMeter extends LlmUsageMeter {
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
   @override
-  Map<String, double> getTotalCostPerTaskType() =>
-      {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+  Map<String, double> getTotalCostPerTaskType() {
+    final keys = {..._perTaskTypeTokens.keys, ..._perTaskTypeCost.keys};
+    return {for (final k in keys) k: _perTaskTypeCost[k] ?? 0.0};
+  }
 }
 
 class _FakeTaskManager extends LlmTaskManager {
@@ -233,6 +239,53 @@ void main() {
 
       expect(find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
+    });
+
+    testWidgets('shows estimated cost and remaining tokens per category',
+        (tester) async {
+      // Regression (issue #896): each budget bar must surface the
+      // per-category estimated cost (locale-aware currency) and the
+      // remaining token amount alongside the spent/cap counter.
+      final manager = _FakeTaskManager();
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final meter = _FakeMeter(
+        {'pdf_ingestion': 50000},
+        perTaskTypeCost: {'pdf_ingestion': 1.23},
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        taskManager: manager,
+        usageMeter: meter,
+      ));
+      await tester.pumpAndSettle();
+
+      // PDF ingestion: 1.23 spent, 200K cap - 50K spent = 150K remaining.
+      // Assert on the formatted amounts (currency symbol is locale-dependent).
+      expect(find.textContaining('1.23 · 150K tokens remaining'), findsOneWidget);
+      // A category with no spend still shows its zero cost and full
+      // remaining allowance (question variants: 150K cap, 0 spent), so
+      // two bars read "150K tokens remaining" (PDF + question variants).
+      expect(find.textContaining('150K tokens remaining'), findsNWidgets(2));
+      expect(find.textContaining('0.00'), findsWidgets);
+    });
+
+    testWidgets('shows over-budget warning when a category reaches its cap',
+        (tester) async {
+      final manager = _FakeTaskManager();
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final meter = _FakeMeter(
+        {'pdf_ingestion': 200000}, // exactly the 200K PDF-ingestion cap
+        perTaskTypeCost: {'pdf_ingestion': 2.50},
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        taskManager: manager,
+        usageMeter: meter,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2.50 · 0 tokens remaining'), findsOneWidget);
+      expect(find.text('Over budget'), findsOneWidget);
     });
 
     testWidgets('budget bars are above task list', (tester) async {
