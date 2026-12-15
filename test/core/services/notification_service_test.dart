@@ -166,6 +166,58 @@ void main() {
       expect(result.isSuccess, isTrue);
     });
 
+    test(
+        'setAppLocalizations swallows a channel-creation failure on the '
+        'late-l10n retry and a later retry succeeds', () async {
+      var failChannels = true;
+      final methods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          methods.add(methodCall.method);
+          if (methodCall.method == 'createNotificationChannel' &&
+              failChannels) {
+            throw PlatformException(
+              code: 'channel_failed',
+              message: 'boom',
+            );
+          }
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final service = NotificationService();
+      await service.init();
+
+      // The unawaited retry must log-and-swallow, never throw to callers.
+      expect(
+        () => service.setAppLocalizations(AppLocalizationsEn()),
+        returnsNormally,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methods, contains('createNotificationChannel'));
+
+      // Once the platform recovers, the next late-l10n retry creates
+      // channels and show calls succeed.
+      failChannels = false;
+      methods.clear();
+      service.setAppLocalizations(AppLocalizationsEn());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methods, contains('createNotificationChannel'));
+      final result = await service.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
     group('showDailyReminder scheduling semantics', () {
       final List<MethodCall> notificationCalls = [];
 
