@@ -146,6 +146,14 @@ void main() {
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
 
+      // The banner gates redistribute behind a confirmation dialog;
+      // confirm it (the dialog's Redistribute button) to proceed.
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'Redistribute'),
+      ));
+      await tester.pumpAndSettle();
+
       expect(capturing.capturedMissedMinutes, 15);
     });
 
@@ -163,6 +171,14 @@ void main() {
       );
 
       await tester.tap(find.text('Redistribute'));
+      await tester.pumpAndSettle();
+
+      // The banner gates redistribute behind a confirmation dialog;
+      // confirm it (the dialog's Redistribute button) to proceed.
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'Redistribute'),
+      ));
       await tester.pumpAndSettle();
 
       expect(capturing.capturedMissedMinutes, 180);

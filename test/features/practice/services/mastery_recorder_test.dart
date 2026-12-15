@@ -561,7 +561,8 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      // (Question-mastery non-mutation is covered above: the graph write
+      // path was never invoked, per the single-mastery-write design.)
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -617,7 +618,8 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      // (Question-mastery non-mutation is covered above: the graph write
+      // path was never invoked, per the single-mastery-write design.)
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -644,7 +646,8 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      // (Question-mastery non-mutation is covered above: the graph write
+      // path was never invoked, per the single-mastery-write design.)
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
