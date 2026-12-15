@@ -639,15 +639,20 @@ class _PdfParser {
     dynamic resources,
     Set<int> visitedForms,
     int depth,
-    StringBuffer buffer,
-  ) {
+    StringBuffer buffer, {
+    _FontInfo? inheritedFont,
+  }) {
     if (depth > 20) {
       PdfExtractor._logger.w(
         'Form XObject nesting too deep while extracting text; stopping',
       );
       return;
     }
-    _FontInfo? activeFont;
+    // A form executes inside the caller's graphics state (PDF 32000-1
+    // 8.10), so text shown without its own `Tf` uses the font active at
+    // the `Do` operator (#1778). A `Tf` inside this invocation only
+    // rebinding [activeFont] here keeps font changes local to it.
+    _FontInfo? activeFont = inheritedFont;
     final tokenRe = RegExp(
       r'\((?:[^()\\]|\\.)*\)\s*Tj'
       r'|<[0-9A-Fa-f\s]*>\s*Tj'
@@ -670,6 +675,7 @@ class _PdfParser {
           visitedForms,
           depth,
           buffer,
+          inheritedFont: activeFont,
         );
         continue;
       }
@@ -704,8 +710,9 @@ class _PdfParser {
     dynamic resources,
     Set<int> visitedForms,
     int depth,
-    StringBuffer buffer,
-  ) {
+    StringBuffer buffer, {
+    _FontInfo? inheritedFont,
+  }) {
     if (depth >= 20) {
       PdfExtractor._logger.w(
         'Form XObject nesting too deep at /$name while extracting text; stopping',
@@ -737,6 +744,7 @@ class _PdfParser {
         visitedForms,
         depth + 1,
         buffer,
+        inheritedFont: inheritedFont,
       );
     } finally {
       visitedForms.remove(ref);
@@ -828,6 +836,12 @@ class _PdfParser {
     for (var i = 0; i < clean.length - 1; i += 2) {
       final byte = int.tryParse(clean.substring(i, i + 2), radix: 16);
       if (byte != null) bytes.add(byte);
+    }
+    if (clean.isNotEmpty && clean.length.isOdd) {
+      // PDF 32000-1 7.3.4.3: an odd final digit is treated as if followed
+      // by `0`, so <414> decodes to [0x41, 0x40].
+      final lastNibble = int.tryParse(clean[clean.length - 1], radix: 16);
+      if (lastNibble != null) bytes.add(lastNibble << 4);
     }
     return bytes;
   }
@@ -1609,9 +1623,7 @@ class _PdfParser {
       try {
         switch (filter) {
           case 'FlateDecode':
-            current = Uint8List.fromList(
-              const ZLibDecoder().decodeBytes(current),
-            );
+            current = Uint8List.fromList(_decodeFlateBytes(current));
             final predicted = _applyDecodeParms(
               current,
               _decodeParmsFor(parsed, i),
@@ -1653,6 +1665,25 @@ class _PdfParser {
       }
     }
     return current;
+  }
+
+  /// Decodes Flate bytes as zlib-wrapped deflate first; some PDF
+  /// generators emit raw deflate (no zlib header), which mainstream
+  /// viewers tolerate, so those streams are retried as raw deflate
+  /// before giving up on them (#1777). A failed retry propagates to
+  /// [_applyFilters]' error handler, which logs and skips the stream.
+  List<int> _decodeFlateBytes(Uint8List bytes) {
+    try {
+      return const ZLibDecoder().decodeBytes(bytes);
+    } catch (e, st) {
+      PdfExtractor._logger.w(
+        'FlateDecode zlib-wrapped decode failed ($e); '
+        'retrying as raw deflate',
+        e,
+        st,
+      );
+      return ZLibCodec(raw: true).decode(bytes);
+    }
   }
 
   /// Applies a Flate `/DecodeParms` predictor (PNG row filters and the

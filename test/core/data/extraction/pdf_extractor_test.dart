@@ -299,6 +299,31 @@ void main() {
       });
     });
 
+    group('Form XObject font inheritance (#1778)', () {
+      test('form text without Tf inherits the caller Type0 font', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFormInheritingCallerFont(formSetsOwnFont: false),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('A'));
+        expect(data.text, isNot(contains('\u0001')));
+        expect(data.hasUnmappedCidText, isFalse);
+      });
+
+      test('a Tf inside the form stays local to the form', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFormInheritingCallerFont(formSetsOwnFont: true),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('FormOwn'));
+        // After the Do, the page still shows <0001> under its own /F1.
+        expect(data.text, contains('A'));
+        expect(data.hasUnmappedCidText, isFalse);
+      });
+    });
+
     group('Form XObject text (#693)', () {
       test('extracts text that lives only inside a Form XObject', () async {
         final result = await extractor.extractFromBytes(
@@ -351,6 +376,23 @@ void main() {
     });
 
     group('ordered filter chains (#695)', () {
+      test(
+        'raw-deflate Flate content stream yields its text (#1777)',
+        () async {
+          const content = 'BT /F1 12 Tf (HelloRawDeflate) Tj ET';
+          final rawDeflate = ZLibCodec(raw: true).encode(content.codeUnits);
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithFilteredContent(
+              filterDict: '/Filter /FlateDecode',
+              streamBytes: rawDeflate,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloRawDeflate'));
+        },
+      );
+
       test('ASCII85-then-Flate content stream yields its text', () async {
         const content = 'BT /F1 12 Tf (Hello85Flate) Tj ET';
         final compressed = const ZLibEncoder().encode(content.codeUnits);
@@ -564,6 +606,18 @@ void main() {
           expect(data.text, isNot(contains('\u0000')));
         },
       );
+    });
+
+    group('hex strings (#1781)', () {
+      test('odd-length hex string pads the final nibble', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithOddHexString(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // <414> decodes to [0x41, 0x40] = 'A@', not just [0x41].
+        expect(data!.text, contains('A@'));
+      });
     });
 
     group('extractFromFile', () {
@@ -783,5 +837,78 @@ Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
     '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
         '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+  ]);
+}
+
+/// Page sets the Type0 font `/F1` (object 5, ToUnicode object 7 mapping
+/// `<0001>` -> `A`), then invokes form `/Fm1` (object 6) (#1778). Without
+/// [formSetsOwnFont] the form shows `<0001>` with no `Tf`, so it must
+/// inherit the caller's font; with it, the form sets its own simple font
+/// `/F2` (object 9) and the page shows `<0001>` again after the `Do`.
+Uint8List _buildPdfWithFormInheritingCallerFont({
+  required bool formSetsOwnFont,
+}) {
+  final pageContent = formSetsOwnFont
+      ? 'BT /F1 24 Tf /Fm1 Do <0001> Tj ET'
+      : 'BT /F1 24 Tf /Fm1 Do ET';
+  final formContent = formSetsOwnFont
+      ? 'BT /F2 12 Tf (FormOwn) Tj ET'
+      : 'BT <0001> Tj ET';
+  final formResources = formSetsOwnFont
+      ? '/Resources << /Font << /F2 9 0 R >> >>'
+      : '';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '/CIDSystemInfo',
+    '<< /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+    '/CMapName /Adobe-Identity-UCS def',
+    '/CMapType 2 def',
+    '1 begincodespacerange',
+    '<0000> <FFFF>',
+    'endcodespacerange',
+    '1 beginbfchar',
+    '<0001> <0041>',
+    'endbfchar',
+    'endcmap',
+    'CMapName currentdict /CMap defineredef',
+    'pop',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 6 0 R >> >> >>',
+    _streamBody('', pageContent.codeUnits),
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [8 0 R] '
+        '/ToUnicode 7 0 R >>',
+    _streamBody(
+      '/Type /XObject /Subtype /Form /BBox [0 0 200 20] $formResources',
+      formContent.codeUnits,
+    ),
+    _streamBody('', cmap.codeUnits),
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF showing the odd-length hex string `<414>` under a simple
+/// font (#1781): PDF 32000-1 7.3.4.3 pads the final nibble with `0`, so
+/// it decodes to `[0x41, 0x40]` (`A@`).
+Uint8List _buildPdfWithOddHexString() {
+  const content = 'BT /F1 12 Tf <414> Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]);
 }
