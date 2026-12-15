@@ -1298,7 +1298,10 @@ class _PdfParser {
           _scanPos++;
           break;
         }
+        final before = _scanPos;
         elements.add(_parsePdfValue());
+        // Guarantee progress (#1769): never re-parse the same character.
+        if (_scanPos <= before) _scanPos = before + 1;
       }
       return _normalizeList(elements);
     }
@@ -1339,9 +1342,18 @@ class _PdfParser {
     }
     if (_isDigit(c) || c == '-' || c == '+') {
       final start = _scanPos;
+      // Consume an optional leading sign so negative numbers parse and a
+      // bare sign still advances the scan (#1769).
+      if (c == '-' || c == '+') _scanPos++;
       while (_scanPos < _scanSrc.length &&
           (_isDigit(_scanSrc[_scanPos]) || _scanSrc[_scanPos] == '.')) {
         _scanPos++;
+      }
+      if (_scanPos == start) {
+        // Guarantee progress: a scan that consumed nothing must advance
+        // one char or array/dict callers loop forever on the same char.
+        _scanPos++;
+        return null;
       }
       final token = _scanSrc.substring(start, _scanPos);
       final value = int.tryParse(token) ?? double.tryParse(token);

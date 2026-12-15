@@ -455,6 +455,31 @@ class ContentPipeline {
           );
         }
 
+        // Cancelled during generation (#1770): check before the
+        // save/stale-delete phase so a partial bank never replaces the
+        // old one. Keep the existing bank linked and mark the source
+        // failed instead of leaving it in a non-terminal status.
+        if (_cancelled || _chunkedProcessor.isCancelled) {
+          final cancelled = updated.copyWith(
+            generatedQuestionIds: oldQuestionIds.isNotEmpty
+                ? List<String>.from(oldQuestionIds)
+                : updated.generatedQuestionIds,
+            processingStatus: ProcessingStatus.failed.name,
+            errorMessage: 'Pipeline cancelled',
+          );
+          final cancelledSave = await _saveSource(cancelled);
+          if (cancelledSave.isFailure) {
+            return Result.failure(cancelledSave.error);
+          }
+          _logger.w(
+            'Pipeline cancelled while generating questions for source '
+            '$sourceId; keeping ${oldQuestionIds.length} existing '
+            'question(s), discarding ${questionIds.length} partial '
+            'question(s)',
+          );
+          return Result.failure('Pipeline cancelled');
+        }
+
         // Surface failed question persists (#826): a discarded create
         // Result must never let the source complete as if every generated
         // question reached the bank.

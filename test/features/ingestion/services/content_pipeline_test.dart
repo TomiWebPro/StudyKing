@@ -569,6 +569,39 @@ class ChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
   }
 }
 
+/// Chunked processor that requests cancellation mid-generation (via
+/// [onGenerateQuestions], wired to `ContentPipeline.cancel`) and returns
+/// only a partial first batch, exercising the cancel-before-save gate
+/// (#1770).
+class CancellingChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
+  void Function()? onGenerateQuestions;
+
+  CancellingChunkedQuestionsProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    onGenerateQuestions?.call();
+    return [
+      for (var i = 0; i < 2; i++)
+        ChunkQuestionResult(
+          chunkIndex: i,
+          questionData: {
+            'text': 'Partial chunked question $i',
+            'type': 'singleChoice',
+            'correctAnswer': 'a',
+            'options': ['a', 'b'],
+            'explanation': 'explanation $i',
+          },
+        ),
+    ];
+  }
+}
+
 /// QuestionRepository that records every created question so tests can
 /// assert how many questions were actually persisted to the bank.
 class CountingQuestionRepository extends FakeQuestionRepository {
@@ -2065,6 +2098,118 @@ void main() {
       expect(stored!.generatedQuestionIds, ['q-old-1']);
       expect(stored.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, isNotEmpty);
+    });
+  });
+
+  // --- cancel integrity (issue #1770) ---
+  // Cancelling during question generation must not persist the partial
+  // bank or delete the old bank: old ids stay linked and the source is
+  // marked failed instead of left in a non-terminal status.
+  group('ContentPipeline cancel integrity (#1770)', () {
+    test(
+        'cancel after first batch keeps all old questions referenced '
+        'and undeleted', () async {
+      final questionRepo = RecordingQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final chunked = CancellingChunkedQuestionsProcessor();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: chunked,
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+      );
+      chunked.onGenerateQuestions = pipeline.cancel;
+
+      const oldIds = ['q-old-1', 'q-old-2', 'q-old-3'];
+      final existing = Source(
+        id: 'src-1',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        generatedQuestionIds: oldIds,
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Pipeline cancelled'));
+      // No old question may be deleted by the cancelled reprocess.
+      expect(questionRepo.deletedKeys, isEmpty);
+      final stored = sourceRepo.getStored('src-1');
+      expect(stored, isNotNull);
+      expect(stored!.generatedQuestionIds, oldIds);
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, contains('cancelled'));
+    });
+
+    test('cancel with no old bank does not link the partial bank',
+        () async {
+      final questionRepo = RecordingQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final chunked = CancellingChunkedQuestionsProcessor();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: chunked,
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+      );
+      chunked.onGenerateQuestions = pipeline.cancel;
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Pipeline cancelled'));
+      expect(questionRepo.deletedKeys, isEmpty);
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.generatedQuestionIds, isEmpty);
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
     });
   });
 
