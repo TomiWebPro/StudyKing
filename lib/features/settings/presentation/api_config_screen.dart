@@ -1,4 +1,5 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -210,6 +211,21 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     });
   }
 
+  Future<void> _reloadApiKeyForProvider(LlmProvider provider) async {
+    try {
+      final result = await ref
+          .read(secureApiKeyServiceProvider)
+          .getForService(provider.name);
+      if (!mounted || _selectedProvider != provider) return;
+      setState(() {
+        _apiKeyController.text = result.isSuccess ? (result.data ?? '') : '';
+      });
+      _updateUnsavedChanges();
+    } catch (e) {
+      _logger.w('Failed to load API key for provider ${provider.name}', e);
+    }
+  }
+
   Future<void> _saveKeys() async {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
@@ -235,6 +251,27 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Snapshot live providers so a failed persistence step can restore
+    // them (#1605): in-memory config must match persisted state.
+    final previousApiKey = ref.read(apiKeyProvider);
+    final previousBaseUrl = ref.read(apiBaseUrlProvider);
+    final previousProvider = ref.read(llmProviderProvider);
+    final previousModel = ref.read(selectedModelProvider);
+    final previousBackupProvider = ref.read(backupLlmProviderProvider);
+    final previousBackupApiKey = ref.read(backupApiKeyProvider);
+    final previousBackupBaseUrl = ref.read(backupBaseUrlProvider);
+    final previousBackupModel = ref.read(backupModelProvider);
+    void rollbackProviders() {
+      ref.read(apiKeyProvider.notifier).state = previousApiKey;
+      ref.read(apiBaseUrlProvider.notifier).state = previousBaseUrl;
+      ref.read(llmProviderProvider.notifier).state = previousProvider;
+      ref.read(selectedModelProvider.notifier).state = previousModel;
+      ref.read(backupLlmProviderProvider.notifier).state = previousBackupProvider;
+      ref.read(backupApiKeyProvider.notifier).state = previousBackupApiKey;
+      ref.read(backupBaseUrlProvider.notifier).state = previousBackupBaseUrl;
+      ref.read(backupModelProvider.notifier).state = previousBackupModel;
+    }
+
     setState(() => _isSaving = true);
     try {
       final apiKey = _apiKeyController.text.trim();
@@ -251,22 +288,37 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
-            SettingsUpdate(
-              apiKey: apiKey,
-              apiBaseUrl: baseUrl,
-              selectedModel: model,
-              backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
-              backupBaseUrl: backupBaseUrl,
-              backupModel: backupModel,
-            ),
-            llmProvider: _selectedProvider,
-          );
+      final updateResult =
+          await ref.read(settingsProvider.notifier).updateSettings(
+                SettingsUpdate(
+                  apiKey: apiKey,
+                  apiBaseUrl: baseUrl,
+                  selectedModel: model,
+                  backupLlmProviderName: _selectedBackupProvider.name,
+                  backupApiKey: backupApiKey,
+                  backupBaseUrl: backupBaseUrl,
+                  backupModel: backupModel,
+                ),
+                llmProvider: _selectedProvider,
+              );
+      if (updateResult.isFailure) {
+        throw StateError(
+            updateResult.error ?? 'Failed to save API configuration');
+      }
 
       final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
+      final primarySaveResult = await secureService.saveForService(
+          _selectedProvider.name, apiKey);
+      if (primarySaveResult.isFailure) {
+        throw StateError(
+            primarySaveResult.error ?? 'Failed to save API key securely');
+      }
+      final backupSaveResult =
+          await secureService.saveBackupApiKey(backupApiKey);
+      if (backupSaveResult.isFailure) {
+        throw StateError(
+            backupSaveResult.error ?? 'Failed to save backup API key securely');
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -290,6 +342,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       });
       Navigator.pop(context);
     } catch (e) {
+      rollbackProviders();
       _logger.w('Failed to save API config', e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -321,17 +374,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Fail closed (#1543): never send the key to an unvalidated endpoint.
+    // A custom provider with no base URL has no safe default host, so it
+    // must not fall back to another provider's endpoint.
+    final endpoint = (baseUrl.isEmpty ? _defaultUrlFor(provider) : baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (endpoint.isEmpty || !isAllowedEndpoint(endpoint, ollama: isOllama)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(l10n.secureEndpointRequired),
+            backgroundColor: errorColor),
+      );
+      return;
+    }
+
     setState(() => _isTesting = true);
 
     try {
       final stopwatch = Stopwatch()..start();
-      final defaultUrl = switch (provider) {
-        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
-        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
-      };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
       final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
@@ -466,9 +526,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
           FilledButton(
             onPressed: () {
+              ref.read(apiKeyProvider.notifier).state =
+                  ApiCredential(_initialApiKey);
               ref.read(llmProviderProvider.notifier).state = _initialProvider;
               ref.read(selectedModelProvider.notifier).state = _initialSelectedModel;
               ref.read(apiBaseUrlProvider.notifier).state = _initialBaseUrl;
+              ref.read(backupLlmProviderProvider.notifier).state =
+                  _initialBackupProvider;
+              ref.read(backupApiKeyProvider.notifier).state =
+                  ApiCredential(_initialBackupApiKey);
+              ref.read(backupBaseUrlProvider.notifier).state =
+                  _initialBackupBaseUrl;
+              ref.read(backupModelProvider.notifier).state =
+                  _initialBackupModel;
               Navigator.pop(ctx, true);
             },
             child: Text(l10n.discard),
@@ -745,6 +815,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             setState(() {
               _selectedProvider = value;
               _selectedModel = '';
+              // Clear the previous provider's key synchronously (#1158) so
+              // it can never be tested/saved against the new provider;
+              // the new provider's stored key is loaded below.
+              _apiKeyController.text = '';
 
               final currentUrl = _baseUrlController.text;
               if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
@@ -753,6 +827,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               _availableModels = const [];
             });
             _updateUnsavedChanges();
+            unawaited(_reloadApiKeyForProvider(value));
           },
         ),
         const SizedBox(height: 8),
@@ -920,6 +995,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             if (value == null) return;
             setState(() {
               _selectedBackupProvider = value;
+              // Clear the previous backup provider's key (#1158) so it
+              // can never be tested/saved against the new provider.
+              _backupApiKeyController.text = '';
               final currentUrl = _backupBaseUrlController.text;
               if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
                 _backupBaseUrlController.text = _defaultUrlFor(value);

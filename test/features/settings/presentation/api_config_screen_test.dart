@@ -22,9 +22,14 @@ import '../../../helpers/navigator_observer_helper.dart';
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
   bool _shouldThrowOnSave = false;
+  bool _shouldFailOnSave = false;
 
   void setThrowOnSave(bool shouldThrow) {
     _shouldThrowOnSave = shouldThrow;
+  }
+
+  void setFailOnSave(bool shouldFail) {
+    _shouldFailOnSave = shouldFail;
   }
 
   @override
@@ -34,6 +39,9 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
+    }
+    if (_shouldFailOnSave) {
+      return Result.failure('Simulated save failure');
     }
     _settings = SettingsBox(
       apiKey: update.apiKey ?? _settings.apiKey,
@@ -93,15 +101,47 @@ class FakeSettingsRepository implements SettingsRepository {
 final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
-  FakeSecureApiKeyService() : super();
+  FakeSecureApiKeyService({Map<String, String>? initialKeys})
+      : _keys = {...?initialKeys},
+        super();
+
+  final Map<String, String> _keys;
+  final Map<String, String> savedForService = {};
+  String? savedBackupKey;
+
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async {
+    _keys['default'] = key;
+    return Result.success(null);
+  }
+
   @override
-  Future<Result<String>> getApiKey() async => Result.success('');
+  Future<Result<String>> getApiKey() async =>
+      Result.success(_keys['default'] ?? '');
+
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    savedBackupKey = key;
+    _keys['__backup'] = key;
+    return Result.success(null);
+  }
+
   @override
-  Future<Result<String>> getBackupApiKey() async => Result.success('');
+  Future<Result<String>> getBackupApiKey() async =>
+      Result.success(_keys['__backup'] ?? '');
+
+  @override
+  Future<Result<void>> saveForService(String service, String key) async {
+    savedForService[service] = key;
+    if (service != 'default') _keys[service] = key;
+    _keys['default'] = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String?>> getForService(String service) async =>
+      Result.success(service == 'default' ? (_keys['default'] ?? '') : _keys[service]);
+
   @override
   Future<Result<void>> clearAll() async => Result.success(null);
 }
@@ -128,6 +168,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  FakeSecureApiKeyService? secureService,
 }) {
   return ProviderScope(
     overrides: [
@@ -140,7 +181,8 @@ Widget buildApiConfigScreen({
       backupApiKeyProvider.overrideWith((ref) => ApiCredential(initialBackupApiKey)),
       backupBaseUrlProvider.overrideWith((ref) => initialBackupBaseUrl),
       backupModelProvider.overrideWith((ref) => initialBackupModel),
-      secureApiKeyServiceProvider.overrideWith((ref) => FakeSecureApiKeyService()),
+      secureApiKeyServiceProvider
+          .overrideWith((ref) => secureService ?? FakeSecureApiKeyService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -162,6 +204,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  FakeSecureApiKeyService? secureService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -175,6 +218,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    secureService: secureService,
   ));
   await tester.pumpAndSettle();
 }
@@ -768,10 +812,80 @@ class _FakeNon200HttpClientResponse implements HttpClientResponse {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _RecordedRequest {
+  Uri? uri;
+  final Map<String, String> headers = {};
+  String? get authorization => headers['authorization'];
+}
+
+class _RecordingHttpHeaders extends _FakeHttpHeaders {
+  final Map<String, String> values = {};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = true}) {
+    values[name.toLowerCase()] = value.toString();
+  }
+
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = true}) {
+    values[name.toLowerCase()] = value.toString();
+  }
+
+  @override
+  String? value(String name) => values[name.toLowerCase()];
+}
+
+class _RecordingHttpClientRequest extends _FakeHttpClientRequest {
+  _RecordingHttpClientRequest(this.recorded) {
+    headers = _RecordingHttpHeaders();
+  }
+
+  final _RecordedRequest recorded;
+
+  @override
+  Future<HttpClientResponse> close() async {
+    recorded.uri = uri;
+    final h = headers;
+    if (h is _RecordingHttpHeaders) recorded.headers.addAll(h.values);
+    return _FakeHttpClientResponse();
+  }
+}
+
+class _RecordingHttpClient extends _FakeHttpClient {
+  _RecordingHttpClient(this.requests);
+
+  final List<_RecordedRequest> requests;
+
+  _RecordingHttpClientRequest _make(Uri url) {
+    final recorded = _RecordedRequest();
+    requests.add(recorded);
+    final request = _RecordingHttpClientRequest(recorded);
+    request.uri = url;
+    return request;
+  }
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) async => _make(url);
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async =>
+      _make(url);
+}
+
+class _RecordingHttpOverrides extends HttpOverrides {
+  final List<_RecordedRequest> requests = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return _RecordingHttpClient(requests);
+  }
+}
+
 void main() {
   setUp(() {
     fakeApiRepo._settings = SettingsBox();
     fakeApiRepo.setThrowOnSave(false);
+    fakeApiRepo.setFailOnSave(false);
   });
 
   group('ApiConfigScreen', () {
@@ -1979,6 +2093,390 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.textContaining('Connection failed'), findsOneWidget);
+      });
+    });
+  });
+
+  group('batch api-config #1543 #1158 #1605', () {
+    const secureEndpointMessage =
+        'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
+
+    group('#1543 test-connection endpoint guard', () {
+      testWidgets('http non-Ollama endpoint makes no request and shows error',
+          (tester) async {
+        final recording = _RecordingHttpOverrides();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-secret',
+          initialBaseUrl: 'http://insecure.example.com',
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(recording.requests, isEmpty);
+        expect(find.text(secureEndpointMessage), findsOneWidget);
+      });
+
+      testWidgets('custom provider with empty base URL makes no request',
+          (tester) async {
+        final recording = _RecordingHttpOverrides();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: '',
+          initialApiKey: 'sk-custom-secret',
+          initialSelectedModel: 'my-model',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        // No request at all, so nothing went to the OpenAI host.
+        expect(recording.requests, isEmpty);
+        expect(find.text(secureEndpointMessage), findsOneWidget);
+      });
+
+      testWidgets('http Ollama localhost endpoint is still tested',
+          (tester) async {
+        final recording = _RecordingHttpOverrides();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.ollama,
+          initialBaseUrl: 'http://localhost:11434',
+          initialApiKey: '',
+          initialSelectedModel: 'llama3',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(recording.requests, hasLength(1));
+        expect(recording.requests.single.uri.toString(),
+            contains('localhost:11434'));
+        expect(find.text(secureEndpointMessage), findsNothing);
+      });
+    });
+
+    group('#1158 per-provider API key', () {
+      testWidgets(
+          'switching provider repopulates key and test uses the new key',
+          (tester) async {
+        final recording = _RecordingHttpOverrides();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+        final secure = FakeSecureApiKeyService(initialKeys: {
+          'openRouter': 'sk-or-key',
+          'openAI': 'sk-openai-key',
+        });
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-or-key',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialProvider: LlmProvider.openRouter,
+          initialSelectedModel: '',
+          secureService: secure,
+        );
+        expect(
+          tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+          'sk-or-key',
+        );
+
+        await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OpenAI').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+          'sk-openai-key',
+        );
+
+        // Switch-and-test path: the request must carry the OpenAI key,
+        // not the previous provider's key.
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(recording.requests, hasLength(1));
+        expect(recording.requests.single.authorization, 'Bearer sk-openai-key');
+        expect(recording.requests.single.uri!.host, 'api.openai.com');
+      });
+
+      testWidgets('switching to a provider with no stored key clears the field',
+          (tester) async {
+        final secure = FakeSecureApiKeyService();
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-or-key',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialProvider: LlmProvider.openRouter,
+          initialSelectedModel: '',
+          secureService: secure,
+        );
+
+        await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OpenAI').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+          '',
+        );
+      });
+
+      testWidgets('switching backup provider clears the backup key field',
+          (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialBackupApiKey: 'sk-backup-old',
+          initialBackupBaseUrl: 'https://openrouter.ai/api/v1',
+        );
+
+        await tester
+            .tap(find.byType(DropdownButtonFormField<LlmProvider>).last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Ollama').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+          '',
+        );
+      });
+
+      testWidgets('save stores the key through saveForService for the provider',
+          (tester) async {
+        final secure = FakeSecureApiKeyService();
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.openAI,
+          initialApiKey: 'sk-openai-key',
+          initialBaseUrl: 'https://api.openai.com/v1',
+          initialSelectedModel: 'gpt-4o-mini',
+          secureService: secure,
+        );
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('API keys saved successfully'), findsOneWidget);
+        expect(secure.savedForService['openAI'], 'sk-openai-key');
+        expect(scope.read(llmProviderProvider), LlmProvider.openAI);
+        expect(scope.read(apiKeyProvider).reveal(), 'sk-openai-key');
+      });
+    });
+
+    group('#1605 failed-save rollback', () {
+      Future<ProviderContainer> pumpWithEditedFields(WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-old',
+          initialBaseUrl: 'https://old.example.com',
+          initialProvider: LlmProvider.openRouter,
+          initialSelectedModel: 'gpt-4o-mini',
+          initialBackupApiKey: 'sk-backup-old',
+          initialBackupBaseUrl: 'https://backup-old.example.com',
+          initialBackupModel: 'backup-model-old',
+          initialBackupProvider: LlmProvider.openRouter,
+        );
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(0), 'sk-new');
+        await tester.enterText(fields.at(1), 'https://new.example.com');
+        await tester.enterText(fields.at(2), 'sk-backup-new');
+        await tester.enterText(fields.at(3), 'https://backup-new.example.com');
+        await tester.enterText(fields.at(4), 'backup-model-new');
+        await tester.pumpAndSettle();
+        return scope;
+      }
+
+      void expectProvidersUnchanged(ProviderContainer scope) {
+        expect(scope.read(apiKeyProvider).reveal(), 'sk-old');
+        expect(scope.read(apiBaseUrlProvider), 'https://old.example.com');
+        expect(scope.read(llmProviderProvider), LlmProvider.openRouter);
+        expect(scope.read(selectedModelProvider), 'gpt-4o-mini');
+        expect(scope.read(backupLlmProviderProvider), LlmProvider.openRouter);
+        expect(scope.read(backupApiKeyProvider).reveal(), 'sk-backup-old');
+        expect(
+            scope.read(backupBaseUrlProvider), 'https://backup-old.example.com');
+        expect(scope.read(backupModelProvider), 'backup-model-old');
+      }
+
+      testWidgets('thrown save failure leaves every provider at persisted state',
+          (tester) async {
+        fakeApiRepo.setThrowOnSave(true);
+        final scope = await pumpWithEditedFields(tester);
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expectProvidersUnchanged(scope);
+      });
+
+      testWidgets('failed-Result save leaves every provider at persisted state',
+          (tester) async {
+        fakeApiRepo.setFailOnSave(true);
+        final scope = await pumpWithEditedFields(tester);
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expectProvidersUnchanged(scope);
+      });
+
+      testWidgets('discard restores every mutated provider', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        // Push the screen on a route so the AppBar shows a Back button
+        // (as home route it would have none).
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
+              apiKeyProvider
+                  .overrideWith((ref) => const ApiCredential('sk-old')),
+              apiBaseUrlProvider
+                  .overrideWith((ref) => 'https://old.example.com'),
+              llmProviderProvider
+                  .overrideWith((ref) => LlmProvider.openRouter),
+              selectedModelProvider.overrideWith((ref) => 'gpt-4o-mini'),
+              backupLlmProviderProvider
+                  .overrideWith((ref) => LlmProvider.openRouter),
+              backupApiKeyProvider
+                  .overrideWith((ref) => const ApiCredential('sk-backup-old')),
+              backupBaseUrlProvider
+                  .overrideWith((ref) => 'https://backup-old.example.com'),
+              backupModelProvider.overrideWith((ref) => 'backup-model-old'),
+              secureApiKeyServiceProvider
+                  .overrideWith((ref) => FakeSecureApiKeyService()),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              locale: const Locale('en'),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const ApiConfigScreen()),
+                    ),
+                    child: const Text('OpenConfig'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OpenConfig'));
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        // Simulate live providers mutated away from persisted state.
+        scope.read(apiKeyProvider.notifier).state =
+            const ApiCredential('sk-mutated');
+        scope.read(apiBaseUrlProvider.notifier).state =
+            'https://mutated.example.com';
+        scope.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+        scope.read(selectedModelProvider.notifier).state = 'mutated-model';
+        scope.read(backupLlmProviderProvider.notifier).state =
+            LlmProvider.ollama;
+        scope.read(backupApiKeyProvider.notifier).state =
+            const ApiCredential('sk-backup-mutated');
+        scope.read(backupBaseUrlProvider.notifier).state =
+            'https://backup-mutated.example.com';
+        scope.read(backupModelProvider.notifier).state =
+            'backup-mutated-model';
+
+        await tester.enterText(find.byType(TextField).first, 'sk-draft');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Discard'), findsOneWidget);
+        await tester.tap(find.text('Discard'));
+        await tester.pumpAndSettle();
+
+        expectProvidersUnchanged(scope);
       });
     });
   });
