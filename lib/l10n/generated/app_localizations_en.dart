@@ -6759,6 +6759,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not read this file. Make sure it\'s a valid PDF or document.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'This content was already uploaded. It was not uploaded again.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'This content was already uploaded as "$title". It was not uploaded again.';
+  }
+
+  @override
   String get pipelineStageExtracting => 'Extracting text from content...';
 
   @override

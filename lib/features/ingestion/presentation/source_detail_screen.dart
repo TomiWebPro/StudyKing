@@ -1000,24 +1000,37 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
 
   void _showTopicPicker() {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(l10n.selectTopic, style: Theme.of(ctx).textTheme.titleMedium),
-          ),
-          ..._topics.map((t) => ListTile(
-                title: Text(t.title),
-                trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _updateTopic(t.id);
-                },
-              )),
-        ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(l10n.selectTopic, style: Theme.of(ctx).textTheme.titleMedium),
+            ),
+            Flexible(
+              child: ListView(
+                children: [
+                  ..._topics.map((t) => ListTile(
+                        title: Text(t.title),
+                        trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _updateTopic(t.id);
+                        },
+                      )),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

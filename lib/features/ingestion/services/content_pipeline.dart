@@ -162,6 +162,18 @@ class ContentPipeline {
   String userFriendlyError(dynamic error) {
     final l10n = _l10n;
     final msg = error.toString();
+    // Duplicate uploads are reported internally as
+    // `DUPLICATE:<sourceId>:<title>` (#944); never surface the raw code
+    // or source id to the user. The title itself may contain colons, so
+    // only the first two separators are structural.
+    if (msg.startsWith('DUPLICATE:')) {
+      final parts = msg.split(':');
+      final duplicateTitle =
+          parts.length > 2 ? parts.sublist(2).join(':').trim() : '';
+      return duplicateTitle.isEmpty
+          ? l10n.pipelineErrorDuplicate
+          : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
+    }
     if (msg.contains('TimeoutException') || msg.contains('timed out')) {
       return l10n.pipelineErrorTimeout;
     }
