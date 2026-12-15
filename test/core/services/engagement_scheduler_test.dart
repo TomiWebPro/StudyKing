@@ -360,6 +360,7 @@ class _FakeLlmService extends LlmService {
 /// tested without LLM or Hive involvement.
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
+  int checkCount = 0;
 
   _FakeMentorService({
     this.nudges = const ['Wellbeing check: remember to take a break.'],
@@ -387,6 +388,7 @@ class _FakeMentorService extends MentorService {
 
   @override
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+    checkCount++;
     return Result.success(nudges);
   }
 }
@@ -2559,6 +2561,93 @@ void main() {
 
         expect(notif.mentorMessages, isNotEmpty);
         expect(notif.mentorMessages.first.body, contains('Streak'));
+      });
+
+      EngagementScheduler mentorScheduler({
+        required NotificationService notificationService,
+        MentorService? mentorService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: _FakePlannerService(),
+          mentorService: mentorService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('mentor pushed after startup reaches the next check without a restart (#1127)',
+          () async {
+        final notif = _FakeNotificationService();
+        // Simulates launch with no API key: no mentor service at startup.
+        final scheduler = mentorScheduler(notificationService: notif);
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.mentorMessages, isEmpty);
+        expect(scheduler.currentMentorService, isNull);
+
+        // The key is saved mid-session; main pushes the live mentor in.
+        final liveMentor = _FakeMentorService(
+          nudges: ['Saved after startup'],
+        );
+        final updateResult =
+            await scheduler.updateMentorService(liveMentor);
+        expect(updateResult.isSuccess, isTrue);
+        expect(scheduler.currentMentorService, same(liveMentor));
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.mentorMessages, hasLength(1));
+        expect(notif.mentorMessages.first.body, contains('Saved after startup'));
+        expect(liveMentor.checkCount, 1);
+      });
+
+      test('rotating the pushed mentor stops use of the previous credential (#1127)',
+          () async {
+        final notif = _FakeNotificationService();
+        final oldMentor = _FakeMentorService(nudges: ['Old key nudge']);
+        final scheduler = mentorScheduler(
+          notificationService: notif,
+          mentorService: oldMentor,
+        );
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(oldMentor.checkCount, 1);
+        expect(notif.mentorMessages, hasLength(1));
+
+        // Key rotated: the new mentor replaces the stale snapshot.
+        final rotatedMentor = _FakeMentorService(nudges: ['Rotated key nudge']);
+        await scheduler.updateMentorService(rotatedMentor);
+        await scheduler.runDailyChecksNow();
+
+        expect(rotatedMentor.checkCount, 1);
+        expect(oldMentor.checkCount, 1,
+            reason: 'the old credential must not be called after rotation');
+        expect(notif.mentorMessages, hasLength(2));
+        expect(notif.mentorMessages.last.body, contains('Rotated key'));
+
+        // Key removed: pushing null disables proactive mentor nudges again.
+        await scheduler.updateMentorService(null);
+        await scheduler.runDailyChecksNow();
+        expect(rotatedMentor.checkCount, 1);
+        expect(notif.mentorMessages, hasLength(2));
       });
     });
   });

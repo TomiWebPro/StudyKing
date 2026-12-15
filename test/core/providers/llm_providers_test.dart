@@ -9,6 +9,7 @@ import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:http/http.dart' as http;
 
@@ -44,6 +45,52 @@ void main() {
       addTearDown(() => container.dispose());
       final meter = container.read(llmUsageMeterProvider);
       expect(meter, isNotNull);
+    });
+
+    test('llmUsageRevisionProvider tracks usage recorded through the meter (#992)',
+        () {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          llmUsageMeterProvider.overrideWithValue(meter),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final seen = <int>[];
+      final subscription = container.listen<int>(
+        llmUsageRevisionProvider,
+        (_, next) => seen.add(next),
+      );
+      addTearDown(subscription.close);
+
+      expect(container.read(llmUsageRevisionProvider), 0);
+
+      meter.recordUsage(
+        id: 'r1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      // Behavioural assertion: recording through the overridden meter
+      // republishes the new total through the revision provider, which is
+      // what rebuilds the Settings token summary.
+      expect(container.read(llmUsageRevisionProvider), 150);
+      expect(seen, contains(150));
+
+      meter.recordUsage(
+        id: 'r2',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 20,
+        outputTokens: 30,
+      );
+      expect(container.read(llmUsageRevisionProvider), 200);
+
+      meter.clear();
+      expect(container.read(llmUsageRevisionProvider), 0);
     });
 
     test('apiKeyProvider mirrors apiKeyProvider default', () {

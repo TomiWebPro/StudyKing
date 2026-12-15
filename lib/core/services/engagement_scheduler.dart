@@ -94,7 +94,11 @@ class EngagementScheduler {
   AppLocalizations _l10n;
   SettingsBox? _settingsBox;
   final   PlannerService? _plannerService;
-  final MentorService? _mentorService;
+
+  /// Proactive mentor used by the daily check. Mutable (not a constructor
+  /// snapshot) so a key saved/rotated after startup can replace it in the
+  /// same session via [updateMentorService] (#1127).
+  MentorService? _mentorService;
   final Clock _clock;
 
   Timer? _dailyTimer;
@@ -171,6 +175,23 @@ class EngagementScheduler {
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
     await _syncDailyReminderSchedule();
+    return Result.success(null);
+  }
+
+  /// The mentor service the next daily check will use.
+  MentorService? get currentMentorService => _mentorService;
+
+  /// Replaces the proactive [MentorService] with [mentorService] (or
+  /// disables proactive mentor nudges when it is `null`).
+  ///
+  /// The scheduler is constructed once at startup, so without this the
+  /// mentor keeps the API-key snapshot from launch: a key saved later
+  /// never enables nudges and a rotated-out key keeps being used until
+  /// restart (#1127). Callers push the current provider-built mentor
+  /// whenever the LLM config changes; the previous instance is simply
+  /// dropped, so no further requests are made with its credential.
+  Future<Result<void>> updateMentorService(MentorService? mentorService) async {
+    _mentorService = mentorService;
     return Result.success(null);
   }
 

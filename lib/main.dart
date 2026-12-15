@@ -46,6 +46,8 @@ import 'features/planner/services/planner_service.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
+import 'features/mentor/providers/mentor_providers.dart'
+    show mentorServiceProvider;
 import 'features/mentor/services/mentor_service.dart';
 import 'features/settings/data/models/settings_box.dart';
 import 'features/settings/data/models/user_profile_model.dart';
@@ -117,47 +119,6 @@ Future<void> _runAutoBackupCheck() async {
   } catch (e) {
     _mainLogger.w('Auto-backup check failed', e);
   }
-}
-
-/// Builds an [LlmConfiguration] from persisted [SettingsBox] values for
-/// constructing the [MentorService] used by the [EngagementScheduler].
-LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
-  final apiKey = _effectiveApiKey;
-  final providerName = settings.llmProviderName.isNotEmpty
-      ? settings.llmProviderName
-      : 'openRouter';
-  final provider = LlmProvider.values.firstWhere(
-    (p) => p.name == providerName,
-    orElse: () => LlmProvider.openRouter,
-  );
-  if (apiKey.isEmpty && provider != LlmProvider.ollama) return null;
-  final modelId = settings.selectedModel;
-  LlmProvider? backupProvider;
-  ApiCredential? backupApiKey;
-  String? backupBaseUrl;
-  String? backupModel;
-  if (settings.backupLlmProviderName.isNotEmpty) {
-    backupProvider = LlmProvider.values.firstWhere(
-      (p) => p.name == settings.backupLlmProviderName,
-      orElse: () => LlmProvider.openRouter,
-    );
-    backupApiKey = _effectiveBackupApiKey;
-    backupBaseUrl = settings.backupBaseUrl;
-    backupModel = settings.backupModel;
-  }
-  return LlmConfiguration(
-    provider: provider,
-    credential: apiKey,
-    baseUrl: settings.apiBaseUrl,
-    model: modelId,
-    requestTimeout: Duration(
-      seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt(),
-    ),
-    backupProvider: backupProvider,
-    backupCredential: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
-    backupBaseUrl: backupBaseUrl?.isNotEmpty == true ? backupBaseUrl : null,
-    backupModel: backupModel?.isNotEmpty == true ? backupModel : null,
-  );
 }
 
 void main() async {
@@ -271,46 +232,18 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       );
       final defaultL10n = lookupAppLocalizations(const Locale('en'));
 
-      // Build LLM config + MentorService so proactive wellbeing nudges can fire
-      // from the daily check timer (Vision: mentor off-period engagement).
-      final config = settings != null
-          ? _buildLlmConfigFromSettings(settings)
-          : null;
-      // Both the proactive MentorService and the EngagementScheduler must
-      // address the persisted student; falling back to the scheduler's
-      // `'default'` id silently attributes every nudge to a student that
-      // never exists.
+      // The scheduler must address the persisted student; falling back to
+      // the scheduler's `'default'` id silently attributes every nudge to
+      // a student that never exists.
       final schedulerStudentId =
           studentIdService.getStudentId().data ??
           EngagementSchedulerConfig.fallbackStudentId;
-      MentorService? mentorService;
-      if (config != null) {
-        final provider = config.provider;
-        final modelId = config.model.isNotEmpty
-            ? config.model
-            : defaultModelForProvider(provider);
-        final llmService = LlmService(config: config)
-          ..setStudentId(schedulerStudentId);
-        mentorService = MentorService(
-          database: mainDb,
-          llmService: llmService,
-          masteryService: masteryService,
-          progressTracker: StudyProgressTracker(
-            attemptRepo: mainDb.attemptRepository,
-            masteryService: masteryService,
-            sessionRepo: mainDb.sessionRepository,
-            questionRepo: mainDb.questionRepository,
-            l10n: defaultL10n,
-          ),
-          modelId: modelId,
-          studentId: schedulerStudentId,
-          plannerService: PlannerService(l10n: defaultL10n),
-          nudgeRepo: EngagementNudgeRepository(),
-          sessionRepository: mainDb.sessionRepository,
-          localeName: 'en',
-        );
-      }
-
+      // No MentorService is built here: a startup-built instance would
+      // freeze the API-key snapshot from launch, so saving/rotating a key
+      // later in the session would never reach the proactive nudges
+      // (#1127). Instead `_StudyKingAppState.build` pushes the live
+      // provider-built mentor (which rebuilds whenever the LLM config
+      // changes) into the scheduler after initialization.
       final schedulerRef = EngagementScheduler(
         tracker: StudyProgressTracker(
           attemptRepo: mainDb.attemptRepository,
@@ -325,7 +258,6 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
         sessionRepository: mainDb.sessionRepository,
         plannerService: PlannerService(l10n: defaultL10n),
-        mentorService: mentorService,
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
       );
@@ -460,8 +392,24 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     }
 
     final settings = ref.watch(settingsProvider);
+    // Live proactive-mentor source (#1127): `mentorServiceProvider`
+    // rebuilds whenever the LLM config (key/provider/base URL/model)
+    // changes, so watching it here re-pushes the current mentor into the
+    // startup scheduler below instead of leaving it on the launch-time
+    // API-key snapshot.
+    final liveStudentId = ref.watch(studentIdValueProvider);
+    final MentorService? liveMentorService = liveStudentId.isNotEmpty
+        ? ref.watch(mentorServiceProvider(liveStudentId))
+        : null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _engagementScheduler?.updateSettings(settings);
+      if (liveStudentId.isNotEmpty) {
+        _engagementScheduler?.updateMentorService(
+          liveMentorService != null && liveMentorService.hasApiKey
+              ? liveMentorService
+              : null,
+        );
+      }
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
@@ -645,7 +593,12 @@ class MainScreen extends ConsumerStatefulWidget {
 
 class _MainScreenState extends ConsumerState<MainScreen> {
   int _selectedIndex = 0;
-  bool _showApiKeyBanner = false;
+
+  /// Whether the API-key banner is eligible to show at all (persisted
+  /// dismissal prefs allow it). Actual visibility is derived in [build]
+  /// from the live API key, so saving a key hides the banner immediately
+  /// and removing it brings the banner back (#994).
+  bool _apiKeyBannerEligible = false;
   bool _apiKeyBannerDismissed = false;
   static const String _bannerDismissedTimeKey = 'apiKeyBannerDismissedTime';
   static const String _bannerPermanentlyDismissedKey =
@@ -677,19 +630,19 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
       if (mounted) {
         final settingsBox = Hive.box(HiveBoxNames.settings);
-        final apiKey = ref.read(apiKeyProvider);
         final permanentlyDismissed =
             settingsBox.get(_bannerPermanentlyDismissedKey, defaultValue: false)
                 as bool;
         final dismissedTime = settingsBox.get(_bannerDismissedTimeKey) as int?;
-        final shouldShow =
-            apiKey.isEmpty &&
-            !permanentlyDismissed &&
+        // Not keyed on the current API key: `build` derives visibility
+        // from the live key, so this one-shot check only resolves the
+        // persisted dismissal prefs (#994).
+        final eligible = !permanentlyDismissed &&
             (dismissedTime == null ||
                 DateTime.now().millisecondsSinceEpoch - dismissedTime >
                     Timeouts.week.inMilliseconds);
-        if (shouldShow) {
-          setState(() => _showApiKeyBanner = true);
+        if (eligible) {
+          setState(() => _apiKeyBannerEligible = true);
         }
       }
 
@@ -835,6 +788,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         ref.watch(settingsProvider).reduceMotion ||
         MediaQuery.disableAnimationsOf(context);
 
+    // Derived live from the key provider (#994): the banner disappears as
+    // soon as a key is saved and reappears if it is removed again, instead
+    // of staying up until manually dismissed.
+    final apiKey = ref.watch(apiKeyProvider);
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _engagementScheduler?.updateLocalization(l10n);
       ref.read(l10nProvider.notifier).state = l10n;
@@ -859,7 +817,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       selectedIndex: _selectedIndex,
       onSelected: (index) => setState(() => _selectedIndex = index),
       bodyContent: bodyContent,
-      banner: _showApiKeyBanner && !_apiKeyBannerDismissed
+      banner: _apiKeyBannerEligible && !_apiKeyBannerDismissed && apiKey.isEmpty
           ? ApiKeyBanner(
               onDismiss: () {
                 setState(() => _apiKeyBannerDismissed = true);

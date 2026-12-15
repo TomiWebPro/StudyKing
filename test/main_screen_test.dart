@@ -34,6 +34,8 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/main.dart' show MainScreen, StudyKingShell;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
@@ -600,6 +602,55 @@ void main() {
         } finally {
           debugPrint = originalDebugPrint;
         }
+      },
+    );
+
+    testWidgets(
+      'API key banner follows the live key: shows when absent, hides after save (#994)',
+      (tester) async {
+        // Start from no persisted banner dismissal so the banner is
+        // eligible, and onboarding already completed so no dialog covers
+        // the shell.
+        await tester.runAsync(() async {
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.delete('apiKeyBannerPermanentlyDismissed');
+          await box.delete('apiKeyBannerDismissedTime');
+        });
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        // Empty key (provider default) -> banner visible.
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MainScreen)),
+          listen: false,
+        );
+
+        // Saving a key (as ApiConfigScreen does) hides it without any
+        // manual dismissal.
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('saved-key');
+        await tester.pump();
+        expect(find.byType(ApiKeyBanner), findsNothing);
+
+        // Removing the key brings it back: visibility is derived live.
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('');
+        await tester.pump();
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
       },
     );
   });

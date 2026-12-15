@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -69,8 +70,27 @@ class LlmUsageRecord {
   );
 }
 
-class LlmUsageMeter {
+/// Mutable LLM usage history.
+///
+/// Extends [ChangeNotifier] so reactive consumers (the Settings token
+/// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
+/// when usage is recorded or cleared instead of showing stale totals until
+/// an unrelated interaction happens to rebuild them (#992).
+class LlmUsageMeter extends ChangeNotifier {
   static final Logger _logger = const Logger('LlmUsageMeter');
+
+  bool _isDisposed = false;
+
+  void _notifyListeners() {
+    if (_isDisposed) return;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
 
   final List<LlmUsageRecord> _records = [];
   Box? _box;
@@ -92,6 +112,7 @@ class LlmUsageMeter {
         _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
       }
     }
+    _notifyListeners();
   }
 
   Future<void> _saveToBox() async {
@@ -151,6 +172,7 @@ class LlmUsageMeter {
       _records.removeAt(0);
     }
     _persist();
+    _notifyListeners();
     return record;
   }
 
@@ -225,6 +247,7 @@ class LlmUsageMeter {
   void clear() {
     _records.clear();
     _persist();
+    _notifyListeners();
   }
 }
 
