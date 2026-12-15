@@ -550,6 +550,186 @@ void main() {
         expect(planContext.get('current-student'), 'plan-123');
         expect(planContext.get('old-student'), isNull);
       });
+
+      test('rejects a wrong-typed agent_memory record before writing (#1118)', () async {
+        final agentMemory = await Hive.openBox(HiveBoxNames.agentMemory);
+        await agentMemory.put('agent_fact_s1_theme', 'dark');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.agentMemory: [
+            {'_backupKey': 'agent_fact_s1_theme', '_backupValue': ['not', 'a', 'string']},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Invalid backup record'));
+        expect(agentMemory.get('agent_fact_s1_theme'), 'dark');
+      });
+
+      test('rejects wrong-typed settings values before writing (#1118)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.putAll({
+          'autoBackupIntervalDays': 7,
+          'settings': {'themeMode': 1},
+        });
+
+        final badInterval = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {'_backupKey': 'autoBackupIntervalDays', '_backupValue': 'weekly'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badInterval.isFailure, isTrue);
+        expect(settings.get('autoBackupIntervalDays'), 7);
+
+        final badSettings = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {'_backupKey': 'settings', '_backupValue': 42},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badSettings.isFailure, isTrue);
+        expect(settings.get('settings'), {'themeMode': 1});
+      });
+
+      test('drops a restored lastAutoBackupPath and keeps valid settings (#1116)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('lastAutoBackupPath', '/docs/stale.sk...bak');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {'_backupKey': 'lastAutoBackupPath', '_backupValue': '/etc/passwd'},
+            {'_backupKey': 'autoBackupIntervalDays', '_backupValue': 7},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.error, isNull);
+        expect(settings.get('lastAutoBackupPath'), isNull);
+        expect(settings.get('autoBackupIntervalDays'), 7);
+      });
+
+      test('re-derives backup paths inside the documents directory (#1116)', () {
+        expect(
+          DataBackupService.resolveTrustedBackupPath('/etc/passwd', '/docs'),
+          '/docs/passwd',
+        );
+        expect(
+          DataBackupService.resolveTrustedBackupPath(
+            '../../etc/passwd',
+            '/docs',
+          ),
+          '/docs/passwd',
+        );
+        expect(
+          DataBackupService.resolveTrustedBackupPath(
+            '/docs/../secret/sk.sk...bak',
+            '/docs',
+          ),
+          '/docs/sk.sk...bak',
+        );
+        expect(
+          DataBackupService.resolveTrustedBackupPath('', '/docs'),
+          isNull,
+        );
+        expect(
+          DataBackupService.isPathInsideDirectory('/docs/a.sk...bak', '/docs'),
+          isTrue,
+        );
+        expect(
+          DataBackupService.isPathInsideDirectory('/docs/../etc/passwd', '/docs'),
+          isFalse,
+        );
+        expect(
+          DataBackupService.isPathInsideDirectory('/etc/passwd', '/docs'),
+          isFalse,
+        );
+      });
+
+      test('derives the backup student id from storage keys (#1128)', () {
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'old-student', '_backupValue': 'plan-1'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_fact_old-student_theme', '_backupValue': 'dark'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_profile_old-student', '_backupValue': '{}'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_session_old-student_s1', '_backupValue': 'sum'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.topics: [
+              {'studentId': 'field-student', 'id': 't1'},
+            ],
+          }),
+          'field-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.topics: [
+              {'id': 't1'},
+            ],
+          }),
+          isNull,
+        );
+      });
+
+      test('selective restore of only plan_context and agent_memory remaps the student id (#1128)', () async {
+        await Hive.openBox(HiveBoxNames.agentMemory);
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        final data = {
+          HiveBoxNames.planContext: [
+            {'_backupKey': 'old-student', '_backupValue': 'plan-123'},
+          ],
+          HiveBoxNames.agentMemory: [
+            {'_backupKey': 'agent_fact_old-student_theme', '_backupValue': 'dark'},
+          ],
+        };
+        final backupStudentId = DataBackupService.deriveBackupStudentId(data);
+        expect(backupStudentId, 'old-student');
+
+        final result = await service.applyRestore(
+          data,
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: (
+            previousId: backupStudentId!,
+            currentId: 'current-student',
+          ),
+        );
+
+        expect(result.error, isNull);
+        expect(planContext.get('current-student'), 'plan-123');
+        expect(planContext.get('old-student'), isNull);
+
+        final store = AgentMemoryStore();
+        await store.init();
+        expect(store.recallFact('current-student', 'theme'), 'dark');
+        expect(store.recallFact('old-student', 'theme'), isNull);
+      });
     });
 
     group('clearStudyData', () {
