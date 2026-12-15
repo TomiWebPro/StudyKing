@@ -26,6 +26,14 @@ void main() {
       expect(update.dailyReminderMinute, isNull);
       expect(update.firstFocusVisit, isNull);
       expect(update.dailyReminderEnabled, isNull);
+      expect(update.ocrMode, isNull);
+    });
+
+    test('carries OCR mode in copyWith and toJson', () {
+      final update = const SettingsUpdate(ocrMode: 'fast');
+      expect(update.ocrMode, 'fast');
+      expect(update.copyWith(ocrMode: 'accurate').ocrMode, 'accurate');
+      expect(update.toJson()['ocrMode'], 'fast');
     });
 
     test('creates with all values set', () {

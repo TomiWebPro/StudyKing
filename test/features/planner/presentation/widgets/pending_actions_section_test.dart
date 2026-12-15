@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,7 +15,20 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakePlannerService extends PlannerService {
-  _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+  _FakePlannerService({List<PendingActionModel>? pending})
+      : _pending = pending ?? const [],
+        super(lessonAgentService: null, localeName: 'en');
+
+  final List<PendingActionModel> _pending;
+  Completer<void>? acceptCompleter;
+  int acceptCalls = 0;
+
+  @override
+  Future<Result<bool>> acceptPendingAction(String actionId) async {
+    acceptCalls++;
+    await acceptCompleter?.future;
+    return Result.success(true);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -27,7 +42,7 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<List<PendingActionModel>>> loadPendingActions() async {
-    return Result.success([]);
+    return Result.success(_pending);
   }
 
   @override
@@ -51,10 +66,11 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget) {
+Widget buildApp(Widget widget, {PlannerService? service}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider
+          .overrideWithValue(service ?? _FakePlannerService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -76,6 +92,43 @@ void main() {
     testWidgets('renders without error', (tester) async {
       await tester.pumpWidget(buildApp(const PendingActionsSection()));
 
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('accept button is disabled while an accept is in flight',
+        (tester) async {
+      final service = _FakePlannerService(pending: [
+        PendingActionModel(
+          id: 'action-1',
+          studentId: 's1',
+          actionType: 'schedule',
+        ),
+      ]);
+      final completer = Completer<void>();
+      service.acceptCompleter = completer;
+
+      await tester.pumpWidget(
+          buildApp(const PendingActionsSection(), service: service));
+      final container = ProviderScope.containerOf(
+          tester.element(find.byType(PendingActionsSection)));
+      await tester.runAsync(
+          () => container.read(plannerProvider.notifier).loadPendingActions());
+      await tester.pump();
+
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.check_circle));
+      await tester.pump();
+
+      // First tap started the (still pending) accept; the button is
+      // now disabled and a second tap does not call accept again.
+      expect(service.acceptCalls, 1);
+      final acceptButton = tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.check_circle));
+      expect(acceptButton.onPressed, isNull);
+
+      completer.complete();
+      await tester.pumpAndSettle();
+      expect(service.acceptCalls, 1);
       expect(tester.takeException(), isNull);
     });
   });

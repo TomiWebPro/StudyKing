@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -110,10 +112,7 @@ void main() {
         'ml_kit',
         (_) => mlKitResult ?? Result.failure('ml_kit_unavailable'),
       );
-      llm = FakeOcrEngine(
-        'llm',
-        (_) => llmResult ?? Result.failure('no_llm'),
-      );
+      llm = FakeOcrEngine('llm', (_) => llmResult ?? Result.failure('no_llm'));
       final extractor = OcrExtractor(
         mode: mode,
         mlKitEngine: mlKit,
@@ -144,7 +143,10 @@ void main() {
     );
 
     test('fast mode uses only the on-device engine', () async {
-      final extractor = runWith(mode: OcrMode.fast, mlKitResult: Result.success(highConf));
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
       final result = await extractor.extractText(
         rawContent: base64Image('scan'),
         sourceUrl: null,
@@ -156,7 +158,10 @@ void main() {
     });
 
     test('accurate mode uses only the LLM engine', () async {
-      final extractor = runWith(mode: OcrMode.accurate, llmResult: Result.success(llmResult));
+      final extractor = runWith(
+        mode: OcrMode.accurate,
+        llmResult: Result.success(llmResult),
+      );
       final result = await extractor.extractText(
         rawContent: base64Image('scan'),
         sourceUrl: null,
@@ -167,7 +172,10 @@ void main() {
     });
 
     test('hybrid uses on-device result when confidence is high', () async {
-      final extractor = runWith(mode: OcrMode.hybrid, mlKitResult: Result.success(highConf));
+      final extractor = runWith(
+        mode: OcrMode.hybrid,
+        mlKitResult: Result.success(highConf),
+      );
       final result = await extractor.extractText(
         rawContent: base64Image('scan'),
         sourceUrl: null,
@@ -207,19 +215,71 @@ void main() {
       expect(result.extractionMethod, 'llm_fallback');
     });
 
-    test('returns empty result when both engines fail', () async {
+    test(
+      'returns ocr_error with last engine message when both engines fail',
+      () async {
+        final extractor = runWith(
+          mode: OcrMode.hybrid,
+          mlKitResult: Result.failure('unavailable'),
+          llmResult: Result.failure('no_llm_missing_key'),
+        );
+        final result = await extractor.extractText(
+          rawContent: base64Image('scan'),
+          sourceUrl: null,
+        );
+        expect(result.text, isEmpty);
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'ocr_error');
+        // The last engine's underlying message is surfaced, not swallowed.
+        expect(result.errorMessage, contains('no_llm_missing_key'));
+        expect(result.errorMessage, contains('llm'));
+      },
+    );
+
+    test('blank image yields a non-error empty result', () async {
+      final blank = OcrEngineResult(
+        text: '',
+        confidence: null,
+        segments: const [],
+        engineName: 'ml_kit',
+      );
       final extractor = runWith(
-        mode: OcrMode.hybrid,
-        mlKitResult: Result.failure('unavailable'),
-        llmResult: Result.failure('no_llm'),
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(blank),
       );
       final result = await extractor.extractText(
-        rawContent: base64Image('scan'),
+        rawContent: base64Image('blank scan'),
         sourceUrl: null,
       );
       expect(result.text, isEmpty);
+      expect(result.isError, isFalse);
+      expect(result.errorMessage, isNull);
       expect(result.extractionMethod, 'ocr_no_text');
     });
+
+    test(
+      'one engine fails and the other succeeds empty is not an error',
+      () async {
+        final blank = OcrEngineResult(
+          text: '',
+          confidence: null,
+          segments: const [],
+          engineName: 'llm',
+        );
+        final extractor = runWith(
+          mode: OcrMode.hybrid,
+          mlKitResult: Result.failure('ml_kit_unavailable'),
+          llmResult: Result.success(blank),
+        );
+        final result = await extractor.extractText(
+          rawContent: base64Image('blank scan'),
+          sourceUrl: null,
+        );
+        expect(result.text, isEmpty);
+        expect(result.isError, isFalse);
+        expect(result.extractionMethod, 'ocr_no_text');
+      },
+    );
 
     test('reports actual (non-hardcoded) confidence from the engine', () async {
       final custom = OcrEngineResult(
@@ -228,7 +288,10 @@ void main() {
         segments: const [OcrSegment('x', 0.42)],
         engineName: 'ml_kit',
       );
-      final extractor = runWith(mode: OcrMode.fast, mlKitResult: Result.success(custom));
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(custom),
+      );
       final result = await extractor.extractText(
         rawContent: base64Image('scan'),
         sourceUrl: null,
@@ -241,7 +304,10 @@ void main() {
       try {
         final file = File('${dir.path}/img.png');
         await file.writeAsBytes([1, 2, 3, 4]);
-        final extractor = runWith(mode: OcrMode.fast, mlKitResult: Result.success(highConf));
+        final extractor = runWith(
+          mode: OcrMode.fast,
+          mlKitResult: Result.success(highConf),
+        );
         await extractor.extractText(
           rawContent: 'file://${file.path}',
           sourceUrl: null,
@@ -252,5 +318,360 @@ void main() {
         dir.deleteSync(recursive: true);
       }
     });
+
+    test('valid long base64 is decoded and passed to the engine', () async {
+      final payload = 'x' * 200;
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: base64Image(payload),
+        sourceUrl: null,
+      );
+      expect(result.text, 'on-device text');
+      expect(mlKit.calls.single.bytes, utf8.encode(payload));
+    });
+
+    test('oversized base64 is rejected before decode/engine call', () async {
+      final limit = OcrExtractor.maxImageBytes * 4 ~/ 3;
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: 'A' * (limit + 4),
+        sourceUrl: null,
+      );
+      expect(mlKit.calls, isEmpty);
+      expect(result.text, isEmpty);
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'ocr_input_too_large');
+      expect(result.extractionMethod, isNot('ocr_input_unreadable'));
+      expect(result.errorMessage, contains('size ceiling'));
+    });
+
+    test(
+      'malformed base64 tail yields a distinct invalid-base64 error',
+      () async {
+        final extractor = runWith(
+          mode: OcrMode.fast,
+          mlKitResult: Result.success(highConf),
+        );
+        final result = await extractor.extractText(
+          // First 100 chars are valid base64; the tail is not.
+          rawContent: '${'A' * 120}!!!not-base64!!!',
+          sourceUrl: null,
+        );
+        expect(mlKit.calls, isEmpty);
+        expect(result.text, isEmpty);
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'ocr_input_invalid_base64');
+        expect(result.extractionMethod, isNot('ocr_input_unreadable'));
+        expect(result.errorMessage, contains('Invalid base64'));
+      },
+    );
   });
+
+  // -------------------------------------------------------------------------
+  // Bounded image downloads
+  // -------------------------------------------------------------------------
+
+  group('OcrExtractor bounded downloads', () {
+    OcrExtractor runBounded({
+      required _CappedFakeHttpClient client,
+      Result<OcrEngineResult>? mlKitResult,
+      OcrHostResolver? hostResolver,
+    }) {
+      final mlKit = FakeOcrEngine(
+        'ml_kit',
+        (_) => mlKitResult ?? Result.failure('ml_kit_unavailable'),
+      );
+      return OcrExtractor(
+        mode: OcrMode.fast,
+        mlKitEngine: mlKit,
+        llmEngine: FakeOcrEngine('llm'),
+        modelId: 'm',
+        localeName: 'en',
+        httpClient: client,
+        hostResolver: hostResolver ?? _publicHostResolver,
+      );
+    }
+
+    test(
+      'rejects an oversized image URL without materializing the body',
+      () async {
+        final client = _CappedFakeHttpClient(
+          contentLength: OcrExtractor.maxImageBytes + 1,
+          chunks: [Uint8List.fromList(List.filled(1024, 0xFF))],
+        );
+        final extractor = runBounded(client: client);
+
+        final result = await extractor.extractText(
+          rawContent: 'https://example.com/huge.png',
+          sourceUrl: null,
+        );
+
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'ocr_input_unreadable');
+        // The content-length pre-check fires before a single body byte flows.
+        expect(client.consumedBytes, 0);
+        extractor.dispose();
+      },
+    );
+
+    test('aborts a mid-stream oversize image with unknown length', () async {
+      final chunk = Uint8List.fromList(List.filled(1024 * 1024, 0xFF));
+      final client = _CappedFakeHttpClient(
+        contentLength: null,
+        chunks: List.filled(20, chunk),
+      );
+      final extractor = runBounded(client: client);
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/huge.png',
+        sourceUrl: null,
+      );
+
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'ocr_input_unreadable');
+      // Aborted at the ceiling instead of buffering all 20MB.
+      expect(
+        client.consumedBytes,
+        lessThanOrEqualTo(OcrExtractor.maxImageBytes + chunk.length),
+      );
+      extractor.dispose();
+    });
+
+    test('downloads an image within the ceiling', () async {
+      final mlKitResult = OcrEngineResult(
+        text: 'seen',
+        confidence: 0.9,
+        segments: const [OcrSegment('seen', 0.9)],
+        engineName: 'ml_kit',
+      );
+      final body = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x01]);
+      final client = _CappedFakeHttpClient(
+        contentLength: body.length,
+        chunks: [body],
+      );
+      final extractor = runBounded(
+        client: client,
+        mlKitResult: Result.success(mlKitResult),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/small.jpg',
+        sourceUrl: null,
+      );
+
+      expect(result.text, 'seen');
+      expect(client.consumedBytes, body.length);
+      extractor.dispose();
+    });
+
+    test('rejects an oversized local image file before reading it', () async {
+      final dir = Directory.systemTemp.createTempSync('ocr_big_test_');
+      try {
+        final file = File('${dir.path}/big.png');
+        await file.writeAsBytes(Uint8List(OcrExtractor.maxImageBytes + 1));
+        final extractor = runBounded(
+          client: _CappedFakeHttpClient(contentLength: 0, chunks: const []),
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'ocr_input_unreadable');
+        extractor.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test(
+      'blocks non-public/non-https image URLs with zero requests sent',
+      () async {
+        const blockedUrls = [
+          'http://127.0.0.1:8080/x.png',
+          'https://127.0.0.1/x.png',
+          'https://10.0.0.5/x.png',
+          'https://192.168.1.10/x.png',
+          'https://172.16.0.9/x.png',
+          'https://169.254.169.254/latest/meta-data',
+          'https://[::1]/x.png',
+          'https://[fe80::1]/x.png',
+          'https://[fd00::1]/x.png',
+          'https://user:pass@example.com/x.png',
+          'http://example.com/x.png',
+          'https://localhost/x.png',
+        ];
+        for (final url in blockedUrls) {
+          final client = _CappedFakeHttpClient(
+            contentLength: 0,
+            chunks: const [],
+          );
+          final extractor = runBounded(client: client);
+          final result = await extractor.extractText(
+            rawContent: url,
+            sourceUrl: null,
+          );
+          expect(result.text, isEmpty, reason: url);
+          expect(result.extractionMethod, 'ocr_input_unreadable', reason: url);
+          expect(
+            client.requestedUrls,
+            isEmpty,
+            reason: 'no request may be sent for $url',
+          );
+          extractor.dispose();
+        }
+      },
+    );
+
+    test('blocks a hostname resolving to a private address', () async {
+      final client = _CappedFakeHttpClient(contentLength: 0, chunks: const []);
+      final extractor = runBounded(
+        client: client,
+        hostResolver: (host) async => [InternetAddress('10.1.2.3')],
+      );
+      final result = await extractor.extractText(
+        rawContent: 'https://images.example.com/x.png',
+        sourceUrl: null,
+      );
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'ocr_input_unreadable');
+      expect(client.requestedUrls, isEmpty);
+      extractor.dispose();
+    });
+
+    test('blocks a public-to-private redirect without requesting it', () async {
+      final client = _CappedFakeHttpClient(
+        contentLength: 0,
+        chunks: const [],
+        queue: const [
+          _FakeResponse(
+            statusCode: 302,
+            headers: {'location': 'https://127.0.0.1:8080/evil.png'},
+          ),
+        ],
+      );
+      final extractor = runBounded(client: client);
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/start.png',
+        sourceUrl: null,
+      );
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'ocr_input_unreadable');
+      // Only the initial public request was sent; the private hop was
+      // re-validated and never requested, and redirects are never followed
+      // automatically by the HTTP client.
+      expect(client.requestedUrls, hasLength(1));
+      expect(client.requestedUrls.single.host, 'example.com');
+      expect(client.requestedFollowRedirects, [false]);
+      extractor.dispose();
+    });
+
+    test('follows a public-to-public redirect after re-validation', () async {
+      final mlKitResult = OcrEngineResult(
+        text: 'seen',
+        confidence: 0.9,
+        segments: const [OcrSegment('seen', 0.9)],
+        engineName: 'ml_kit',
+      );
+      final body = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x01]);
+      final client = _CappedFakeHttpClient(
+        contentLength: 0,
+        chunks: const [],
+        queue: [
+          const _FakeResponse(
+            statusCode: 302,
+            headers: {'location': 'https://example.com/real.jpg'},
+          ),
+          _FakeResponse(
+            statusCode: 200,
+            contentLength: body.length,
+            chunks: [body],
+          ),
+        ],
+      );
+      final extractor = runBounded(
+        client: client,
+        mlKitResult: Result.success(mlKitResult),
+      );
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/start.png',
+        sourceUrl: null,
+      );
+      expect(result.text, 'seen');
+      expect(client.requestedUrls, hasLength(2));
+      expect(client.requestedUrls.last.path, '/real.jpg');
+      expect(client.requestedFollowRedirects, [false, false]);
+      extractor.dispose();
+    });
+  });
+}
+
+/// Stub DNS resolver returning a public address so URL tests stay hermetic
+/// (no real DNS/network) while still exercising the SSRF host guard.
+Future<List<InternetAddress>> _publicHostResolver(String host) async => [
+  InternetAddress('93.184.216.34'),
+];
+
+/// One scripted response for [_CappedFakeHttpClient]'s response queue.
+class _FakeResponse {
+  final int statusCode;
+  final Map<String, String> headers;
+  final List<Uint8List> chunks;
+  final int? contentLength;
+
+  const _FakeResponse({
+    this.statusCode = 200,
+    this.headers = const {},
+    this.chunks = const [],
+    this.contentLength,
+  });
+}
+
+/// Hand-written fake [http.BaseClient] serving a scripted streamed response
+/// while counting consumed body bytes, so ceiling tests can prove the stream
+/// is aborted early instead of buffered. Records every requested URL (and
+/// its follow-redirects flag) so SSRF tests can prove blocked hosts and
+/// redirect hops are never requested. When [queue] is non-empty each send
+/// consumes the next queued response; otherwise the default 200 response
+/// ([contentLength]/[chunks]) is served.
+class _CappedFakeHttpClient extends http.BaseClient {
+  final int? contentLength;
+  final List<Uint8List> chunks;
+  final List<_FakeResponse> queue;
+  int consumedBytes = 0;
+  final List<Uri> requestedUrls = [];
+  final List<bool> requestedFollowRedirects = [];
+  int _queueIndex = 0;
+
+  _CappedFakeHttpClient({
+    required this.contentLength,
+    required this.chunks,
+    this.queue = const [],
+  });
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    requestedUrls.add(request.url);
+    requestedFollowRedirects.add(request.followRedirects);
+    final scripted = _queueIndex < queue.length ? queue[_queueIndex++] : null;
+    final responseChunks = scripted?.chunks ?? chunks;
+    final stream = Stream<List<int>>.fromIterable(responseChunks).map((chunk) {
+      consumedBytes += chunk.length;
+      return chunk;
+    });
+    return http.StreamedResponse(
+      stream,
+      scripted?.statusCode ?? 200,
+      contentLength: scripted?.contentLength ?? contentLength,
+      headers: scripted?.headers ?? const {},
+    );
+  }
 }

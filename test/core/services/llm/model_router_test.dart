@@ -168,6 +168,61 @@ void main() {
     });
   });
 
+  group('ModelRouter custom provider (#892)', () {
+    test('classification, background and transcription use the selected model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'my-selected-model',
+        provider: LlmProvider.custom,
+      );
+      expect(router.resolve(LlmTaskType.classification),
+          equals('my-selected-model'));
+      expect(router.resolve(LlmTaskType.background),
+          equals('my-selected-model'));
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('my-selected-model'));
+      expect(router.resolveMultimodal(), equals('my-selected-model'));
+    });
+
+    test('resolveMultimodal prefers an explicitly selected custom model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'my-selected-model',
+        provider: LlmProvider.custom,
+      );
+      expect(
+        router.resolveMultimodal(preferredModelId: 'pref-model'),
+        equals('pref-model'),
+      );
+    });
+
+    test('custom provider with no selected model keeps prior hardcoded default', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: '',
+        provider: LlmProvider.custom,
+      );
+      expect(router.resolve(LlmTaskType.classification),
+          equals('gpt-4o-mini'));
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('gpt-4o-mini'));
+      expect(router.resolveMultimodal(), equals('gpt-4o-mini'));
+    });
+
+    test('existing provider defaults are unchanged', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openAI,
+      );
+      expect(router.resolve(LlmTaskType.classification),
+          equals('gpt-4o-mini'));
+      expect(router.resolve(LlmTaskType.background), equals('gpt-4o-mini'));
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('gpt-4o-mini'));
+    });
+  });
+
   group('LlmTaskType.fromFeature', () {
     test('maps known feature strings', () {
       expect(LlmTaskType.fromFeature('mentor'), equals(LlmTaskType.mentor));

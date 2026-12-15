@@ -309,6 +309,7 @@ class MathExpressionWidget extends StatelessWidget {
           i++;
         }
         if (i == start) {
+          spans.add(TextSpan(text: expr[i]));
           i++;
         } else {
           final word = expr.substring(start, i);
@@ -358,7 +359,7 @@ class MathExpressionWidget extends StatelessWidget {
   }
 
   bool _isOperator(String ch) {
-    return ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '>';
+    return ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '>' || ch == '<';
   }
 
   TextSpan _buildOperatorSpan(String op, ColorScheme cs) {
