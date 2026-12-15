@@ -662,6 +662,23 @@ void main() {
           .single;
     }
 
+    /// Drives the enforced confirmation flow (#166): first call only
+    /// proposes, the student taps Confirm in the app UI (confirmProposal),
+    /// then the confirmed call applies the switch.
+    Future<Map<String, dynamic>> proposeAndConfirm(
+      ProviderContainer container,
+      Map<String, dynamic> args,
+    ) async {
+      final tool = switchTool(container);
+      final proposal = await tool.execute(args);
+      expect(proposal['requiresConfirmation'], isTrue,
+          reason: 'the first call must always ask the student to confirm');
+      final token = proposal['confirmationToken'] as String;
+      expect(tool.confirmProposal(token), isTrue,
+          reason: 'a live proposal must be confirmable in the UI');
+      return tool.execute({...args, 'confirmationToken': token});
+    }
+
     test('defaultBaseUrlForProvider returns per-provider defaults', () {
       expect(defaultBaseUrlForProvider(LlmProvider.openRouter),
           ApiConfig.openRouterBaseUrlString);
@@ -684,7 +701,7 @@ void main() {
           'https://my-proxy.example';
       container.read(llmProviderProvider.notifier).state = LlmProvider.custom;
 
-      final result = await switchTool(container).execute({
+      final result = await proposeAndConfirm(container, {
         'provider': 'openAI',
         'apiKey': 'sk-new-openai-key',
       });
@@ -705,7 +722,7 @@ void main() {
           ApiConfig.openAIDefaultUrl;
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
-      final result = await switchTool(container).execute({
+      final result = await proposeAndConfirm(container, {
         'provider': 'custom',
         'apiKey': 'sk-new-custom-key',
       });
@@ -720,7 +737,7 @@ void main() {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
 
-      final result = await switchTool(container).execute({
+      final result = await proposeAndConfirm(container, {
         'provider': 'custom',
         'apiKey': 'sk-new-custom-key',
         'baseUrl': 'https://models.example',
@@ -739,7 +756,7 @@ void main() {
       container.read(selectedModelProvider.notifier).state = 'llama3';
       container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
 
-      final result = await switchTool(container).execute({
+      final result = await proposeAndConfirm(container, {
         'provider': 'openAI',
         'apiKey': 'sk-new-openai-key',
       });
