@@ -1336,5 +1336,93 @@ void main() {
       expect(idleExecutor.queue, isNotEmpty);
       expect(idleExecutor.queue.first.subjectId, '42');
     });
+
+    test('run executes a call with a missing ARGUMENTS label as {}', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: echo',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(echo),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run it',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(echo.executeCount, 1);
+      expect(echo.receivedArgs, [{}]);
+    });
+
+    test('run never executes a tool with brace-less arguments', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: echo\nARGUMENTS: not-json',
+        'Recovered.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(echo),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run it',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(echo.executeCount, 0);
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, 'Recovered.');
+      expect(fakeLlm.messageCalls[1], contains('not valid JSON'));
+    });
+
+    test('run rejects an unbalanced first call but executes the second', () async {
+      final echo = _EchoTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: echo\n'
+            'ARGUMENTS: {"x": \n'
+            'TOOL_CALL: echo\n'
+            'ARGUMENTS: {"y": 2}}',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(echo),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run two',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      // The first call's brace-balanced payload would spill past the second
+      // marker, so it is carried raw and rejected (#396); the second call
+      // still executes with its own arguments (#395).
+      expect(echo.executeCount, 1);
+      expect(echo.receivedArgs, [
+        {'y': 2}
+      ]);
+      expect(response.content, 'Done.');
+      // Both observations are in the retry turn's history (the malformed
+      // rejection first, then the executed call's result as the last message).
+      expect(
+        fakeLlm.historyCalls[1].any(
+          (e) =>
+              e['content']?.contains('not valid JSON') == true &&
+              e['content']?.contains('not executed') == true,
+        ),
+        isTrue,
+      );
+    });
   });
 }
