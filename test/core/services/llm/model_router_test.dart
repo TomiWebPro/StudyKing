@@ -112,8 +112,44 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      // Not multimodal -> fall back to main model.
-      expect(router.resolve(LlmTaskType.transcription), equals('main-model'));
+      // Neither the configured model nor the global fallback is multimodal
+      // (#1894): resolve must return the provider's multimodal default,
+      // never the text-only fallback.
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('google/gemini-2.0-flash-001'),
+      );
+    });
+
+    test('transcription never returns a text-only fallback model (#1894)', () {
+      const openAiRouter = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'deepseek-chat'),
+        fallbackModelId: 'deepseek-chat',
+        provider: LlmProvider.openAI,
+      );
+      expect(
+        openAiRouter.resolve(LlmTaskType.transcription),
+        equals('gpt-4o-mini'),
+      );
+
+      const ollamaRouter = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'some-text-only-model',
+        provider: LlmProvider.ollama,
+      );
+      expect(ollamaRouter.resolve(LlmTaskType.transcription), equals('llava'));
+    });
+
+    test('transcription keeps a multimodal global fallback (#1894)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'openai/gpt-4o-mini',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('openai/gpt-4o-mini'),
+      );
     });
 
     test('transcription keeps a multimodal-configured model', () {

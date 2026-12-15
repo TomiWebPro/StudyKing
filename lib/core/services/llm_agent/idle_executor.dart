@@ -468,7 +468,10 @@ class IdleExecutor {
       // nondeterministically drops just-written tasks or leaves stale ones
       // behind for the next init() (mirrors LlmTaskManager._saveToBox).
       await box.clear();
-      for (final task in _queue) {
+      // Snapshot before writing: concurrent enqueues mutate _queue across
+      // these awaits, and iterating the live list would throw
+      // ConcurrentModificationError and truncate the persisted queue.
+      for (final task in List.of(_queue)) {
         await box.put(task.id, task.toPersistJson());
       }
     } catch (e) {
@@ -487,9 +490,27 @@ class IdleExecutor {
   /// Used by owning services (e.g. [BulkIngestionService]) to drop stale tasks
   /// they re-own before re-enqueuing fresh ones after a restart.
   void removeTasksWhere(bool Function(IdleTask task) test) {
-    _queue.removeWhere(test);
+    // Never evict the in-flight task (#1895): its finally block updates the
+    // same object, and dropping it here loses its persisted state/outcome.
+    _queue.removeWhere((task) => !task.isRunning && test(task));
     _persist();
     _notify();
+  }
+
+  /// Enforces the 50-task queue cap without evicting running work (#1895):
+  /// completed tasks first, then the oldest non-running queued task. If
+  /// every entry is running (not reachable with the single-flight executor,
+  /// but guarded anyway) the queue is left over-cap rather than dropping
+  /// in-flight work.
+  void _pruneQueueOverCap() {
+    while (_queue.length > 50) {
+      var index = _queue.indexWhere((t) => t.isCompleted);
+      if (index == -1) {
+        index = _queue.indexWhere((t) => !t.isRunning);
+      }
+      if (index == -1) return;
+      _queue.removeAt(index);
+    }
   }
 
   List<IdleTask> get queue => List.unmodifiable(_queue);
@@ -563,9 +584,7 @@ class IdleExecutor {
       jobId: jobId,
       payload: payload,
     ));
-    if (_queue.length > 50) {
-      _queue.removeAt(0);
-    }
+    _pruneQueueOverCap();
     _persist();
     _tryExecuteNext();
   }
@@ -601,9 +620,7 @@ class IdleExecutor {
       jobId: jobId,
       payload: payload,
     ));
-    if (_queue.length > 50) {
-      _queue.removeAt(0);
-    }
+    _pruneQueueOverCap();
     _persist();
     _tryExecuteNext();
   }

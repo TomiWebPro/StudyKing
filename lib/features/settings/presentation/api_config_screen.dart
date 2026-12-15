@@ -320,6 +320,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       );
       return;
     }
+    // A custom provider has no default host (#1893): never substitute the
+    // OpenAI endpoint below, which would send the custom key to api.openai.com.
+    if (provider == LlmProvider.custom && baseUrl.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.connectionFailed('Base URL required for custom provider'),
+          ),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
 
     setState(() => _isTesting = true);
 

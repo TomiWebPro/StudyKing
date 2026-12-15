@@ -103,7 +103,11 @@ class LlmUsageMeter {
       // which nondeterministically either drops the just-written
       // records or leaves stale ones behind for the next init().
       await box.clear();
-      for (final record in _records) {
+      // Snapshot before writing (#1831): each awaited put suspends, and a
+      // concurrent recordUsage mutating _records mid-iteration would throw
+      // ConcurrentModificationError and truncate the box after the clear.
+      // The mutation's own chained save rewrites the full latest state.
+      for (final record in List.of(_records)) {
         await box.put(record.id, record.toJson());
       }
     } catch (e) {
