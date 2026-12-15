@@ -224,6 +224,8 @@ void main() {
         'http://[::ffff:127.0.0.1]/',
         'http://app.local/',
         'http://service.localhost/',
+        'http://localhost./',
+        'http://127.0.0.1./',
         // Obfuscated numeric IPv4 forms of 127.0.0.1.
         'http://2130706433/',
         'http://0x7f.0.0.1/',
@@ -337,6 +339,69 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('invalid redirect'));
+    });
+
+    test('rejects a redirect with an unparseable location', () async {
+      final client = MockClient((_) async => http.Response('', 302,
+          headers: {'location': 'http://[invalid'}));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('invalid redirect'));
+    });
+
+    test('rejects a redirect to a non-http scheme', () async {
+      final client = MockClient((_) async => http.Response('', 302,
+          headers: {'location': 'ftp://example.com/file'}));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Blocked redirect'));
+    });
+
+    test('allows the fetch when DNS lookup fails transiently', () async {
+      final client = MockClient((_) async => okResponse());
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: unexpectedLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('Readable web page content'));
+    });
+
+    test('rejects a hostname that resolves to no addresses', () async {
+      Future<List<InternetAddress>> emptyLookup(String host) async => [];
+      final client =
+          MockClient((_) async => throw StateError('unexpected fetch'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: emptyLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://internal.example.com/');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Could not resolve'));
     });
 
     test('still scrapes valid public urls', () async {
