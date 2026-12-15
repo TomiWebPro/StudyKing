@@ -348,7 +348,7 @@ class LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    return Result.capture(() async {
+    try {
       final prompt = lookupAppLocalizations(Locale(localeName)).lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
 
       final result = await _llmService.chat(
@@ -362,13 +362,13 @@ class LessonAgentService {
       if (result.isFailure || result.data == null) {
         final failure = result.error ?? 'LLM lesson generation failed';
         _logger.w('Source-grounded lesson generation failed', failure);
-        throw StateError(failure);
+        return Result.failure(failure);
       }
 
       final blocks = _parseBlocks(result.data!, subjectId);
       if (blocks.isEmpty) {
         _logger.w('Source-grounded lesson produced no blocks');
-        throw StateError('Lesson generation produced no blocks');
+        return Result.failure('Lesson generation produced no blocks');
       }
 
       final lesson = Lesson(
@@ -388,9 +388,14 @@ class LessonAgentService {
       if (createResult.isFailure) {
         final failure = createResult.error ?? 'Failed to persist lesson';
         _logger.w('Failed to persist source-grounded lesson', failure);
-        throw StateError(failure);
+        return Result.failure(failure);
       }
-      return lesson;
-    }, context: 'LessonAgentService.generateLessonFromSource');
+      return Result.success(lesson);
+    } catch (e) {
+      _logger.w(
+          'Source-grounded lesson generation failed (LessonAgentService.generateLessonFromSource)',
+          e);
+      return Result.failure(e.toString());
+    }
   }
 }

@@ -157,7 +157,9 @@ class PreGenerateLessonTool extends PrepTool {
       if (lessonResult.isFailure || lessonResult.data == null) {
         return {
           'success': false,
-          'message': lessonResult.error ?? 'Failed to generate lesson'
+          'message': lessonResult.error == null
+              ? 'Failed to generate lesson'
+              : 'Failed to generate lesson: ${lessonResult.error}',
         };
       }
       final lesson = lessonResult.data!;
