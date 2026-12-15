@@ -150,6 +150,11 @@ class LlmTaskManager {
   Future<void> init() async {
     _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
     _loadFromBox();
+    // Consumers (e.g. the portal screen) register their listener before
+    // this future completes and render once from the initially empty
+    // list; notify exactly once so persisted tasks appear on cold start
+    // without waiting for the next task mutation (#1040).
+    _notify();
   }
 
   void _loadFromBox() {
@@ -220,12 +225,31 @@ class LlmTaskManager {
       // sessionId (e.g. foreground lesson turns) are never re-stamped.
       sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
     ));
-    if (_tasks.length > 1000) {
-      _tasks.removeRange(0, _tasks.length - 1000);
-    }
+    _pruneTasksOverCap();
     _persist();
     _notify();
     return id;
+  }
+
+  /// Maximum retained tasks. When the list exceeds the cap only
+  /// terminal tasks (done/failed/cancelled) are pruned, oldest first;
+  /// running/queued tasks are never evicted (#1039), so the list may
+  /// legitimately exceed the cap while many tasks are in flight.
+  static const int _maxTasks = 1000;
+
+  static bool _isTerminal(LlmTaskStatus status) =>
+      status == LlmTaskStatus.done ||
+      status == LlmTaskStatus.failed ||
+      status == LlmTaskStatus.cancelled;
+
+  void _pruneTasksOverCap() {
+    while (_tasks.length > _maxTasks) {
+      // _tasks is append-ordered, so the first terminal entry is the
+      // oldest terminal task.
+      final idx = _tasks.indexWhere((t) => _isTerminal(t.status));
+      if (idx == -1) return;
+      _tasks.removeAt(idx);
+    }
   }
 
   /// Whether [taskId] exists and is currently cancelled (#728).
@@ -234,7 +258,10 @@ class LlmTaskManager {
 
   void startTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
+    if (idx == -1) {
+      _logger.w('startTask called for unknown task $taskId; ignoring');
+      return;
+    }
     if (_tasks[idx].status == LlmTaskStatus.cancelled) {
       _logger.w('Refusing to start cancelled task $taskId (#728)');
       return;
@@ -248,7 +275,10 @@ class LlmTaskManager {
 
   void completeTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
+    if (idx == -1) {
+      _logger.w('completeTask called for unknown task $taskId; ignoring');
+      return;
+    }
     final task = _tasks[idx];
     if (task.status == LlmTaskStatus.cancelled) {
       // Late completion after a portal cancel (#728): never flip a
@@ -305,7 +335,10 @@ class LlmTaskManager {
 
   void failTask(String taskId, String error) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
+    if (idx == -1) {
+      _logger.w('failTask called for unknown task $taskId; ignoring');
+      return;
+    }
     final task = _tasks[idx];
     if (task.status == LlmTaskStatus.cancelled) {
       // A request aborted because of a portal cancel (#728) must not
@@ -334,7 +367,10 @@ class LlmTaskManager {
 
   void cancelTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
+    if (idx == -1) {
+      _logger.w('cancelTask called for unknown task $taskId; ignoring');
+      return;
+    }
     final task = _tasks[idx];
     if (task.status == LlmTaskStatus.running || task.status == LlmTaskStatus.queued) {
       final completer = task.cancelCompleter;
@@ -352,7 +388,10 @@ class LlmTaskManager {
 
   Completer<void>? registerCancelCompleter(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return null;
+    if (idx == -1) {
+      _logger.w('registerCancelCompleter called for unknown task $taskId; ignoring');
+      return null;
+    }
     final completer = Completer<void>();
     _tasks[idx] = _tasks[idx].copyWith(cancelCompleter: completer);
     if (_tasks[idx].status == LlmTaskStatus.cancelled) {
@@ -365,7 +404,10 @@ class LlmTaskManager {
 
   String retryTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return '';
+    if (idx == -1) {
+      _logger.w('retryTask called for unknown task $taskId; ignoring');
+      return '';
+    }
     final oldTask = _tasks[idx];
     return createTask(
       feature: oldTask.feature,

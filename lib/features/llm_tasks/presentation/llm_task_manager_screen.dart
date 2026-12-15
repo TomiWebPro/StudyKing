@@ -110,51 +110,45 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     // pausing.
     final prepQueue = ref.watch(prepQueueServiceProvider);
     final queuedPrep = prepQueue.queuedTasks;
+    // Phone widths (#895): two fixed 140dp filters plus the active chip
+    // overflow the non-wrapping AppBar actions Row at 320-360dp, squeezing
+    // the title to zero and pushing controls off-screen. Below 600dp the
+    // filters/active chip move to a wrapping toolbar below the app bar.
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final useCompactFilterLayout = screenWidth < 600;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.llmTaskManager),
-        actions: [
-          // Task-type filter dropdown (Vision Next-Term section 4.2)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 8),
-            child: SizedBox(
-              width: 140,
-              child: _TaskTypeFilterDropdown(
-                taskType: _selectedTaskType,
-                onChanged: (String? newValue) {
-                  setState(() => _selectedTaskType = newValue);
-                },
-                allTasks: tasks,
-              ),
-            ),
-          ),
-          // Session filter dropdown (Vision Next-Term section 0 steerability)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 8),
-            child: SizedBox(
-              width: 140,
-              child: _SessionFilterDropdown(
-                sessionId: _selectedSessionId,
-                onChanged: (String? newValue) {
-                  setState(() => _selectedSessionId = newValue);
-                },
-                allTasks: tasks,
-              ),
-            ),
-          ),
-          if (activeTasks.isNotEmpty)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 12),
-              child: Chip(
-                label: Text(l10n.activeCount(activeTasks.length)),
-                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-              ),
-            ),
-        ],
+        actions: useCompactFilterLayout
+            ? const []
+            : [
+                // Task-type filter dropdown (Vision Next-Term section 4.2)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
+                ),
+                // Session filter dropdown (Vision Next-Term section 0 steerability)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+                ),
+                if (activeTasks.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 12),
+                    child: _buildActiveChip(context, l10n, activeTasks),
+                  ),
+              ],
       ),
-      body: tasks.isEmpty && queuedPrep.isEmpty
-          ? Center(
+      body: Column(
+        children: [
+          if (useCompactFilterLayout) ...[
+            _buildCompactFilterToolbar(context, l10n, tasks, activeTasks),
+            const Divider(height: 1),
+          ],
+          Expanded(
+            child: tasks.isEmpty && queuedPrep.isEmpty
+                ? Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -187,6 +181,67 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaskTypeFilter(List<LlmTask> tasks) {
+    return _TaskTypeFilterDropdown(
+      taskType: _selectedTaskType,
+      onChanged: (String? newValue) {
+        setState(() => _selectedTaskType = newValue);
+      },
+      allTasks: tasks,
+    );
+  }
+
+  Widget _buildSessionFilter(List<LlmTask> tasks) {
+    return _SessionFilterDropdown(
+      sessionId: _selectedSessionId,
+      onChanged: (String? newValue) {
+        setState(() => _selectedSessionId = newValue);
+      },
+      allTasks: tasks,
+    );
+  }
+
+  Widget _buildActiveChip(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<LlmTask> activeTasks,
+  ) {
+    return Chip(
+      label: Text(l10n.activeCount(activeTasks.length)),
+      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+    );
+  }
+
+  /// Compact-width filter toolbar (#895): a wrapping row below the app
+  /// bar holding both fixed-width filters and the active-count chip, so
+  /// every control stays reachable on 320-360dp phones (the chip wraps
+  /// to a second line when it does not fit beside the filters).
+  Widget _buildCompactFilterToolbar(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<LlmTask> tasks,
+    List<LlmTask> activeTasks,
+  ) {
+    return Container(
+      width: double.infinity,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+      padding: const EdgeInsets.all(12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
+          SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+          if (activeTasks.isNotEmpty) _buildActiveChip(context, l10n, activeTasks),
+        ],
+      ),
     );
   }
 
@@ -651,12 +706,16 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _prepCategoryLabel(category, l10n),
-                style: Theme.of(context).textTheme.bodySmall,
+              Expanded(
+                child: Text(
+                  _prepCategoryLabel(category, l10n),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)}',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
