@@ -162,6 +162,32 @@ class ScheduleLessonTool extends AgentTool {
       } else {
         // Single-use: consume before scheduling so a retry cannot double-book.
         _pendingProposals.remove(token);
+        // Overlap gate (#1243): PlannerService.scheduleLesson never checks
+        // overlaps, while the keyword path (confirmSchedule) calls
+        // hasSchedulingConflict first. Mirror that check here so the agent
+        // path cannot book two overlapping lessons. A failed check also
+        // refuses — booking blind could create an overlapping lesson.
+        final conflictResult = await _plannerService.hasSchedulingConflict(
+          startTime: scheduledTime,
+          durationMinutes: durationMinutes,
+        );
+        if (conflictResult.isFailure) {
+          _logger.w(
+            'schedule_lesson conflict check failed; refusing to book',
+            conflictResult.error,
+          );
+          return {'success': false, 'message': l10n.toolScheduleLessonFail};
+        }
+        if (conflictResult.data ?? false) {
+          _logger.w(
+            'schedule_lesson refused: proposed time overlaps an existing '
+            'lesson',
+          );
+          return {
+            'success': false,
+            'message': l10n.toolScheduleLessonConflict,
+          };
+        }
         final successResult = await _plannerService.scheduleLesson(
           topicId: topicId,
           topicTitle: topicTitle,

@@ -352,6 +352,106 @@ void main() {
       expect(planner.scheduleLessonCallCount, 0);
     });
 
+    test(
+      'confirmed proposal overlapping an existing lesson is rejected (#1243)',
+      () async {
+        planner.scheduleResult = true;
+        planner.hasConflict = true;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(scheduledTime: scheduledTime, confirmationToken: token),
+        );
+
+        expect(result['success'], isFalse);
+        expect(
+          result['message'],
+          lookupAppLocalizations(
+            const Locale('en'),
+          ).toolScheduleLessonConflict,
+        );
+        expect(planner.hasSchedulingConflictCallCount, 1);
+        expect(planner.lastConflictStartTime, scheduledTime);
+        expect(planner.lastConflictDurationMinutes, equals(30));
+        expect(
+          planner.scheduleLessonCallCount,
+          0,
+          reason: 'an overlapping confirmed proposal must never book',
+        );
+      },
+    );
+
+    test(
+      'non-overlapping confirmed proposal still books after the check (#1243)',
+      () async {
+        planner.scheduleResult = true;
+        planner.hasConflict = false;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(scheduledTime: scheduledTime, confirmationToken: token),
+        );
+
+        expect(result['success'], isTrue);
+        expect(planner.hasSchedulingConflictCallCount, 1);
+        expect(planner.scheduleLessonCallCount, 1);
+      },
+    );
+
+    test(
+      'conflict-check failure refuses to book (#1243)',
+      () async {
+        planner.scheduleResult = true;
+        planner.hasConflictShouldFail = true;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(scheduledTime: scheduledTime, confirmationToken: token),
+        );
+
+        expect(result['success'], isFalse);
+        expect(
+          result['message'],
+          lookupAppLocalizations(
+            const Locale('en'),
+          ).toolScheduleLessonFail,
+        );
+        expect(planner.hasSchedulingConflictCallCount, 1);
+        expect(
+          planner.scheduleLessonCallCount,
+          0,
+          reason: 'booking blind after a failed check could double-book',
+        );
+      },
+    );
+
     test('returns validation failure when a required field is empty', () async {
       final tool = ScheduleLessonTool(
         plannerService: planner,

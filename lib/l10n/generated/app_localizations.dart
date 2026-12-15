@@ -6992,6 +6992,12 @@ abstract class AppLocalizations {
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
 
+  /// Error message when a confirmed schedule_lesson proposal overlaps an existing lesson
+  ///
+  /// In en, this message translates to:
+  /// **'That time conflicts with an existing lesson. Please choose a different time.'**
+  String get toolScheduleLessonConflict;
+
   /// Result message when a rest day is scheduled via tool
   ///
   /// In en, this message translates to:

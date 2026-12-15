@@ -254,6 +254,15 @@ class FakePlannerService extends PlannerService {
   int scheduleLessonCallCount = 0;
   DateTime? lastScheduledTime;
   int? lastScheduledDurationMinutes;
+
+  // hasSchedulingConflict (#1243): defaults to "no conflict" so the real
+  // Hive-backed implementation (which needs an initialized box) is never
+  // invoked from tool tests; tests opt into conflict/failure explicitly.
+  bool hasConflict = false;
+  bool hasConflictShouldFail = false;
+  int hasSchedulingConflictCallCount = 0;
+  DateTime? lastConflictStartTime;
+  int? lastConflictDurationMinutes;
   int? lastGenerateDaysValue;
   int? lastGenerateHoursValue;
 
@@ -327,6 +336,21 @@ class FakePlannerService extends PlannerService {
     lastScheduledTime = scheduledTime;
     lastScheduledDurationMinutes = durationMinutes;
     return Result.success(scheduleResult);
+  }
+
+  @override
+  Future<Result<bool>> hasSchedulingConflict({
+    required DateTime startTime,
+    required int durationMinutes,
+    String? excludeSessionId,
+  }) async {
+    hasSchedulingConflictCallCount++;
+    lastConflictStartTime = startTime;
+    lastConflictDurationMinutes = durationMinutes;
+    if (hasConflictShouldFail) {
+      return Result.failure('Simulated conflict-check failure');
+    }
+    return Result.success(hasConflict);
   }
 
   @override

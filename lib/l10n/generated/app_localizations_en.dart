@@ -4199,6 +4199,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).';
 
   @override
+  String get toolScheduleLessonConflict =>
+      'That time conflicts with an existing lesson. Please choose a different time.';
+
+  @override
   String toolScheduleRestDayResult(String date) {
     return 'Rest day scheduled for $date';
   }

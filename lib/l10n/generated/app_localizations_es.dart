@@ -4244,6 +4244,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
 
   @override
+  String get toolScheduleLessonConflict =>
+      'Esa hora entra en conflicto con una lección existente. Por favor, elija una hora diferente.';
+
+  @override
   String toolScheduleRestDayResult(String date) {
     return 'Día de descanso programado para $date';
   }

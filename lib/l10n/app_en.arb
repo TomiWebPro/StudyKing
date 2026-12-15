@@ -5527,6 +5527,10 @@
   "@toolScheduleLessonInvalidTime": {
     "description": "Error message when schedule_lesson receives an unparseable scheduledTime"
   },
+  "toolScheduleLessonConflict": "That time conflicts with an existing lesson. Please choose a different time.",
+  "@toolScheduleLessonConflict": {
+    "description": "Error message when a confirmed schedule_lesson proposal overlaps an existing lesson"
+  },
   "toolScheduleRestDayResult": "Rest day scheduled for {date}",
   "@toolScheduleRestDayResult": {
     "description": "Result message when a rest day is scheduled via tool",

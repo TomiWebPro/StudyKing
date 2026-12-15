@@ -71,6 +71,21 @@ class MentorService {
   PlanProposal? _pendingPlan;
   String? _pendingRescheduleSessionId;
 
+  /// Tools that mutate the plan/schedule when the agent runs them. When any
+  /// of these ran during a turn, that tool already owns the confirmation /
+  /// mutation flow for the turn, so the keyword-based planning-intent
+  /// fallback must not create a second, conflicting proposal (#1244).
+  /// Read-only tools are deliberately excluded: a plain plan/schedule
+  /// message answered with only reads still gets its keyword proposal.
+  static const Set<String> _mutatingAgentTools = {
+    'create_plan',
+    'modify_plan',
+    'add_subject_to_plan',
+    'schedule_rest_day',
+    'switch_syllabus_focus',
+    'schedule_lesson',
+  };
+
   MentorService({
     required DatabaseService database,
     required LlmService llmService,
@@ -240,15 +255,15 @@ class MentorService {
       // word-by-word response while tool calls are executing (vision
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
-      var agentHandledSchedule = false;
+      var agentInvokedMutatingTool = false;
       await for (final chunk in _agent.chatStream(
         message: message,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
         onToolCall: (call) async {
-          if (call.toolName == 'schedule_lesson') {
-            agentHandledSchedule = true;
+          if (_mutatingAgentTools.contains(call.toolName)) {
+            agentInvokedMutatingTool = true;
           }
           // Tool results are persisted to conversation memory: redact any key
           // material (notably the switch_provider API key) so secrets never
@@ -265,14 +280,18 @@ class MentorService {
       final content = buffer.toString();
       await _memory.addAssistantMessage(content);
       await _storeMentorSessionSummary(content);
-      // The agent's schedule_lesson tool owns the confirmation flow (it
-      // returns a proposal token on the first call). Running the keyword
-      // intent again would surface a second confirmation dialog and could
-      // double-book the same lesson — Vision §Mentor "no silent schedule
-      // changes" demands exactly one confirmation path per turn.
+      // A mutating agent tool owns the confirmation/mutation flow for this
+      // turn (e.g. schedule_lesson / create_plan / modify_plan return a
+      // proposal token or mutate the plan directly). Running the keyword
+      // intent again would surface a second, conflicting proposal — a
+      // duplicate confirmation dialog, a roadmap prompt after the plan was
+      // already mutated, or a double-booked lesson — so Vision §Mentor
+      // "no silent schedule changes" demands exactly one path per turn
+      // (#1244). Turns where the agent only read state still fall through
+      // to the keyword intents below.
       await _checkAndHandlePlanningIntent(
         message,
-        agentHandledSchedule: agentHandledSchedule,
+        agentInvokedMutatingTool: agentInvokedMutatingTool,
       );
       return;
     }
@@ -470,15 +489,25 @@ class MentorService {
 
   Future<void> _checkAndHandlePlanningIntent(
     String originalMessage, {
-    bool agentHandledSchedule = false,
+    bool agentInvokedMutatingTool = false,
   }) async {
+    // A mutating agent tool already handled this turn (it returned its own
+    // proposal token or mutated the plan/schedule). Skip every keyword
+    // branch so the student never sees a second, conflicting proposal for
+    // the same turn (#1244). Plain messages — and agent turns that only
+    // read state — still reach the keyword branches below.
+    if (agentInvokedMutatingTool) {
+      _logger.i(
+        'Skipping keyword planning intent: a mutating agent tool already '
+        'handled this turn',
+      );
+      return;
+    }
     final lower = originalMessage.normalized;
     final scheduleKeywords = MentorKeywords.scheduleKeywordsByLocale[_localeName] ?? MentorKeywords.scheduleKeywordsByLocale['en']!;
     final planKeywords = MentorKeywords.planKeywordsByLocale[_localeName] ?? MentorKeywords.planKeywordsByLocale['en']!;
     final rescheduleKeywords = MentorKeywords.rescheduleKeywordsByLocale[_localeName] ?? MentorKeywords.rescheduleKeywordsByLocale['en']!;
-    // When the agent invoked schedule_lesson, that tool is the source of truth
-    // for the confirmation flow; skip the keyword-based duplicate proposal.
-    final hasScheduleIntent = !agentHandledSchedule &&
+    final hasScheduleIntent =
         scheduleKeywords.any((kw) => lower.contains(kw));
     final hasPlanIntent = planKeywords.any((kw) => lower.contains(kw));
     final hasRescheduleIntent = rescheduleKeywords.any((kw) => lower.contains(kw));

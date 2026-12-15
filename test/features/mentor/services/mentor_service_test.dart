@@ -632,6 +632,71 @@ void main() {
           contains('AGENT SCHEDULING RULE'),
         );
       });
+
+      // #1244: every plan/schedule-mutating tool owns the turn. A following
+      // keyword plan proposal would open the roadmap dialog / day-count
+      // message after the plan was already mutated — a second, conflicting
+      // proposal for the same turn.
+      for (final toolName in [
+        'create_plan',
+        'modify_plan',
+        'add_subject_to_plan',
+        'schedule_rest_day',
+        'switch_syllabus_focus',
+        'schedule_lesson',
+      ]) {
+        test(
+            'agent $toolName tool call suppresses the keyword plan proposal',
+            () async {
+          final agent = _FakeStreamingAgent(
+            ['Done.'],
+            toolCallToReport: AgentToolCall(
+              id: 'call-$toolName',
+              toolName: toolName,
+              arguments: const {},
+            ),
+          );
+          final service = createMentorService(agent: agent);
+
+          await service.chat('create a plan roadmap for chemistry').toList();
+
+          expect(service.pendingPlanProposal, isNull,
+              reason: '$toolName already handled this turn (#1244)');
+          expect(service.pendingScheduleProposal, isNull);
+          expect(
+            service.memory.getHistory().map((m) => m.content),
+            anyElement(contains('[$toolName]')),
+          );
+        });
+      }
+
+      test('plan keyword still triggers a proposal without any tool call',
+          () async {
+        final agent = _FakeStreamingAgent(['Sure, let us plan that.']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('plan a study roadmap').toList();
+
+        expect(service.pendingPlanProposal, isNotNull);
+      });
+
+      test('read-only agent tool does not suppress the keyword plan proposal',
+          () async {
+        final agent = _FakeStreamingAgent(
+          ['Here is what I found.'],
+          toolCallToReport: AgentToolCall(
+            id: 'call-read',
+            toolName: 'get_weak_topics',
+            arguments: const {},
+          ),
+        );
+        final service = createMentorService(agent: agent);
+
+        await service.chat('plan a study roadmap').toList();
+
+        expect(service.pendingPlanProposal, isNotNull,
+            reason: 'reads do not mutate the plan, so the keyword path applies');
+      });
     });
 
     group('chat - all messages delegate to LLM', () {
