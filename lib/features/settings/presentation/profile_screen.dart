@@ -4,10 +4,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider, apiKeyProvider, apiBaseUrlProvider, selectedModelProvider, llmProviderProvider;
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/constants/app_api_config.dart' show ApiConfig;
+import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupBaseUrlProvider, backupLlmProviderProvider, backupModelProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
+import 'package:studyking/main.dart' show clearEffectiveApiKeys;
+import '../data/models/settings_update.dart';
 import '../data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
@@ -39,7 +45,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _errorIsLocalized = false;
   bool _isSaving = false;
   String _profileId = 'default_profile';
-  bool _notificationsEnabled = true;
   String _language = 'en';
 
   @override
@@ -89,7 +94,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _avatarIconKey = profile.avatarIcon;
           _nameController.text = profile.name;
           _learningGoalController.text = profile.learningGoal ?? '';
-          _notificationsEnabled = profile.notificationsEnabled;
           _language = effectiveLanguage;
         });
         ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
@@ -129,7 +133,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         name: trimmedName,
         avatarIcon: _avatarIconKey,
         learningGoal: _learningGoalController.text.trim().isEmpty ? null : _learningGoalController.text.trim(),
-        notificationsEnabled: _notificationsEnabled,
+        // Keep the persisted profile field in sync with the real setting
+        // that gates notifications (#1159); the switch itself reads/writes
+        // settingsProvider directly.
+        notificationsEnabled: ref.read(settingsProvider).studyRemindersEnabled,
         language: _language,
       );
 
@@ -154,8 +161,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         Navigator.pop(context);
       }
     } catch (e) {
+      // Log unconditionally first (#1608): the widget may already be
+      // disposed when a background save fails, and the error must not be
+      // swallowed just because there is no UI left to show it on.
+      _logger.w('Error saving profile', e);
       if (mounted) {
-        _logger.w('Error saving profile', e);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.somethingWentWrong)),
         );
@@ -301,6 +311,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     ref.watch(localeProvider);
+    // The Notifications switch is the master study-reminders setting: the
+    // same persisted flag that gates daily reminders in
+    // EngagementScheduler and the Settings screen (#1159).
+    final notificationsEnabled = ref.watch(settingsProvider).studyRemindersEnabled;
     final l10n = AppLocalizations.of(context)!;
 
     if (_isLoading) {
@@ -477,9 +491,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     Semantics(
                       label: l10n.notifications,
                       child: SwitchListTile(
-                        value: _notificationsEnabled,
-                        onChanged: (value) {
-                          setState(() => _notificationsEnabled = value);
+                        value: notificationsEnabled,
+                        onChanged: (value) async {
+                          await ref
+                              .read(settingsProvider.notifier)
+                              .updateSettings(SettingsUpdate(studyRemindersEnabled: value));
                         },
                         secondary: const Icon(Icons.notifications_active),
                         title: Text(l10n.notifications),
@@ -526,60 +542,107 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   void _showDeleteConfirmation(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    // Single-flight guard (#1607): the destructive purge is a multi-step
+    // async operation; while it runs the Delete button is disabled so a
+    // second tap cannot start a concurrent purge.
+    var deleting = false;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteAccount),
-        content: Text(l10n.deleteAccountConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () async {
-              // Match the confirmation copy: purge the same data the
-              // sign-out flow purges (study data, secure API keys, the
-              // settings box) plus the profile, before reporting success.
-              final settingsRepository = ref.read(settingsRepositoryProvider);
-              final purgeSteps = <String, Future<Result<void>> Function()>{
-                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
-                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
-                'settings': settingsRepository.clearSettings,
-                'profile': settingsRepository.clearProfile,
-              };
-              for (final step in purgeSteps.entries) {
-                final result = await step.value();
-                if (result.isFailure) {
-                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
-                  if (!context.mounted) return;
-                  // Keep the dialog open so the user can retry or cancel.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
-                  );
-                  return;
-                }
-              }
-              if (!context.mounted) return;
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
-              );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
-            },
-            style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(l10n.delete),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(l10n.deleteAccount),
+          content: Text(l10n.deleteAccountConfirmation),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: deleting
+                  ? null
+                  : () async {
+                      setDialogState(() => deleting = true);
+                      try {
+                        // Match the confirmation copy: purge the same data the
+                        // sign-out flow purges (study data, secure API keys, the
+                        // settings box) plus the profile, before reporting success.
+                        final settingsRepository = ref.read(settingsRepositoryProvider);
+                        final purgeSteps = <String, Future<Result<void>> Function()>{
+                          'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                          'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+                          'settings': settingsRepository.clearSettings,
+                          'profile': settingsRepository.clearProfile,
+                        };
+                        for (final step in purgeSteps.entries) {
+                          final result = await step.value();
+                          if (result.isFailure) {
+                            _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+                            if (!dialogContext.mounted) return;
+                            // Keep the dialog open so the user can retry or cancel.
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                              SnackBar(content: Text(l10n.somethingWentWrong)),
+                            );
+                            return;
+                          }
+                        }
+                        // #1180: clearing secure storage/Hive is not enough —
+                        // the live providers (watched by llmServiceProvider)
+                        // would keep sending requests with the deleted key
+                        // until restart. Mirror the sign-out reset in
+                        // settings_screen.dart so no provider retains a
+                        // usable credential, model or endpoint.
+                        clearEffectiveApiKeys();
+                        ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
+                        ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
+                        ref.read(selectedModelProvider.notifier).state = '';
+                        ref.read(backupModelProvider.notifier).state = '';
+                        ref.read(apiBaseUrlProvider.notifier).state = ApiConfig.openRouterBaseUrlString;
+                        ref.read(backupBaseUrlProvider.notifier).state = '';
+                        ref.read(llmProviderProvider.notifier).state = LlmProvider.openRouter;
+                        ref.read(backupLlmProviderProvider.notifier).state = LlmProvider.openRouter;
+                        ref.invalidate(settingsProvider);
+                        if (!dialogContext.mounted) return;
+                        Navigator.of(dialogContext).pop();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(l10n.profileDeleted)),
+                        );
+                        if (!context.mounted) return;
+                        if (Navigator.of(context).canPop()) {
+                          Navigator.of(context).pop();
+                        } else {
+                          Navigator.of(context).pushNamedAndRemoveUntil(
+                            '/dashboard',
+                            (route) => false,
+                          );
+                        }
+                      } catch (e) {
+                        // Log unconditionally first (#1608): even if the
+                        // dialog/screen was disposed mid-purge the failure
+                        // must leave a log entry.
+                        _logger.w('Delete account purge failed', e);
+                        if (dialogContext.mounted) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(content: Text(l10n.somethingWentWrong)),
+                          );
+                        }
+                      } finally {
+                        if (dialogContext.mounted) {
+                          setDialogState(() => deleting = false);
+                        }
+                      }
+                    },
+              style: FilledButton.styleFrom(foregroundColor: Theme.of(dialogContext).colorScheme.error),
+              child: deleting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(l10n.delete),
+            ),
+          ],
+        ),
       ),
     );
   }

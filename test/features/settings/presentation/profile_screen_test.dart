@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_api_config.dart' show ApiConfig;
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, settingsProvider, apiKeyProvider, apiBaseUrlProvider, selectedModelProvider, llmProviderProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupBaseUrlProvider, backupLlmProviderProvider, backupModelProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService, ApiCredential;
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
@@ -49,8 +56,39 @@ class _FakeSettingsRepository extends SettingsRepository {
     return Result.success(UserProfile(id: 'default_profile', name: ''));
   }
 
+  /// In-memory persisted settings (#1159): the real SettingsController
+  /// loads/saves through these, so the profile Notifications switch is
+  /// backed by the same fake across a simulated restart.
+  SettingsBox _currentSettings = SettingsBox();
+  SettingsBox get currentSettings => _currentSettings;
+  void setCurrentSettings(SettingsBox settings) => _currentSettings = settings;
+
+  /// Optional gate to hold a save in flight (#1608 unmount-during-save test).
+  Completer<void>? saveGate;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_currentSettings);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _currentSettings = _currentSettings.copyWith(
+      apiKey: update.apiKey,
+      apiBaseUrl: update.apiBaseUrl,
+      selectedModel: update.selectedModel,
+      studyRemindersEnabled: update.studyRemindersEnabled,
+      dailyReminderEnabled: update.dailyReminderEnabled,
+      llmProviderName: update.llmProviderName,
+      backupApiKey: update.backupApiKey,
+      backupBaseUrl: update.backupBaseUrl,
+      backupModel: update.backupModel,
+      backupLlmProviderName: update.backupLlmProviderName,
+    );
+    return Result.success(null);
+  }
+
   @override
   Future<Result<void>> saveProfileData(UserProfile profile) async {
+    if (saveGate != null) await saveGate!.future;
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
     if (_saveReturnsFailure) return Result.failure('Simulated save failure');
     _currentProfile = profile;
@@ -75,6 +113,8 @@ class _FakeSettingsRepository extends SettingsRepository {
     if (_shouldFailOnClearSettings) {
       return Result.failure('Simulated clear settings error');
     }
+    // Model the real box.clear(): persisted settings revert to defaults.
+    _currentSettings = SettingsBox();
     return Result.success(null);
   }
 }
@@ -83,10 +123,16 @@ class _FakeSettingsRepository extends SettingsRepository {
 class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
   bool shouldFail = false;
+  int clearStudyDataCallCount = 0;
+
+  /// Optional gate to hold the first purge step in flight (#1607 test).
+  Completer<void>? clearGate;
 
   @override
   Future<Result<void>> clearStudyData() async {
     clearStudyDataCalled = true;
+    clearStudyDataCallCount++;
+    if (clearGate != null) await clearGate!.future;
     if (shouldFail) return Result.failure('Simulated clear study data error');
     return Result.success(null);
   }
@@ -854,11 +900,9 @@ void main() {
 
     group('Notifications Toggle', () {
       testWidgets('notifications can be enabled', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'notif-test',
-          name: 'Notif User',
-          notificationsEnabled: false,
-        ));
+        // #1159: the switch reflects the persisted study-reminders
+        // setting, not the (dead) profile.notificationsEnabled field.
+        fakeRepo.setCurrentSettings(SettingsBox(studyRemindersEnabled: false));
 
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
@@ -872,6 +916,8 @@ void main() {
 
         final updatedSwitch = tester.widget<SwitchListTile>(switchTile);
         expect(updatedSwitch.value, isTrue);
+        expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue,
+            reason: 'toggle writes the setting that gates notifications');
       });
     });
 
@@ -1459,6 +1505,8 @@ void main() {
 
         final updatedSwitch = tester.widget<SwitchListTile>(switchTile);
         expect(updatedSwitch.value, isFalse);
+        expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse,
+            reason: 'toggle persists studyRemindersEnabled=false (#1159)');
       });
     });
   });
@@ -1578,6 +1626,172 @@ void main() {
       // ...while the repository-provided detail (data, not a localized
       // string) is unchanged.
       expect(find.text('Test failure'), findsOneWidget);
+    });
+  });
+
+  group('functional batch #1159/#1180/#1607/#1608', () {
+    testWidgets('#1159 toggling Notifications writes studyRemindersEnabled '
+        'and reflects persisted state after restart', (tester) async {
+      fakeRepo.setCurrentSettings(SettingsBox(studyRemindersEnabled: true));
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse,
+          reason: 'the toggle must change the setting that actually '
+              'gates notifications');
+
+      // Simulate a restart: a fresh scope/controller loads the persisted
+      // settings from the same repository.
+      await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+      await tester.pumpAndSettle();
+
+      final restartedTile = find.widgetWithText(SwitchListTile, 'Notifications');
+      expect(tester.widget<SwitchListTile>(restartedTile).value, isFalse,
+          reason: 'switch reflects persisted state after restart');
+    });
+
+    testWidgets('#1180 delete account leaves no usable credential in '
+        'providers', (tester) async {
+      fakeRepo.setCurrentSettings(SettingsBox(
+        apiKey: 'sk-live-settings',
+        selectedModel: 'live-model',
+        studyRemindersEnabled: true,
+      ));
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ProfileScreen)),
+        listen: false,
+      );
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-live');
+      container.read(backupApiKeyProvider.notifier).state =
+          const ApiCredential('sk-live-backup');
+      container.read(selectedModelProvider.notifier).state = 'live-model';
+      container.read(backupModelProvider.notifier).state = 'live-backup-model';
+      container.read(apiBaseUrlProvider.notifier).state =
+          'https://custom.example/v1';
+      container.read(backupBaseUrlProvider.notifier).state =
+          'https://backup.example/v1';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
+      container.read(backupLlmProviderProvider.notifier).state =
+          LlmProvider.openAI;
+
+      await tester.tap(find.text('Delete').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(apiKeyProvider).isEmpty, isTrue,
+          reason: 'no live API key may remain in providers after purge');
+      expect(container.read(backupApiKeyProvider).isEmpty, isTrue);
+      expect(container.read(selectedModelProvider), isEmpty);
+      expect(container.read(backupModelProvider), isEmpty);
+      expect(container.read(apiBaseUrlProvider),
+          ApiConfig.openRouterBaseUrlString,
+          reason: 'custom endpoint reset to the public default');
+      expect(container.read(backupBaseUrlProvider), isEmpty);
+      expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+      expect(container.read(backupLlmProviderProvider), LlmProvider.openRouter);
+      final settings = container.read(settingsProvider);
+      expect(settings.apiKey, isEmpty);
+      expect(settings.selectedModel, isEmpty);
+    });
+
+    testWidgets('#1607 double-tapping Delete runs the purge once',
+        (tester) async {
+      final gate = Completer<void>();
+      _fakeBackupService.clearGate = gate;
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.tap(find.text('Delete').first);
+      await tester.pumpAndSettle();
+
+      final confirmButton = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(FilledButton),
+      );
+      await tester.tap(confirmButton);
+      await tester.pump();
+
+      expect(_fakeBackupService.clearStudyDataCallCount, 1);
+      expect(tester.widget<FilledButton>(confirmButton).onPressed, isNull,
+          reason: 'Delete is disabled (single-flight) while purge runs');
+
+      await tester.tap(confirmButton, warnIfMissed: false);
+      await tester.pump();
+      expect(_fakeBackupService.clearStudyDataCallCount, 1,
+          reason: 'second tap must not start a concurrent purge');
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(_fakeBackupService.clearStudyDataCallCount, 1);
+    });
+
+    testWidgets('#1607 failed purge re-enables the Delete button',
+        (tester) async {
+      _fakeBackupService.shouldFail = true;
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.tap(find.text('Delete').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget,
+          reason: 'dialog stays open on failure');
+      final confirmButton = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(FilledButton),
+      );
+      expect(tester.widget<FilledButton>(confirmButton).onPressed, isNotNull,
+          reason: 'busy flag resets in finally so the user can retry');
+    });
+
+    testWidgets('#1608 save failure after dispose still logs',
+        (tester) async {
+      await pumpProfileScreen(tester, repo: fakeRepo);
+      await tester.enterText(find.byType(TextField).first, 'Unmount User');
+      await tester.pumpAndSettle();
+
+      final logs = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) {
+        logs.add(message);
+      };
+      try {
+        fakeRepo.setThrowOnSave(true);
+        final gate = Completer<void>();
+        fakeRepo.saveGate = gate;
+
+        await tester.tap(find.byIcon(Icons.save));
+        await tester.pump();
+
+        // Unmount while the save is in flight, then let it fail.
+        await tester.pumpWidget(const SizedBox());
+        gate.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      } finally {
+        debugPrint = originalDebugPrint;
+        fakeRepo.saveGate = null;
+      }
+
+      expect(logs.whereType<String>().join('\n'),
+          contains('Error saving profile'),
+          reason: 'logging must not depend on mounted (#1608)');
+      expect(tester.takeException(), isNull);
     });
   });
 }

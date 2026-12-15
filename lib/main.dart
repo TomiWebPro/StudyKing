@@ -70,6 +70,13 @@ ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
 
 EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
 
+/// Clears the startup-cached API keys (#1180) so an account purge cannot
+/// leave a usable credential behind in this process-lifetime cache.
+void clearEffectiveApiKeys() {
+  _effectiveApiKey = const ApiCredential('');
+  _effectiveBackupApiKey = const ApiCredential('');
+}
+
 /// Resolves the initial language code at startup.
 ///
 /// A non-empty [savedLanguage] (returning user) always wins. Otherwise
