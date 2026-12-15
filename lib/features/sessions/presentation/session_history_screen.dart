@@ -122,11 +122,41 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     _filterSessions();
   }
 
+  /// Resolve display names for the subjects referenced by [sessions]
+  /// so the (user-facing, localized) PDF shows names instead of raw
+  /// IDs (#1119). Unknown subjects are simply absent from the map and
+  /// the PDF falls back to the ID. CSV stays invariant raw-ID data.
+  Future<Map<String, String>> _loadSubjectNames(List<Session> sessions) async {
+    final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
+    if (subjectIds.isEmpty) return const {};
+    try {
+      final subjectRepo = SubjectRepository();
+      await subjectRepo.init();
+      final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects for PDF export', result.error);
+        return const {};
+      }
+      final byId = {for (final subject in result.data ?? []) subject.id: subject.name};
+      return {
+        for (final id in subjectIds)
+          if (byId[id] != null) id: byId[id]!,
+      };
+    } catch (e) {
+      _logger.w('Failed to load subjects for PDF export', e);
+      return const {};
+    }
+  }
+
   Future<void> _handleExport(String format) async {
     final l10n = AppLocalizations.of(context)!;
     final sessions = _filteredSessions;
 
-    if (sessions.isEmpty) {
+    // Only the session-list formats need sessions. The comprehensive
+    // formats export attempts/mastery/badges and never read this list,
+    // so they must stay reachable with an empty/filtered list (#1122).
+    const sessionFormats = {'csv', 'pdf', 'json'};
+    if (sessions.isEmpty && sessionFormats.contains(format)) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.noSessionsYet)),
@@ -152,7 +182,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             }
           }
         case 'pdf':
-          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n);
+          final subjectNames = await _loadSubjectNames(sessions);
+          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames);
           if (mounted) {
             if (pdfResult.isSuccess) {
               ScaffoldMessenger.of(context).showSnackBar(
