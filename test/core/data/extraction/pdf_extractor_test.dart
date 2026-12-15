@@ -299,6 +299,103 @@ void main() {
       });
     });
 
+    group('TJ kerning adjustments (#1106)', () {
+      test('large negative adjustment inserts a word space', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf [(Hello) -300 (World)] TJ ET',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('small kerning adjustment joins without a space', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf [(T) -20 (e)] TJ ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Te'));
+        expect(data.text, isNot(contains('T e')));
+      });
+
+      test('positive adjustment inserts no space', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf [(Hello) 250 (World)] TJ ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloWorld'));
+        expect(data.text, isNot(contains('Hello World')));
+      });
+    });
+
+    group('balanced nested parentheses (#1107)', () {
+      test('(f(x)) Tj extracts f(x)', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf (f(x)) Tj ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('f(x)'));
+      });
+
+      test('nested parens inside a TJ array element are preserved', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf [(a(b)) 10 (c)] TJ ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('a(b)c'));
+      });
+
+      test('deeply nested balanced parens survive', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf ((x (y) z)) Tj ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('(x (y) z)'));
+      });
+    });
+
+    group('encrypted PDFs (#1087)', () {
+      test(
+        'trailer /Encrypt yields pdf_encrypted, not no_text_found',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildEncryptedPdf(),
+          );
+          expect(result.isFailure, isTrue);
+          final error = result.fold((_) => '', (e) => e);
+          expect(error, contains('pdf_encrypted'));
+          expect(error, isNot(contains('no_text_found')));
+        },
+      );
+
+      test('xref-stream /Encrypt yields pdf_encrypted', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithXrefEncrypt(),
+        );
+        expect(result.isFailure, isTrue);
+        final error = result.fold((_) => '', (e) => e);
+        expect(error, contains('pdf_encrypted'));
+        expect(error, isNot(contains('no_text_found')));
+      });
+
+      test('unencrypted text-free PDF still reports no_text_found', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithoutText(),
+        );
+        expect(result.isFailure, isTrue);
+        final error = result.fold((_) => '', (e) => e);
+        expect(error, contains('no_text_found'));
+        expect(error, isNot(contains('pdf_encrypted')));
+      });
+    });
+
     group('Form XObject text (#693)', () {
       test('extracts text that lives only inside a Form XObject', () async {
         final result = await extractor.extractFromBytes(
@@ -783,5 +880,67 @@ Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
     '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
         '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+  ]);
+}
+
+/// One-page PDF whose content stream is [content] verbatim (#1106, #1107).
+Uint8List _buildPdfWithContent(String content) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF declaring encryption via `/Encrypt 6 0 R` in its trailer,
+/// with ciphertext-like content bytes (#1087).
+Uint8List _buildEncryptedPdf() {
+  final buffer = StringBuffer('%PDF-1.4\n');
+  final bodies = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    // Ciphertext stand-in: undecodable as a content stream.
+    _streamBody('', const [0x9A, 0x3F, 0x77, 0x01, 0xC4, 0x55, 0x08, 0xEE]),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Filter /Standard /V 4 /R 4 /Length 128 '
+        '/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >> '
+        '/StmF /StdCF /StrF /StdCF /P -3904 '
+        '/O <00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff> '
+        '/U <ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100> >>',
+  ];
+  for (var i = 0; i < bodies.length; i++) {
+    buffer.writeln('${i + 1} 0 obj');
+    buffer.writeln(bodies[i]);
+    buffer.writeln('endobj');
+  }
+  buffer.writeln('trailer');
+  buffer.writeln(
+    '<< /Size 7 /Root 1 0 R /Encrypt 6 0 R '
+    '/ID [<abababababababababababababababab>'
+    '<abababababababababababababababab>] >>',
+  );
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose xref-stream dictionary carries `/Encrypt` instead
+/// of a classic trailer entry (#1087). The classic trailer emitted by
+/// `_wrapPdf` deliberately omits it.
+Uint8List _buildPdfWithXrefEncrypt() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT (NeverReadable) Tj ET'.codeUnits),
+    '<< /Type /XRef /Size 6 /Root 1 0 R /Encrypt 6 0 R /W [1 4 2] '
+        '/Length 4 >>\nstream\nabcd\nendstream',
+    '<< /Filter /Standard /V 2 /R 3 /Length 128 /P -3904 >>',
   ]);
 }
