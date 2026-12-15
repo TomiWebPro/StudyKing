@@ -857,6 +857,40 @@ void main() {
       },
     );
 
+    test('morning check fires proactive nudges without a direct send call', () async {
+      final now = DateTime(2026, 3, 30, 9);
+      final sessions = _FakeSessionRepository()
+        ..consecutiveDays = 2
+        ..todaySessions = const [];
+      final spaced = _FakeSpacedRepetitionService()
+        ..dueQuestions = [_makeQuestion('a')];
+      final planner = _FakePlannerService()
+        ..lessons = [_makeLesson('l1', now.add(const Duration(hours: 5)))];
+      final nudges = _FakeSchedulerNudgeRepo();
+      final notif = _FakeSchedulerNotificationService();
+      final scheduler = buildScheduler(
+        sessions: sessions,
+        spaced: spaced,
+        planner: planner,
+        nudges: nudges,
+        notif: notif,
+        now: now,
+      );
+
+      // Master split the daily check into morning/evening; the proactive
+      // triggers ride the morning check so the scheduled timer (which
+      // calls runMorningChecksNow) fires them without opening chat.
+      final result = await scheduler.runMorningChecksNow();
+
+      expect(result.isSuccess, isTrue);
+      final proactiveIds = nudges.stored
+          .map((n) => n.id)
+          .where((id) => id.startsWith('proactive_'))
+          .toList();
+      expect(proactiveIds.length, 3);
+      expect(notif.mentored + notif.generic + notif.lessons.length, 3);
+    });
+
     test('master toggle suppresses proactive sends', () async {
       final now = DateTime(2026, 3, 30, 9);
       final sessions = _FakeSessionRepository()

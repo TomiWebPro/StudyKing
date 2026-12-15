@@ -145,6 +145,10 @@ void main() {
 
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
+      // The banner now gates redistribute behind a confirmation dialog
+      // (whose confirm button carries the same label).
+      await tester.tap(find.text('Redistribute').last);
+      await tester.pumpAndSettle();
 
       expect(capturing.capturedMissedMinutes, 15);
     });
@@ -163,6 +167,10 @@ void main() {
       );
 
       await tester.tap(find.text('Redistribute'));
+      await tester.pumpAndSettle();
+      // The banner now gates redistribute behind a confirmation dialog
+      // (whose confirm button carries the same label).
+      await tester.tap(find.text('Redistribute').last);
       await tester.pumpAndSettle();
 
       expect(capturing.capturedMissedMinutes, 180);
