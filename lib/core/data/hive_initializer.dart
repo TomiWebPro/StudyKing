@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/user_profile_model.dart'
+    show UserProfile;
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -293,7 +295,74 @@ class HiveInitializer {
       }
       await versions.put('recaps45', 1);
     }
+    await _rewriteLegacyType5Frames(versions);
     _logger.i('Hive initialized successfully with migrations');
+  }
+
+  /// One-shot rewrite of frames written under the reused Hive typeId 5
+  /// (legacy `ProfileData` in the profile box, old pending actions in
+  /// the pending_actions box) and of profiles whose field 8 still holds
+  /// the legacy accessibility String. The compat adapters decode all of
+  /// these; re-putting fresh copies persists them under their current
+  /// typeIds (10 and 46). Frames that still fail to decode are deleted
+  /// instead of aborting startup. Failures leave the flag unset so the
+  /// rewrite retries on the next launch.
+  static Future<void> _rewriteLegacyType5Frames(Box<int> versions) async {
+    if (versions.get('legacy_type5_v1') == 1) return;
+    try {
+      final profileBox = Hive.box<dynamic>(HiveBoxNames.profile);
+      final profiles = <dynamic, UserProfile>{};
+      final staleProfiles = <dynamic>[];
+      for (final key in profileBox.keys.toList()) {
+        try {
+          final value = profileBox.get(key);
+          if (value is UserProfile) profiles[key] = value.copyWith();
+        } catch (e) {
+          _logger.w(
+            'Deleting undecodable legacy profile frame for key $key',
+            e,
+          );
+          staleProfiles.add(key);
+        }
+      }
+      if (staleProfiles.isNotEmpty) {
+        await profileBox.deleteAll(staleProfiles);
+      }
+      if (profiles.isNotEmpty) await profileBox.putAll(profiles);
+      if (profiles.isNotEmpty || staleProfiles.isNotEmpty) {
+        await profileBox.compact();
+      }
+
+      final pendingBox = Hive.box<PendingActionModel>(
+        HiveBoxNames.pendingActions,
+      );
+      final pending = <dynamic, PendingActionModel>{};
+      final stalePending = <dynamic>[];
+      for (final key in pendingBox.keys.toList()) {
+        try {
+          final value = pendingBox.get(key);
+          if (value != null) pending[key] = value.copyWith();
+        } catch (e) {
+          _logger.w(
+            'Deleting undecodable legacy pending-action frame for key $key',
+            e,
+          );
+          stalePending.add(key);
+        }
+      }
+      if (stalePending.isNotEmpty) await pendingBox.deleteAll(stalePending);
+      if (pending.isNotEmpty) await pendingBox.putAll(pending);
+      if (pending.isNotEmpty || stalePending.isNotEmpty) {
+        await pendingBox.compact();
+      }
+
+      await versions.put('legacy_type5_v1', 1);
+    } catch (e) {
+      _logger.w(
+        'Legacy type-5 frame rewrite failed; will retry on next launch',
+        e,
+      );
+    }
   }
 
   /// Repositories borrow shared handles. Close only after all users have

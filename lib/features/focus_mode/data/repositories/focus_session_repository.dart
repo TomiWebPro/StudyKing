@@ -4,7 +4,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
+import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
 class FocusSessionRepository {
   static final Logger _logger = const Logger('FocusSessionRepository');
@@ -27,10 +29,33 @@ class FocusSessionRepository {
     try {
       final json = jsonEncode(session.toJson());
       await _ensureBox.put(session.id, json);
+      await _mirrorIntoSessionsTyped(session);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save FocusSession: $e');
       return Result.failure('FocusSessionRepository.save: $e');
+    }
+  }
+
+  /// Session history/stats read only the unified `sessions_typed` box,
+  /// so mirror every saved focus row there immediately (upsert, so a
+  /// later save of the same id replaces the mapped row). Best effort:
+  /// if the typed box is not open yet, the startup drain in
+  /// `SessionMigrationService` picks the row up on the next launch.
+  Future<void> _mirrorIntoSessionsTyped(FocusSession session) async {
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.sessionsTyped)) return;
+      final mapped = SessionMigrationService.focusToSession(
+        session.toJson(),
+        session.id,
+        session.startTime,
+      );
+      await Hive.box<Session>(HiveBoxNames.sessionsTyped).put(
+            session.id,
+            mapped,
+          );
+    } catch (e) {
+      _logger.w('Failed to mirror FocusSession into sessions_typed: $e', e);
     }
   }
 

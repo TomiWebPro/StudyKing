@@ -10,11 +10,21 @@ import 'package:studyking/core/utils/study_utils.dart';
 class SessionMigrationService {
   static final Logger _logger = const Logger('SessionMigrationService');
 
+  /// Retained for compatibility with boxes from older builds. The flag
+  /// no longer gates the drain below and is no longer written: the
+  /// focus feature keeps appending rows to `focus_sessions` after the
+  /// first launch, so a permanent one-shot flag made every later row
+  /// unreachable in `sessions_typed` (and a fresh install burned the
+  /// flag while both boxes were still empty).
   static const flag = 'focus_migrated_v1';
 
+  /// Drains the legacy `sessions` and live `focus_sessions` boxes into
+  /// `sessions_typed`. Runs on every startup (via `DatabaseMigration`)
+  /// in addition to migration step 2: the move is idempotent (existing
+  /// ids are skipped, moved rows are deleted from their source box, and
+  /// focus rows carrying per-topic details are retained in the live
+  /// store but never duplicated).
   static Future<Result<void>> migrateIfNeeded() => Result.capture(() async {
-    final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
-    if (versions.get(flag) == 1) return;
     HiveInitializer.registerAdapters();
     final target = await HiveInitializer.box<Session>(
       HiveBoxNames.sessionsTyped,
@@ -23,7 +33,6 @@ class SessionMigrationService {
       final box = await HiveInitializer.box<String>(source);
       await _move(box, target, focus: source == HiveBoxNames.focusSessions);
     }
-    await versions.put(flag, 1);
   }, context: 'migrate sessions');
 
   static Future<void> _move(
@@ -53,7 +62,7 @@ class SessionMigrationService {
             (row.containsKey('topicBreakdown') ||
                 row.containsKey('masteryChanges'));
         session = focus
-            ? _focus(row, id, DateTime.parse(start))
+            ? focusToSession(row, id, DateTime.parse(start))
             : Session.fromJson(row);
       } catch (e) {
         _logger.w('Skipping invalid legacy session', e);
@@ -73,7 +82,15 @@ class SessionMigrationService {
     }
   }
 
-  static Session _focus(Map<String, dynamic> row, String id, DateTime start) {
+  /// Maps a legacy/live focus-session JSON row onto the unified
+  /// [Session] shape. Shared by the startup drain above and by
+  /// `FocusSessionRepository.save`, which mirrors each new focus row
+  /// into `sessions_typed` immediately.
+  static Session focusToSession(
+    Map<String, dynamic> row,
+    String id,
+    DateTime start,
+  ) {
     DateTime? date(dynamic value) =>
         value is String ? DateTime.tryParse(value) : null;
     final end = date(row['endTime']);

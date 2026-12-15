@@ -23,7 +23,9 @@ void main() {
   });
 
   group('PendingActionModelAdapter', () {
-    test('typeId is 5', () => expect(PendingActionModelAdapter().typeId, 5));
+    // Fresh id: 5 was the legacy ProfileData schema, now decoded by
+    // LegacyType5Adapter; pending actions are written under 46.
+    test('typeId is 46', () => expect(PendingActionModelAdapter().typeId, 46));
 
     test('hashCode and equality', () {
       expect(PendingActionModelAdapter().hashCode, PendingActionModelAdapter().hashCode);

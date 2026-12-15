@@ -1,7 +1,11 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/legacy_type_5.dart';
 
-@HiveType(typeId: 5)
-class PendingActionModel extends HiveObject {
+// TypeId 46: id 5 was the legacy ProfileData schema and is now decoded
+// by LegacyType5Adapter for frames already on disk (see
+// core/data/hive_type_ids.dart).
+@HiveType(typeId: 46)
+class PendingActionModel extends HiveObject implements LegacyType5 {
   @HiveField(0)
   final String id;
 

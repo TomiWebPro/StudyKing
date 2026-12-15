@@ -11,7 +11,7 @@ import 'adapters/milestone_adapter.dart';
 import 'adapters/roadmap_adapter.dart';
 
 void registerPlannerAdapters() {
-  if (!Hive.isAdapterRegistered(5)) {
+  if (!Hive.isAdapterRegistered(46)) {
     Hive.registerAdapter(PendingActionModelAdapter());
   }
   if (!Hive.isAdapterRegistered(9)) {

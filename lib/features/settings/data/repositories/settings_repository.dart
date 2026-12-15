@@ -125,33 +125,67 @@ class SettingsRepository {
     }
   }
 
+  Future<void> _deleteStaleFrames(
+    Box<dynamic> box,
+    List<dynamic> stale,
+  ) async {
+    if (stale.isEmpty) return;
+    try {
+      await box.deleteAll(stale);
+    } catch (e) {
+      _logger.w('Failed to delete undecodable profile frames', e);
+    }
+  }
+
   Future<Result<UserProfile?>> getProfileData() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
-    try {
-      final currentId = box.get(_currentProfileKey);
-      if (currentId is String) {
-        final profile = box.get(currentId);
-        if (profile is UserProfile) return Result.success(profile);
-      }
-
-      if (box.keys.isEmpty) {
-        return Result.success(UserProfile(
+    UserProfile defaultProfile() => UserProfile(
           id: 'default_profile',
           name: '',
           // Unset language: main.dart detects and persists the device locale.
           language: '',
-        ));
+        );
+    try {
+      // Legacy frames (typeId-5 ProfileData, String field 8) decode via
+      // the compat adapters; anything that still fails to decode is
+      // logged and deleted below instead of aborting the whole read.
+      final stale = <dynamic>[];
+      dynamic read(dynamic key) {
+        try {
+          return box.get(key);
+        } catch (e) {
+          _logger.w('Skipping undecodable profile frame for key $key', e);
+          stale.add(key);
+          return null;
+        }
       }
 
-      for (final key in box.keys) {
-        final value = box.get(key);
+      final currentId = read(_currentProfileKey);
+      if (currentId is String) {
+        final profile = read(currentId);
+        if (profile is UserProfile) {
+          await _deleteStaleFrames(box, stale);
+          return Result.success(profile);
+        }
+      }
+
+      if (box.keys.isEmpty) {
+        return Result.success(defaultProfile());
+      }
+
+      for (final key in box.keys.toList()) {
+        if (key == _currentProfileKey) continue;
+        final value = read(key);
         if (value is UserProfile) {
+          await _deleteStaleFrames(box, stale);
           await box.put(_currentProfileKey, value.id);
           return Result.success(value);
         }
       }
+      await _deleteStaleFrames(box, stale);
+      if (stale.isNotEmpty) return Result.success(defaultProfile());
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to get profile', e);

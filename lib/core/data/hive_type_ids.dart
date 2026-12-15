@@ -22,6 +22,8 @@ import 'package:studyking/features/questions/data/adapters/markscheme_adapter.da
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
 import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/settings/data/adapters/user_profile_adapter.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -35,6 +37,7 @@ import 'package:studyking/features/teaching/data/adapters/tutor_session_adapter.
 import 'package:hive/hive.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_metric_model.dart';
 import 'legacy_type_30.dart';
+import 'legacy_type_5.dart';
 
 const int sessionTypeId = 36;
 
@@ -61,6 +64,50 @@ class _CompatibleMetricAdapter extends TypeAdapter<LegacyType30> {
       _metrics.write(writer, value as PlanAdherenceMetric);
 }
 
+/// Earlier builds used typeId 5 for both the legacy `ProfileData`
+/// schema (profile box) and `PendingActionModel` (pending_actions box).
+/// The shapes are told apart by field 5/6: a pending action stores a
+/// `Map` payload at 5 and a `DateTime` at 6, while a legacy profile
+/// stores a `String?` preferred study time at 5 and a `bool`
+/// notifications flag at 6. Hive selects the exact adapters (46 for
+/// pending actions, 10 for profiles) ahead of this interface for all
+/// subsequent writes; the one-shot rewrite in `HiveInitializer`
+/// re-persists every legacy frame under its current typeId.
+class LegacyType5Adapter extends TypeAdapter<LegacyType5> {
+  final _pending = PendingActionModelAdapter();
+  final _profile = CompatibleUserProfileAdapter();
+
+  @override
+  int get typeId => 5;
+
+  @override
+  LegacyType5 read(BinaryReader reader) {
+    final length = reader.readByte();
+    final fields = <int, dynamic>{
+      for (var i = 0; i < length; i++) reader.readByte(): reader.read(),
+    };
+    return _isLegacyProfile(fields)
+        ? CompatibleUserProfileAdapter.fromFields(fields)
+        : PendingActionModelAdapter.fromFields(fields);
+  }
+
+  static bool _isLegacyProfile(Map<int, dynamic> fields) =>
+      fields[6] is bool || fields[5] is String;
+
+  @override
+  void write(BinaryWriter writer, LegacyType5 value) {
+    if (value is PendingActionModel) {
+      _pending.write(writer, value);
+    } else if (value is UserProfile) {
+      _profile.write(writer, value);
+    } else {
+      throw StateError(
+        'LegacyType5Adapter cannot write ${value.runtimeType}',
+      );
+    }
+  }
+}
+
 /// Preserve the concrete generic argument when passing adapters to Hive.
 void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(LearningPreferenceAdapter());
@@ -77,6 +124,7 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(EngagementNudgeModelAdapter());
   visit(MilestoneModelAdapter());
   visit(PendingActionModelAdapter());
+  visit(LegacyType5Adapter());
   visit(PersonalLearningPlanAdapter());
   visit(DailyPlanAdapter());
   visit(PlannedTopicAdapter());
@@ -99,7 +147,7 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(SessionAdapter());
   visit(AccessibilityPreferencesAdapter());
   visit(SettingsBoxAdapter());
-  visit(UserProfileAdapter());
+  visit(CompatibleUserProfileAdapter());
   visit(SubjectAdapter());
   visit(TopicAdapter());
   visit(TopicDependencyAdapter());

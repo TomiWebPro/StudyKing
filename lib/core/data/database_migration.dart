@@ -29,6 +29,13 @@ class DatabaseMigration {
       }
       await versions.put('version', step);
     }
+    // The focus feature keeps appending to `focus_sessions` after the
+    // one-time step 2 above has run, so drain it into `sessions_typed`
+    // on every startup. The drain is idempotent.
+    final drained = await SessionMigrationService.migrateIfNeeded();
+    if (drained.isFailure) {
+      throw StateError(drained.error ?? 'Session migration failed');
+    }
   }
 
   static Future<DatabaseValidationResult> validateSchema() async {
