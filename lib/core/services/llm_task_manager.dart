@@ -32,6 +32,13 @@ class LlmTask {
   /// (Vision Next-Term §0 steerability / §4.4).
   final String? sessionId;
 
+  /// Whether this task is an aggregated parent (agent turn / idle prep run)
+  /// whose [tokensUsed]/[estimatedCost] are the sum of its per-call child
+  /// tasks, which remain in [LlmTaskManager.tasks] (#889). Aggregated parents
+  /// keep their summed spend for per-task display but are excluded from
+  /// portal totals and per-feature breakdowns, which count the children.
+  final bool isAggregatedParent;
+
   LlmTask({
     required this.id,
     required this.feature,
@@ -46,6 +53,7 @@ class LlmTask {
     this.cancelCompleter,
     this.taskType,
     this.sessionId,
+    this.isAggregatedParent = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -61,6 +69,7 @@ class LlmTask {
     'description': description,
     'taskType': taskType,
     'sessionId': sessionId,
+    'isAggregatedParent': isAggregatedParent,
   };
 
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
@@ -79,6 +88,7 @@ class LlmTask {
     description: json['description'] as String?,
     taskType: json['taskType'] as String?,
     sessionId: json['sessionId'] as String?,
+    isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
   );
 
   LlmTask copyWith({
@@ -95,6 +105,7 @@ class LlmTask {
     Completer<void>? cancelCompleter,
     String? taskType,
     String? sessionId,
+    bool? isAggregatedParent,
   }) {
     return LlmTask(
       id: id ?? this.id,
@@ -110,6 +121,7 @@ class LlmTask {
       cancelCompleter: cancelCompleter ?? this.cancelCompleter,
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
+      isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
     );
   }
 }
@@ -264,6 +276,31 @@ class LlmTaskManager {
     );
     _persist();
     _notify();
+  }
+
+  /// Marks a completed parent task as aggregated (#889): its token/cost
+  /// totals are the sum of per-call child tasks that remain on this
+  /// manager, so portal totals must count the children only. Separate
+  /// from [completeTask] so existing subclasses overriding [completeTask]
+  /// keep compiling and behaving.
+  void markAggregatedParent(String taskId) {
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx == -1) return;
+    _tasks[idx] = _tasks[idx].copyWith(isAggregatedParent: true);
+    _persist();
+    _notify();
+  }
+
+  /// Completes [taskId] with aggregated child totals and flags it via
+  /// [markAggregatedParent] (#889). Delegates to [completeTask] so
+  /// subclasses/fakes overriding it still observe the completion.
+  void completeAggregatedTask(
+    String taskId, {
+    int tokensUsed = 0,
+    double estimatedCost = 0.0,
+  }) {
+    completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
+    markAggregatedParent(taskId);
   }
 
   void failTask(String taskId, String error) {

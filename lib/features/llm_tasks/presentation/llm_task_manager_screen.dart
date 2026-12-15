@@ -173,7 +173,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 if (queuedPrep.isNotEmpty) const Divider(height: 1),
                 _buildPrepBudgetBars(context, l10n, budgetService),
                 const Divider(height: 1),
-                if (hasTokenData) _buildTokenUsageMeter(context, tasks, l10n, budgetService),
+                if (hasTokenData) _buildTokenUsageMeter(context, tasks, l10n, budgetService, taskService),
                 if (hasTokenData) const Divider(height: 1),
                 Expanded(
                   child: ListView.builder(
@@ -207,11 +207,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     List<LlmTask> tasks,
     AppLocalizations l10n,
     PrepBudgetService budgetService,
+    LlmTaskService taskService,
   ) {
-    final totalTokens =
-        tasks.fold<int>(0, (sum, t) => sum + (t.tokensUsed > 0 ? t.tokensUsed : 0));
-    final totalCost = tasks.fold<double>(
-        0, (sum, t) => sum + (t.estimatedCost > 0 ? t.estimatedCost : 0));
+    // Portal totals come from LlmTaskService (#889), which excludes
+    // aggregated parent tasks whose summed spend duplicates their per-call
+    // children; folding every task here would double-count agent turns and
+    // prep runs.
+    final totalTokens = taskService.totalTokenUsage;
+    final totalCost = taskService.totalEstimatedCost;
     final completedTasks = tasks.where((t) => t.status == LlmTaskStatus.done).length;
     final failedTasks = tasks.where((t) => t.status == LlmTaskStatus.failed).length;
 
