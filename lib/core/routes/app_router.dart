@@ -152,11 +152,16 @@ class TutorArgs {
 class FocusTimerScreenArgs {
   final String? preselectedSubjectId;
   final String? preselectedTopicId;
+
+  /// Human-readable title for [preselectedTopicId] (#857); the
+  /// lesson-practice chip displays this instead of the raw id.
+  final String? preselectedTopicTitle;
   final int? defaultDurationMinutes;
 
   const FocusTimerScreenArgs({
     this.preselectedSubjectId,
     this.preselectedTopicId,
+    this.preselectedTopicTitle,
     this.defaultDurationMinutes,
   });
 }
@@ -289,6 +294,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
           FocusTimerScreen(
             preselectedSubjectId: args.preselectedSubjectId,
             preselectedTopicId: args.preselectedTopicId,
+            preselectedTopicTitle: args.preselectedTopicTitle,
             defaultDurationMinutes: args.defaultDurationMinutes,
           ),
           routeSettings,

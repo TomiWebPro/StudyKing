@@ -8,6 +8,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider, badgeServiceProvider;
@@ -32,12 +33,18 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 class FocusTimerScreen extends ConsumerStatefulWidget {
   final String? preselectedSubjectId;
   final String? preselectedTopicId;
+
+  /// Human-readable title for [preselectedTopicId]; the lesson-practice
+  /// chip shows this, never the raw id (#857). Falls back to the plain
+  /// lesson-practice label when null/blank.
+  final String? preselectedTopicTitle;
   final int? defaultDurationMinutes;
 
   const FocusTimerScreen({
     super.key,
     this.preselectedSubjectId,
     this.preselectedTopicId,
+    this.preselectedTopicTitle,
     this.defaultDurationMinutes,
   });
 
@@ -636,6 +643,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context)!;
+    // Chip label (#857): show the topic title, never the raw topic id;
+    // fall back to the plain label when no title was carried along.
+    final rawTopicTitle = widget.preselectedTopicTitle;
+    final topicTitle = (rawTopicTitle != null &&
+            rawTopicTitle.normalized.isNotEmpty)
+        ? rawTopicTitle.trim()
+        : null;
 
     if (!_initialized) {
       return Scaffold(
@@ -710,8 +724,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            widget.preselectedTopicId != null
-                                ? l10n.lessonPracticeWithTopic(widget.preselectedTopicId!)
+                            topicTitle != null
+                                ? l10n.lessonPracticeWithTopic(topicTitle)
                                 : l10n.lessonPractice,
                             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                               color: cs.onPrimaryContainer,
