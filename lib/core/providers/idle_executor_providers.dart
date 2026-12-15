@@ -4,6 +4,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show
         preparationGateProvider,
+        prepBudgetServiceProvider,
         prepBudgetSettingsProvider;
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/prep_budget.dart'
@@ -43,6 +44,13 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   final usageMeter = ref.watch(llmUsageMeterProvider);
   final gate = ref.watch(preparationGateProvider);
   final initialBudget = ref.read(prepBudgetSettingsProvider);
+  // The container's single shared budget service (#1763): read (not watch)
+  // so budget edits — which rebuild prepBudgetServiceProvider — push the
+  // replacement instance into the live executor via the listen below
+  // instead of rebuilding (and disposing) the executor mid-run (#574).
+  // Overrides of prepBudgetServiceProvider are honoured because this read
+  // resolves through the container like every other consumer.
+  final budgetService = ref.read(prepBudgetServiceProvider);
   final executor = IdleExecutor(
     llmTaskManager: taskManager,
     studentId: 'default',
@@ -51,14 +59,16 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
     isPrepEnabledForSubject: null, // Use reactive gate instead of capture-by-construction
     preparationGate: gate,
     usageMeter: usageMeter,
-    prepBudgetService: PrepBudgetService(
-      meter: usageMeter,
-      budget: initialBudget,
-    ),
+    prepBudgetService: budgetService,
   );
   // Push budget edits into the live executor; never rebuild it (issue #574).
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     executor.updatePrepBudget(next);
+  });
+  // Keep the executor pointed at the container's current shared service
+  // instance when the provider rebuilds (budget edit) or is overridden (#1763).
+  ref.listen<PrepBudgetService>(prepBudgetServiceProvider, (_, next) {
+    executor.updatePrepBudgetService(next);
   });
   executor.init();
   executor.startIdleMonitoring();

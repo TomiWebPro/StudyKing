@@ -147,32 +147,94 @@ class LlmTaskManager {
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
-  Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    _loadFromBox();
-    // Consumers (e.g. the portal screen) register their listener before
-    // this future completes and render once from the initially empty
-    // list; notify exactly once so persisted tasks appear on cold start
-    // without waiting for the next task mutation (#1040).
-    _notify();
+  // In-flight init future: lets providers/tests await the fire-and-forget
+  // init() instead of racing it blindly (#1767). Never completes with an
+  // error — failures are captured in [initError] and logged.
+  Future<void>? _initFuture;
+  String? _initError;
+  bool _initDone = false;
+
+  /// Completes once the in-flight [init()] (box open + restore) has
+  /// finished, successfully or not. Resolves immediately if [init()] was
+  /// never called.
+  Future<void> get initComplete => _initFuture ?? Future.value();
+
+  /// Error from the most recent failed [init()], or null when the last
+  /// attempt succeeded (or has not run yet). Surfaced to Riverpod via
+  /// `llmTaskManagerInitErrorProvider` (#1767) instead of an unhandled
+  /// async error.
+  String? get initError => _initError;
+
+  /// Whether an [init()] attempt has finished (successfully or not).
+  bool get isInitialized => _initDone;
+
+  Future<void> init() {
+    _initFuture ??= _doInit();
+    return _initFuture!;
   }
 
-  void _loadFromBox() {
+  Future<void> _doInit() async {
+    try {
+      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+      final hadLiveRecords = _loadFromBox();
+      // Persist only when records created before the box opened were
+      // merged in (their _persist was a no-op while _box was null), so
+      // they actually reach disk (#1767). When nothing live existed the
+      // box already holds exactly the restored state — rewriting it
+      // would only race other writers of the same box.
+      if (hadLiveRecords) _persist();
+    } catch (e) {
+      _initError = e.toString();
+      _logger.w(
+        'Failed to open LLM tasks box; keeping in-memory tasks',
+        e,
+      );
+    } finally {
+      _initDone = true;
+      // Consumers (e.g. the portal screen) register their listener before
+      // this future completes and render once from the initially empty
+      // list; notify exactly once so persisted tasks appear on cold start
+      // without waiting for the next task mutation (#1040).
+      _notify();
+    }
+  }
+
+  /// Merges persisted tasks into the live list. Returns true when live
+  /// (pre-init) tasks were already present, i.e. the merged state differs
+  /// from what the box holds and needs persisting.
+  bool _loadFromBox() {
     final box = _box;
-    if (box == null || !box.isOpen) return;
-    _tasks.clear();
+    if (box == null || !box.isOpen) return _tasks.isNotEmpty;
+    // Merge restored tasks by id instead of clearing the live list
+    // (#1767): init() is fire-and-forget, so tasks may already have been
+    // created while the box was opening. Those live tasks must survive
+    // the restore; a live task wins over a persisted snapshot with the
+    // same id because it carries the latest mutations.
+    final hadLiveRecords = _tasks.isNotEmpty;
+    final knownIds = {for (final task in _tasks) task.id};
+    final restored = <LlmTask>[];
     for (final entry in box.values) {
       if (entry is Map) {
-        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+        try {
+          final task =
+              LlmTask.fromJson(Map<String, dynamic>.from(entry));
+          if (!knownIds.contains(task.id)) restored.add(task);
+        } catch (e) {
+          _logger.w('Skipping malformed persisted LLM task', e);
+        }
       }
     }
+    _tasks.insertAll(0, restored);
     if (_tasks.isNotEmpty) {
       final maxId = _tasks.map((t) {
         final parts = t.id.split('_');
         return parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
       }).fold(0, (a, b) => a > b ? a : b);
-      _counter = maxId;
+      // Never move the counter backwards: tasks created before init
+      // finished may already have used higher ids.
+      if (maxId > _counter) _counter = maxId;
     }
+    return hadLiveRecords;
   }
 
   Future<void> _saveToBox() async {

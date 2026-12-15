@@ -239,5 +239,63 @@ void main() {
         reason: 'the live executor must use the edited quiet-hours window',
       );
     });
+
+    test(
+        'overriding prepBudgetServiceProvider changes the executor budget '
+        'decision and uses that single shared instance (#1763)', () async {
+      final meter = _FakeMeter();
+      // Master switch off: any prep task with a category must defer.
+      final disabledService = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: false,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          llmTaskManagerProvider.overrideWithValue(_FakeTaskManager()),
+          llmUsageMeterProvider.overrideWithValue(meter),
+          systemMonitorServiceProvider
+              .overrideWithValue(const NoopSystemMonitorService()),
+          prepBudgetRepositoryProvider.overrideWithValue(
+            _SeededBudgetRepository(PrepBudget.defaults),
+          ),
+          prepBudgetServiceProvider.overrideWithValue(disabledService),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(prepBudgetSettingsProvider);
+      await _drainBudgetLoad();
+
+      final executor = container.read(idleExecutorProvider);
+      await executor.initComplete;
+      expect(
+        identical(executor.prepBudgetService, disabledService),
+        isTrue,
+        reason: 'the executor must gate on the container\'s single '
+            'PrepBudgetService, not a private duplicate',
+      );
+
+      executor.removeTasksWhere((_) => true);
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'pdf ingestion under disabled budget',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(ran, isFalse,
+          reason: 'the overridden (disabled) service must gate the executor');
+      expect(
+        executor.queuedTasks.single.deferredReason,
+        PrepDeferralReason.budgetExhausted,
+      );
+    });
   });
 }

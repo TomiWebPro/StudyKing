@@ -262,9 +262,15 @@ class IdleExecutor {
   /// of starting the task and only failing at the [PrepTool.execute] level.
   /// Inject in tests with a fake whose `canSpend` can be toggled.
   ///
-  /// Non-final so [updatePrepBudget] can point it at the edited budget
-  /// without rebuilding the executor (issue #574).
+  /// Non-final so [updatePrepBudgetService] can point it at the shared
+  /// budget service without rebuilding the executor (issue #574/#1763).
   PrepBudgetService? _prepBudgetService;
+
+  /// The budget service currently gating [_tryExecuteNext]. Exposed so
+  /// provider tests can prove the executor spends against the container's
+  /// single `prepBudgetServiceProvider` instance (#1763).
+  @visibleForTesting
+  PrepBudgetService? get prepBudgetService => _prepBudgetService;
 
   /// Ordered closure reconstructors consulted lazily by [_tryExecuteNext] for
   /// tasks restored from persistence with no executable [IdleTask.taskFn]
@@ -399,16 +405,21 @@ class IdleExecutor {
     }
   }
 
-  /// Refreshes the prep-budget gates in place when the student edits the
-  /// budget, so the owning provider never has to rebuild (and dispose) this
-  /// executor mid-run (issue #574). Rebuilds the [PrepBudgetService] around
-  /// the same meter and re-binds the quiet-hours predicate to [budget].
+  /// Refreshes the quiet-hours predicate in place when the student edits
+  /// the budget, so the owning provider never has to rebuild (and dispose)
+  /// this executor mid-run (issue #574). Deliberately does NOT construct a
+  /// [PrepBudgetService]: the service is owned by the app container's
+  /// `prepBudgetServiceProvider` and pushed in via
+  /// [updatePrepBudgetService], so exactly one instance gates spend
+  /// (#1763).
   void updatePrepBudget(PrepBudget budget) {
-    final meter = _usageMeter;
-    if (meter != null) {
-      _prepBudgetService = PrepBudgetService(meter: meter, budget: budget);
-    }
     _shouldDeferForQuietHours = budget.shouldDeferForQuietHours;
+  }
+
+  /// Points the budget gate at [service] — the container's shared
+  /// [PrepBudgetService] — without rebuilding this executor (#1763).
+  void updatePrepBudgetService(PrepBudgetService service) {
+    _prepBudgetService = service;
   }
 
   void _loadFromBox() {

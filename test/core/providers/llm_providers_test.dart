@@ -1,8 +1,10 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
@@ -336,6 +338,101 @@ void main() {
       addTearDown(() => container.dispose());
       final router = container.read(modelRouterProvider);
       expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
+    });
+  });
+
+  group('init error providers (#1767)', () {
+    // Force a deterministic box-open failure: HiveInitializer.box<dynamic>
+    // on a box already open as Box<String> throws a type error, which the
+    // services must capture in initError instead of surfacing as an
+    // unhandled async error, and the providers must publish it.
+    Future<void> openWronglyTypedBox(String name) async {
+      // A box open started by an earlier test's provider may complete
+      // (reopening the box as Box<dynamic>) between close() and the typed
+      // open; retry until the typed open wins so the failure stays
+      // deterministic instead of depending on that timing.
+      for (var attempt = 0; attempt < 20; attempt++) {
+        await Hive.close();
+        await Future<void>.delayed(Duration.zero);
+        try {
+          await Hive.openBox<String>(name);
+          return;
+        } on HiveError catch (e) {
+          debugPrint('typed open attempt $attempt for $name lost race: $e');
+        }
+      }
+      await Hive.openBox<String>(name);
+    }
+
+    Future<void> restoreBox(String name) async {
+      await Hive.close();
+      await Hive.openBox<dynamic>(name);
+      await Hive.box<dynamic>(name).clear();
+    }
+
+    test(
+        'task created before a failed box open survives and the failure is '
+        'observable, not an unhandled async error', () async {
+      await openWronglyTypedBox(HiveBoxNames.llmTasks);
+      addTearDown(() => restoreBox(HiveBoxNames.llmTasks));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final manager = container.read(llmTaskManagerProvider);
+      final liveId = manager.createTask(feature: 'chat', modelId: 'm');
+
+      await manager.initComplete.timeout(const Duration(seconds: 10));
+      expect(manager.isInitialized, isTrue);
+      expect(manager.initError, isNotNull);
+      expect(
+        manager.tasks.map((t) => t.id),
+        contains(liveId),
+        reason: 'a pre-init task must not be wiped by a failed restore',
+      );
+
+      // Let the provider's initComplete callback publish the error.
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(llmTaskManagerInitErrorProvider), isNotNull);
+      expect(
+        container.read(llmTaskManagerInitErrorProvider),
+        manager.initError,
+      );
+    });
+
+    test(
+        'usage record written before a failed box open survives and the '
+        'failure is observable', () async {
+      await openWronglyTypedBox(HiveBoxNames.llmUsageRecords);
+      addTearDown(() => restoreBox(HiveBoxNames.llmUsageRecords));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final meter = container.read(llmUsageMeterProvider);
+      meter.recordUsage(
+        id: 'early-1',
+        feature: 'chat',
+        modelId: 'm',
+        inputTokens: 7,
+        outputTokens: 3,
+      );
+
+      await meter.initComplete.timeout(const Duration(seconds: 10));
+      expect(meter.isInitialized, isTrue);
+      expect(meter.initError, isNotNull);
+      expect(
+        meter.getRecords().map((r) => r.id),
+        contains('early-1'),
+        reason: 'a pre-init record must not be wiped by a failed restore',
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(llmUsageMeterInitErrorProvider), isNotNull);
+      expect(
+        container.read(llmUsageMeterInitErrorProvider),
+        meter.initError,
+      );
     });
   });
 

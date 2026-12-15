@@ -94,6 +94,15 @@ class _FakeMeter implements LlmUsageMeter {
   Future<void> init() async {}
 
   @override
+  Future<void> get initComplete => Future.value();
+
+  @override
+  String? get initError => null;
+
+  @override
+  bool get isInitialized => true;
+
+  @override
   Map<String, int> getTotalTokensPerTaskType() => _spend;
 
   @override

@@ -156,6 +156,51 @@ void main() {
       expect(meter.getRecords(), isEmpty);
     });
 
+    test('a record written before init completes survives the restore (#1767)',
+        () async {
+      final persisted = LlmUsageRecord(
+        id: 'persisted-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await Hive.box(HiveBoxNames.llmUsageRecords)
+          .put(persisted.id, persisted.toJson());
+
+      final racing = LlmUsageMeter();
+      racing.init(); // fire-and-forget, like the provider
+      // Synchronous: runs before the box load resumes, so this record's
+      // _persist is a no-op and the old clear()-on-load erased it.
+      racing.recordUsage(
+        id: 'live-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+
+      await racing.initComplete;
+      expect(
+        racing.getRecords().map((r) => r.id),
+        containsAll(['persisted-1', 'live-1']),
+        reason: 'restored and pre-init records must both survive',
+      );
+      expect(racing.initError, isNull);
+      expect(racing.getTotalTokens(), 165);
+
+      await racing.persistenceComplete;
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(
+        reloaded.getRecords().map((r) => r.id),
+        contains('live-1'),
+        reason: 'the merged state must reach disk',
+      );
+    });
+
     test('recordUsage creates and stores a record', () {
       final record = meter.recordUsage(
         id: 'r1',

@@ -390,7 +390,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   ];
 });
 
-final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
+/// autoDispose so an agent nobody watches is evicted, and onDispose
+/// disposes it when superseded by a dependency rebuild (locale / API key /
+/// prep-budget edits rebuild this provider) instead of retaining every
+/// superseded agent + loop + tool registry forever (#1764). The shared
+/// idle executor is owned by `idleExecutorProvider`, so [LlmAgent.dispose]
+/// correctly leaves it running.
+final llmAgentProvider = Provider.autoDispose.family<LlmAgent?, String>((ref, studentId) {
   final llmService = ref.watch(llmServiceProvider);
   final modelId = ref.watch(mentorModelIdProvider);
   final tools = ref.watch(llmAgentToolsProvider);
@@ -439,6 +445,12 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
     idleExecutor: ref.watch(idleExecutorProvider),
   );
+  // Dispose this agent when it is superseded (dependencies changed) or
+  // the family entry is evicted (#1764). Runs before the replacement
+  // computation is exposed, so no agent is retained without an owner.
+  ref.onDispose(() {
+    agent.dispose();
+  });
 
   return agent;
 });

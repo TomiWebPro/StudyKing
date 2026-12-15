@@ -78,20 +78,81 @@ class LlmUsageMeter {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
-  Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
-    _loadFromBox();
+  // In-flight init future: lets providers/tests await the fire-and-forget
+  // init() instead of racing it blindly (#1767). Never completes with an
+  // error — failures are captured in [initError] and logged.
+  Future<void>? _initFuture;
+  String? _initError;
+  bool _initDone = false;
+
+  /// Completes once the in-flight [init()] (box open + restore) has
+  /// finished, successfully or not. Resolves immediately if [init()] was
+  /// never called.
+  Future<void> get initComplete => _initFuture ?? Future.value();
+
+  /// Error from the most recent failed [init()], or null when the last
+  /// attempt succeeded (or has not run yet). Surfaced to Riverpod via
+  /// `llmUsageMeterInitErrorProvider` (#1767) instead of an unhandled
+  /// async error.
+  String? get initError => _initError;
+
+  /// Whether an [init()] attempt has finished (successfully or not).
+  bool get isInitialized => _initDone;
+
+  Future<void> init() {
+    _initFuture ??= _doInit();
+    return _initFuture!;
   }
 
-  void _loadFromBox() {
+  Future<void> _doInit() async {
+    try {
+      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      final hadLiveRecords = _loadFromBox();
+      // Persist only when records created before the box opened were
+      // merged in (their _persist was a no-op while _box was null), so
+      // they actually reach disk (#1767). When nothing live existed the
+      // box already holds exactly the restored state — rewriting it
+      // would only race other writers of the same box.
+      if (hadLiveRecords) _persist();
+    } catch (e) {
+      _initError = e.toString();
+      _logger.w(
+        'Failed to open LLM usage records box; keeping in-memory records',
+        e,
+      );
+    } finally {
+      _initDone = true;
+    }
+  }
+
+  /// Merges persisted records into the live list. Returns true when live
+  /// (pre-init) records were already present, i.e. the merged state
+  /// differs from what the box holds and needs persisting.
+  bool _loadFromBox() {
     final box = _box;
-    if (box == null || !box.isOpen) return;
-    _records.clear();
+    if (box == null || !box.isOpen) return _records.isNotEmpty;
+    // Merge restored records by id instead of clearing the live list
+    // (#1767): init() is fire-and-forget, so usage may already have been
+    // recorded while the box was opening. Those live records must survive
+    // the restore; a live record wins over a persisted copy with the
+    // same id.
+    final hadLiveRecords = _records.isNotEmpty;
+    final knownIds = {for (final record in _records) record.id};
+    final restored = <LlmUsageRecord>[];
     for (final entry in box.values) {
       if (entry is Map) {
-        _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        try {
+          final record = LlmUsageRecord.fromJson(
+            Map<String, dynamic>.from(entry),
+          );
+          if (!knownIds.contains(record.id)) restored.add(record);
+        } catch (e) {
+          _logger.w('Skipping malformed persisted LLM usage record', e);
+        }
       }
     }
+    _records.insertAll(0, restored);
+    return hadLiveRecords;
   }
 
   Future<void> _saveToBox() async {

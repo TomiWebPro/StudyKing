@@ -7,6 +7,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart' show PrepBudgetService;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/errors/result.dart';
 
@@ -138,7 +139,15 @@ class LlmAgent {
   /// control exactly when the Hive open happens.
   Future<void> initMemory() => _memoryStore.init();
 
+  bool _disposed = false;
+
+  /// Whether [dispose] has run. Exposed so provider tests can prove a
+  /// superseded agent is disposed on rebuild instead of retained (#1764).
+  @visibleForTesting
+  bool get isDisposed => _disposed;
+
   Future<void> dispose() async {
+    _disposed = true;
     // A shared queue belongs to whoever provided it (the app-wide provider);
     // disposing it here would kill prep for every other owner.
     if (_ownsIdleExecutor) {

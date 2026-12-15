@@ -7,6 +7,14 @@ import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/features/llm_tasks/providers/llm_task_providers.dart';
 import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 
+/// Live fake backed by the real [LlmTaskManager] list/mutations (only
+/// persistence is stubbed out) so create/start/complete actually fire the
+/// manager listeners the reactive bridge forwards (#1765).
+class _LiveFakeLlmTaskManager extends LlmTaskManager {
+  @override
+  Future<void> init() async {}
+}
+
 class _FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _seededTasks;
   bool shouldThrow = false;
@@ -404,6 +412,86 @@ void main() {
       });
     });
 
+    group('reactive portal providers (#1765)', () {
+      test(
+          'creating and completing a task updates portal providers '
+          'without a screen-level listener workaround', () {
+        final live = _LiveFakeLlmTaskManager();
+        final container = ProviderContainer(
+          overrides: [
+            llmTaskManagerProvider.overrideWithValue(live),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final seenTotals = <int>[];
+        final sub = container.listen<int>(
+          totalTaskTokensProvider,
+          (_, next) => seenTotals.add(next),
+        );
+        addTearDown(sub.close);
+
+        expect(container.read(allTasksProvider), isEmpty);
+        expect(container.read(totalTaskTokensProvider), 0);
+
+        final id = live.createTask(feature: 'chat', modelId: 'test-model');
+        expect(
+          container.read(allTasksProvider).map((t) => t.id),
+          contains(id),
+          reason: 'create must be visible through allTasksProvider at once',
+        );
+        expect(
+          container.read(activeTasksProvider).map((t) => t.id),
+          contains(id),
+        );
+        expect(
+          container.read(
+            filteredTasksProvider(
+              const LlmTaskFilter(feature: 'chat'),
+            ),
+          ).map((t) => t.id),
+          contains(id),
+        );
+
+        live.startTask(id);
+        live.completeTask(id, tokensUsed: 120, estimatedCost: 0.003);
+
+        expect(container.read(totalTaskTokensProvider), 120);
+        expect(container.read(taskTokenUsageProvider)['chat'], 120);
+        expect(
+          container.read(totalTaskCostProvider),
+          closeTo(0.003, 0.0001),
+        );
+        expect(
+          container.read(taskCostProvider)['chat'],
+          closeTo(0.003, 0.0001),
+        );
+        expect(container.read(activeTasksProvider), isEmpty);
+        expect(seenTotals, contains(120),
+            reason: 'listeners must observe the completed total, not a '
+                'stale first snapshot');
+      });
+
+      test('disposed bridge stops forwarding manager notifications', () {
+        final live = _LiveFakeLlmTaskManager();
+        final container = ProviderContainer(
+          overrides: [
+            llmTaskManagerProvider.overrideWithValue(live),
+          ],
+        );
+
+        final notifier = container.read(llmTaskManagerChangeNotifierProvider);
+        expect(identical(notifier.manager, live), isTrue);
+
+        container.dispose();
+        // After disposal the bridge must have unregistered its listener:
+        // mutating the manager must not throw (notify on a disposed
+        // ChangeNotifier) and must not resurrect the provider.
+        expect(() => live.createTask(feature: 'chat', modelId: 'm'),
+            returnsNormally);
+      });
+    });
+
     group('llmTaskServiceProvider', () {
       test('returns a LlmTaskService instance', () {
         final container = ProviderContainer(
@@ -479,11 +567,55 @@ void main() {
       expect(filter.status, LlmTaskStatus.done);
     });
 
-    test('uses identity equality (non-const different instances are not equal)', () {
+    test('uses value equality (equal filters are equal and hash alike, #1766)', () {
       final a = LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
       final b = LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
-      expect(a == b, isFalse);
       expect(identical(a, b), isFalse);
+      expect(a == b, isTrue);
+      expect(a.hashCode, b.hashCode);
+      expect(
+        LlmTaskFilter(feature: 'teaching', status: LlmTaskStatus.done) == a,
+        isFalse,
+      );
+      expect(LlmTaskFilter(feature: 'chat') == a, isFalse);
+      expect(const LlmTaskFilter() == const LlmTaskFilter(), isTrue);
+    });
+
+    test('equal filters resolve to the same cached family entry (#1766)', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmTaskManagerProvider
+              .overrideWith((ref) => _FakeLlmTaskManager([])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Keep both entries listened to so the autoDispose family stays cached.
+      final a = LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
+      final b = LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
+      final subA = container.listen(filteredTasksProvider(a), (_, __) {});
+      final subB = container.listen(filteredTasksProvider(b), (_, __) {});
+      addTearDown(subA.close);
+      addTearDown(subB.close);
+
+      final first = container.read(filteredTasksProvider(a));
+      final second = container.read(filteredTasksProvider(b));
+      expect(identical(first, second), isTrue,
+          reason:
+              'equal filters must share one provider entry, not grow the family');
+
+      // Repeated rebuilds with fresh-but-equal filters reuse the entry.
+      for (var i = 0; i < 5; i++) {
+        final fresh =
+            LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
+        expect(
+          identical(
+            container.read(filteredTasksProvider(fresh)),
+            first,
+          ),
+          isTrue,
+        );
+      }
     });
 
     test('can be used as a family provider argument', () {

@@ -247,6 +247,49 @@ void main() {
       expect(manager.activeTasks, isEmpty);
     });
 
+    test(
+        'a task created before init completes survives the restore (#1767)',
+        () async {
+      final persisted = LlmTask(
+        id: 'task_41_1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 10,
+      );
+      await Hive.box(HiveBoxNames.llmTasks).put(persisted.id, persisted.toJson());
+
+      final racing = LlmTaskManager();
+      racing.init(); // fire-and-forget, like the provider
+      // Synchronous: runs before the box load resumes, so this task's
+      // _persist is a no-op and the old clear()-on-load erased it.
+      final liveId = racing.createTask(feature: 'chat', modelId: 'gpt-4');
+
+      await racing.initComplete;
+      expect(
+        racing.tasks.map((t) => t.id),
+        containsAll([persisted.id, liveId]),
+        reason: 'restored and pre-init tasks must both survive',
+      );
+      expect(racing.initError, isNull);
+
+      // The live task is completable (not "unknown task") and persisted.
+      racing.completeTask(liveId, tokensUsed: 5);
+      expect(
+        racing.tasks.firstWhere((t) => t.id == liveId).status,
+        LlmTaskStatus.done,
+      );
+      await racing.persistenceComplete;
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(
+        reloaded.tasks.map((t) => t.id),
+        contains(liveId),
+        reason: 'the merged state must reach disk',
+      );
+    });
+
     test('creates a task and adds to list', () {
       final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
 

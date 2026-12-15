@@ -564,6 +564,52 @@ void main() {
       expect(agent2, isA<LlmAgent>());
     });
 
+    test('changing locale disposes the superseded agent (#1764)', () async {
+      final container = _createContainer(apiKey: 'test-key');
+      addTearDown(() => container.dispose());
+      final sub = container.listen(llmAgentProvider('student-1'), (_, __) {});
+      addTearDown(sub.close);
+
+      container.read(llmAgentProvider('student-1'));
+      await _drainBudgetLoad();
+      // The async budget load rebuilds (and correctly disposes) the very
+      // first agent; re-read to baseline on the settled current agent.
+      final first = container.read(llmAgentProvider('student-1'))!;
+      expect(first.isDisposed, isFalse);
+
+      // Locale is watched by llmAgentToolsProvider, which the agent
+      // provider watches: switching it rebuilds the agent.
+      container.read(localeProvider.notifier).state = const Locale('es');
+      final second = container.read(llmAgentProvider('student-1'))!;
+      await _drainBudgetLoad();
+
+      expect(identical(first, second), isFalse);
+      expect(first.isDisposed, isTrue,
+          reason: 'the superseded agent must be disposed on rebuild, '
+              'not retained forever');
+      expect(second.isDisposed, isFalse,
+          reason: 'the current agent must stay alive');
+    });
+
+    test('agent is disposed when its last listener goes away (#1764)',
+        () async {
+      final container = _createContainer(apiKey: 'test-key');
+      addTearDown(() => container.dispose());
+
+      final sub = container.listen(llmAgentProvider('student-1'), (_, __) {});
+      container.read(llmAgentProvider('student-1'));
+      await _drainBudgetLoad();
+      // Baseline on the settled agent (see locale test above).
+      final agent = container.read(llmAgentProvider('student-1'))!;
+      expect(agent.isDisposed, isFalse);
+
+      sub.close();
+      await _drainBudgetLoad();
+
+      expect(agent.isDisposed, isTrue,
+          reason: 'autoDispose must evict (and dispose) unwatched agents');
+    });
+
     test(
         'provider starts idle monitoring on read and cancels the timer when '
         'the scope is torn down', () async {

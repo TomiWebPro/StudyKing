@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,15 +15,47 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 
+/// Error from opening the LLM tasks box, or null when the last open
+/// succeeded (or has not run yet) (#1767). Watched by surfaces that need
+/// to show the task portal is running on in-memory state only, instead
+/// of the failure surfacing as an unhandled async error.
+final llmTaskManagerInitErrorProvider = StateProvider<String?>((ref) => null);
+
+/// Error from opening the LLM usage records box, or null when the last
+/// open succeeded (or has not run yet) (#1767). A failed open means spend
+/// is only counted in memory, so Settings must not present the totals as
+/// durable history without surfacing this.
+final llmUsageMeterInitErrorProvider = StateProvider<String?>((ref) => null);
+
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
+  // init() is fire-and-forget for callers, but its completion is awaitable
+  // via manager.initComplete and failures land in initError — never an
+  // unhandled async error (#1767). The disposed guard keeps the callback
+  // from touching ref after the scope is torn down.
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
   manager.init();
+  unawaited(manager.initComplete.then((_) {
+    final error = manager.initError;
+    if (!disposed && error != null) {
+      ref.read(llmTaskManagerInitErrorProvider.notifier).state = error;
+    }
+  }));
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
   meter.init();
+  unawaited(meter.initComplete.then((_) {
+    final error = meter.initError;
+    if (!disposed && error != null) {
+      ref.read(llmUsageMeterInitErrorProvider.notifier).state = error;
+    }
+  }));
   return meter;
 });
 
