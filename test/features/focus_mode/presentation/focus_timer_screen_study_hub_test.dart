@@ -82,6 +82,14 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   }
 }
 
+class _FailingSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  _FailingSpacedRepetitionService() : super([]);
+
+  @override
+  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async =>
+      Result.failure('Hive due read failed');
+}
+
 class _FakeAttemptRepo extends AttemptRepository {
   @override
   Future<Result<List<StudentAttempt>>> getAll() async => Result.success([]);
@@ -230,6 +238,9 @@ class _FakeStudyTimerService extends StudyTimerService {
 
   @override
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+
+  @override
+  Future<Result<int>> getWeeklyDurationMs() async => Result.success(0);
 
   @override
   Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async => Result.success([]);
@@ -1249,6 +1260,25 @@ void main() {
 
       expect(find.text('Biology'), findsOneWidget);
       expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets(
+        '#1154/#1618/#1562 failed due-counts read shows error row, not zero due',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo:
+            _FakeSubjectRepository([Subject(id: 's1', name: 'Biology')]),
+        srService: _FailingSpacedRepetitionService(),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Subjects loaded fine, but the due-count read failed: the due
+      // error row (with retry) must replace the silent zero count.
+      expect(find.text('Biology'), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'),
+          findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Retry'), findsOneWidget);
     });
   });
 }

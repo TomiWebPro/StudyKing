@@ -61,6 +61,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isSubmitted = false;
   bool _isCorrect = false;
   bool _isLoading = true;
+  bool _loadError = false;
   bool _isComplete = false;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
@@ -97,6 +98,17 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         subjectIds: subjectIds,
         limit: widget.questionCount,
       );
+      if (questionsResult.isFailure) {
+        _logger.w('Failed to load questions for inline practice',
+            questionsResult.error);
+        if (mounted) {
+          setState(() {
+            _loadError = true;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
       final questions = questionsResult.data ?? [];
       var selected = questions.toList();
       if (widget.topicId != null && widget.topicId!.isNotEmpty) {
@@ -106,6 +118,17 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
         final dueResult = await srService.getQuestionsDueForReview();
+        if (dueResult.isFailure) {
+          _logger.w('Failed to load due questions for inline practice',
+              dueResult.error);
+          if (mounted) {
+            setState(() {
+              _loadError = true;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
@@ -123,7 +146,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     } catch (e) {
       _logger.w('Failed to load questions for inline practice', e);
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {
+          _loadError = true;
+          _isLoading = false;
+        });
       }
     }
   }
@@ -211,6 +237,38 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
     if (_isLoading) {
       return const LoadingIndicator();
+    }
+
+    if (_loadError) {
+      return Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+              const SizedBox(height: 16),
+              Text(l10n.somethingWentWrong, style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(l10n.errorOccurred,
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _loadError = false;
+                    _isLoading = true;
+                  });
+                  _loadQuestions();
+                },
+                icon: const Icon(Icons.refresh),
+                label: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     if (_questions.isEmpty) {

@@ -320,6 +320,24 @@ class _DelayedMidSessionCapService extends FakeStudyTimerService {
   }
 }
 
+class _FailingStatsService extends FakeStudyTimerService {
+  @override
+  Future<Result<Map<String, dynamic>>> getTodayStats() async =>
+      Result.failure('Hive stats read failed');
+}
+
+class _FailingWeeklyService extends FakeStudyTimerService {
+  @override
+  Future<Result<int>> getWeeklyDurationMs() async =>
+      Result.failure('Hive weekly read failed');
+}
+
+class _FailingSubjectRepo extends SubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.failure('Hive subjects read failed');
+}
+
 class _FakeStartErrorService extends FakeStudyTimerService {
   @override
   Future<Result<Session>> startSession({
@@ -1193,6 +1211,118 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.poppedRoutes, isEmpty);
+    });
+    testWidgets(
+        'failed stats read shows error state instead of zeros (#1154/#1618/#1562)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: _FailingStatsService(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'),
+          findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // The zero-value summary card must not render behind the error.
+      expect(find.text('Focus Time'), findsNothing);
+    });
+
+    testWidgets(
+        'failed weekly read shows error state instead of zeros (#1154)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: _FailingWeeklyService(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Focus Time'), findsNothing);
+    });
+
+    testWidgets(
+        'failed subjects read shows error state instead of "No subjects yet" (#1154)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const _SubjectsGate(),
+        subjectRepo: _FailingSubjectRepo(),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Continue Anyway suppresses further cap dialogs this session, reset on next start (#1155)',
+        (tester) async {
+      final service = _MidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Continue Anyway'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsNothing);
+      expect(find.text('Pause'), findsOneWidget);
+
+      // Further minute ticks must not re-open the dialog this session.
+      service.emitTick(120000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(180000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(240000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Limit Reached'), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      // A new session resets the suppression.
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Break Time!'), findsOneWidget);
+
+      await _scrollTap(tester, find.text('Skip'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
     });
   });
 

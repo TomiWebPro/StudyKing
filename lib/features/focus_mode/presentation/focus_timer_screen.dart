@@ -84,6 +84,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
   bool _capDialogOpen = false;
+  bool _capWarningDismissed = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -183,6 +184,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final subjectRepo = ref.read(subjectsRepositoryProvider).valueOrNull;
       if (subjectRepo == null) return;
       final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects', result.error);
+        if (mounted) {
+          setState(() => _subjectsError = true);
+        }
+        return;
+      }
       final subjects = result.data ?? [];
       if (mounted) {
         setState(() {
@@ -205,6 +213,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final dueCounts = <String, int>{};
       for (final subject in _subjects) {
         final result = await srService.getPracticeQuestions(subject.id);
+        if (result.isFailure) {
+          _logger.w('Failed to load due counts', result.error);
+          if (mounted) {
+            setState(() => _dueCountsError = true);
+          }
+          return;
+        }
         final questions = result.data ?? [];
         dueCounts[subject.id] = questions.length;
       }
@@ -281,14 +296,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _checkMidSessionCap() async {
-    if (!_service.hasActiveSession || _capDialogOpen) return;
+    if (!_service.hasActiveSession || _capDialogOpen || _capWarningDismissed) {
+      return;
+    }
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
+      if (exceededResult.isFailure) {
+        _logger.w(
+            'Failed to check mid-session daily cap', exceededResult.error);
+        return;
+      }
       final exceeded = exceededResult.data ?? false;
       // The session may have ended while the cap check was in flight
       // (tick auto-complete / background reconciliation); showing the
       // dialog then would surface a stale End action over the break view.
-      if (exceeded && mounted && !_capDialogOpen && _service.hasActiveSession) {
+      if (exceeded &&
+          mounted &&
+          !_capDialogOpen &&
+          !_capWarningDismissed &&
+          _service.hasActiveSession) {
         _capDialogOpen = true;
         try {
           final l10n = AppLocalizations.of(context)!;
@@ -299,7 +325,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               content: Text(l10n.dailyLimitReachedBody),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(ctx),
+                  onPressed: () {
+                    _capWarningDismissed = true;
+                    Navigator.pop(ctx);
+                  },
                   child: Text(l10n.continueAnyway),
                 ),
                 FilledButton(
@@ -331,7 +360,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       }
     } catch (e) {
-      _logger.w('Failed to complete session', e);
+      _logger.w('Failed to check mid-session daily cap', e);
       _capDialogOpen = false;
     }
   }
@@ -370,6 +399,23 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final statsResult = await _service.getTodayStats();
       final weeklyResult = await _service.getWeeklyDurationMs();
       final recentResult = await _service.getRecentSessions();
+      if (statsResult.isFailure ||
+          weeklyResult.isFailure ||
+          recentResult.isFailure) {
+        if (statsResult.isFailure) {
+          _logger.w('Failed to load today stats', statsResult.error);
+        }
+        if (weeklyResult.isFailure) {
+          _logger.w('Failed to load weekly duration', weeklyResult.error);
+        }
+        if (recentResult.isFailure) {
+          _logger.w('Failed to load recent sessions', recentResult.error);
+        }
+        if (mounted) {
+          setState(() => _statsError = true);
+        }
+        return;
+      }
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
       final recent = recentResult.data ?? [];
@@ -441,6 +487,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
         return;
       }
+      _capDialogOpen = false;
+      _capWarningDismissed = false;
+      _lastMidSessionCapCheckMs = 0;
       if (_sessionType != FocusSessionType.freeFocus) {
         await _captureMasteryBefore();
       }

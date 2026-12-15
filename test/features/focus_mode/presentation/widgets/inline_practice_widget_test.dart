@@ -129,6 +129,14 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
+class _FailingSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  _FailingSpacedRepetitionService({required super.questionRepo});
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async =>
+      Result.failure('Hive due read failed');
+}
+
 class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
@@ -140,9 +148,11 @@ Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
   MasteryRecorder? masteryRecorder,
+  SpacedRepetitionService? srServiceOverride,
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
-  final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
+  final srService = srServiceOverride ??
+      _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
   final mgService = _FakeMasteryGraphService();
   return ProviderScope(
     overrides: [
@@ -218,6 +228,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.quiz_outlined), findsOneWidget);
       expect(find.text('No Questions Available'), findsOneWidget);
+    });
+
+    testWidgets(
+        'failed question read shows error state with retry, not empty state (#1562)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete),
+        srServiceOverride: _FailingSpacedRepetitionService(
+          questionRepo: _FakeQuestionRepository([]),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
     });
 
     testWidgets('renders PracticeSessionQuestionCard when questions available', (tester) async {
