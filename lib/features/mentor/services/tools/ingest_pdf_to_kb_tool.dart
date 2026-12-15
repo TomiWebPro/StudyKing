@@ -212,21 +212,26 @@ class IngestPdfToKbTool extends PrepTool {
           topicId: topicId,
           localeName: localeName,
         );
-        if (persisted.isFailure) {
+        // A repository is wired in production, so a successful run must
+        // yield a non-empty sourceId. A persistence result that succeeds
+        // with no source id (or fails outright) is a failure, never a
+        // reported successful ingestion of nothing.
+        if (persisted.isFailure || (persisted.data ?? '').isEmpty) {
+          final error = persisted.isFailure
+              ? (persisted.error ?? 'Knowledge-base persistence failed')
+              : 'Knowledge-base persistence returned no source';
           _logger.w(
             'Failed to persist knowledge base for pdf_ingestion',
-            persisted.error,
+            persisted.error ?? error,
           );
           if (taskId.isNotEmpty) {
-            _taskManager?.failTask(
-              taskId,
-              persisted.error ?? 'Knowledge-base persistence failed',
-            );
+            _taskManager?.failTask(taskId, error);
           }
           return {
             'success': false,
-            'error': persisted.error ?? 'Knowledge-base persistence failed',
+            'error': error,
             'chunkCount': chunks.length,
+            'sourceId': '',
             'subjectId': subjectId,
             'topicId': topicId,
           };
@@ -256,8 +261,9 @@ class IngestPdfToKbTool extends PrepTool {
   }
 
   /// Persists parsed chunks as a student-owned [Source] so chunk search and
-  /// proactive mentor RAG can retrieve them. Returns the created source id, or
-  /// an empty string when nothing needed persisting (no repository injected).
+  /// proactive mentor RAG can retrieve them. Returns the created source id,
+  /// or a failure when no usable chunk can be persisted — an empty success
+  /// here would let the caller report a successful ingestion of nothing.
   Future<Result<String>> _persistKnowledgeBase({
     required List<Map<String, String>> chunks,
     required String rawText,
@@ -286,7 +292,10 @@ class IngestPdfToKbTool extends PrepTool {
         text: heading.isEmpty ? content : '$heading\n$content',
       ));
     }
-    if (sourceChunks.isEmpty) return Result.success('');
+    if (sourceChunks.isEmpty) {
+      _logger.w('Cannot persist knowledge base: no usable chunks');
+      return Result.failure('LLM returned no usable chunks to persist');
+    }
 
     final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
     final source = Source(

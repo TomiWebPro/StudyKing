@@ -593,6 +593,40 @@ void main() {
         expect(repo.saved, isEmpty);
       });
 
+      test(
+          'reports whitespace-only LLM chunks as failure, not zero-chunk '
+          'success', () async {
+        // A well-formed JSON list whose entries carry no usable text must
+        // behave like unparseable output: failure, empty sourceId, and
+        // nothing persisted — even with a repository wired in.
+        final llm = FakeLlmService(
+          Result.success(
+            '[{"heading":"  ","content":""},'
+            '{"heading":"","content":"  "}]',
+          ),
+        );
+        final taskManager = LlmTaskManager();
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          taskManager: taskManager,
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({'textContent': 'Organic chemistry'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('no usable chunks'));
+        expect(result['chunkCount'], 0);
+        expect(result['sourceId'], '');
+        expect(repo.saved, isEmpty);
+        expect(
+          taskManager.tasks.any((t) => t.status == LlmTaskStatus.done),
+          isFalse,
+        );
+      });
+
       test('does not create a source when the LLM yields no chunks', () async {
         final llm = FakeLlmService(Result.success('not valid json'));
         final tool = IngestPdfToKbTool(
