@@ -72,6 +72,7 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
@@ -107,7 +108,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      var boxData = _collectAllBoxData();
+      final collected = _collectAllBoxData();
+      if (collected.isFailure) {
+        _logger.w('Auto-backup failed', collected.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupExportFailedWithError(
+              collected.error ?? l10n.somethingWentWrong,
+            )),
+          ));
+        }
+        return false;
+      }
+      final collection = collected.data!;
+      if (collection.skippedBoxes.isNotEmpty) {
+        _logger.w(
+          'Auto-backup skipped unavailable boxes: '
+          '${collection.skippedBoxes.join(', ')}',
+        );
+      }
+      var boxData = collection.data;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
       final backupService = ref.read(dataBackupServiceProvider);
@@ -1116,11 +1136,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var boxData = _collectAllBoxData();
+      final collected = _collectAllBoxData();
+      if (collected.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.backupExportFailedWithError(
+                collected.error ?? l10n.somethingWentWrong,
+              )),
+            ),
+          );
+        }
+        return;
+      }
+      var boxData = collected.data!.data;
+      var skippedBoxes = collected.data!.skippedBoxes;
 
       // If user chose to exclude sensitive data
       if (includeSensitive == true) {
         boxData.remove(HiveBoxNames.settings);
+        skippedBoxes = skippedBoxes
+            .where((name) => name != HiveBoxNames.settings)
+            .toList();
       } else {
         final proceed = await showDialog<bool>(
           context: context,
@@ -1140,7 +1177,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ),
         );
         if (proceed != true || !mounted) return;
-        boxData = _collectAllBoxData();
+        final recollected = _collectAllBoxData();
+        if (recollected.isFailure) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(l10n.backupExportFailedWithError(
+                  recollected.error ?? l10n.somethingWentWrong,
+                )),
+              ),
+            );
+          }
+          return;
+        }
+        boxData = recollected.data!.data;
+        skippedBoxes = recollected.data!.skippedBoxes;
       }
 
       final backupService = ref.read(dataBackupServiceProvider);
@@ -1155,6 +1206,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           .map((e) => '${_boxDisplayName(e.key)}: ${l10n.recordCount(e.value.length)}')
           .toList()
         ..sort();
+      final skippedSummary = skippedBoxes.map(_boxDisplayName).join(', ');
       final encryptionPassword = await showDialog<String>(
         context: context,
         builder: (ctx) {
@@ -1175,6 +1227,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                       ),
                     ),
+                    if (skippedBoxes.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.warning_amber, size: 16, color: Theme.of(ctx).colorScheme.error),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${l10n.skippedLabel}: $skippedSummary',
+                                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                  color: Theme.of(ctx).colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     if (includeSensitive == false) ...[
                       Container(
@@ -1641,7 +1717,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Map<String, List<Map<String, dynamic>>> _collectAllBoxData() {
+  Result<BackupCollection> _collectAllBoxData() {
     final service = ref.read(dataBackupServiceProvider);
     return service.collectAllBoxData();
   }

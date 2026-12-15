@@ -76,45 +76,106 @@ class DataBackupService {
   static const decryptionFailed = 'Decryption_failed';
 
   /// Collects data from all open Hive boxes into a map of box name → records.
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
-    final data = <String, List<Map<String, dynamic>>>{};
-    final boxNames = HiveBoxNames.allBackupBoxes;
-    for (final boxName in boxNames) {
-      if (!Hive.isBoxOpen(boxName)) {
-        _logger.w('Backup skipped unavailable box $boxName');
-        continue;
-      }
-      final box = _openBackupBox(boxName).box;
-      final records = <Map<String, dynamic>>[];
-      for (final entry in box.toMap().entries) {
-        final value = entry.value;
-        final Map<String, dynamic> record;
-        if (value is Map) {
-          record = Map<String, dynamic>.from(value);
-        } else if (value is LearningPreference) {
-          record = value.toMap();
-        } else if (value is DateTime) {
-          // Hive stores DateTime natively, but JSON does not. Keep the type
-          // marker so restoring a box does not silently turn timestamps into
-          // strings.
-          record = {
-            '_backupValue': value.toIso8601String(),
-            '_backupValueType': 'DateTime',
-          };
-        } else if (value is String ||
-            value is num ||
-            value is bool ||
-            value == null ||
-            value is List) {
-          record = {'_backupValue': value};
-        } else {
-          record = value.toJson() as Map<String, dynamic>;
+  ///
+  /// Never throws: a box that is not open is named in
+  /// [BackupCollection.skippedBoxes] instead of being silently dropped, and
+  /// a record that cannot be serialized (or a box that cannot be opened)
+  /// fails the whole collection so callers never export an incomplete
+  /// backup believing it is complete.
+  Result<BackupCollection> collectAllBoxData() {
+    try {
+      final data = <String, List<Map<String, dynamic>>>{};
+      final skippedBoxes = <String>[];
+      final boxNames = HiveBoxNames.allBackupBoxes;
+      for (final boxName in boxNames) {
+        if (!Hive.isBoxOpen(boxName)) {
+          _logger.w('Backup skipped unavailable box $boxName');
+          skippedBoxes.add(boxName);
+          continue;
         }
-        records.add({...record, '_backupKey': entry.key});
+        final Box<dynamic> box;
+        try {
+          box = _openBackupBox(boxName).box;
+        } catch (e, stackTrace) {
+          _logger.w('Could not open backup box $boxName', e, stackTrace);
+          return Result.failure('Could not open backup box $boxName: $e');
+        }
+        final records = <Map<String, dynamic>>[];
+        for (final entry in box.toMap().entries) {
+          final Map<String, dynamic> record;
+          try {
+            record = _serializeBackupValue(entry.value);
+          } catch (e, stackTrace) {
+            _logger.w(
+              'Could not serialize backup record ${entry.key} in box $boxName',
+              e,
+              stackTrace,
+            );
+            return Result.failure(
+              'Could not serialize backup record ${entry.key} in box $boxName: $e',
+            );
+          }
+          records.add({...record, '_backupKey': entry.key});
+        }
+        if (records.isNotEmpty) data[boxName] = records;
       }
-      if (records.isNotEmpty) data[boxName] = records;
+      return Result.success(
+        BackupCollection(data: data, skippedBoxes: skippedBoxes),
+      );
+    } catch (e, stackTrace) {
+      _logger.w('Could not collect backup data', e, stackTrace);
+      return Result.failure('Could not collect backup data: $e');
     }
-    return data;
+  }
+
+  /// Serializes one stored value into a JSON-compatible record map.
+  ///
+  /// Throws [FormatException] when the value has no safe map representation
+  /// (a map with non-string keys, or a `toJson()` that is missing, throws,
+  /// or does not return a string-keyed map) so the caller can fail the
+  /// collection instead of crashing on or silently omitting the record.
+  static Map<String, dynamic> _serializeBackupValue(dynamic value) {
+    if (value is Map) {
+      return _stringKeyedMap(value, 'stored map');
+    } else if (value is LearningPreference) {
+      return value.toMap();
+    } else if (value is DateTime) {
+      // Hive stores DateTime natively, but JSON does not. Keep the type
+      // marker so restoring a box does not silently turn timestamps into
+      // strings.
+      return {
+        '_backupValue': value.toIso8601String(),
+        '_backupValueType': 'DateTime',
+      };
+    } else if (value is String ||
+        value is num ||
+        value is bool ||
+        value == null ||
+        value is List) {
+      return {'_backupValue': value};
+    }
+    final dynamic json = (value as dynamic).toJson();
+    if (json is! Map) {
+      throw FormatException(
+        'toJson() returned ${json.runtimeType}, expected a map',
+      );
+    }
+    return _stringKeyedMap(json, 'toJson() result');
+  }
+
+  static Map<String, dynamic> _stringKeyedMap(
+    Map<dynamic, dynamic> map,
+    String source,
+  ) {
+    final result = <String, dynamic>{};
+    for (final entry in map.entries) {
+      final key = entry.key;
+      if (key is! String) {
+        throw FormatException('$source has non-string key: $key');
+      }
+      result[key] = entry.value;
+    }
+    return result;
   }
 
   /// Resolves the writable box surface for [name].
@@ -201,7 +262,7 @@ class DataBackupService {
           }
           records[key] = value;
         }
-        writes.add(_RestoreWrite(target, records));
+        writes.add(_RestoreWrite(target, records, boxName: entry.key));
       }
       await _applyRestoreWrites(writes, merge: merge);
       return Result.success(null);
@@ -252,17 +313,22 @@ class DataBackupService {
 
   /// Writes all validated records, then removes stale records in overwrite
   /// mode. Every touched box is snapshotted before the first write; if any
-  /// step throws, touched boxes are restored from their snapshots so the
-  /// database is never left half-restored.
+  /// step throws, touched boxes are restored from their snapshots. If a
+  /// rollback itself fails, the thrown error names the boxes that could
+  /// not be rolled back so the caller never reports a plain write failure
+  /// for what may be a half-restored database.
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
   }) async {
-    final snapshots = <MapEntry<RestoreTarget, Map<dynamic, dynamic>>>[];
+    final snapshots =
+        <({String boxName, RestoreTarget target, Map<dynamic, dynamic> before})>[];
     for (final write in writes) {
-      snapshots.add(
-        MapEntry(write.target, Map<dynamic, dynamic>.from(write.target.readAll())),
-      );
+      snapshots.add((
+        boxName: write.boxName,
+        target: write.target,
+        before: Map<dynamic, dynamic>.from(write.target.readAll()),
+      ));
     }
     try {
       // Write all replacement records before removing any stale records.
@@ -279,16 +345,24 @@ class DataBackupService {
         }
       }
     } catch (e) {
+      final rollbackFailedBoxes = <String>[];
       for (final snapshot in snapshots) {
         try {
-          await _rollbackRestoreTarget(snapshot.key, snapshot.value);
+          await _rollbackRestoreTarget(snapshot.target, snapshot.before);
         } catch (rollbackError, stackTrace) {
           _logger.w(
-            'Could not roll back backup box after failed restore',
+            'Could not roll back backup box ${snapshot.boxName} after failed restore',
             rollbackError,
             stackTrace,
           );
+          rollbackFailedBoxes.add(snapshot.boxName);
         }
+      }
+      if (rollbackFailedBoxes.isNotEmpty) {
+        throw StateError(
+          'Restore failed: $e; rollback incomplete for '
+          '${rollbackFailedBoxes.join(', ')}',
+        );
       }
       rethrow;
     }
@@ -666,8 +740,21 @@ class _HiveRestoreTarget implements RestoreTarget {
 }
 
 class _RestoreWrite {
-  const _RestoreWrite(this.target, this.records);
+  const _RestoreWrite(this.target, this.records, {required this.boxName});
 
   final RestoreTarget target;
   final Map<dynamic, dynamic> records;
+  final String boxName;
+}
+
+/// Result of [DataBackupService.collectAllBoxData]: the collected records
+/// plus the expected backup boxes that were not open and so were skipped.
+class BackupCollection {
+  const BackupCollection({required this.data, required this.skippedBoxes});
+
+  /// Box name → serialized records, for every collected non-empty box.
+  final Map<String, List<Map<String, dynamic>>> data;
+
+  /// Expected backup boxes that were closed and skipped during collection.
+  final List<String> skippedBoxes;
 }

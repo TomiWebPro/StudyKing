@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'settings_screen_test_helpers.dart';
 
 /// Backup service fake that reports fixed per-box record counts, so the
@@ -12,7 +14,9 @@ class _FixedBoxDataBackupService extends FakeDataBackupService {
   _FixedBoxDataBackupService(this._boxData);
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => _boxData;
+  Result<BackupCollection> collectAllBoxData() => Result.success(
+        BackupCollection(data: _boxData, skippedBoxes: const []),
+      );
 }
 
 Map<String, List<Map<String, dynamic>>> _boxDataWithOneRecordPerBox() => {

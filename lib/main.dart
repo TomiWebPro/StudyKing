@@ -97,7 +97,22 @@ Future<void> _runAutoBackupCheck() async {
     final nextBackup = lastBackup.add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
       final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
+      final collected = backupService.collectAllBoxData();
+      if (collected.isFailure) {
+        _mainLogger.w(
+          'Auto-backup aborted: could not collect backup data',
+          collected.error,
+        );
+        return;
+      }
+      final collection = collected.data!;
+      if (collection.skippedBoxes.isNotEmpty) {
+        _mainLogger.w(
+          'Auto-backup skipped unavailable boxes: '
+          '${collection.skippedBoxes.join(', ')}',
+        );
+      }
+      final boxData = collection.data;
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
