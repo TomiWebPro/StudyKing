@@ -34,13 +34,12 @@ class CompatibleUserProfileAdapter extends UserProfileAdapter {
       studentId: fields[2] is String ? fields[2] as String : null,
       avatarIcon: fields[3] is String ? fields[3] as String : null,
       learningGoal: fields[4] is String ? fields[4] as String : null,
-      preferredStudyTime:
-          fields[5] is String ? fields[5] as String : null,
-      notificationsEnabled:
-          fields[6] is bool ? fields[6] as bool : true,
+      preferredStudyTime: fields[5] is String ? fields[5] as String : null,
+      notificationsEnabled: fields[6] is bool ? fields[6] as bool : true,
       language: fields[7] is String ? fields[7] as String : '',
-      accessibilityPrefs:
-          rawPrefs is AccessibilityPreferences ? rawPrefs : null,
+      accessibilityPrefs: rawPrefs is AccessibilityPreferences
+          ? rawPrefs
+          : null,
     );
   }
 }

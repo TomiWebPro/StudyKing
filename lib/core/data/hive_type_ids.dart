@@ -101,9 +101,7 @@ class LegacyType5Adapter extends TypeAdapter<LegacyType5> {
     } else if (value is UserProfile) {
       _profile.write(writer, value);
     } else {
-      throw StateError(
-        'LegacyType5Adapter cannot write ${value.runtimeType}',
-      );
+      throw StateError('LegacyType5Adapter cannot write ${value.runtimeType}');
     }
   }
 }

@@ -20,7 +20,9 @@ class FocusSessionRepository {
 
   Box<String> get _ensureBox {
     if (_box == null) {
-      throw StateError('FocusSessionRepository not initialized. Call init() first.');
+      throw StateError(
+        'FocusSessionRepository not initialized. Call init() first.',
+      );
     }
     return _box!;
   }
@@ -50,10 +52,9 @@ class FocusSessionRepository {
         session.id,
         session.startTime,
       );
-      await Hive.box<Session>(HiveBoxNames.sessionsTyped).put(
-            session.id,
-            mapped,
-          );
+      await Hive.box<Session>(
+        HiveBoxNames.sessionsTyped,
+      ).put(session.id, mapped);
     } catch (e) {
       _logger.w('Failed to mirror FocusSession into sessions_typed: $e', e);
     }

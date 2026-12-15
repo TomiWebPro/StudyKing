@@ -56,7 +56,7 @@ void main() {
     });
 
     test(
-      'cold upgrade moves both sources once and persists completion',
+      'cold upgrade moves both sources, and later focus rows still drain',
       () async {
         for (final name in [
           HiveBoxNames.sessions,
@@ -84,7 +84,28 @@ void main() {
           (await SessionMigrationService.migrateIfNeeded()).isSuccess,
           isTrue,
         );
-        expect(source.containsKey('new'), isTrue);
+        // Rows written after the first migration are drained on the
+        // next run instead of being stranded by a one-shot flag.
+        expect(source.containsKey('new'), isFalse);
+        expect(Hive.box<Session>(HiveBoxNames.sessionsTyped).length, 3);
+        expect(
+          Hive.box<Session>(HiveBoxNames.sessionsTyped).containsKey('focus-1'),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'fresh install does not burn the one-shot flag on empty boxes',
+      () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
+
+        final result = await SessionMigrationService.migrateIfNeeded();
+
+        expect(result.isSuccess, isTrue);
+        expect(versions.get(SessionMigrationService.flag), isNull);
       },
     );
 

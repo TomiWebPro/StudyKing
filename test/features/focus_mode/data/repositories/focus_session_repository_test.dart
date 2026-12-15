@@ -1,8 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
+import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
 class _FakeStringBox implements Box<String> {
   final Map<String, String> _storage = {};
@@ -56,12 +61,14 @@ void main() {
     });
 
     test('save returns failure when not initialized', () async {
-      final result = await repository.save(FocusSession(
-        id: 'test-1',
-        studentId: 'student-1',
-        startTime: DateTime(2025, 1, 1),
-        endTime: DateTime(2025, 1, 1, 1),
-      ));
+      final result = await repository.save(
+        FocusSession(
+          id: 'test-1',
+          studentId: 'student-1',
+          startTime: DateTime(2025, 1, 1),
+          endTime: DateTime(2025, 1, 1, 1),
+        ),
+      );
       expect(result.isFailure, isTrue);
     });
 
@@ -112,6 +119,86 @@ void main() {
         final result = await repo.getLatest('student-without-sessions');
         expect(result.isSuccess, isTrue);
         expect(result.data, isNull);
+      });
+    });
+
+    group('sessions_typed mirroring (#1724)', () {
+      late Directory dir;
+      late Box<String> focusBox;
+      late Box<Session> typedBox;
+      late FocusSessionRepository realRepo;
+
+      setUp(() async {
+        dir = await Directory.systemTemp.createTemp('focus_repo_mirror_');
+        Hive.init(dir.path);
+        if (!Hive.isAdapterRegistered(36)) {
+          Hive.registerAdapter(SessionAdapter());
+        }
+        focusBox = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        typedBox = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        realRepo = FocusSessionRepository()..attachBox(focusBox);
+      });
+
+      tearDown(() async {
+        await Hive.close();
+        Hive.resetAdapters();
+        await dir.delete(recursive: true);
+      });
+
+      test(
+        'save mirrors the focus session into sessions_typed immediately',
+        () async {
+          final start = DateTime(2025, 1, 15, 10);
+          final result = await realRepo.save(
+            FocusSession(
+              id: 'fs-1',
+              studentId: 'stu-1',
+              startTime: start,
+              endTime: start.add(const Duration(minutes: 30)),
+              durationMinutes: 30,
+              questionsAnswered: 5,
+              correctAnswers: 4,
+            ),
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(focusBox.containsKey('fs-1'), isTrue);
+          final mirrored = typedBox.get('fs-1');
+          expect(mirrored, isNotNull);
+          expect(mirrored!.type, SessionType.focus);
+          expect(mirrored.studentId, 'stu-1');
+          expect(mirrored.plannedDurationMinutes, 30);
+          expect(
+            mirrored.actualDurationMs,
+            const Duration(minutes: 30).inMilliseconds,
+          );
+          expect(mirrored.questionsAnswered, 5);
+          expect(mirrored.correctAnswers, 4);
+          expect(mirrored.completed, isTrue);
+        },
+      );
+
+      test('re-saving the same id upserts the mirrored row', () async {
+        final start = DateTime(2025, 1, 15, 10);
+        await realRepo.save(
+          FocusSession(id: 'fs-2', studentId: 'stu-1', startTime: start),
+        );
+        expect(typedBox.get('fs-2')?.completed, isFalse);
+
+        await realRepo.save(
+          FocusSession(
+            id: 'fs-2',
+            studentId: 'stu-1',
+            startTime: start,
+            endTime: start.add(const Duration(minutes: 25)),
+            correctAnswers: 9,
+          ),
+        );
+
+        final mirrored = typedBox.get('fs-2');
+        expect(mirrored?.completed, isTrue);
+        expect(mirrored?.correctAnswers, 9);
+        expect(typedBox.length, 1);
       });
     });
 
