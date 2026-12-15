@@ -399,7 +399,8 @@ class _FakeFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest() async => Result.success(_latest);
+  Future<Result<FocusSession?>> getLatest(String studentId) async =>
+      Result.success(_latest?.studentId == studentId ? _latest : null);
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -415,7 +416,7 @@ class _FailingFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest() async => Result.success(null);
+  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -916,7 +917,7 @@ void main() {
       await answerAndCompleteInlinePractice(tester);
 
       // The topic stayed at 0.5 accuracy: the delta must be ~0, not +50%.
-      final latest = await focusSessionRepo.getLatest();
+      final latest = await focusSessionRepo.getLatest('test-student');
       expect(latest.data, isNotNull);
       expect(latest.data!.masteryChanges['t1'], closeTo(0.0, 1e-9));
 
@@ -975,7 +976,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       // The delta must be the 0.3 improvement, not the 0.8 absolute accuracy.
-      final latest = await focusSessionRepo.getLatest();
+      final latest = await focusSessionRepo.getLatest('test-student');
       expect(latest.data, isNotNull);
       expect(latest.data!.masteryChanges['t1'], closeTo(0.3, 1e-9));
 
@@ -1038,7 +1039,7 @@ void main() {
       await answerAndCompleteInlinePractice(tester);
       final finished = DateTime.now();
 
-      final latest = await focusSessionRepo.getLatest();
+      final latest = await focusSessionRepo.getLatest('test-student');
       expect(latest.data, isNotNull);
       final session = latest.data!;
       // The persisted window must be the actual practice window, not a
