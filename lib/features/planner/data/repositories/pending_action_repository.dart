@@ -66,6 +66,48 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     }
   }
 
+  /// Atomically claims a still-pending action for execution by moving
+  /// it to `executing` before any side effect runs. Fails (and writes
+  /// nothing) when the action is missing or no longer pending, so a
+  /// double tap / second accept can never execute it twice.
+  Future<Result<void>> markExecuting(String id) =>
+      _transitionStatus(id, fromStatus: 'pending', toStatus: 'executing');
+
+  /// Reverts a claimed `executing` action back to `pending` after a
+  /// failed (not-yet-executed) attempt so the user can retry it.
+  Future<Result<void>> markPending(String id) =>
+      _transitionStatus(id, fromStatus: 'executing', toStatus: 'pending');
+
+  Future<Result<void>> _transitionStatus(
+    String id, {
+    required String fromStatus,
+    required String toStatus,
+  }) async {
+    try {
+      final action = box.get(id);
+      if (action == null) {
+        _logger.w('Pending action $id not found for status $toStatus');
+        return Result.failure('Pending action $id not found');
+      }
+      if (action.status != fromStatus) {
+        _logger.w(
+            'Pending action $id is ${action.status}, expected $fromStatus');
+        return Result.failure(
+            'Pending action $id is not $fromStatus (status: ${action.status})');
+      }
+      final result =
+          await super.save(id, action.copyWith(status: toStatus));
+      if (result.isFailure) {
+        _logger.w(
+            'Failed to set pending action $id to $toStatus', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to set pending action $id to $toStatus', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> markRejected(String id) async {
     try {
       final action = box.get(id);

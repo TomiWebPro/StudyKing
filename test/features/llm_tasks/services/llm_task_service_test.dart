@@ -209,6 +209,93 @@ void main() {
       });
     });
 
+    group('aggregated parent tasks (#889)', () {
+      test('flagged parent equal to sum(children) is counted once', () {
+        final parent = service.createTask(
+          feature: 'mentor',
+          modelId: 'm1',
+          taskType: 'mentor',
+        );
+        service.startTask(parent);
+
+        final c1 = service.createTask(
+          feature: 'mentor',
+          modelId: 'm1',
+          taskType: 'mentor',
+        );
+        service.startTask(c1);
+        service.completeTask(c1, tokensUsed: 100, estimatedCost: 0.002);
+
+        final c2 = service.createTask(
+          feature: 'mentor',
+          modelId: 'm1',
+          taskType: 'mentor',
+        );
+        service.startTask(c2);
+        service.completeTask(c2, tokensUsed: 200, estimatedCost: 0.003);
+
+        service.completeAggregatedTask(
+          parent,
+          tokensUsed: 300,
+          estimatedCost: 0.005,
+        );
+
+        expect(service.totalTokenUsage, 300);
+        expect(service.totalEstimatedCost, closeTo(0.005, 0.0001));
+        expect(service.tokenUsageByFeature['mentor'], 300);
+        expect(service.costByFeature['mentor'], closeTo(0.005, 0.0001));
+        expect(service.tokenUsageByTaskType['mentor'], 300);
+        // The parent keeps its summed spend for per-task display.
+        final parentTask =
+            service.getAllTasks().firstWhere((t) => t.id == parent);
+        expect(parentTask.tokensUsed, 300);
+        expect(parentTask.isAggregatedParent, isTrue);
+      });
+
+      test('legacy unflagged parent summing its in-window children is counted once', () {
+        final parent = service.createTask(feature: 'mentor', modelId: 'm1');
+        service.startTask(parent);
+
+        final c1 = service.createTask(feature: 'mentor', modelId: 'm1');
+        service.startTask(c1);
+        service.completeTask(c1, tokensUsed: 100, estimatedCost: 0.002);
+
+        final c2 = service.createTask(feature: 'mentor', modelId: 'm1');
+        service.startTask(c2);
+        service.completeTask(c2, tokensUsed: 200, estimatedCost: 0.003);
+
+        // Pre-#889 parents were persisted without the flag.
+        service.completeTask(parent, tokensUsed: 300, estimatedCost: 0.005);
+
+        expect(service.totalTokenUsage, 300);
+        expect(service.totalEstimatedCost, closeTo(0.005, 0.0001));
+        expect(service.tokenUsageByFeature['mentor'], 300);
+      });
+
+      test('idle-style parent with attribution children is counted once', () {
+        final parent = service.createTask(
+          feature: 'lesson_prep',
+          modelId: 'background',
+          taskType: 'lesson_prep',
+        );
+        service.startTask(parent);
+
+        final child = service.createTask(
+          feature: 'lesson_prep',
+          modelId: 'm1',
+          taskType: 'lesson_prep',
+          sessionId: parent,
+        );
+        service.startTask(child);
+        service.completeTask(child, tokensUsed: 400, estimatedCost: 0.001);
+
+        service.completeTask(parent, tokensUsed: 400, estimatedCost: 0.001);
+
+        expect(service.totalTokenUsage, 400);
+        expect(service.tokenUsageByFeature['lesson_prep'], 400);
+      });
+    });
+
     group('filtered queries', () {
       test('getTasksByFeature filters correctly', () {
 
