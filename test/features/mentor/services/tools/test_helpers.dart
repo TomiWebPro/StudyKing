@@ -301,6 +301,20 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+      int newTargetQuestionsPerDay) async {
+    final current = plan;
+    if (current == null) {
+      return Result.failure('No plan found');
+    }
+    if (newTargetQuestionsPerDay <= 0) {
+      return Result.failure('newTargetQuestionsPerDay must be positive');
+    }
+    plan = current.copyWith(targetQuestionsPerDay: newTargetQuestionsPerDay);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.success(plan);
 
