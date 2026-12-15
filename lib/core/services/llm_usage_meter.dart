@@ -131,6 +131,7 @@ class LlmUsageMeter {
     bool success = true,
     String? taskType,
     String? sessionId,
+    DateTime? timestamp,
   }) {
     final pricing = UsageRecord.pricingConfig;
     final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
@@ -141,7 +142,7 @@ class LlmUsageMeter {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cost: cost,
-      timestamp: DateTime.now(),
+      timestamp: timestamp ?? DateTime.now(),
       success: success,
       taskType: taskType,
       sessionId: sessionId,
@@ -199,25 +200,38 @@ class LlmUsageMeter {
     return _records.fold(0, (sum, r) => sum + r.totalTokens);
   }
 
-  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
-  Map<String, double> getTotalCostPerTaskType() {
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]),
+  /// counting only records timestamped at or after [since] (inclusive).
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) {
     final totals = <String, double>{};
     for (final record in _records) {
+      if (record.timestamp.isBefore(since)) continue;
       final key = record.taskType ?? 'unknown';
       totals[key] = (totals[key] ?? 0.0) + record.cost;
     }
     return totals;
   }
 
-  /// Total tokens grouped by task type.
-  Map<String, int> getTotalTokensPerTaskType() {
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
+  Map<String, double> getTotalCostPerTaskType() =>
+      getTotalCostPerTaskTypeSince(DateTime(1970));
+
+  /// Total tokens grouped by task type, counting only records timestamped at
+  /// or after [since] (inclusive). Used by the rolling preparation budget so
+  /// spend older than the budget window no longer counts against the caps.
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) {
     final totals = <String, int>{};
     for (final record in _records) {
+      if (record.timestamp.isBefore(since)) continue;
       final key = record.taskType ?? 'unknown';
       totals[key] = (totals[key] ?? 0) + record.totalTokens;
     }
     return totals;
   }
+
+  /// Total tokens grouped by task type.
+  Map<String, int> getTotalTokensPerTaskType() =>
+      getTotalTokensPerTaskTypeSince(DateTime(1970));
 
   /// Clears all usage records from memory and persists the clear to
   /// the box via the same ordered save path as [recordUsage], so the

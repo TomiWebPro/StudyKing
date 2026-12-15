@@ -22,6 +22,9 @@ class MasteryStateRepository extends Repository<MasteryState> {
     try {
       final key = '${studentId}_$topicId';
       final stateResult = await get(key);
+      if (stateResult.isFailure) {
+        return Result.failure(stateResult.error);
+      }
       final state = stateResult.data;
       if (state != null) {
         return Result.success(state);
@@ -31,7 +34,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
         topicId: topicId,
         subjectId: subjectId ?? '',
       );
-      await save(key, newState);
+      final saved = await save(key, newState);
+      if (saved.isFailure) {
+        return Result.failure(saved.error);
+      }
       return Result.success(newState);
     } catch (e) {
       _logger.w('Error getting mastery state', e);
@@ -42,8 +48,8 @@ class MasteryStateRepository extends Repository<MasteryState> {
   Future<Result<void>> updateMasteryState(MasteryState state) async {
     try {
       final key = '${state.studentId}_${state.topicId}';
-      await save(key, state);
-      return Result.success(null);
+      final saved = await save(key, state);
+      return saved;
     } catch (e) {
       _logger.w('Error updating mastery state', e);
       return Result.failure(e.toString());

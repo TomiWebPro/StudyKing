@@ -70,11 +70,38 @@ class ActionExecutor {
   }
 
   Future<Result<bool>> _executeReschedule(PendingActionModel action) async {
-    final sessionId = action.payload['sessionId'] as String?;
+    // Producers (MentorScheduleHandler, long-term memory) store the id on
+    // the model field; only legacy rows carry it in the payload.
+    final payloadSessionId = action.payload['sessionId'];
+    final sessionId = (action.sessionId != null && action.sessionId!.isNotEmpty)
+        ? action.sessionId
+        : (payloadSessionId is String && payloadSessionId.isNotEmpty
+            ? payloadSessionId
+            : null);
     final topicId = action.payload['topicId'] as String?;
     final subjectId = action.payload['subjectId'] as String?;
     final topicTitle = action.topicTitle;
     final scheduledTimeStr = action.payload['scheduledTime'] as String?;
+
+    // Validate every replacement field before cancelling anything, so
+    // invalid replacement data never loses the original lesson.
+    if (topicId == null ||
+        topicId.isEmpty ||
+        subjectId == null ||
+        subjectId.isEmpty ||
+        scheduledTimeStr == null ||
+        scheduledTimeStr.isEmpty) {
+      _logger.w('Missing required fields for reschedule action: topicId=$topicId, subjectId=$subjectId, scheduledTime=$scheduledTimeStr');
+      return Result.failure('Missing required fields for reschedule action');
+    }
+
+    final scheduledTime = DateTime.tryParse(scheduledTimeStr);
+    if (scheduledTime == null) {
+      _logger.w('Invalid scheduledTime for reschedule action: $scheduledTimeStr');
+      return Result.failure('Invalid scheduledTime: $scheduledTimeStr');
+    }
+
+    final durationMinutes = (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
 
     if (sessionId != null) {
       try {
@@ -88,19 +115,6 @@ class ActionExecutor {
         return Result.failure(e.toString());
       }
     }
-
-    if (topicId == null || subjectId == null || scheduledTimeStr == null) {
-      _logger.w('Missing required fields for reschedule action: topicId=$topicId, subjectId=$subjectId, scheduledTime=$scheduledTimeStr');
-      return Result.failure('Missing required fields for reschedule action');
-    }
-
-    final scheduledTime = DateTime.tryParse(scheduledTimeStr);
-    if (scheduledTime == null) {
-      _logger.w('Invalid scheduledTime for reschedule action: $scheduledTimeStr');
-      return Result.failure('Invalid scheduledTime: $scheduledTimeStr');
-    }
-
-    final durationMinutes = (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
 
     try {
       final result = await _plannerService.scheduleLesson(

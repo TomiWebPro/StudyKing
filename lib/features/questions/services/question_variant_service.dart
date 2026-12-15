@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
 
@@ -101,6 +102,9 @@ class QuestionVariantService {
           groupId: groupId,
           siblingIds: siblingIds,
         );
+        if (variant == null) {
+          continue;
+        }
         final saveResult = await _questionRepo.create(variant);
         if (saveResult.isFailure) {
           _logger.w('Failed to persist variant ${variant.id}', saveResult.error);
@@ -116,7 +120,8 @@ class QuestionVariantService {
 
       // Ensure the base question is also tagged with the family group id and
       // links back to every generated variant.
-      if (source.variantGroupId != groupId || source.variantIds != siblingIds) {
+      if (source.variantGroupId != groupId ||
+          !_sameIds(source.variantIds, siblingIds)) {
         final updatedSource = source.copyWith(
           variantGroupId: groupId,
           variantIds: siblingIds,
@@ -125,6 +130,9 @@ class QuestionVariantService {
         if (sourceSave.isFailure) {
           _logger.w('Failed to update source variantIds for ${source.id}',
               sourceSave.error);
+          return Result.failure(
+            sourceSave.error ?? 'Failed to link variants to source question',
+          );
         }
       }
 
@@ -193,7 +201,7 @@ class QuestionVariantService {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
       return decoded
-          .whereType<Map<String, dynamic>>()
+          .whereType<Map>()
           .map((m) => Map<String, dynamic>.from(m))
           .toList();
     } catch (e) {
@@ -202,18 +210,89 @@ class QuestionVariantService {
     }
   }
 
-  Question _buildVariant(
+  /// Builds a variant from untrusted LLM JSON, or returns `null` when the
+  /// payload is ungradable or malformed.
+  ///
+  /// Invalid variants are skipped with a warning log and never persisted:
+  /// practice and exam grading refuse empty markschemes, so persisting one
+  /// would create a question that can never be answered correctly.
+  /// All field reads use safe conversions so a mistyped value skips one
+  /// variant instead of throwing mid-loop after earlier variants were saved.
+  Question? _buildVariant(
     Question source,
     Map<String, dynamic> raw, {
     required String groupId,
     required List<String> siblingIds,
   }) {
+    final correctAnswer = _stringField(raw, 'correctAnswer').trim();
+    if (correctAnswer.isEmpty) {
+      _logger.w('Skipping variant with empty correctAnswer for ${source.id}');
+      return null;
+    }
+
+    final rawOptions = raw['options'];
+    final List<String> options;
+    if (rawOptions == null) {
+      options = const [];
+    } else if (rawOptions is List) {
+      options = <String>[
+        for (final e in rawOptions)
+          if (e is String)
+            e
+          else if (e is num)
+            e.toString(),
+      ];
+    } else {
+      _logger.w('Skipping variant with malformed options for ${source.id}');
+      return null;
+    }
+
+    if (_requiresOptions(source.type) && options.isEmpty) {
+      _logger.w(
+          'Skipping ${source.type.name} variant without options for ${source.id}');
+      return null;
+    }
+
+    // Choice variants are unanswerable when no option matches the
+    // (untrusted, LLM-supplied) correctAnswer. Require exactly one
+    // normalized match per correct answer and remap to the canonical
+    // option text, so a case/whitespace-different answer still persists
+    // (pointing at the real option) while a paraphrase that matches no
+    // option is skipped. Multi-choice answers may carry several choices
+    // separated by ',' (the grading format) or '||' (the practice-card
+    // format); each piece must match exactly one option.
+    var effectiveCorrectAnswer = correctAnswer;
+    if (_requiresOptions(source.type)) {
+      final pieces = source.type == QuestionType.multiChoice
+          ? correctAnswer
+              .split(RegExp(r'\|\||,'))
+              .map((piece) => piece.trim())
+              .where((piece) => piece.isNotEmpty)
+              .toList()
+          : [correctAnswer];
+      final canonical = <String>[];
+      var matchesExactlyOneEach = pieces.isNotEmpty;
+      for (final piece in pieces) {
+        final matches =
+            options.where((option) => option.normalized == piece.normalized).toList();
+        if (matches.length != 1) {
+          matchesExactlyOneEach = false;
+          break;
+        }
+        canonical.add(matches.single);
+      }
+      if (!matchesExactlyOneEach) {
+        _logger.w(
+            'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
+        return null;
+      }
+      effectiveCorrectAnswer = canonical.join(',');
+    }
+
     final now = DateTime.now();
     final id = IdGenerator.generate('qv');
-    final options = List<String>.from(raw['options'] as List? ?? const []);
-    final correctAnswer = (raw['correctAnswer'] as String? ?? '').toString();
-    final text = (raw['text'] as String? ?? source.text).toString();
-    final explanation = (raw['explanation'] as String? ?? '').toString();
+    final text = _stringField(raw, 'text', fallback: source.text);
+    final explanation = _stringField(raw, 'explanation');
 
     final variantIds = <String>[source.id, ...siblingIds]
       ..removeWhere((v) => v == id);
@@ -232,7 +311,7 @@ class QuestionVariantService {
       allowedAnswerTypes: source.allowedAnswerTypes,
       markscheme: Markscheme(
         questionId: id,
-        correctAnswer: correctAnswer,
+        correctAnswer: effectiveCorrectAnswer,
         acceptableAnswers: const [],
         explanation: explanation.isNotEmpty ? explanation : null,
       ),
@@ -247,5 +326,31 @@ class QuestionVariantService {
       // (vision_next_term.md §4.3).
       validationStatus: ValidationStatus.pending,
     );
+  }
+
+  /// Reads a string field from untrusted LLM JSON without throwing on
+  /// mistyped values. Non-string scalars are stringified; maps, lists and
+  /// null fall back to [fallback].
+  String _stringField(Map<String, dynamic> raw, String key,
+      {String fallback = ''}) {
+    final value = raw[key];
+    if (value is String) return value;
+    if (value == null || value is Map || value is List) return fallback;
+    return value.toString();
+  }
+
+  /// Choice questions cannot be graded without options.
+  bool _requiresOptions(QuestionType type) =>
+      type == QuestionType.singleChoice || type == QuestionType.multiChoice;
+
+  /// Content comparison for variant id lists. `List ==` checks identity, so
+  /// it always reports a change and forces a redundant source save.
+  bool _sameIds(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

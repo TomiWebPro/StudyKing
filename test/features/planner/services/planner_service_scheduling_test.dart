@@ -116,6 +116,120 @@ void main() {
     });
   });
 
+  group('daily cap gate (#814)', () {
+    PlannerService cappedService(int cap) => createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          dailyCapMinutesProvider: () => cap,
+        );
+
+    Future<void> seedPlannedLesson(DateTime day, int minutes) async {
+      final seeded = Session(
+        id: 'already-booked-$minutes',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-seeded',
+        type: SessionType.tutoring,
+        startTime: day,
+        plannedDurationMinutes: minutes,
+        completed: false,
+        tutorMetadata: const TutorMetadata(topicTitle: 'Seeded'),
+      );
+      await sessionRepo.save(seeded.id, seeded);
+    }
+
+    test('booking past the daily cap is blocked and books nothing', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final dayStart = DateTime(day.year, day.month, day.day, 9);
+      await seedPlannedLesson(dayStart, 40);
+
+      final result = await cappedService(60).scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: dayStart.add(const Duration(hours: 2)),
+        durationMinutes: 30,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+      final all = (await sessionRepo.getAll()).data!;
+      expect(all, hasLength(1));
+      expect(all.single.id, 'already-booked-40');
+    });
+
+    test('booking exactly up to the daily cap succeeds', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final dayStart = DateTime(day.year, day.month, day.day, 9);
+      await seedPlannedLesson(dayStart, 40);
+
+      final result = await cappedService(60).scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: dayStart.add(const Duration(hours: 2)),
+        durationMinutes: 20,
+      );
+
+      expect(result.data, isTrue);
+      expect((await sessionRepo.getAll()).data, hasLength(2));
+    });
+
+    test('cap 0 disables the gate (booking past any total succeeds)',
+        () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final dayStart = DateTime(day.year, day.month, day.day, 9);
+      await seedPlannedLesson(dayStart, 40);
+
+      final result = await cappedService(0).scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: dayStart.add(const Duration(hours: 2)),
+        durationMinutes: 480,
+      );
+
+      expect(result.data, isTrue);
+      expect((await sessionRepo.getAll()).data, hasLength(2));
+    });
+
+    test('rescheduling past the daily cap is blocked and keeps the old slot',
+        () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final dayStart = DateTime(day.year, day.month, day.day, 9);
+      await seedPlannedLesson(dayStart, 40);
+      final original = DateTime.now().add(const Duration(days: 5));
+      final movable = Session(
+        id: 'movable-1',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-movable',
+        type: SessionType.tutoring,
+        startTime: original,
+        plannedDurationMinutes: 30,
+        completed: false,
+        tutorMetadata: const TutorMetadata(topicTitle: 'Movable'),
+      );
+      await sessionRepo.save(movable.id, movable);
+
+      final result = await cappedService(60).rescheduleLesson(
+        sessionId: 'movable-1',
+        newStartTime: dayStart.add(const Duration(hours: 3)),
+        durationMinutes: 30,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+      final stored = (await sessionRepo.get('movable-1')).data!;
+      expect(stored.startTime, original);
+    });
+  });
+
   group('cancelLesson', () {
     test('cancels a scheduled lesson', () async {
       await service.scheduleLesson(

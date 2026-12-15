@@ -110,9 +110,11 @@ class _TestSettingsNotifier extends SettingsController {
   _TestSettingsNotifier() : super(fakeApiRepo);
 
   @override
-  Future<void> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
-    await fakeApiRepo.updateSettings(update);
+  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+    final result = await fakeApiRepo.updateSettings(update);
+    if (result.isFailure) return result;
     state = fakeApiRepo._settings;
+    return Result.success(null);
   }
 }
 

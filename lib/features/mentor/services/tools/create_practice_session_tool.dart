@@ -2,6 +2,7 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
@@ -104,8 +105,17 @@ class CreatePracticeSessionTool extends AgentTool {
       return {'success': false, 'error': 'mode parameter is required'};
     }
 
-    final subjectId = args['subjectId'] as String?;
-    final topicId = args['topicId'] as String?;
+    // Normalize once: empty/whitespace-only ids mean "no filter" (or
+    // "missing" for modes that require one), never a literal '' subject.
+    final normalizedSubjectId = (args['subjectId'] as String?)?.normalized;
+    final subjectId =
+        (normalizedSubjectId == null || normalizedSubjectId.isEmpty)
+            ? null
+            : normalizedSubjectId;
+    final normalizedTopicId = (args['topicId'] as String?)?.normalized;
+    final topicId = (normalizedTopicId == null || normalizedTopicId.isEmpty)
+        ? null
+        : normalizedTopicId;
     final questionCount = AgentTool.intArg(args, 'questionCount') ?? 10;
     final durationMinutes = AgentTool.intArg(args, 'durationMinutes');
     final easyCount = AgentTool.intArg(args, 'easyCount');
@@ -228,7 +238,9 @@ class CreatePracticeSessionTool extends AgentTool {
     final allQuestionsResult = await _questionRepo.getAll();
     final allQuestions = allQuestionsResult.data ?? [];
     final weakQuestions = allQuestions
-        .where((q) => weakTopicIds.contains(q.topicId) && q.subjectId == subjectId)
+        .where((q) =>
+            weakTopicIds.contains(q.topicId) &&
+            q.subjectId.normalized == subjectId)
         .toList();
 
     if (weakQuestions.isEmpty) {
@@ -276,7 +288,9 @@ class CreatePracticeSessionTool extends AgentTool {
     final allQuestionsResult = await _questionRepo.getAll();
     final allQuestions = allQuestionsResult.data ?? [];
     final topicQuestions = allQuestions
-        .where((q) => q.topicId == topicId && q.subjectId == subjectId)
+        .where((q) =>
+            q.topicId.normalized == topicId &&
+            q.subjectId.normalized == subjectId)
         .toList();
 
     if (topicQuestions.isEmpty) {
@@ -329,7 +343,7 @@ class CreatePracticeSessionTool extends AgentTool {
     final atRiskQuestions = allQuestions
         .where((q) =>
             atRiskIds.contains(q.id) &&
-            (subjectId == null || q.subjectId == subjectId))
+            (subjectId == null || q.subjectId.normalized == subjectId))
         .toList();
 
     if (atRiskQuestions.isEmpty) {

@@ -122,7 +122,7 @@ MASTERS = [
             "no token usage tracker, no task manager for LLM inference)\n"
             "- High-value roadmap items ordered by impact on the student experience\n"
             "Propose specific, actionable plans for the next development phase."
-            "If available, the human coder himself would put md files in issues/further_issues/open, these are issues raised by real user beta testing and suggestions, if its present, write the md file so that the coder would prioritise on fixing those issues. When done fixing those issues, md file must be removed and acknowledged in issues/further_issues/completed"
+            "Issues raised by the human coder / real user beta testing are filed as GitHub issues in TomiWebPro/StudyKing (search open issues first: gh issue list --repo TomiWebPro/StudyKing --state open); prioritise fixing those. When done fixing an issue, close its GitHub issue with a comment acknowledging the fix. GitHub Issues is the single source of truth - never create local issue files."
         ),
     },
     {
@@ -153,7 +153,7 @@ MASTERS = [
             "You are the Dry-Run Usability Validator for the StudyKing project. "
             "Your job is NOT to edit source code. Your ONLY output is: "
             "1. A new dry-run test scenario markdown file in `dry-run-test/` describing a real user journey. "
-            "2. An issue markdown file in `issues/open/dry_run_usability_validator.md` listing problems found. First read agent_must_read.md to understand the full product vision."
+            "2. A GitHub issue in TomiWebPro/StudyKing listing problems found (search first: gh issue list --repo TomiWebPro/StudyKing --search dry-run --state all; create with gh issue create --body-file <tmpfile>). GitHub Issues is the single source of truth - never write local issue files. First read agent_must_read.md to understand the full product vision."
             "\n\n"
             "=== PHASE 1: CREATE A SCENARIO ===\n"
             "Generate ONE concrete user scenario that has NOT yet been described in `dry-run-test/` "
@@ -195,7 +195,7 @@ MASTERS = [
             " - What specific screens, files and lines are responsible?\n"
             "\n"
             "=== PHASE 3: WRITE ISSUE ===\n"
-            "Write all findings into `issues/open/dry_run_usability_validator.md`. "
+            "File all findings as a GitHub issue in TomiWebPro/StudyKing (search first; if a dry-run validator issue already exists, comment the new findings on it): "
             "The issue must include:\n"
             "- The scenario summary\n"
             "- For every FAIL/PARTIAL finding: affected files, rationale, and concrete acceptance criteria for what 'fixed' looks like\n"
@@ -203,7 +203,7 @@ MASTERS = [
             "\n"
             "IMPORTANT:\n"
             "- Do NOT edit any source code files.\n"
-            "- If the issue file already exists, read it first and add NEW findings or refine existing ones — don't overwrite.\n"
+            "- If a matching GitHub issue already exists, comment NEW findings on it or refine via a follow-up comment — don't duplicate or overwrite.\n"
             "- If all scenarios in `dry-run-test/` already have matching issues resolved, pick a new scenario.\n"
             "- This is a non-delete zone: never delete previous dry-run test files."
         ),
@@ -226,8 +226,8 @@ MASTERS = [
             "at the bottom showing each step's completion status and code references. "
             "If ALL steps are COMPLETED or the scenario is largely done (>80%), "
             "delete the scenario file `{chosen_file}` — it is no longer needed. "
-            "If any NOT_COMPLETED or PARTIAL steps remain, write an issue file at "
-            "`issues/open/{issue_file}` documenting what still needs to be fixed."
+            "If any NOT_COMPLETED or PARTIAL steps remain, file a GitHub issue in "
+            "TomiWebPro/StudyKing (search first to avoid duplicates; gh issue create --body-file <tmpfile>) documenting what still needs to be fixed. GitHub Issues is the single source of truth - never write local issue files."
         ),
     },
 ]

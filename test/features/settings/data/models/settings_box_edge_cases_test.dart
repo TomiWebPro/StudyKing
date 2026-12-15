@@ -39,6 +39,17 @@ void main() {
       expect(copy.revisionRemindersEnabled, original.revisionRemindersEnabled);
     });
 
+    test('OCR mode defaults to hybrid and round-trips through JSON', () {
+      expect(SettingsBox().ocrMode, 'hybrid');
+      expect(SettingsBox().ocrModeEnum.name, 'hybrid');
+
+      final box = SettingsBox(ocrMode: 'fast');
+      expect(box.ocrModeEnum.name, 'fast');
+      expect(SettingsBox.fromJson(box.toJson()).ocrMode, 'fast');
+      expect(box.copyWith(ocrMode: 'accurate').ocrModeEnum.name, 'accurate');
+      expect(SettingsBox.fromJson(const {}).ocrMode, 'hybrid');
+    });
+
     test('copyWith updates apiKey only', () {
       final copy = original.copyWith(apiKey: 'sk-new');
       expect(copy.apiKey, 'sk-new');
