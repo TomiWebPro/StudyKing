@@ -55,6 +55,33 @@ void main() {
       );
     });
 
+    test('treats numeric strings as the numbers they denote', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'action': 'extend', 'extendDays': 90});
+
+      expect(
+        gate.consume(token, {'action': 'extend', 'extendDays': '90'}),
+        isTrue,
+      );
+    });
+
+    test('treats decimal numeric strings like decimal numbers', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'minutes': 40.5});
+
+      expect(gate.consume(token, {'minutes': ' 40.5 '}), isTrue);
+    });
+
+    test('still refuses a genuinely different numeric string', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'extendDays': 90});
+
+      expect(gate.consume(token, {'extendDays': '91'}), isFalse);
+    });
+
     test('ignores the confirmationToken field when fingerprinting', () {
       final gate = ConfirmationGate();
 

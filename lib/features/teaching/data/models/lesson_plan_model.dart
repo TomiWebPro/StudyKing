@@ -79,12 +79,19 @@ class LessonPlan {
     required String checkpointCovered,
     required String checkpointCompleted,
   }) {
+    // Split the requested duration proportionally so the sections sum to
+    // it (a fixed 5+10 frame overran short sessions, e.g. 15 min -> 20).
+    // Tiny/negative inputs clamp to 1 minute per section instead of
+    // producing non-positive durations.
+    final intro = (durationMinutes * 0.2).round().clamp(1, 5);
+    final practice = (durationMinutes * 0.25).round().clamp(1, 10);
+    final main = (durationMinutes - intro - practice).clamp(1, 120);
     return LessonPlan(
       goals: [goal],
       sections: [
-        LessonSection(title: introTitle, durationMinutes: 5, type: LessonSectionType.explanation),
-        LessonSection(title: mainTitle, durationMinutes: (durationMinutes - 15).clamp(5, 120), type: LessonSectionType.explanation),
-        LessonSection(title: practiceTitle, durationMinutes: 10, type: LessonSectionType.exercise),
+        LessonSection(title: introTitle, durationMinutes: intro, type: LessonSectionType.explanation),
+        LessonSection(title: mainTitle, durationMinutes: main, type: LessonSectionType.explanation),
+        LessonSection(title: practiceTitle, durationMinutes: practice, type: LessonSectionType.exercise),
       ],
       checkpoints: [checkpointStarted, checkpointCovered, checkpointCompleted],
       estimatedDifficulty: 3,

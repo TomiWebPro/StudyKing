@@ -848,7 +848,7 @@ void main() {
     });
 
     group('session completion and navigation', () {
-      testWidgets('completes session and pops back to previous route', (tester) async {
+      testWidgets('results stay after completion until student leaves, then back pops', (tester) async {
         final observer = TestNavigatorObserver();
         final questions = [
           question(id: 'q1', text: 'One?', type: QuestionType.typedAnswer, markschemeText: 'ok'),
@@ -882,8 +882,17 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
+        // Past the old 500 ms exit delay the results screen must still
+        // be showing and the session route must not have popped.
         await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(observer.poppedRoutes, isEmpty);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
         expect(observer.poppedRoutes.length, greaterThan(0));
+        expect(find.text('Open Session'), findsOneWidget);
       });
     });
 
@@ -1043,7 +1052,7 @@ void main() {
     });
 
     group('validation edge cases', () {
-      testWidgets('handles null markscheme gracefully', (tester) async {
+      testWidgets('refuses to record attempt for null markscheme question', (tester) async {
         final now = DateTime.now();
         final qWithNullMarkscheme = Question(
           id: 'q-null',
@@ -1070,10 +1079,13 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
 
-      testWidgets('handles empty correctAnswer in markscheme', (tester) async {
+      testWidgets('refuses to record attempt for empty correctAnswer question', (tester) async {
         final now = DateTime.now();
         final qWithEmptyMarkscheme = Question(
           id: 'q-empty',
@@ -1100,7 +1112,10 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
     });
 

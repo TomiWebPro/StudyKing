@@ -509,6 +509,45 @@ void main() {
       expect(normalStyle.minimumSize?.resolve({}), const Size(48, 48));
       expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
     });
+
+    testWidgets('omitted flag reads large-touch-targets from the theme extension (#771)', (tester) async {
+      late ButtonStyle largeThemeStyle;
+      late ButtonStyle defaultThemeStyle;
+      late ButtonStyle explicitFalseStyle;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(largeTouchTargets: true),
+          home: Builder(
+            builder: (context) {
+              // No explicit flag: call sites that omit it (all destructive
+              // dialogs) must still get the enlarged target from the theme.
+              largeThemeStyle = AppTheme.destructiveButtonStyle(context);
+              explicitFalseStyle = AppTheme.destructiveButtonStyle(context, largeTouchTargets: false);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: Builder(
+            builder: (context) {
+              defaultThemeStyle = AppTheme.destructiveButtonStyle(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      // MaterialApp animates theme changes (AnimatedTheme); settle so the
+      // extension lerps to the default-theme value before asserting.
+      await tester.pumpAndSettle();
+
+      expect(largeThemeStyle.minimumSize?.resolve({}), const Size(56, 56));
+      expect(defaultThemeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(explicitFalseStyle.minimumSize?.resolve({}), const Size(48, 48),
+          reason: 'explicit false overrides the theme extension');
+    });
   });
 
   group('AppTheme.statusColor', () {

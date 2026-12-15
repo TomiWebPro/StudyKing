@@ -54,8 +54,17 @@ class _FakeMeter extends LlmUsageMeter {
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeTokens;
+
   @override
   Map<String, double> getTotalCostPerTaskType() =>
+      {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
       {for (final k in _perTaskTypeTokens.keys) k: 0.0};
 }
 
@@ -108,6 +117,84 @@ void main() {
       expect(budget.caps[PrepCategory.background], 10000);
       // Categories not in the persisted map are simply absent.
       expect(budget.caps[PrepCategory.pdfIngestion], isNull);
+    });
+
+    // Issue #1068: a failed load must not restore permissive defaults —
+    // the master switch stays off, disabled subjects stay in force via the
+    // gate, and the failure is exposed for the Settings UI to show/retry.
+    group('failed load (#1068)', () {
+      test(
+          'load failure keeps deny state, exposes error, and does not '
+          'overwrite the gate with defaults', () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl()..shouldFail = true;
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        // Seed the gate with a last-known budget that disables math: if the
+        // failed load pushed permissive defaults into the gate, math would
+        // be re-enabled below.
+        final gate = PreparationGate();
+        gate.onBudgetChanged(PrepBudget.defaults
+            .copyWith(disabledSubjects: {'math'}));
+        controller.preparationGate = gate;
+
+        await _waitForLoad();
+
+        final budget = container.read(prepBudgetSettingsProvider);
+        expect(budget.enabled, isFalse,
+            reason: 'failed load must not re-enable the master switch');
+        expect(budget.caps[PrepCategory.pdfIngestion], 0,
+            reason: 'failed load must not restore default caps');
+        expect(controller.loadError, isNotNull);
+        expect(container.read(prepBudgetLoadErrorProvider), isNotNull);
+        expect(gate.currentState.isPrepEnabledForSubject('math'), isFalse,
+            reason: 'gate keeps last-known state on load failure');
+      });
+
+      test('a fresh gate denies every subject until a budget is pushed',
+          () {
+        final gate = PreparationGate();
+        expect(gate.currentState.isPrepEnabledForSubject('math'), isFalse);
+        expect(gate.currentState.isPrepEnabledForSubject('anything'), isFalse);
+      });
+
+      test('reload after a failed load applies the persisted budget', () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl()..shouldFail = true;
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+        expect(controller.loadError, isNotNull);
+        expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+
+        // Storage recovers; the student had prep off with math disabled.
+        fakeRepo.shouldFail = false;
+        fakeRepo.current = PrepBudget(
+          enabled: false,
+          caps: {PrepCategory.background: 10000},
+          disabledSubjects: {'math'},
+        );
+
+        await controller.reload();
+        await _waitForLoad();
+
+        expect(controller.loadError, isNull);
+        expect(container.read(prepBudgetLoadErrorProvider), isNull);
+        final budget = container.read(prepBudgetSettingsProvider);
+        expect(budget.enabled, isFalse);
+        expect(budget.caps[PrepCategory.background], 10000);
+        expect(budget.disabledSubjects, contains('math'));
+      });
     });
 
     test('setEnabled persists through repository', () async {

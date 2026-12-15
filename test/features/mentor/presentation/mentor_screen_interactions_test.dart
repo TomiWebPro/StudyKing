@@ -301,6 +301,68 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
     });
 
+    testWidgets('240-minute proposal clamps the duration slider into range',
+        (tester) async {
+      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField),
+          'schedule a lesson about algebra for 240 min');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
+      }
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.min, 5);
+      expect(slider.max, 180);
+      expect(slider.value, 180);
+      expect(find.text('Duration: 180 minutes'), findsOneWidget);
+
+      await tester.tap(find.text('Confirm'));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byType(AlertDialog).evaluate().isEmpty) break;
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Confirm pops the snapped slider value (asserted above as both
+      // the Slider value and the 'Duration: 180 minutes' label), and
+      // that popped value is what _showScheduleConfirmationDialog
+      // passes to confirmSchedule as durationMinutes.
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('off-grid 37-minute proposal snaps onto the 5-minute '
+        'slider divisions', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField),
+          'schedule a lesson about algebra for 37 min');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
+      }
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, 35);
+      expect(slider.value, greaterThanOrEqualTo(slider.min));
+      expect(slider.value, lessThanOrEqualTo(slider.max));
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
     testWidgets('plan message triggers roadmap confirmation dialog', (tester) async {
       await tester.pumpWidget(buildMentorTestApp());
       await tester.pumpAndSettle();
