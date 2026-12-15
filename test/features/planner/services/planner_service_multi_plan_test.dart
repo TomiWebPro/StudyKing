@@ -182,6 +182,54 @@ void main() {
       expect(active.data, isNull);
     });
 
+    test('deletePlan failure returns failure and leaves pointer intact',
+        () async {
+      final plan = _samplePlan(studentId: 'test-student', planId: 'plan-a', name: 'A');
+      await planRepo.savePlan(plan);
+      await contextRepo.setActivePlanId('test-student', 'plan-a');
+      planRepo.failOnDelete = true;
+
+      final deleteResult = await service.deletePlan('plan-a');
+      expect(deleteResult.isFailure, isTrue);
+
+      expect((await service.getPlans()).data, hasLength(1));
+      expect((await contextRepo.getActivePlanId('test-student')).data,
+          'plan-a');
+    });
+
+    test('deletePlan reports a failed active-pointer clear', () async {
+      final plan = _samplePlan(studentId: 'test-student', planId: 'plan-a', name: 'A');
+      await planRepo.savePlan(plan);
+      await contextRepo.setActivePlanId('test-student', 'plan-a');
+      contextRepo.failOnClear = true;
+
+      final deleteResult = await service.deletePlan('plan-a');
+      expect(deleteResult.isFailure, isTrue);
+
+      // The plan itself was deleted, but the failed clear is reported
+      // (pointer still points at it) instead of masked as success.
+      expect((await service.getPlans()).data, isEmpty);
+      expect((await contextRepo.getActivePlanId('test-student')).data,
+          'plan-a');
+    });
+
+    test('deletePlan treats an active-id read failure as an error',
+        () async {
+      final plan = _samplePlan(studentId: 'test-student', planId: 'plan-a', name: 'A');
+      await planRepo.savePlan(plan);
+      await contextRepo.setActivePlanId('test-student', 'plan-a');
+      contextRepo.failOnGetActive = true;
+
+      final deleteResult = await service.deletePlan('plan-a');
+      expect(deleteResult.isFailure, isTrue);
+
+      // Nothing was deleted and the pointer was left intact.
+      contextRepo.failOnGetActive = false;
+      expect((await service.getPlans()).data, hasLength(1));
+      expect((await contextRepo.getActivePlanId('test-student')).data,
+          'plan-a');
+    });
+
     test('switching the active plan changes loadExistingPlan result', () async {
       final planA = _samplePlan(studentId: 'test-student', planId: 'plan-a', name: 'A');
       final planB = _samplePlan(studentId: 'test-student', planId: 'plan-b', name: 'B');

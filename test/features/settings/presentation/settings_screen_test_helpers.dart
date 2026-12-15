@@ -32,6 +32,7 @@ import '../../../helpers/navigator_observer_helper.dart';
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   bool _shouldThrow = false;
+  bool failUpdateSettings = false;
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
@@ -45,6 +46,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (failUpdateSettings) return Result.failure('Simulated update failure');
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
@@ -73,6 +75,7 @@ class FakeSettingsRepository implements SettingsRepository {
       dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
       lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? settings.lastLlmError,
+      ocrMode: update.ocrMode ?? settings.ocrMode,
     );
     return Result.success(null);
   }
@@ -156,8 +159,17 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeTokens;
+
   @override
   Map<String, double> getTotalCostPerTaskType() => _perTaskTypeCost;
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeCost;
 }
 
 class FakeSecureApiKeyService extends SecureApiKeyService {

@@ -46,19 +46,26 @@ class _FakeTutorSessionRepo extends TutorSessionRepository {
 
 class _FakePlannerService extends PlannerService {
   List<Session> _scheduledLessons = [];
+  final Map<String, Session> _sessionsById = {};
   bool _hasConflict = false;
   bool _scheduleResult = true;
   int scheduleCallCount = 0;
   String? lastScheduledTopicTitle;
+  int? lastScheduledDurationMinutes;
 
   _FakePlannerService() : super(fixedStudentId: 'test-student');
 
   void setScheduledLessons(List<Session> lessons) => _scheduledLessons = lessons;
+  void addSession(Session session) => _sessionsById[session.id] = session;
   void setHasConflict(bool v) => _hasConflict = v;
   void setScheduleResult(bool v) => _scheduleResult = v;
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async => Result.success(_scheduledLessons);
+
+  @override
+  Future<Result<Session?>> getSession(String sessionId) async =>
+      Result.success(_sessionsById[sessionId]);
 
   @override
   Future<Result<bool>> hasSchedulingConflict({
@@ -77,6 +84,7 @@ class _FakePlannerService extends PlannerService {
   }) async {
     scheduleCallCount++;
     lastScheduledTopicTitle = topicTitle;
+    lastScheduledDurationMinutes = durationMinutes;
     return Result.success(_scheduleResult);
   }
 }
@@ -192,6 +200,26 @@ void main() {
         expect(planner.scheduleCallCount, equals(1));
       });
 
+      test('books exactly the confirmed proposal duration', () async {
+        // The confirmation dialog clamps out-of-range proposals onto
+        // its 5-180 slider grid before popping; whatever duration it
+        // confirms must be the duration booked here, unchanged.
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        planner.setScheduleResult(true);
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+          durationMinutes: 180,
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isSuccess, isTrue);
+        expect(planner.lastScheduledDurationMinutes, equals(180));
+      });
+
       test('returns conflict message when scheduling conflict detected', () async {
         final planner = _FakePlannerService();
         planner.setHasConflict(true);
@@ -274,6 +302,55 @@ void main() {
         expect(action.topicTitle, equals('Algebra'));
         expect(action.sessionId, equals('session-1'));
         expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Algebra'));
+      });
+
+      test('creates pending action for a planner Session id (scheduleLesson flow)', () async {
+        // Regression: production callers pass planner Session ids minted
+        // by PlannerService.scheduleLesson (Uuid), but the handler resolved
+        // them in the tutorSessions box (tutor_<ms> ids), so every mentor
+        // reschedule dead-ended in mentorRescheduleNotFound.
+        final lesson = Session(
+          id: 'planner-uuid-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+          plannedDurationMinutes: 45,
+          tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+        );
+        final planner = _FakePlannerService();
+        planner.addSession(lesson);
+        planner.setScheduledLessons([lesson]);
+        planner.setHasConflict(false);
+        final fakePending = _FakePendingActionRepo();
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          // The tutor box knows nothing about planner ids.
+          tutorSessionRepository: _FakeTutorSessionRepo(),
+        );
+        final handler = _createHandler(
+          database: db,
+          pendingActionRepo: fakePending,
+          plannerService: planner,
+        );
+
+        final result = await handler.suggestReschedule('planner-uuid-1');
+
+        expect(result.isSuccess, isTrue);
+        expect(fakePending.createdActions, hasLength(1));
+        final action = fakePending.createdActions.first;
+        expect(action.actionType, equals(PendingActionType.reschedule.name));
+        expect(action.topicTitle, equals('Algebra'));
+        expect(action.sessionId, equals('planner-uuid-1'));
+        expect(action.payload['durationMinutes'], equals(45));
         expect(result.data, contains('Algebra'));
       });
 

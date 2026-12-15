@@ -36,14 +36,11 @@ class SpacedRepetitionService {
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
     try {
       final reviewDate = asOf ?? DateTime.now();
-      final cutover = reviewDate.subtract(dueWindowTolerance);
       final all = _questionRepo.box.values.toList();
-      all.sort((a, b) =>
-          (a.nextReview ?? DateTime.now())
-              .compareTo(b.nextReview ?? DateTime.now()));
-      final due = all
-          .where((q) => (q.nextReview ?? DateTime.now()).isBefore(cutover))
-          .toList();
+      all.sort((a, b) => (a.nextReview ?? reviewDate)
+          .compareTo(b.nextReview ?? reviewDate));
+      final due =
+          all.where((q) => isDue(q.nextReview, reviewDate)).toList();
       return Result.success(due);
     } catch (e) {
       _logger.w('getQuestionsDueForReview failed', e);
@@ -55,19 +52,25 @@ class SpacedRepetitionService {
   Future<Result<bool>> isQuestionDueForReview(Question question, {DateTime? asOf}) async {
     try {
       final reviewDate = asOf ?? DateTime.now();
-      final dueWindow = reviewDate.subtract(Timeouts.fiveMinutes);
-      final isDue = (question.nextReview ?? DateTime.now()).isBefore(dueWindow);
-      return Result.success(isDue);
+      return Result.success(isDue(question.nextReview, reviewDate));
     } catch (e) {
       _logger.w('isQuestionDueForReview failed', e);
       return Result.failure(e.toString());
     }
   }
 
+  /// Shared due predicate behind the review queue, the per-question check and
+  /// the dashboard badge: a null [nextReview] means never practiced (due),
+  /// otherwise due when past the tolerance-adjusted cutoff.
+  static bool isDue(DateTime? nextReview, DateTime reviewDate) {
+    if (nextReview == null) return true;
+    return nextReview.isBefore(reviewDate.subtract(dueWindowTolerance));
+  }
+
   /// Get questions due for review with proper error handling
   Future<Result<List<Question>>> getQuestionsDue({DateTime? asOf}) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
       final dueQuestionsResult = await getQuestionsDueForReview(asOf: asOf);
@@ -177,7 +180,7 @@ class SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(
       String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -199,7 +202,7 @@ class SpacedRepetitionService {
   /// Get topic questions due for tracking
   Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -232,15 +235,15 @@ class SpacedRepetitionService {
   /// Get subject due count
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
       final all = _questionRepo.box.values.toList();
+      final now = DateTime.now();
       final dueCount = all
           .where((q) =>
-              q.subjectId == subjectId &&
-              (q.nextReview ?? DateTime.now()).isBefore(DateTime.now()))
+              q.subjectId == subjectId && isDue(q.nextReview, now))
           .length;
 
       return Result.success(dueCount);

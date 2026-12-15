@@ -346,4 +346,41 @@ void main() {
       expect(data.reviewLog, isEmpty);
     });
   });
+
+  group('SpacedRepetitionEngine log-less scheduling', () {
+    const engine = SpacedRepetitionEngine();
+    final now = DateTime(2026, 1, 1, 12, 0);
+
+    test('log-less data with lastReview+interval is not due before the interval',
+        () {
+      final data = QuestionSRData(
+        repetitions: 2,
+        previousInterval: const Duration(days: 60),
+        lastReview: now.subtract(const Duration(days: 1)),
+      );
+
+      expect(engine.isConceptDue([data], now: now), isFalse);
+      expect(
+        engine.variantGroupNextReview([data], now: now),
+        now.subtract(const Duration(days: 1)).add(const Duration(days: 60)),
+      );
+    });
+
+    test('log-less data past its stored interval is due', () {
+      final data = QuestionSRData(
+        repetitions: 2,
+        previousInterval: const Duration(days: 6),
+        lastReview: now.subtract(const Duration(days: 7)),
+      );
+
+      expect(engine.isConceptDue([data], now: now), isTrue);
+    });
+
+    test('never-practiced data is still due immediately', () {
+      const data = QuestionSRData();
+
+      expect(engine.isConceptDue([data], now: now), isTrue);
+      expect(engine.isConceptDue([], now: now), isTrue);
+    });
+  });
 }

@@ -4,8 +4,20 @@ import 'package:studyking/features/questions/data/models/drawing_models.dart';
 class DrawingPainter extends CustomPainter {
   final List<Stroke> strokes;
   final Color canvasBackgroundColor;
+  final int _contentHash;
 
-  DrawingPainter({required this.strokes, this.canvasBackgroundColor = Colors.white});
+  DrawingPainter({required this.strokes, this.canvasBackgroundColor = Colors.white}) : _contentHash = _hashStrokes(strokes);
+
+  static int _hashStrokes(List<Stroke> strokes) {
+    var hash = strokes.length;
+    for (final stroke in strokes) {
+      hash = Object.hash(hash, stroke.tool, stroke.color, stroke.strokeWidth, stroke.points.length);
+      for (final point in stroke.points) {
+        hash = Object.hash(hash, point.point.dx, point.point.dy, point.pressure);
+      }
+    }
+    return hash;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -81,5 +93,5 @@ class DrawingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant DrawingPainter oldDelegate) =>
-      oldDelegate.strokes != strokes || oldDelegate.canvasBackgroundColor != canvasBackgroundColor;
+      oldDelegate._contentHash != _contentHash || oldDelegate.canvasBackgroundColor != canvasBackgroundColor;
 }

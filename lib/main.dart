@@ -48,6 +48,8 @@ import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
 import 'features/mentor/services/mentor_service.dart';
 import 'features/settings/data/models/settings_box.dart';
+import 'features/settings/data/models/user_profile_model.dart';
+import 'core/utils/string_extensions.dart';
 import 'features/dashboard/presentation/dashboard_screen.dart';
 import 'features/focus_mode/presentation/focus_timer_screen.dart';
 import 'features/onboarding/providers/onboarding_providers.dart';
@@ -67,6 +69,18 @@ bool get isAppInitialized => _appInitNotifier.value;
 ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
 
 EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
+
+/// Resolves the initial language code at startup.
+///
+/// A non-empty [savedLanguage] (returning user) always wins. Otherwise
+/// (first launch: no profile, or a profile whose language is still unset)
+/// the device locale is mapped onto a supported [AppLocale] so it can be
+/// persisted once and never re-detected.
+String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
+  final saved = savedLanguage?.normalized ?? '';
+  if (saved.isNotEmpty) return saved;
+  return AppLocale.fromLocale(deviceLocale).locale.languageCode;
+}
 
 Future<void> _runAutoBackupCheck() async {
   try {
@@ -204,21 +218,22 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
       final initProfileResult = await initSettingsRepo.getProfileData();
       if (initProfileResult.isSuccess) {
         final profile = initProfileResult.data;
-        if (profile != null && profile.language.isNotEmpty) {
-          setInitialLanguageCode(profile.language);
-        } else if (profile != null && profile.language.isEmpty) {
-          // First launch with existing profile but no saved language.
-          // Detect the device locale and persist it so it is never re-detected.
-          final deviceLocale =
-              WidgetsBinding.instance.platformDispatcher.locale;
-          final detectedLang = AppLocale.fromLocale(
-            deviceLocale,
-          ).locale.languageCode;
-          setInitialLanguageCode(detectedLang);
+        final deviceLocale =
+            WidgetsBinding.instance.platformDispatcher.locale;
+        final initialLanguage = resolveInitialLanguageCode(
+          profile?.language,
+          deviceLocale,
+        );
+        setInitialLanguageCode(initialLanguage);
+        if (profile == null || profile.language.normalized.isEmpty) {
+          // First launch ("no language chosen yet"): persist the detected
+          // device language so it is never re-detected.
+          final baseProfile =
+              profile ?? UserProfile(id: 'default_profile', name: '');
           await initSettingsRepo.saveProfileData(
-            profile.copyWith(language: detectedLang),
+            baseProfile.copyWith(language: initialLanguage),
           );
-          _mainLogger.w('Auto-saved detected language: $detectedLang');
+          _mainLogger.w('Auto-saved detected language: $initialLanguage');
         }
       } else {
         _mainLogger.w('Error loading profile: ${initProfileResult.error}');
@@ -274,7 +289,8 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         final modelId = config.model.isNotEmpty
             ? config.model
             : defaultModelForProvider(provider);
-        final llmService = LlmService(config: config);
+        final llmService = LlmService(config: config)
+          ..setStudentId(schedulerStudentId);
         mentorService = MentorService(
           database: mainDb,
           llmService: llmService,
@@ -507,13 +523,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
       builder: (context, child) {
-        return MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            boldText: systemBoldText,
-            disableAnimations:
-                settings.reduceMotion ||
-                MediaQuery.disableAnimationsOf(context),
-          ),
+        return AppMediaQueryOverrides(
+          boldText: systemBoldText,
+          highContrast: useHighContrast,
+          disableAnimations:
+              settings.reduceMotion ||
+              MediaQuery.disableAnimationsOf(context),
           child: child!,
         );
       },
@@ -554,6 +569,36 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       home: const MainScreen(),
       onGenerateRoute: (settings) =>
           onGenerateRoute(settings, ref.read(studentIdServiceProvider)),
+    );
+  }
+}
+
+/// Propagates app-level accessibility overrides into [MediaQuery] for the
+/// whole subtree, so widgets branching on e.g. [MediaQuery.highContrastOf]
+/// see the in-app setting, not only the system value.
+class AppMediaQueryOverrides extends StatelessWidget {
+  final bool boldText;
+  final bool highContrast;
+  final bool disableAnimations;
+  final Widget child;
+
+  const AppMediaQueryOverrides({
+    super.key,
+    required this.boldText,
+    required this.highContrast,
+    required this.disableAnimations,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        boldText: boldText,
+        highContrast: highContrast,
+        disableAnimations: disableAnimations,
+      ),
+      child: child,
     );
   }
 }

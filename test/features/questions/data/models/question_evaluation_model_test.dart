@@ -365,13 +365,20 @@ void main() {
         expect(eval.isMatch(''), isFalse);
       });
 
-      test('partialMatch returns false (no special handling)', () {
+      test('partialMatch matches exact answer and all-words-present answer', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Paris',
           evaluationType: EvaluationType.partialMatch,
         );
         expect(eval.isMatch('Paris'), isTrue);
         expect(eval.isMatch('London'), isFalse);
+
+        final multiWord = QuestionEvaluation(
+          questionId: questionId, correctAnswer: 'the quick brown fox',
+          evaluationType: EvaluationType.partialMatch,
+        );
+        expect(multiWord.isMatch('the quick brown fox jumps'), isTrue);
+        expect(multiWord.isMatch('quick fox'), isFalse);
       });
 
       test('acceptableMatch returns false when not in acceptable list', () {

@@ -43,6 +43,9 @@ bool isAllowedEndpoint(String value,{bool ollama=false}) {
   if(uri.scheme=='https') return true;
   if(!ollama || uri.scheme!='http') return false;
   if(uri.host=='localhost' || uri.host=='::1') return true;
+  // LAN mDNS hosts (Bonjour/Zeroconf, e.g. ollama.local) never leave the
+  // local network, so plaintext http to them is acceptable for Ollama.
+  if(uri.host.endsWith('.local')) return true;
   final parts=uri.host.split('.');
   if(parts.length!=4 || parts.any((s)=>!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(s)||int.parse(s)>255))return false;
   final a=int.parse(parts[0]),b=int.parse(parts[1]);

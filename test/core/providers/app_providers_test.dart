@@ -7,7 +7,17 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart'
+    show studyProgressTrackerProvider;
 import 'package:studyking/core/services/badge_service.dart';
+import 'package:studyking/core/services/study_progress_tracker.dart'
+    show StudyProgressTracker;
+import 'package:studyking/core/data/repositories/attempt_repository.dart'
+    show AttemptRepository;
+import 'package:studyking/core/data/models/student_attempt_model.dart'
+    show StudentAttempt;
+import 'package:studyking/l10n/generated/app_localizations_en.dart'
+    show AppLocalizationsEn;
 import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
@@ -123,6 +133,51 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, hasLength(1));
       expect(result.data!.first.id, equals('b1'));
+    });
+
+    test('behavioral: wires getStats so a first attempt unlocks first_attempt',
+        () async {
+      // Regression: the provider built BadgeService without getStats, so the
+      // stats map was empty, every definition evaluated false, and no badge
+      // was ever unlocked through production wiring.
+      final tracker = StudyProgressTracker(
+        attemptRepo: _FakeAttemptRepository(attempts: [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 's1',
+            questionId: 'q_1',
+            subjectId: 'sub1',
+            isCorrect: true,
+            timeSpentMs: 10000,
+            timestamp: DateTime.now(),
+          ),
+        ]),
+        l10n: AppLocalizationsEn(),
+      );
+      final repo = _FakeBadgeRepository();
+      final container = ProviderContainer(
+        overrides: [
+          badgeRepositoryProvider.overrideWithValue(repo),
+          notificationServiceProvider
+              .overrideWithValue(_FakeNotificationService()),
+          studyProgressTrackerProvider.overrideWithValue(tracker),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(badgeServiceProvider).checkAndUnlockBadges('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.any((b) => b.id == 'first_attempt_s1'),
+        isTrue,
+      );
+      expect(repo.badges, isNotEmpty);
+      expect(
+        repo.badges.every((b) => b.studentId == 's1'),
+        isTrue,
+      );
     });
 
     test('rebuilds when l10nProvider changes so badges localize', () {
@@ -295,8 +350,15 @@ void main() {
 
       test('handles errors gracefully', () async {
         fakeRepo.shouldThrow = true;
-        await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
+        final result = await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
+        expect(result.isFailure, isTrue);
         expect(controller.currentState.apiKey, isEmpty);
+      });
+
+      test('persists OCR mode and reports success', () async {
+        final result = await controller.updateSettings(const SettingsUpdate(ocrMode: 'fast'));
+        expect(result.isSuccess, isTrue);
+        expect(controller.currentState.ocrMode, equals('fast'));
       });
     });
 
@@ -366,6 +428,7 @@ class _FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled,
+      ocrMode: update.ocrMode,
     );
     return Result.success(null);
   }
@@ -414,6 +477,8 @@ class _FakeSettingsRepository implements SettingsRepository {
 class _FakeBadgeRepository implements BadgeRepository {
   final List<BadgeModel> _badges = [];
   Map<String, BadgeModel> _badgeMap = {};
+
+  List<BadgeModel> get badges => List.unmodifiable(_badges);
 
   @override
   bool get isOpen => true;
@@ -481,4 +546,19 @@ class _FakeNotificationService extends NotificationService {
     required String badgeName,
     required String badgeDescription,
   }) async => Result.success(null);
+}
+
+class _FakeAttemptRepository extends AttemptRepository {
+  final List<StudentAttempt> _attempts;
+
+  _FakeAttemptRepository({List<StudentAttempt>? attempts})
+      : _attempts = attempts ?? [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success(
+          _attempts.where((a) => a.studentId == studentId).toList());
 }
