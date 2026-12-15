@@ -4198,6 +4198,10 @@
   "@regeneratePlan": {
     "description": "Button label to regenerate study plan"
   },
+  "regeneratePlanConfirm": "Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.",
+  "@regeneratePlanConfirm": {
+    "description": "Confirmation message before regenerating (overwriting) the current study plan"
+  },
   "viewAllLessons": "View All Lessons",
   "@viewAllLessons": {
     "description": "Button to view all scheduled lessons"
@@ -4964,6 +4968,10 @@
   "redistribute": "Redistribute",
   "@redistribute": {
     "description": "Button label to redistribute workload"
+  },
+  "redistributeConfirm": "Redistribute your missed workload? This will change your upcoming schedule.",
+  "@redistributeConfirm": {
+    "description": "Confirmation message before redistributing missed workload over the upcoming schedule"
   },
   "topicCount": "{count, plural, =1{1 topic} other{{count} topics}}",
   "@topicCount": {
@@ -7132,7 +7140,7 @@
       "totalDays": { "type": "int" }
     }
   },
-  "mentorContextPlanAdherence": "Plan adherence: {percent}%",
+  "mentorContextPlanAdherence": "Plan adherence: {percent}",
   "@mentorContextPlanAdherence": {
     "description": "Label for plan adherence in mentor context",
     "placeholders": {
@@ -8051,6 +8059,10 @@
     "saveOnly": "Save Only",
     "@saveOnly": {
       "description": "Button label to save content without AI processing"
+    },
+    "saveAndAddAnother": "Save and add another",
+    "@saveAndAddAnother": {
+      "description": "Checkbox label to save and reopen the create dialog for another question"
     },
     "proceedAnyway": "Proceed Anyway",
     "@proceedAnyway": {

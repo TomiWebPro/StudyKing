@@ -204,6 +204,44 @@ void main() {
       expect(find.text('GPT-4'), findsNothing);
     });
 
+    testWidgets('search finds models beyond the first 100 and selecting passes its id (#1067)', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            for (var i = 1; i <= 150; i++)
+              {
+                'id': 'provider/model-$i',
+                'name': 'Model $i',
+                'providers': {'provider': {'id': 'provider'}},
+              },
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      final searchField = find.byType(TextField).first;
+      await tester.enterText(searchField, 'Model 150');
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ListTile, 'Model 150'), findsOneWidget);
+      expect(find.text('Model 1'), findsNothing);
+
+      await tester.tap(find.widgetWithText(ListTile, 'Model 150'));
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.settings.selectedModel, 'provider/model-150');
+    });
+
     testWidgets('selecting model calls onModelSelected and closes sheet', (tester) async {
       HttpOverrides.global = FakeSettingsHttpOverride(
         responseStatusCode: 200,

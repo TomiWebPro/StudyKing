@@ -45,7 +45,12 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
     }
 
     if (!_initialized && state.plan != null) {
-      _paceHours = (state.plan!.targetMinutesPerDay / 60).clamp(0.5, 8.0);
+      // Clamp into the slider range and snap onto its 0.5h division
+      // grid: a persisted pace such as 100 min/day (1.667 h/day) is
+      // off-grid and must not reach the Slider unaligned.
+      final persistedHours = (state.plan!.targetMinutesPerDay / 60)
+          .clamp(0.5, 8.0);
+      _paceHours = ((persistedHours * 2).round() / 2).clamp(0.5, 8.0);
       _initialized = true;
     }
 
@@ -78,7 +83,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
 
       return _buildPaceAdjustmentCard(
         onApply: () {
-          final newTargetMinutes = (_paceHours * 60).round();
+          final newTargetMinutes = (_paceHours.clamp(0.5, 8.0) * 60).round();
           ref.read(plannerProvider.notifier).adjustPace(
             newTargetMinutes.toDouble(),
             l10n,
@@ -115,7 +120,11 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
       child: Column(
         children: goals.asMap().entries.map((entry) {
           final goal = entry.value;
-          final goalHours = goal.targetHoursPerDay.toDouble();
+          // Stored goals can sit outside the slider's 1-8h range
+          // (0h legacy values, 9h+ single subjects). Clamp before
+          // handing the value to Slider so its range assert cannot
+          // fire; whole hours stay on the 1h division grid.
+          final goalHours = goal.targetHoursPerDay.clamp(1, 8).toDouble();
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Column(
@@ -201,16 +210,19 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
   void _updateSyllabusHours(SyllabusGoal goal, double newHours) {
     ref.read(plannerProvider.notifier).updateSyllabusGoalHours(
       goal.subjectId,
-      newHours,
+      newHours.clamp(1.0, 8.0),
       AppLocalizations.of(context)!,
     );
   }
 
   void _applyPerSubjectPace(PlannerState state, AppLocalizations l10n) {
+    // Clamp each stored goal again before persisting: a goal the
+    // student never dragged may still hold an out-of-range legacy
+    // value, and Save must not write it back as the pace total.
     final newTotalMinutes = state.plan!.syllabusGoals.fold<int>(
       0,
       (sum, goal) {
-        return sum + (goal.targetHoursPerDay * 60);
+        return sum + (goal.targetHoursPerDay.clamp(1, 8) * 60);
       },
     );
     ref.read(plannerProvider.notifier).adjustPace(

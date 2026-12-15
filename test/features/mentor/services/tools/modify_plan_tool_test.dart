@@ -273,6 +273,52 @@ void main() {
       expect(result['message'], isA<String>());
     });
 
+    for (final badExtendDays in [0, -5, 366]) {
+      test(
+        'extend rejects out-of-range extendDays=$badExtendDays without '
+        'proposing or mutating',
+        () async {
+          final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+          final tool = ModifyPlanTool(
+            plannerService: tripwire,
+            localeName: 'en',
+          );
+
+          final result = await tool.execute({
+            'action': 'extend',
+            'extendDays': badExtendDays,
+          });
+
+          expect(result['success'], isFalse);
+          expect(result['message'], contains('extendDays'));
+          if (badExtendDays > 365) {
+            expect(result['message'], contains('365'));
+          }
+          expect(result['requiresConfirmation'], isNot(isTrue),
+              reason: 'an invalid extendDays must not create a proposal');
+          expect(tripwire.mutatingCalls, 0);
+        },
+      );
+    }
+
+    test('extend accepts boundary extendDays=365', () async {
+      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(
+        plannerService: tripwire,
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 365,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['addedDays'], equals(365));
+      expect(result['newTotalDays'], equals(367));
+      expect(tripwire.mutatingCalls, 1);
+    });
+
     test('reports failure when required params are missing', () async {
       final tool = ModifyPlanTool(
         plannerService: planner,

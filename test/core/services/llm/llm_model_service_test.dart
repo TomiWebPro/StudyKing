@@ -488,6 +488,119 @@ void main() {
       });
     });
 
+    group('validated URL is the requested URL (#1032)', () {
+      test('configured OpenRouter base URL is actually requested', () async {
+        Uri? requestedUrl;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrl = request.url;
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'gw-model', 'name': 'Gateway Model'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: 'test_key',
+          baseUrl: 'https://gateway.example.com/v1',
+          httpClient: client,
+          provider: LlmProvider.openRouter,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.single.id, 'gw-model');
+        expect(requestedUrl, isNotNull);
+        expect(requestedUrl!.host, 'gateway.example.com');
+        expect(requestedUrl!.path, '/v1/models');
+      });
+
+      test('explicit provider override targets that provider host', () async {
+        Uri? requestedUrl;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrl = request.url;
+          return http.Response(
+            jsonEncode({'models': [{'name': 'm'}]}),
+            200,
+          );
+        };
+
+        // Constructor provider is OpenAI, but the call overrides to Ollama:
+        // guard and request must both resolve to the Ollama host, not
+        // api.openai.com.
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result =
+            await service.fetchAvailableModels(provider: LlmProvider.ollama);
+
+        expect(result.isSuccess, isTrue);
+        expect(requestedUrl!.host, 'localhost');
+        expect(requestedUrl!.port, 11434);
+        expect(requestedUrl!.path, '/api/tags');
+      });
+
+      test('explicit OpenRouter override over Ollama constructor succeeds',
+          () async {
+        Uri? requestedUrl;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrl = request.url;
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'or-model', 'name': 'OR Model'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.ollama,
+        );
+        final result = await service
+            .fetchAvailableModels(provider: LlmProvider.openRouter);
+
+        expect(result.isSuccess, isTrue);
+        expect(requestedUrl!.host, 'openrouter.ai');
+        expect(requestedUrl!.path, '/api/v1/models');
+      });
+
+      test('stale insecure configured URL fails closed without a request',
+          () async {
+        var requested = false;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requested = true;
+          return http.Response(jsonEncode({'data': []}), 200);
+        };
+
+        // A stale http://localhost base URL left over from another provider
+        // is the URL that would be requested for OpenRouter now, so the
+        // guard rejects it and no request goes anywhere.
+        final service = ModelListingService(
+          apiKey: 'key',
+          baseUrl: 'http://localhost:11434',
+          httpClient: client,
+          provider: LlmProvider.openRouter,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(requested, isFalse);
+      });
+    });
+
     group('custom provider without base URL', () {
       test('returns failure without performing any HTTP request', () async {
         var requested = false;
