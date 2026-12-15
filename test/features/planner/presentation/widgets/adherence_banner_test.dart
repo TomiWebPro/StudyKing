@@ -146,6 +146,12 @@ void main() {
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
 
+      // The banner gates redistribution behind a confirmation dialog
+      // (showConfirmationDialog, confirmLabel 'Redistribute'); confirm
+      // it — the dialog button is the last 'Redistribute' text.
+      await tester.tap(find.text('Redistribute').last);
+      await tester.pumpAndSettle();
+
       expect(capturing.capturedMissedMinutes, 15);
     });
 
@@ -163,6 +169,10 @@ void main() {
       );
 
       await tester.tap(find.text('Redistribute'));
+      await tester.pumpAndSettle();
+
+      // Confirm the redistribution confirmation dialog (see above).
+      await tester.tap(find.text('Redistribute').last);
       await tester.pumpAndSettle();
 
       expect(capturing.capturedMissedMinutes, 180);

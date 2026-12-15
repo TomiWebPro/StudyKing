@@ -561,7 +561,10 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      // No question-mastery write: MasteryRecorder delegates question
+      // mastery to MasteryGraphService.recordAttempt (asserted isNull
+      // above via fakeMasteryGraph.lastIsCorrect); there is no direct
+      // questionMasteryRepo dependency to observe.
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -617,7 +620,10 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      // No question-mastery write: MasteryRecorder delegates question
+      // mastery to MasteryGraphService.recordAttempt (asserted isNull
+      // above via fakeMasteryGraph.lastIsCorrect); there is no direct
+      // questionMasteryRepo dependency to observe.
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -644,7 +650,10 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      // No question-mastery write: MasteryRecorder delegates question
+      // mastery to MasteryGraphService.recordAttempt (asserted isNull
+      // above via fakeMasteryGraph.lastIsCorrect); there is no direct
+      // questionMasteryRepo dependency to observe.
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
