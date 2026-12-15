@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
@@ -67,6 +68,13 @@ final modelRouterProvider = Provider<ModelRouter>((ref) {
   );
 });
 
+/// Creates the [http.Client] owned by each [LlmService] instance.
+/// Overridable in tests with counting fakes so a config-change rebuild can
+/// be verified to close the previous client (#769).
+final llmHttpClientFactoryProvider = Provider<http.Client Function()>(
+  (ref) => () => http.Client(),
+);
+
 final llmServiceProvider = Provider<LlmService>((ref) {
   final apiKey = ref.watch(apiKeyProvider);
   final apiBaseUrl = ref.watch(apiBaseUrlProvider);
@@ -81,7 +89,9 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   final requestTimeoutSeconds = ref.watch(
     settingsProvider.select((settings) => settings.requestTimeoutSeconds),
   );
+  final httpClientFactory = ref.watch(llmHttpClientFactoryProvider);
   final service = LlmService(
+    httpClient: httpClientFactory(),
     config: LlmConfiguration(
       provider: llmProvider,
       credential: apiKey,
@@ -89,13 +99,16 @@ final llmServiceProvider = Provider<LlmService>((ref) {
       requestTimeout: Duration(seconds: requestTimeoutSeconds.clamp(30, 300).toInt()),
       backupProvider: backupProvider,
       backupCredential: backupApiKey,
-      backupBaseUrl: backupBaseUrl,
-      backupModel: backupModel,
+      backupBaseUrl: backupBaseUrl.isEmpty ? null : backupBaseUrl,
+      backupModel: backupModel.isEmpty ? null : backupModel,
     ),
     taskManager: taskManager,
     usageMeter: usageMeter,
     cache: cache,
   );
+  // Close the previous client (and its connection pool) whenever the
+  // config changes rebuild this provider, instead of leaking it (#769).
+  ref.onDispose(service.dispose);
   // Populate the per-user token bucket from the app's student id so the
   // rate limiter actually engages (#386). Rebuilds once the id loads.
   final studentId = ref.watch(studentIdValueProvider);

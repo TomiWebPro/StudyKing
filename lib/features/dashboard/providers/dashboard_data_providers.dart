@@ -372,7 +372,7 @@ final dashboardLastFocusSessionProvider =
   await ref.watch(dashboardInitProvider.future);
   try {
     final repo = await ref.watch(focusSessionRepositoryProvider.future);
-    final result = await repo.getLatest();
+    final result = await repo.getLatest(studentId);
     return result.data;
   } catch (e) {
     _dashboardLogger.w('Failed to load last focus session', e);

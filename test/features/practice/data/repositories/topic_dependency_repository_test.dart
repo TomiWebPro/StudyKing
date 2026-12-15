@@ -96,12 +96,17 @@ void main() {
         expect(result.data?.prerequisites, ['t0']);
       });
 
-      test('creates new dependency when not found', () async {
+      test('returns transient default without persisting when not found', () async {
         final result = await repository.getTopicDependency('t1');
         expect(result.isSuccess, isTrue);
         expect(result.data?.topicId, 't1');
         expect(result.data?.prerequisites, []);
         expect(result.data?.syllabusWeight, 1.0);
+        // Write-on-read regression (#1025): the read must not create a row.
+        expect(box.length, 0);
+        expect(box.containsKey('t1'), isFalse);
+        final all = await repository.getAllDependencies();
+        expect(all.data, isEmpty);
       });
 
       test('returns distinct dependencies for different topics', () async {
@@ -165,6 +170,14 @@ void main() {
       test('returns empty list when no dependencies', () async {
         final result = await repository.getAllDependencies();
         expect(result.data, isEmpty);
+      });
+
+      test('contains only explicitly persisted records after reads', () async {
+        await repository.getTopicDependency('phantom-1');
+        await repository.getTopicDependency('phantom-2');
+        await repository.updateTopicDependency(TopicDependency(topicId: 'real'));
+        final result = await repository.getAllDependencies();
+        expect(result.data?.map((d) => d.topicId), ['real']);
       });
 
       test('returns failure on box error', () async {

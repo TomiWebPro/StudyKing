@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,6 +22,14 @@ class _FakeHttpClient extends http.BaseClient {
   String? lastBody;
 
   Future<http.Response> Function(http.Request)? handler;
+  int closeCount = 0;
+  bool get closed => closeCount > 0;
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -56,6 +65,37 @@ class _FakeHttpClient extends http.BaseClient {
       Stream.fromIterable([responseContent]),
       statusCode,
     );
+  }
+}
+
+/// Fake client whose response stream emits one SSE chunk and then
+/// stays open until its subscription is cancelled (#728).
+class _GatedStreamHttpClient extends http.BaseClient {
+  final Completer<void> started = Completer<void>();
+  bool streamCancelled = false;
+  int callCount = 0;
+  late final StreamController<List<int>> controller;
+
+  _GatedStreamHttpClient() {
+    controller = StreamController<List<int>>(
+      onListen: () {
+        final line =
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
+        scheduleMicrotask(() {
+          if (!controller.isClosed) controller.add(utf8.encode(line));
+        });
+      },
+      onCancel: () {
+        streamCancelled = true;
+      },
+    );
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    callCount++;
+    if (!started.isCompleted) started.complete();
+    return http.StreamedResponse(controller.stream, 200);
   }
 }
 
@@ -133,6 +173,20 @@ void main() {
   group('LlmService', () {
     test('defaultSystemPrompt is defined', () {
       expect(LlmService.defaultSystemPromptForLocale('en'), isNotEmpty);
+    });
+
+    test('dispose closes the http client exactly once (#769)', () {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter),
+        httpClient: client,
+      );
+
+      service.dispose();
+      service.dispose();
+
+      expect(client.closed, isTrue);
+      expect(client.closeCount, 1);
     });
 
     test('chat with empty API key returns failure', () async {
@@ -1005,6 +1059,112 @@ void main() {
         await expectLater(stream, emitsError(isA<Exception>()));
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      });
+    });
+
+    group('portal cancellation (#728)', () {
+      test('portal cancel aborts stream, closes subscription, meters partial', () async {
+        final client = _GatedStreamHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        final errorCompleter = Completer<Object>();
+        final sub = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'cancel-stream')
+            .listen(
+          chunks.add,
+          onError: (Object e, StackTrace _) {
+            if (!errorCompleter.isCompleted) errorCompleter.complete(e);
+          },
+        );
+
+        for (var i = 0; i < 200 && chunks.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(chunks, ['Hello']);
+        expect(taskManager.tasks, hasLength(1));
+        final taskId = taskManager.tasks.first.id;
+
+        taskManager.cancelTask(taskId);
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+
+        final error = await errorCompleter.future
+            .timeout(const Duration(seconds: 5));
+        expect(error.toString(), contains('cancelled'));
+
+        for (var i = 0; i < 200 && !client.streamCancelled; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(client.streamCancelled, isTrue);
+
+        final task =
+            taskManager.tasks.firstWhere((t) => t.id == taskId);
+        expect(task.status, LlmTaskStatus.cancelled);
+        expect(task.tokensUsed, greaterThan(0));
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.outputTokens, greaterThan(0));
+        expect(usageMeter.getRecords().first.success, isFalse);
+        await sub.cancel();
+      });
+
+      test('portal cancel aborts an in-flight non-streaming request', () async {
+        final client = _FakeHttpClient();
+        final never = Completer<http.Response>();
+        client.handler = (_) => never.future;
+
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final future =
+            service.chat(message: 'Hi', modelId: 'm', feature: 'cancel-chat');
+        for (var i = 0; i < 200 && taskManager.tasks.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(taskManager.tasks, hasLength(1));
+        final taskId = taskManager.tasks.first.id;
+        expect(taskManager.tasks.first.status, LlmTaskStatus.running);
+
+        taskManager.cancelTask(taskId);
+        final result =
+            await future.timeout(const Duration(seconds: 5));
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('cancelled'));
+        final task =
+            taskManager.tasks.firstWhere((t) => t.id == taskId);
+        expect(task.status, LlmTaskStatus.cancelled);
+
+        // Release the gated handler so the late fake response drains.
+        never.complete(http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'late'}}
+            ],
+          }),
+          200,
+        ));
       });
     });
 
@@ -2307,6 +2467,327 @@ void main() {
             4,
       );
       expect(records.first.outputTokens, content.length ~/ 4);
+    });
+  });
+
+  group('stream setup failure fails the task (#887)', () {
+    test('OpenRouter insecure base URL fails task instead of leaving it running',
+        () async {
+      final client = _FakeHttpClient();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+        baseUrl: 'http://insecure.example.com',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        taskManager: taskManager,
+      );
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm'),
+        emitsError(
+          predicate(
+            (Object e) => e.toString().contains('Insecure or invalid'),
+          ),
+        ),
+      );
+
+      expect(client.callCount, 0);
+      expect(taskManager.tasks, hasLength(1));
+      expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      expect(taskManager.activeTasks, isEmpty);
+    });
+
+    test('Ollama invalid base URL fails task instead of leaving it running',
+        () async {
+      final client = _FakeHttpClient();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: '',
+        baseUrl: 'http://example.com',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        taskManager: taskManager,
+      );
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'llama3'),
+        emitsError(
+          predicate(
+            (Object e) => e.toString().contains('Insecure or invalid'),
+          ),
+        ),
+      );
+
+      expect(client.callCount, 0);
+      expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      expect(taskManager.activeTasks, isEmpty);
+    });
+  });
+
+  group('unterminated stream is not success (#1136)', () {
+    test('OpenRouter stream without [DONE] fails, is not cached, task failed',
+        () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Partial"}}]})}\n',
+          200,
+        );
+      };
+
+      final cache = LlmResponseCache();
+      await cache.init();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        cache: cache,
+        taskManager: taskManager,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+      final sizeBefore = cache.size;
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm-1136-or'),
+        emitsInOrder([
+          'Partial',
+          emitsError(
+            predicate(
+              (Object e) => e.toString().contains('Stream ended before completion'),
+            ),
+          ),
+        ]),
+      );
+
+      expect(cache.size, sizeBefore);
+      expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+
+      // The truncated text was not cached: a retry hits the network again.
+      client.handler = (_) async {
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Fresh"}}]})}\n'
+          'data: [DONE]\n',
+          200,
+        );
+      };
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm-1136-or'),
+        emitsInOrder(['Fresh', emitsDone]),
+      );
+      expect(client.callCount, 2);
+    });
+
+    test('Ollama stream without done:true fails and is not cached', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          '${jsonEncode({"message": {"content": "Partial"}, "done": false})}\n',
+          200,
+        );
+      };
+
+      final cache = LlmResponseCache();
+      await cache.init();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        cache: cache,
+        taskManager: taskManager,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+      final sizeBefore = cache.size;
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm-1136-ol'),
+        emitsInOrder([
+          'Partial',
+          emitsError(
+            predicate(
+              (Object e) => e.toString().contains('Stream ended before completion'),
+            ),
+          ),
+        ]),
+      );
+
+      expect(cache.size, sizeBefore);
+      expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      expect(taskManager.activeTasks, isEmpty);
+    });
+  });
+
+  group('Ollama in-band error line fails the stream (#1137)', () {
+    test('error line fails task, is not cached, retry hits network', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          '${jsonEncode({"message": {"content": "Hello"}, "done": false})}\n'
+          '${jsonEncode({"error": "ollama exploded"})}\n',
+          200,
+        );
+      };
+
+      final cache = LlmResponseCache();
+      await cache.init();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        cache: cache,
+        taskManager: taskManager,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+      final sizeBefore = cache.size;
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm-1137'),
+        emitsInOrder([
+          'Hello',
+          emitsError(
+            predicate(
+              (Object e) => e.toString().contains('ollama exploded'),
+            ),
+          ),
+        ]),
+      );
+
+      expect(cache.size, sizeBefore);
+      expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+
+      client.handler = (_) async {
+        return http.Response(
+          '${jsonEncode({"message": {"content": "Fresh"}, "done": false})}\n'
+          '${jsonEncode({"message": {"content": ""}, "done": true})}\n',
+          200,
+        );
+      };
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm-1137'),
+        emitsInOrder(['Fresh', emitsDone]),
+      );
+      expect(client.callCount, 2);
+    });
+  });
+
+  group('empty backup model failover (#1135)', () {
+    test('empty backup model/baseUrl normalize to null', () {
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+        backupProvider: LlmProvider.ollama,
+        backupBaseUrl: '',
+        backupModel: '',
+      );
+      expect(config.normalizedBackupModel, isNull);
+      expect(config.normalizedBackupBaseUrl, isNull);
+    });
+
+    test('stream failover with backupModel empty uses primary model, '
+        'never streams the settings error as the answer', () async {
+      final client = _FakeHttpClient();
+      final seenModels = <String>[];
+      client.handler = (request) async {
+        seenModels.add(
+          (jsonDecode(request.body) as Map<String, dynamic>)['model'] as String,
+        );
+        if (seenModels.length == 1) {
+          return http.Response('Server Error', 500);
+        }
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Backup stream"}}]})}\n'
+          'data: [DONE]\n',
+          200,
+        );
+      };
+
+      final config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'primary-key',
+        backupProvider: LlmProvider.openRouter,
+        backupApiKey: 'backup-key',
+        backupModel: '',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+
+      final chunks = await service
+          .chatStream(message: 'Hi', modelId: 'primary-model')
+          .toList();
+
+      expect(chunks.join(), contains('Backup stream'));
+      expect(chunks.join(), isNot(contains('No model selected')));
+      expect(seenModels, ['primary-model', 'primary-model']);
+      expect(seenModels, isNot(contains('')));
+    });
+
+    test('non-streaming failover with backupModel empty uses primary model',
+        () async {
+      final client = _FakeHttpClient();
+      final seenModels = <String>[];
+      client.handler = (request) async {
+        seenModels.add(
+          (jsonDecode(request.body) as Map<String, dynamic>)['model'] as String,
+        );
+        if (seenModels.length == 1) {
+          return http.Response('Server Error', 500);
+        }
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'Backup response'}}
+            ],
+            'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
+          }),
+          200,
+        );
+      };
+
+      final config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'primary-key',
+        backupProvider: LlmProvider.openAI,
+        backupApiKey: 'backup-key',
+        backupModel: '',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+
+      final result = await service.chat(message: 'Hi', modelId: 'primary-model');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 'Backup response');
+      expect(result.error ?? '', isNot(contains('No model selected')));
+      expect(seenModels, ['primary-model', 'primary-model']);
     });
   });
 }

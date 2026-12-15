@@ -41,6 +41,7 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/models/task_model.dart';
+import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -256,9 +257,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
                   selected: {ref.watch(ocrModeProvider)},
-                  onSelectionChanged: (selected) {
-                    if (selected.isNotEmpty) {
-                      ref.read(ocrModeProvider.notifier).state = selected.first;
+                  onSelectionChanged: (selected) async {
+                    if (selected.isEmpty) return;
+                    final mode = selected.first;
+                    final scaffoldMessenger = ScaffoldMessenger.of(context);
+                    final result = await ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(SettingsUpdate(ocrMode: mode.name));
+                    if (!mounted) return;
+                    if (result.isFailure) {
+                      _logger.w('Failed to persist OCR mode', result.error);
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(content: Text(l10n.somethingWentWrong)),
+                      );
                     }
                   },
                   segments: [
@@ -1663,8 +1674,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // ok: stored as raw Map<String, dynamic> — metric aggregates
         return json;
       case HiveBoxNames.masteryImprovementMetrics:
-        // ok: stored as raw Map<String, dynamic> — metric aggregates
-        return json;
+        return MasteryImprovementMetric.fromJson(json);
       case HiveBoxNames.conversations:
         return ConversationMessage.fromJson(json);
       case HiveBoxNames.tutorSessions:
@@ -2021,7 +2031,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = result.data!.take(100).map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = result.data!.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
       setState(() {
         _models = items;
         _isLoading = false;
@@ -2072,6 +2082,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
 
     final filtered = _models!
         .where((m) => m.name.normalized.contains(widget.searchController.text.normalized))
+        .take(100)
         .toList();
 
     return Column(
@@ -2228,11 +2239,37 @@ class _PrepBudgetSection extends ConsumerWidget {
     final budget = ref.watch(prepBudgetSettingsProvider);
     final service = ref.watch(prepBudgetServiceProvider);
     final controller = ref.read(prepBudgetSettingsProvider.notifier);
+    // A failed persisted-budget load must be visible (with retry), never
+    // silently replaced by permissive defaults — while it is showing, the
+    // budget above stays in its fail-closed/last-known state (issue #1068).
+    final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
+        controller.loadError;
+
+    final loadErrorBanner = loadError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(l10n.somethingWentWrong)),
+                TextButton(
+                  onPressed: controller.reload,
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          );
 
     if (!budget.enabled) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          loadErrorBanner,
           SwitchListTile(
             secondary: const Icon(Icons.account_tree),
             title: Text(l10n.prepareWhileAway),
@@ -2259,6 +2296,7 @@ class _PrepBudgetSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        loadErrorBanner,
         SwitchListTile(
           secondary: const Icon(Icons.account_tree),
           title: Text(l10n.prepareWhileAway),

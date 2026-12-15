@@ -3,6 +3,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -86,6 +87,9 @@ class FakeQuestionRepository extends QuestionRepository {
   @override
   Box<Question> get box => _box;
 
+  @override
+  bool get isOpen => _box.isOpen;
+
   Map<dynamic, Question> get _storage => _box._storage;
 }
 
@@ -114,6 +118,22 @@ class _FailingWriteQuestionRepository extends QuestionRepository {
 
   @override
   Box<Question> get box => _box;
+
+  @override
+  bool get isOpen => _box.isOpen;
+}
+
+/// Repository mimicking a real closed box: the non-throwing [isOpen]
+/// reports false and the throwing [box] getter raises StateError,
+/// exactly like `Repository._requireBox()`.
+class _ClosedBoxQuestionRepository extends QuestionRepository {
+  @override
+  bool get isOpen => false;
+
+  @override
+  Box<Question> get box => throw StateError(
+        'Box "questions" is not open. Ensure HiveInitializer.initialize() has been called.',
+      );
 }
 
 class FakeAttemptRepository extends AttemptRepository {
@@ -545,6 +565,45 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data, isEmpty);
+    });
+  });
+
+  group('SpacedRepetitionService closed-box guard', () {
+    late SpacedRepetitionService service;
+
+    setUp(() {
+      service = SpacedRepetitionService(
+        questionRepo: _ClosedBoxQuestionRepository(),
+        attemptRepo: FakeAttemptRepository(),
+      );
+    });
+
+    test('getQuestionsDue returns typed boxClosed instead of StateError',
+        () async {
+      final result = await service.getQuestionsDue(asOf: DateTime(2026, 1, 1));
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+
+    test('getPracticeQuestions returns typed boxClosed instead of StateError',
+        () async {
+      final result = await service.getPracticeQuestions('math');
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+
+    test('getTopicTimeDue returns typed boxClosed instead of StateError',
+        () async {
+      final result = await service.getTopicTimeDue('arithmetic');
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+
+    test('getSubjectDueCount returns typed boxClosed instead of StateError',
+        () async {
+      final result = await service.getSubjectDueCount('math');
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
     });
   });
 }

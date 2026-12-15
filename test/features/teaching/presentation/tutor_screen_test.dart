@@ -44,6 +44,8 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  final List<String> chatFeatures = [];
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -56,6 +58,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
 
@@ -315,12 +318,19 @@ class _FakeTutorService extends TutorService {
   final LlmService llm;
   final List<LessonBlock>? lessonBlocks;
   ConversationManager? lastManager;
+  final List<ConversationManager> managers = [];
+  int cancelCalls = 0;
+  int endLessonCalls = 0;
+
+  /// Number of initial `endLesson` calls that return a failure (#1008).
+  final int endLessonFailures;
 
   _FakeTutorService({
     this.shouldFail = false,
     this.startDelay,
     LlmService? llmService,
     this.lessonBlocks,
+    this.endLessonFailures = 0,
   })  : llm = llmService ?? _FakeLlmService(),
         super(
           database: _createFakeDatabase(),
@@ -360,11 +370,72 @@ class _FakeTutorService extends TutorService {
     );
     await manager.initialize();
     lastManager = manager;
+    managers.add(manager);
     return manager;
   }
 
   @override
-  Future<Result<void>> endLesson() async => Result.success(null);
+  Future<void> cancelActiveSession() async {
+    cancelCalls++;
+  }
+
+  @override
+  Future<Result<void>> endLesson() async {
+    endLessonCalls++;
+    if (endLessonCalls <= endLessonFailures) {
+      return Result.failure('Simulated persistence failure');
+    }
+    return Result.success(null);
+  }
+}
+
+/// LLM whose first chat stream (the initial greeting) fails and whose
+/// subsequent streams succeed, so TutorScreen's init-error Retry path
+/// after a greeting failure can be observed (#1011).
+class _FailFirstStreamLlmService extends LlmService {
+  _FailFirstStreamLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      throw Exception('Connection refused');
+    }
+    yield 'Welcome back!';
+  }
 }
 
 /// TutorService whose `startLesson` throws on the first call (the
@@ -921,6 +992,96 @@ void main() {
       expect(find.text('Lesson Complete'), findsOneWidget);
     });
 
+    testWidgets('end lesson does not generate a discarded summary', (tester) async {
+      final llm = _FakeLlmService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: llm),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Lesson Complete'), findsOneWidget);
+      // TutorService.endLesson generates/stores the session summary; the
+      // screen must not pay for a second summary nobody displays.
+      expect(llm.chatFeatures, isNot(contains('teaching_summary')));
+    });
+
+    testWidgets(
+      'failed endLesson surfaces an error with retry and does not claim '
+      'the lesson was saved (#1008)',
+      (tester) async {
+        final tutorService = _FakeTutorService(endLessonFailures: 1);
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // Failure is surfaced; the saved/summary claim is withheld.
+        expect(tutorService.endLessonCalls, 1);
+        expect(
+          find.text('Failed to save session: Simulated persistence failure'),
+          findsOneWidget,
+        );
+        expect(find.text('Lesson Complete'), findsNothing);
+        expect(
+          find.text('Your lesson has been saved successfully.'),
+          findsNothing,
+        );
+
+        // Retry re-attempts the save; success now shows the summary.
+        await tester.tap(find.widgetWithText(SnackBarAction, 'Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.endLessonCalls, 2);
+        expect(find.text('Lesson Complete'), findsOneWidget);
+        expect(
+          find.text('Your lesson has been saved successfully.'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('shows lesson time ended text when duration expires', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -1059,6 +1220,51 @@ void main() {
 
         // The retry recovered: the second init succeeded and the
         // error card is gone (lesson UI renders instead).
+        expect(find.text('Retry'), findsNothing);
+        expect(find.byIcon(Icons.error_outline), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'retry after greeting failure cancels the first session instead of '
+      'orphaning it (#1011)',
+      (tester) async {
+        final tutorService = _FakeTutorService(
+          llmService: _FailFirstStreamLlmService(),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // The greeting stream failed: error card, and a first manager /
+        // tutor session exists behind it.
+        expect(find.text('Retry'), findsOneWidget);
+        expect(tutorService.managers, hasLength(1));
+        expect(tutorService.cancelCalls, 0);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // The first session was cancelled before the second start, so no
+        // inProgress tutor session is orphaned; the retry recovered.
+        expect(tutorService.cancelCalls, 1);
+        expect(tutorService.managers, hasLength(2));
+        expect(
+          tutorService.managers.first,
+          isNot(same(tutorService.managers.last)),
+        );
         expect(find.text('Retry'), findsNothing);
         expect(find.byIcon(Icons.error_outline), findsNothing);
         expect(tester.takeException(), isNull);

@@ -58,6 +58,12 @@ class FakeLlmService extends LlmService {
   /// token attribution (Vision Next-Term §0: students must see where tokens go).
   String? lastFeature;
 
+  /// Captures the `message` and rendered history of the last chatStream
+  /// call (#861), so tests can assert the current student message reaches
+  /// the LLM exactly once across `message + history`.
+  String? lastStreamMessage;
+  List<Map<String, String>>? lastStreamHistory;
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -94,6 +100,13 @@ class FakeLlmService extends LlmService {
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastFeature = feature;
+    lastStreamMessage = message;
+    // Render the request the way LlmService._buildMessages does: memory
+    // history (materialised now, before the assistant reply is added) or
+    // the explicit history list, followed by `message` appended after.
+    lastStreamHistory = memory != null
+        ? ConversationMemory.fromConversationMessages(memory.getHistory())
+        : history?.map((m) => Map<String, String>.from(m)).toList();
     if (shouldThrowStream) throw Exception('Simulated stream error');
     if (streamChunks != null) {
       for (final chunk in streamChunks!) {
@@ -810,6 +823,54 @@ void main() {
 
         expect(manager.capturedExerciseQuestion,
             equals('Solve: what is 2 + 2?'));
+      });
+
+      test('evaluates two consecutive answers in one exercise block',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+
+        await manager.sendMessage('wrong').toList();
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        expect(manager.consecutiveIncorrectCount, equals(1));
+
+        // Still in the exercise block (pending question not yet cleared):
+        // this second answer must be evaluated, not treated as plain chat.
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises.first.studentAnswer,
+            equals('wrong'));
+        expect(manager.evaluatedExercises.last.studentAnswer,
+            equals('correct'));
+        expect(exerciseEvaluator.recordedQuestions, hasLength(2));
+        expect(manager.consecutiveIncorrectCount, equals(0));
+      });
+
+      test('continue signal clears the pending question without evaluating',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('correct').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        await manager.sendMessage('next').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.capturedExerciseQuestion, equals(''));
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
+      test('confusion signal is not evaluated as an exercise answer',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('correct').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        await manager.sendMessage("I don't get it").toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
       });
     });
 
@@ -1577,7 +1638,7 @@ void main() {
         // the tool executes) a follow-up reply. This exercises the full
         // think→act→observe loop during a live teaching turn.
         final llm = _ToolCallFakeLlmService([
-          'Let me think. TOOL_CALL: explain_differently\nARGUMENTS: {"concept": "fractions"}',
+          'Let me think.\nTOOL_CALL: explain_differently\nARGUMENTS: {"concept": "fractions"}',
           'Imagine fractions as slices of a pizza, like cutting a pie.',
         ]);
         final tool = _ExplainDifferentlyFakeTool();
@@ -1641,6 +1702,189 @@ void main() {
         // With the fallback path, the raw chatStream (not the AgentLoop)
         // handles the turn — confirmed by the FakeLlmService capturing the call.
         expect(llmService.lastFeature, equals('teaching'));
+      });
+    });
+
+    group('current user message sent to LLM exactly once (#861)', () {
+      int occurrencesInRenderedRequest(String text) {
+        final inHistory = (llmService.lastStreamHistory ?? const [])
+            .where((m) => m['content'] == text)
+            .length;
+        final asMessage = llmService.lastStreamMessage == text ? 1 : 0;
+        return inHistory + asMessage;
+      }
+
+      test('direct chatStream path sends the student message once', () async {
+        await manager.initialize();
+
+        await manager.sendMessage('unique-duplication-probe-861').toList();
+
+        expect(llmService.lastStreamMessage,
+            equals('unique-duplication-probe-861'));
+        expect(occurrencesInRenderedRequest('unique-duplication-probe-861'),
+            equals(1));
+        // The message is still persisted exactly once in visible history.
+        expect(
+          manager.messages
+              .where((m) => m.content == 'unique-duplication-probe-861')
+              .length,
+          equals(1),
+        );
+      });
+
+      test('direct chatStream path dedupes a repeated identical message',
+          () async {
+        await manager.initialize();
+
+        await manager.sendMessage('same text twice').toList();
+        await manager.sendMessage('same text twice').toList();
+
+        // Second request: the earlier identical turn stays in history,
+        // the current one appears only as `message`.
+        expect(occurrencesInRenderedRequest('same text twice'), equals(2));
+        expect(llmService.lastStreamMessage, equals('same text twice'));
+        expect(
+          (llmService.lastStreamHistory ?? const [])
+              .where((m) => m['content'] == 'same text twice')
+              .length,
+          equals(1),
+        );
+      });
+
+      test('AgentLoop path sends the student message once', () async {
+        final llm = _ToolCallFakeLlmService(['Tutor reply.']);
+        final loop = AgentLoop(
+          llmService: llm,
+          modelId: 'test-model',
+          toolRegistry: ToolRegistry(),
+        );
+        final m = ConversationManager(
+          llmService: llm,
+          modelId: 'test-model',
+          sessionId: 'dup-agent-session',
+          studentId: 'student-123',
+          topicTitle: 'Fractions',
+          subjectId: 'math',
+          topicId: 't1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          agentLoop: loop,
+        );
+        await m.initialize();
+
+        await m.sendMessage('unique-agent-probe-861').toList();
+
+        expect(llm.messageCalls, equals(['unique-agent-probe-861']));
+        expect(llm.historyCalls, hasLength(1));
+        expect(
+          llm.historyCalls.first
+              .where((h) => h['content'] == 'unique-agent-probe-861'),
+          isEmpty,
+        );
+      });
+    });
+
+    group('tutor-posed inline exercises (#1007)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('grades the answer to a tutor-posed exercise without a keyword',
+          () async {
+        llmService.streamResponse = "Let's practice: what is 2 + 2?";
+
+        await manager.sendMessage('Teach me fractions about halves').toList();
+
+        expect(manager.phase, equals(ConversationPhase.exercise));
+        expect(manager.capturedExerciseQuestion,
+            equals("Let's practice: what is 2 + 2?"));
+        expect(manager.exerciseCount, equals(0));
+
+        llmService.streamResponse = 'Great job, that is right!';
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(1));
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.questionText,
+            equals("Let's practice: what is 2 + 2?"));
+        expect(manager.evaluatedExercises.single.studentAnswer,
+            equals('correct'));
+        expect(manager.evaluatedExercises.single.evaluable, isTrue);
+        // Lesson-end mastery write-through is gated on questionsAsked > 0.
+        expect(manager.toSession().questionsAsked, equals(1));
+        expect(manager.phase, equals(ConversationPhase.feedback));
+      });
+
+      test('chains a second tutor-posed exercise after feedback', () async {
+        llmService.streamResponse = "Let's practice: what is 2 + 2?";
+        await manager.sendMessage('Teach me fractions').toList();
+
+        llmService.streamResponse =
+            'Now your turn: solve this exercise, what is 3 + 3?';
+        await manager.sendMessage('correct').toList();
+
+        // The feedback reply itself posed the next exercise.
+        expect(manager.phase, equals(ConversationPhase.exercise));
+        expect(manager.capturedExerciseQuestion,
+            equals('Now your turn: solve this exercise, what is 3 + 3?'));
+
+        llmService.streamResponse = 'Great job, that is right!';
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.exerciseCount, equals(2));
+        expect(manager.correctCount, equals(2));
+        expect(manager.evaluatedExercises, hasLength(2));
+      });
+
+      test('teaching prose mentioning practice does not pose an exercise',
+          () async {
+        llmService.streamResponse =
+            'Fractions are parts of a whole. Practice helps you learn them.';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+        expect(manager.exerciseCount, equals(0));
+      });
+    });
+
+    group('exercise answers containing a keyword (#862)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('answer containing "practice" does not overwrite the exercise',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+        expect(manager.capturedExerciseQuestion,
+            equals('Solve: what is 2 + 2?'));
+
+        llmService.streamResponse = 'Great job, well done!';
+        await manager.sendMessage('correct, I practiced this before').toList();
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(1));
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        expect(manager.capturedExerciseQuestion,
+            equals('Solve: what is 2 + 2?'));
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.questionText,
+            equals('Solve: what is 2 + 2?'));
+        expect(manager.evaluatedExercises.single.studentAnswer,
+            equals('correct, I practiced this before'));
+      });
+
+      test('explicit exercise request from teaching still works', () async {
+        llmService.streamResponse = 'Solve: what is 5 + 5?';
+
+        await manager.sendMessage('I need practice problems').toList();
+
+        expect(manager.phase, equals(ConversationPhase.exercise));
+        expect(manager.capturedExerciseQuestion,
+            equals('Solve: what is 5 + 5?'));
       });
     });
   });

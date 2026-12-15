@@ -12,6 +12,13 @@ import 'student_id_service.dart';
 class AdherenceDeviation {
   final int consecutiveLowDays;
   final double averageAdherence;
+
+  /// Minutes actually missed over the consecutive low-adherence window:
+  /// sum of `max(0, planned - actual)` using each affected day's own target
+  /// (never the plan's global daily target). Computed by
+  /// [PlanAdherenceOrchestrator.checkAdherence]; 0 when no shortfall data
+  /// is available.
+  final int missedMinutes;
   final bool requiresRegeneration;
   final bool requiresEscalation;
   final String message;
@@ -19,6 +26,7 @@ class AdherenceDeviation {
   const AdherenceDeviation({
     this.consecutiveLowDays = 0,
     this.averageAdherence = 1.0,
+    this.missedMinutes = 0,
     this.requiresRegeneration = false,
     this.requiresEscalation = false,
     this.message = '',
@@ -30,10 +38,11 @@ class AbsenceDeviation extends AdherenceDeviation {
 
   const AbsenceDeviation({
     this.daysSinceLastActivity = 0,
+    super.missedMinutes = 0,
     super.requiresRegeneration = true,
     super.requiresEscalation = true,
     super.message = '',
-  }) : super(consecutiveLowDays: daysSinceLastActivity);
+  }) : super(consecutiveLowDays: 0, averageAdherence: 0.0);
 }
 
 class PlanAdherenceOrchestrator {
@@ -70,7 +79,6 @@ class PlanAdherenceOrchestrator {
   Future<Result<AdherenceDeviation>> checkAdherence(String studentId) async {
     try {
       await _adherenceRepository.init();
-      await _planRepository.init();
 
       final studentIdService = _studentIdService ?? StudentIdService.shared;
       await studentIdService.init();
@@ -90,12 +98,15 @@ class PlanAdherenceOrchestrator {
       final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
+      final missedMinutes =
+          await _computeMissedMinutes(studentId, lowDays);
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
         result = AdherenceDeviation(
           consecutiveLowDays: lowDays,
           averageAdherence: avgAdherence,
+          missedMinutes: missedMinutes,
           requiresRegeneration: true,
           requiresEscalation: true,
           message: _l10n?.adherenceLowDaysAdjust(lowDays)
@@ -106,6 +117,7 @@ class PlanAdherenceOrchestrator {
         result = AdherenceDeviation(
           consecutiveLowDays: lowDays,
           averageAdherence: avgAdherence,
+          missedMinutes: missedMinutes,
           requiresRegeneration: true,
           requiresEscalation: false,
           message: _l10n?.adherenceLowDaysRegenerate(lowDays)
@@ -116,6 +128,7 @@ class PlanAdherenceOrchestrator {
         result = AdherenceDeviation(
           consecutiveLowDays: lowDays,
           averageAdherence: avgAdherence,
+          missedMinutes: missedMinutes,
           requiresRegeneration: false,
           requiresEscalation: false,
           message: '',
@@ -129,16 +142,117 @@ class PlanAdherenceOrchestrator {
     }
   }
 
+  /// Minutes missed over the current low-adherence streak: for each day in
+  /// the streak (same calendar-day walk as
+  /// [PlanAdherenceRepository.getConsecutiveLowAdherenceDays]), add
+  /// `max(0, planned - actual)` using that day's own target — the record's
+  /// planned minutes, else the plan's per-day target for that date (0 on
+  /// rest days). Only when a day has no planned-minutes data at all does it
+  /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
+  /// daily target alone is never used as the missed amount.
+  Future<int> _computeMissedMinutes(String studentId, int lowDays) async {
+    if (lowDays <= 0) return 0;
+    try {
+      final recordsResult = await _adherenceRepository.getByStudent(studentId);
+      final records = recordsResult.data ?? [];
+      if (records.isEmpty) return 0;
+
+      final planResult = await _planRepository.loadPlan(studentId);
+      final plan = planResult.data;
+      final planTargetByDay = <DateTime, int>{
+        for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
+          day.date.dateOnly: day.targetMinutes,
+      };
+
+      // Collapse per-session records to one entry per calendar day:
+      // actuals sum across sessions, planned is the day target (max, not
+      // sum — legacy rows each stored the whole-day target), and the day
+      // score is the mean adherenceScore (mirrors the repository streak).
+      final plannedByDay = <DateTime, int>{};
+      final actualByDay = <DateTime, int>{};
+      final scoreSumByDay = <DateTime, double>{};
+      final countByDay = <DateTime, int>{};
+      for (final record in records) {
+        final day = record.date.dateOnly;
+        final planned = plannedByDay[day] ?? 0;
+        if (record.plannedMinutes > planned) {
+          plannedByDay[day] = record.plannedMinutes;
+        }
+        actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
+        scoreSumByDay[day] = (scoreSumByDay[day] ?? 0.0) + record.adherenceScore;
+        countByDay[day] = (countByDay[day] ?? 0) + 1;
+      }
+
+      var expected = DateTime.now().dateOnly;
+      if (!scoreSumByDay.containsKey(expected)) {
+        expected = DateTime(expected.year, expected.month, expected.day - 1);
+      }
+
+      var missed = 0;
+      var streak = 0;
+      while (streak < lowDays) {
+        final scoreSum = scoreSumByDay[expected];
+        if (scoreSum == null) break;
+        final dayScore = scoreSum / countByDay[expected]!;
+        if (dayScore >= 0.5) break;
+
+        final recordedPlanned = plannedByDay[expected] ?? 0;
+        final dayPlanned = recordedPlanned > 0
+            ? recordedPlanned
+            : planTargetByDay[expected];
+        if (dayPlanned != null) {
+          final shortfall = dayPlanned - (actualByDay[expected] ?? 0);
+          if (shortfall > 0) missed += shortfall;
+        } else if (plan != null) {
+          missed += ((1 - dayScore.clamp(0.0, 1.0)) *
+                  plan.targetMinutesPerDay)
+              .round();
+        }
+
+        streak++;
+        expected = DateTime(expected.year, expected.month, expected.day - 1);
+      }
+      return missed;
+    } catch (e) {
+      _logger.w('_computeMissedMinutes failed for $studentId', e);
+      return 0;
+    }
+  }
+
   Future<Result<PersonalLearningPlan?>> suggestRegeneration({
     required String studentId,
     double? adjustmentFactor,
   }) async {
     try {
+      final planInitResult = await _planRepository.init();
+      if (planInitResult.isFailure) {
+        _logger.w('suggestRegeneration failed to init plan repository',
+            planInitResult.error);
+        return Result.failure(
+            planInitResult.error ?? 'Failed to init plan repository');
+      }
       final existingResult = await _planRepository.loadPlan(studentId);
+      if (existingResult.isFailure) {
+        _logger.w('suggestRegeneration failed to load existing plan',
+            existingResult.error);
+        return Result.failure(
+            existingResult.error ?? 'Failed to load existing plan');
+      }
       final existingPlan = existingResult.data;
 
-      final adjustedFactor = adjustmentFactor ??
-          await _calculateAdjustmentFactor(studentId);
+      double adjustedFactor;
+      if (adjustmentFactor != null) {
+        adjustedFactor = adjustmentFactor;
+      } else {
+        final factorResult = await _calculateAdjustmentFactor(studentId);
+        if (factorResult.isFailure) {
+          _logger.w('suggestRegeneration failed to calculate adjustment '
+              'factor', factorResult.error);
+          return Result.failure(factorResult.error ??
+              'Failed to calculate adjustment factor');
+        }
+        adjustedFactor = factorResult.data ?? 1.0;
+      }
 
       final adjustedConfig = PlanGenerationConfig(
         planDurationDays: existingPlan?.planDurationDays ?? 7,
@@ -150,9 +264,13 @@ class PlanAdherenceOrchestrator {
         restDayFrequency: 7,
       );
 
+      final previousConfig = _planService.config;
       _planService.config = adjustedConfig;
-
-      return await _planService.generatePlan(studentId);
+      try {
+        return await _planService.generatePlan(studentId);
+      } finally {
+        _planService.config = previousConfig;
+      }
     } catch (e) {
       _logger.w('suggestRegeneration failed', e);
       return Result.failure(e.toString());
@@ -289,16 +407,28 @@ class PlanAdherenceOrchestrator {
     }
   }
 
-  Future<double> _calculateAdjustmentFactor(String studentId) async {
+  Future<Result<double>> _calculateAdjustmentFactor(String studentId) async {
     try {
-      await _adherenceRepository.init();
+      final initResult = await _adherenceRepository.init();
+      if (initResult.isFailure) {
+        _logger.w('_calculateAdjustmentFactor failed to init adherence '
+            'repository', initResult.error);
+        return Result.failure(
+            initResult.error ?? 'Failed to init adherence repository');
+      }
       final avgResult = await _adherenceRepository.getAverageAdherence(studentId);
+      if (avgResult.isFailure) {
+        _logger.w('_calculateAdjustmentFactor failed to read average '
+            'adherence', avgResult.error);
+        return Result.failure(
+            avgResult.error ?? 'Failed to read average adherence');
+      }
       final avg = avgResult.data ?? 0.0;
-      if (avg <= 0.0) return 0.7;
-      return (avg + 0.3).clamp(0.5, 1.0);
+      if (avg <= 0.0) return Result.success(0.7);
+      return Result.success((avg + 0.3).clamp(0.5, 1.0));
     } catch (e) {
       _logger.w('_calculateAdjustmentFactor failed', e);
-      return 0.7;
+      return Result.failure(e.toString());
     }
   }
 }

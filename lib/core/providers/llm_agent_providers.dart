@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -118,12 +120,33 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         required String subjectId,
         String? topicId,
       }) async {
-        final sid = studentIdService.getStudentId().data ?? '';
-        await masteryService.init();
+        // Surface every failure (#891): substituting empty results turned
+        // mastery/repository errors into a false "no weak areas" success.
+        final sidResult = studentIdService.getStudentId();
+        if (sidResult.isFailure) {
+          return Result.failure(
+            sidResult.error ?? 'Failed to determine student ID',
+          );
+        }
+        final sid = sidResult.data ?? '';
+        if (sid.isEmpty) {
+          return Result.failure('Failed to determine student ID');
+        }
+        final initResult = await masteryService.init();
+        if (initResult.isFailure) {
+          return Result.failure(
+            initResult.error ?? 'Failed to initialise mastery service',
+          );
+        }
         final weakResult = await masteryService.getWeakTopics(
           sid,
           subjectId: subjectId,
         );
+        if (weakResult.isFailure) {
+          return Result.failure(
+            weakResult.error ?? 'Failed to load weak topics',
+          );
+        }
         final weakTopics = weakResult.data ?? [];
 
         if (weakTopics.isEmpty) {
@@ -142,6 +165,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             (selected.isNotEmpty ? selected : weakTopics).first;
 
         final questionsResult = await questionRepo.getBySubject(subjectId);
+        if (questionsResult.isFailure) {
+          return Result.failure(
+            questionsResult.error ?? 'Failed to load practice questions',
+          );
+        }
         final topicQuestions = (questionsResult.data ?? [])
             .where((q) => q.topicId == target.topicId)
             .toList();
@@ -256,9 +284,12 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
         ref.read(llmProviderProvider.notifier).state = provider;
         ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
-        if (model != null && model.isNotEmpty) {
-          ref.read(selectedModelProvider.notifier).state = model;
-        }
+        // Always apply the resolved model: keeping the previous provider's
+        // model would send an incompatible model id to the new provider.
+        final effectiveModel = (model != null && model.isNotEmpty)
+            ? model
+            : defaultModelForProvider(provider);
+        ref.read(selectedModelProvider.notifier).state = effectiveModel;
         return Result.success(null);
       },
     ),

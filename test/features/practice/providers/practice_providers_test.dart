@@ -818,7 +818,6 @@ class FakeMasteryRecorder extends MasteryRecorder {
           masteryGraphService: MasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: AttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: QuestionRepository(),
         );
 }

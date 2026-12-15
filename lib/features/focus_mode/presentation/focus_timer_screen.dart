@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -81,6 +82,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   bool _statsError = false;
 
   int _lastMidSessionCapCheckMs = 0;
+  bool _starting = false;
+  bool _capDialogOpen = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -130,7 +133,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
       try {
         final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        final lastSessionResult = await focusSessionRepo.getLatest();
+        var studentId = ref.read(studentIdValueProvider);
+        if (studentId.isEmpty) {
+          studentId = await ref.read(studentIdProvider.future);
+        }
+        final lastSessionResult = await focusSessionRepo.getLatest(studentId);
         if (lastSessionResult.isSuccess && lastSessionResult.data != null) {
           _lastFocusSession = lastSessionResult.data;
         }
@@ -138,8 +145,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _logger.w('Failed to load persisted focus session', e);
       }
 
+      await ref.read(settingsProvider.notifier).loadSettings();
       final settings = ref.read(settingsProvider);
       _breakDuration = settings.breakDurationSeconds;
+      if (widget.defaultDurationMinutes == null && settings.sessionDurationMinutes > 0) {
+        _selectedMinutes = settings.sessionDurationMinutes;
+      }
 
       if (settings.firstFocusVisit) {
         _showOnboarding = true;
@@ -249,8 +260,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final planAdapter = ref.read(planOrchestratorProvider);
       final elapsedSeconds = session.actualDurationMs ~/ msPerSecond;
       final actualMinutes = (elapsedSeconds / 60).ceil().clamp(1, 480);
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       await planAdapter.recordActivity(
-        studentId: ref.read(studentIdValueProvider),
+        studentId: studentId,
         actualMinutes: actualMinutes,
       );
     } catch (e) {
@@ -263,46 +281,58 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _checkMidSessionCap() async {
-    if (!_service.hasActiveSession) return;
+    if (!_service.hasActiveSession || _capDialogOpen) return;
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
       final exceeded = exceededResult.data ?? false;
-      if (exceeded && mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        await showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(l10n.dailyLimitReached),
-            content: Text(l10n.dailyLimitReachedBody),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(l10n.continueAnyway),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  final endResult = await _service.completeSession();
-                  if (!mounted) return;
-                  if (endResult.isFailure) {
-                    final errorL10n = AppLocalizations.of(context)!;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content: Text(errorL10n
-                              .failedToSaveSession(endResult.error ?? ''))),
-                    );
-                    return;
-                  }
-                  setState(() {});
-                },
-                child: Text(l10n.endSession),
-              ),
-            ],
-          ),
-        );
+      // The session may have ended while the cap check was in flight
+      // (tick auto-complete / background reconciliation); showing the
+      // dialog then would surface a stale End action over the break view.
+      if (exceeded && mounted && !_capDialogOpen && _service.hasActiveSession) {
+        _capDialogOpen = true;
+        try {
+          final l10n = AppLocalizations.of(context)!;
+          await showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.dailyLimitReached),
+              content: Text(l10n.dailyLimitReachedBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(l10n.continueAnyway),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    // Session may have ended while this dialog was open;
+                    // completing again would fail with No_active_session.
+                    if (!_service.hasActiveSession) return;
+                    final endResult = await _service.completeSession();
+                    if (!mounted) return;
+                    if (endResult.isFailure) {
+                      final errorL10n = AppLocalizations.of(context)!;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                            content: Text(errorL10n
+                                .failedToSaveSession(endResult.error ?? ''))),
+                      );
+                      return;
+                    }
+                    setState(() {});
+                  },
+                  child: Text(l10n.endSession),
+                ),
+              ],
+            ),
+          );
+        } finally {
+          _capDialogOpen = false;
+        }
       }
     } catch (e) {
       _logger.w('Failed to complete session', e);
+      _capDialogOpen = false;
     }
   }
 
@@ -360,6 +390,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _startFocus() async {
+    if (_starting) return;
+    _starting = true;
+    if (mounted) setState(() {});
     try {
       final capResult = await _service.getDailyCapMinutes();
       final capMinutes = capResult.data ?? 0;
@@ -422,12 +455,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           SnackBar(content: Text(l10n.errorStartingSession(''))),
         );
       }
+    } finally {
+      _starting = false;
+      if (mounted) setState(() {});
     }
   }
 
   Future<void> _captureMasteryBefore() async {
     try {
-      final studentId = ref.read(studentIdValueProvider);
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess && weakResult.data != null) {
@@ -451,9 +490,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _startWeakAreasPractice() async {
     if (_subjects.isEmpty) return;
-    final studentId = ref.read(studentIdValueProvider);
     final l10n = AppLocalizations.of(context)!;
+    var studentId = ref.read(studentIdValueProvider);
     try {
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
@@ -477,13 +519,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
         return;
       }
-      if (mounted) {
+      // One practice session accepts one subjectId, so group the weak
+      // questions per subject and run each group with its exact ids;
+      // otherwise the session loads every question of the subject and
+      // weak topics in other subjects are never practised.
+      final bySubject = <String, List<Question>>{};
+      for (final question in weakQuestions) {
+        (bySubject[question.subjectId] ??= []).add(question);
+      }
+      for (final entry in bySubject.entries) {
+        if (!mounted) return;
         await Navigator.pushNamed(context, AppRoutes.practiceSession,
           arguments: PracticeSessionArgs(
-            subjectId: weakQuestions.first.subjectId,
-            questionCount: weakQuestions.length,
+            subjectId: entry.key,
+            questionCount: entry.value.length,
+            orderedQuestionIds: entry.value.map((q) => q.id).toList(),
           ),
         );
+      }
+      if (mounted) {
         _loadDueCounts();
       }
     } catch (e) {
@@ -1115,7 +1169,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
-    final studentId = ref.read(studentIdValueProvider);
+    var studentId = ref.read(studentIdValueProvider);
     final now = DateTime.now();
     final accuracy = total > 0 ? correct / total : 0.0;
 
@@ -1123,6 +1177,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     Map<String, TopicPerformance> topicBreakdown = {};
 
     try {
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final masteryService = ref.read(masteryGraphServiceProvider);
 
       for (final entry in perTopic.entries) {
@@ -1426,7 +1483,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               width: double.infinity,
               height: 56,
               child: FilledButton.icon(
-                onPressed: _startFocus,
+                onPressed: _starting ? null : _startFocus,
                 icon: const Icon(Icons.play_arrow),
                 label: Text(
                   l10n.focusForMinutes(_selectedMinutes),

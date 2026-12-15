@@ -42,6 +42,9 @@ class _FakeAttemptRepo extends AttemptRepository {
 }
 
 class _FakeTracker extends StudyProgressTracker {
+  bool failStats = false;
+  bool failBadges = false;
+
   _FakeTracker() : super(
     attemptRepo: _FakeAttemptRepo(),
     l10n: lookupAppLocalizations(const Locale('en')),
@@ -49,6 +52,7 @@ class _FakeTracker extends StudyProgressTracker {
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (failStats) return Result.failure('simulated stats failure');
     return Result.success({
       'accuracy': 80,
       'totalStudyTimeHours': 3.5,
@@ -66,6 +70,7 @@ class _FakeTracker extends StudyProgressTracker {
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
+    if (failBadges) return Result.failure('simulated badges failure');
     return Result.success([]);
   }
 }
@@ -73,40 +78,52 @@ class _FakeTracker extends StudyProgressTracker {
 class _FakeMasteryForScheduler extends MasteryGraphService {
   final List<MasteryState> weakTopics = [];
   final List<MasteryState> topicsNeedingReview = [];
+  bool failWeakTopics = false;
+  bool failTopicsNeedingReview = false;
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    if (failWeakTopics) return Result.failure('simulated weak topics failure');
     return Result.success(weakTopics);
   }
 
   @override
   Future<Result<List<MasteryState>>> getTopicsNeedingReview(String studentId) async {
+    if (failTopicsNeedingReview) {
+      return Result.failure('simulated topics needing review failure');
+    }
     return Result.success(topicsNeedingReview);
   }
 }
 
 class _FakeNudgeRepository extends EngagementNudgeRepository {
-  final List<EngagementNudgeModel> _nudges = [];
+  // Keyed by nudge id, mirroring the real Hive box (`box.put(id, nudge)`):
+  // two nudges sharing an id overwrite each other instead of accumulating
+  // in a list, so id collisions are visible to tests.
+  final Map<String, EngagementNudgeModel> _nudgesById = {};
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel model) async {
-    _nudges.add(model);
+    _nudgesById[model.id] = model;
     return Result.success(null);
   }
 
   @override
   Future<Result<List<EngagementNudgeModel>>> getByStudent(String studentId) async {
-    return Result.success(_nudges.where((n) => n.studentId == studentId).toList());
+    return Result.success(
+      _nudgesById.values.where((n) => n.studentId == studentId).toList(),
+    );
   }
 
-  List<EngagementNudgeModel> get storedNudges => _nudges;
+  List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
 }
 
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
+  bool failConsecutiveLow = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -118,6 +135,7 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async {
+    if (failConsecutiveLow) return Result.failure('simulated adherence failure');
     int consecutive = 0;
     for (final m in _records) {
       if (m.adherenceScore < threshold) {
@@ -180,7 +198,32 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 class _FakeSessionRepo extends SessionRepository {
 
   @override
+  Future<Result<List<Session>>> getAll() async => Result.success([]);
+
+  @override
   Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+}
+
+/// Session repo holding fixed sessions and running the REAL
+/// [SessionRepository.getTodayDurationMs] (interval-clipped to the fixed
+/// clock's day) over [getAll], used to regression-test that a still-running
+/// session counts toward the overwork total (#879).
+class _StoredSessionRepo extends SessionRepository {
+  final List<Session> _sessions;
+
+  _StoredSessionRepo(this._sessions, {required DateTime fixedNow})
+      : super(clock: _FixedClock(fixedNow));
+
+  @override
+  Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
+}
+
+/// Session repo stub whose today-duration read always fails, used to
+/// verify the overwork getter propagates the failure.
+class _FailingTodayDurationSessionRepo extends SessionRepository {
+  @override
+  Future<Result<int>> getTodayDurationMs() async =>
+      Result.failure('simulated today duration failure');
 }
 
 /// Session repo stub whose [getTodayDurationMs] returns a fixed today-only
@@ -201,6 +244,9 @@ class _RecordingSessionRepo extends SessionRepository {
   _RecordingSessionRepo(this._sessions);
 
   @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
   Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
 
   @override
@@ -215,6 +261,7 @@ class _RecordingSessionRepo extends SessionRepository {
 class _FakeNotificationService extends NotificationService {
   final List<double> overworkHoursStudied = [];
   final List<String> revisionTopicNames = [];
+  final List<int> revisionDaysSinceLastPractice = [];
   final List<int> planAdjustmentLowDays = [];
   final List<({int id, String title, String body})> mentorMessages = [];
   final List<({int id, String body})> weeklyDigests = [];
@@ -235,6 +282,7 @@ class _FakeNotificationService extends NotificationService {
     required int daysSinceLastPractice,
   }) async {
     revisionTopicNames.add(topicName);
+    revisionDaysSinceLastPractice.add(daysSinceLastPractice);
     return Result.success(null);
   }
 
@@ -356,6 +404,30 @@ class _LessonReminderRecordingNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    lessonReminders.add(
+      (id: id, lessonTitle: lessonTitle, startTime: startTime),
+    );
+    return Result.success(null);
+  }
+}
+
+/// Notification service stub whose lesson reminders are delayed, used to
+/// verify overlapping lesson checks cannot both remind for one lesson:
+/// the delay holds the first check inside `showLessonReminder` while a
+/// second concurrent check runs.
+class _DelayedLessonReminderNotificationService extends NotificationService {
+  final List<({int id, String lessonTitle, DateTime startTime})>
+      lessonReminders = [];
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> showLessonReminder({
+    required int id,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    attempts++;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
     lessonReminders.add(
       (id: id, lessonTitle: lessonTitle, startTime: startTime),
     );
@@ -651,6 +723,81 @@ void main() {
         expect(result.data!.first.hoursStudied, 5.0);
         expect(result.data!.first.hoursStudied, isNot(87.4));
       });
+
+      test('fires when a still-running session has already passed the threshold today', () async {
+        // Regression (#879): at the 21:00 evening check a session running
+        // since 16:00 is persisted with actualDurationMs == 0, so summing
+        // persisted durations contributed 0h and no nudge ever fired.
+        final runningScheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _StoredSessionRepo(
+            [
+              Session(
+                id: 'running-1',
+                studentId: 'test-student',
+                startTime: DateTime(2024, 6, 15, 16, 0),
+                endTime: null,
+                actualDurationMs: 0,
+                status: SessionStatus.inProgress,
+              ),
+            ],
+            fixedNow: DateTime(2024, 6, 15, 21, 0),
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await runningScheduler.getOverworkNudge('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, hasLength(1));
+        expect(result.data!.first.nudgeType, 'overwork');
+        expect(result.data!.first.hoursStudied, closeTo(5.0, 0.01));
+      });
+
+      test('does not fire for a planned lesson today that never started', () async {
+        final plannedScheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _StoredSessionRepo(
+            [
+              Session(
+                id: 'planned-1',
+                studentId: 'test-student',
+                startTime: DateTime(2024, 6, 15, 10, 0),
+                endTime: null,
+                actualDurationMs: 0,
+                status: SessionStatus.planned,
+              ),
+            ],
+            fixedNow: DateTime(2024, 6, 15, 21, 0),
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await plannedScheduler.getOverworkNudge('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, isEmpty);
+      });
     });
 
     group('overwork nudge hours propagation', () {
@@ -902,6 +1049,39 @@ void main() {
         expect(result.isSuccess, true);
         expect(result.data, isEmpty);
       });
+
+      test('two stale topics in one run get distinct ids and both survive '
+          'keyed persistence', () async {
+        // Regression (#722): ids were millisecond + studentId only, so
+        // topics processed in the same millisecond shared an id and the
+        // id-keyed Hive box kept only the last nudge. The keyed fake
+        // mirrors that overwrite, so a collision drops a nudge here too.
+        for (final topicId in ['topic-a', 'topic-b']) {
+          masteryService.topicsNeedingReview.add(MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          ));
+        }
+
+        final result = await scheduler.getRevisionNudges('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, hasLength(2));
+        expect(result.data!.map((n) => n.id).toSet(), hasLength(2));
+
+        for (final nudge in result.data!) {
+          final createResult = await nudgeRepo.create(nudge);
+          expect(createResult.isSuccess, true);
+        }
+        final stored = await nudgeRepo.getByStudent('test-student');
+        expect(stored.data, hasLength(2));
+        expect(
+          stored.data!.map((n) => n.topicId).toSet(),
+          {'topic-a', 'topic-b'},
+        );
+      });
     });
 
     group('getRevisionNudges calendar-day counting', () {
@@ -1061,12 +1241,265 @@ void main() {
       });
     });
 
+    group('getter read failures propagate (#724)', () {
+      EngagementScheduler buildScheduler({
+        SessionRepository? sessionRepository,
+        _FakeMasteryForScheduler? mastery,
+        _FakeAdherenceRepo? adherence,
+        NotificationService? notificationService,
+        _FakeNudgeRepository? repo,
+        Clock? clock,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: mastery ?? masteryService,
+          notificationService: notificationService ?? NotificationService(),
+          nudgeRepository: repo ?? nudgeRepo,
+          adherenceRepository: adherence ?? adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepository ?? _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test('getOverworkNudge returns failure when today-duration read fails', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final result = await buildScheduler(
+          sessionRepository: _FailingTodayDurationSessionRepo(),
+        ).getOverworkNudge('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+        expect(
+          _capturedLogs.where((l) => l.contains('[W]')).any(
+                (l) => l.contains('Failed to get today study duration'),
+              ),
+          isTrue,
+        );
+      });
+
+      test('getRevisionNudges returns failure when topics-needing-review read fails', () async {
+        final failingMastery = _FakeMasteryForScheduler()
+          ..failTopicsNeedingReview = true;
+        final result = await buildScheduler(mastery: failingMastery)
+            .getRevisionNudges('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('getPlanAdjustmentNudge returns failure when adherence read fails', () async {
+        final failingAdherence = _FakeAdherenceRepo()
+          ..failConsecutiveLow = true;
+        final result = await buildScheduler(adherence: failingAdherence)
+            .getPlanAdjustmentNudge('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('no overwork notification is sent when the today-duration read fails', () async {
+        final notif = _FakeNotificationService();
+        final result = await buildScheduler(
+          sessionRepository: _FailingTodayDurationSessionRepo(),
+          notificationService: notif,
+        ).runEveningChecksNow();
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('no revision/plan notifications are sent when their reads fail', () async {
+        final notif = _FakeNotificationService();
+        final failingMastery = _FakeMasteryForScheduler()
+          ..failTopicsNeedingReview = true;
+        final failingAdherence = _FakeAdherenceRepo()
+          ..failConsecutiveLow = true;
+        final result = await buildScheduler(
+          mastery: failingMastery,
+          adherence: failingAdherence,
+          notificationService: notif,
+        ).runMorningChecksNow();
+        expect(result.isSuccess, true);
+        expect(notif.revisionTopicNames, isEmpty);
+        expect(notif.planAdjustmentLowDays, isEmpty);
+      });
+    });
+
+    group('day count carried on the nudge (#727)', () {
+      test('revision day count comes from the computed value, not the message', () async {
+        // Topic id contains digits that a message re-parse could
+        // mistake for the day count in a locale ordering topic first.
+        final clock = _FixedClock(DateTime(2026, 3, 30, 1, 0));
+        masteryService.topicsNeedingReview.add(MasteryState(
+          studentId: 'test-student',
+          topicId: 'module42-topic7',
+          lastAttempt: DateTime(2026, 3, 25, 23, 0),
+          lastUpdated: DateTime(2026, 3, 25, 23, 0),
+        ));
+        final notif = _FakeNotificationService();
+        final dayCountScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: notif,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+
+        final getterResult =
+            await dayCountScheduler.getRevisionNudges('test-student');
+        expect(getterResult.data, hasLength(1));
+        expect(getterResult.data!.first.dayCount, 5);
+        expect(getterResult.data!.first.message, contains('module42'));
+
+        await dayCountScheduler.runMorningChecksNow();
+        expect(notif.revisionDaysSinceLastPractice, [5]);
+        expect(notif.revisionTopicNames, ['module42-topic7']);
+      });
+
+      test('plan-adjustment day count comes from the computed value', () async {
+        for (var i = 0; i < 4; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_daycount_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final result = await scheduler.getPlanAdjustmentNudge('test-student');
+        expect(result.data, hasLength(1));
+        expect(result.data!.first.dayCount, 4);
+      });
+    });
+
+    group('scheduler_last_run marker advances on daily checks (#725)', () {
+      test('daily check advances the marker so next init emits no welcome-back nudge', () async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        final launchDay = DateTime(2026, 3, 23, 9, 0);
+        await box.put('scheduler_last_run', launchDay.toIso8601String());
+        final clock = _MutableClock(DateTime(2026, 3, 30, 9, 0));
+
+        EngagementScheduler build() => EngagementScheduler(
+              tracker: _FakeTracker(),
+              masteryService: _FakeMasteryForScheduler(),
+              notificationService: NotificationService(),
+              nudgeRepository: nudgeRepo,
+              adherenceRepository: _FakeAdherenceRepo(),
+              planOrchestrator: _FakePlanAdherenceOrchestrator(
+                adherenceRepo: _FakeAdherenceRepo(),
+              ),
+              sessionRepository: _FakeSessionRepo(),
+              config: const EngagementSchedulerConfig(
+                checkHour: 9,
+                checkMinute: 0,
+                studentId: 'test-student',
+              ),
+              l10n: lookupAppLocalizations(const Locale('en')),
+              clock: clock,
+            );
+
+        // App stayed open from Mar 23 to Mar 30; the daily check at
+        // Mar 30 must advance the marker to Mar 30.
+        await build().runMorningChecksNow();
+        expect(box.get('scheduler_last_run'),
+            DateTime(2026, 3, 30, 9, 0).toIso8601String());
+
+        // Next launch one day later: only 1 calendar day of absence,
+        // so no welcome-back nudge (previously measured from Mar 23).
+        final relaunchedRepo = _FakeNudgeRepository();
+        clock.current = DateTime(2026, 3, 31, 9, 0);
+        final relaunched = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: relaunchedRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+        final result = await relaunched.init();
+        expect(result.isSuccess, true);
+        expect(
+          relaunchedRepo.storedNudges
+              .where((n) => n.message.contains('Welcome back')),
+          isEmpty,
+        );
+      });
+    });
+
     group('getWeeklyDigest', () {
       test('returns digest string', () async {
         final result = await scheduler.getWeeklyDigest('test-student');
         expect(result.isSuccess, true);
         expect(result.data, contains('Weekly Digest'));
         expect(result.data, contains('questions answered'));
+      });
+
+      EngagementScheduler digestScheduler({
+        required _FakeTracker tracker,
+        _FakeMasteryForScheduler? mastery,
+      }) {
+        return EngagementScheduler(
+          tracker: tracker,
+          masteryService: mastery ?? _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('returns failure when getOverallStats fails instead of an all-zero digest', () async {
+        final result = await digestScheduler(tracker: _FakeTracker()..failStats = true)
+            .getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('returns failure when getBadges fails', () async {
+        final result = await digestScheduler(tracker: _FakeTracker()..failBadges = true)
+            .getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+      });
+
+      test('returns failure when getWeakTopics fails', () async {
+        final result = await digestScheduler(
+          tracker: _FakeTracker(),
+          mastery: _FakeMasteryForScheduler()..failWeakTopics = true,
+        ).getWeeklyDigest('test-student');
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
       });
     });
 
@@ -1086,9 +1519,10 @@ void main() {
         required NotificationService notificationService,
         required Clock clock,
         SettingsBox? settingsBox,
+        StudyProgressTracker? tracker,
       }) {
         return EngagementScheduler(
-          tracker: _FakeTracker(),
+          tracker: tracker ?? _FakeTracker(),
           masteryService: _FakeMasteryForScheduler(),
           notificationService: notificationService,
           nudgeRepository: _FakeNudgeRepository(),
@@ -1196,6 +1630,30 @@ void main() {
         await weeklyScheduler.runDailyChecksNow();
         expect(notif.attempts, 2);
       });
+
+      test('a tracker failure sends no digest, leaves the baseline unchanged, and retries', () async {
+        final failingTracker = _FakeTracker()..failStats = true;
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+          tracker: failingTracker,
+        );
+
+        // Establish the baseline, then come due while stats still fail.
+        await weeklyScheduler.runDailyChecksNow();
+        clock.advance(const Duration(days: 7));
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, isEmpty);
+
+        // Baseline was not advanced, so once the tracker recovers the very
+        // next check delivers the digest instead of waiting another week.
+        failingTracker.failStats = false;
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.weeklyDigests.single.body, contains('questions answered'));
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -1286,6 +1744,57 @@ void main() {
         expect(finalized.completed, false);
         expect(finalized.endTime, isNotNull);
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
+      });
+
+      test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {
+        final plannedMissed = Session(
+          id: 'planned-missed',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.planned,
+        );
+        final orphaned = Session(
+          id: 'orphaned-started',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.inProgress,
+        );
+        final sessionRepo = _RecordingSessionRepo([plannedMissed, orphaned]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        // Only the started orphan is finalized; the planned lesson is not
+        // saved (so it keeps `endTime == null` in storage)…
+        expect(sessionRepo.savedSessions.map((s) => s.id), ['orphaned-started']);
+        expect(sessionRepo.savedSessions.single.status, SessionStatus.cancelled);
+        expect(sessionRepo.savedSessions.single.completed, false);
+
+        // …and therefore still surfaces through the missed-lessons workflow.
+        final planner = PlannerService(sessionRepo: sessionRepo, fixedStudentId: 'test-student');
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), contains('planned-missed'));
+        final surfaced = missed.data!.singleWhere((s) => s.id == 'planned-missed');
+        expect(surfaced.status, SessionStatus.planned);
+        expect(surfaced.endTime, isNull);
       });
 
       test('leaves recent open sessions and already-finished sessions untouched', () async {
@@ -1466,6 +1975,79 @@ void main() {
         await scheduler.runDailyChecksNow();
 
         expect(notif.lessonReminders, isEmpty);
+      });
+
+      test('a rescheduled lesson is reminded again when its new window '
+          'arrives', () async {
+        // Regression (#723): the dedupe key was the bare lesson id and
+        // was never dropped when the lesson left the window, so a
+        // rescheduled lesson was suppressed for the rest of the process.
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-resched'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Repeated ticks inside the same window still notify only once.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Reschedule 2h out (same id, new start): outside the window.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Re-enter the window at the new start: reminded again.
+        final newStart =
+            DateTime.now().add(const Duration(minutes: 20));
+        planner.lessons[0] =
+            planner.lessons.single.copyWith(startTime: newStart);
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
+        expect(notif.lessonReminders.last.startTime, newStart);
+
+        // …and deduped again within the new window.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
+      });
+
+      test('overlapping lesson checks produce one reminder', () async {
+        // Regression (#726): the timer does not await its async callback
+        // and runDailyChecksNow invokes the same check, so two checks
+        // could both pass the dedupe test during the notification await.
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-overlap'));
+        final notif = _DelayedLessonReminderNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await Future.wait([
+          scheduler.runDailyChecksNow(),
+          scheduler.runDailyChecksNow(),
+        ]);
+
+        expect(notif.attempts, 1);
+        expect(notif.lessonReminders, hasLength(1));
+
+        // The in-flight guard clears after completion: a rescheduled
+        // lesson in a fresh window is still checked and reminded.
+        final newStart =
+            DateTime.now().add(const Duration(minutes: 15));
+        planner.lessons[0] =
+            planner.lessons.single.copyWith(startTime: newStart);
+        await scheduler.runDailyChecksNow();
+        expect(notif.attempts, 2);
+        expect(notif.lessonReminders, hasLength(2));
+        expect(notif.lessonReminders.last.startTime, newStart);
       });
 
       test('a completed lesson is never notified', () async {

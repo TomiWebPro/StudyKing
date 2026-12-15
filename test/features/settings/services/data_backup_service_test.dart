@@ -8,7 +8,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
+import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -301,6 +304,68 @@ void main() {
         expect(applied.error, isNull);
         expect(sessions.get(42), '{"id":"session-1","duration":120}');
       });
+
+      test(
+        'round trips mastery improvement metrics (#974 restore regression)',
+        () async {
+          if (!Hive.isAdapterRegistered(31)) {
+            Hive.registerAdapter(MasteryImprovementMetricAdapter());
+          }
+          final metrics = await Hive.openBox<MasteryImprovementMetric>(
+            HiveBoxNames.masteryImprovementMetrics,
+          );
+          final metric = MasteryImprovementMetric(
+            date: DateTime.utc(2025, 1, 15, 12),
+            studentId: 'stu1',
+            topicId: 'topic1',
+            previousAccuracy: 0.5,
+            currentAccuracy: 0.8,
+            accuracyDelta: 0.3,
+            previousMasteryLevel: 0.4,
+            currentMasteryLevel: 0.7,
+            previousLevel: MasteryLevel.browsing,
+            currentLevel: MasteryLevel.proficient,
+            metadata: {'source': 'backup'},
+          );
+          await metrics.put('m1', metric);
+
+          final data = service.collectAllBoxData();
+          expect(data[HiveBoxNames.masteryImprovementMetrics], hasLength(1));
+
+          final exported = await service.exportAllData(boxData: data);
+          expect(exported.isSuccess, isTrue);
+          await metrics.clear();
+          final restored = await service.restoreData(exported.data!);
+          expect(restored.isSuccess, isTrue);
+          // Mirrors SettingsScreen._deserializeRecord: previously this
+          // returned the raw Map, which the typed box rejected in
+          // applyRestore ('Invalid backup record in ...').
+          final applied = await service.applyRestore(
+            restored.data!,
+            merge: false,
+            deserialize: (boxName, record) =>
+                boxName == HiveBoxNames.masteryImprovementMetrics
+                ? MasteryImprovementMetric.fromJson(record)
+                : record,
+          );
+
+          expect(applied.error, isNull);
+          final restoredMetric = metrics.get('m1');
+          expect(restoredMetric, isA<MasteryImprovementMetric>());
+          expect(restoredMetric!.studentId, 'stu1');
+          expect(restoredMetric.topicId, 'topic1');
+          expect(restoredMetric.previousAccuracy, 0.5);
+          expect(restoredMetric.currentAccuracy, 0.8);
+          expect(restoredMetric.previousLevel, MasteryLevel.browsing);
+          expect(restoredMetric.currentLevel, MasteryLevel.proficient);
+          expect(restoredMetric.leveledUp, isTrue);
+          expect(restoredMetric.metadata, {'source': 'backup'});
+          expect(
+            restoredMetric.date.millisecondsSinceEpoch,
+            metric.date.millisecondsSinceEpoch,
+          );
+        },
+      );
 
       test('round trips DateTime values without turning them into strings', () async {
         final box = await Hive.openBox(HiveBoxNames.dashboardLayoutPrefs);

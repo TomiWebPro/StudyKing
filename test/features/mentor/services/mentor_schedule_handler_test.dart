@@ -51,6 +51,7 @@ class _FakePlannerService extends PlannerService {
   bool _scheduleResult = true;
   int scheduleCallCount = 0;
   String? lastScheduledTopicTitle;
+  int? lastScheduledDurationMinutes;
 
   _FakePlannerService() : super(fixedStudentId: 'test-student');
 
@@ -83,6 +84,7 @@ class _FakePlannerService extends PlannerService {
   }) async {
     scheduleCallCount++;
     lastScheduledTopicTitle = topicTitle;
+    lastScheduledDurationMinutes = durationMinutes;
     return Result.success(_scheduleResult);
   }
 }
@@ -196,6 +198,26 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('scheduled'));
         expect(planner.scheduleCallCount, equals(1));
+      });
+
+      test('books exactly the confirmed proposal duration', () async {
+        // The confirmation dialog clamps out-of-range proposals onto
+        // its 5-180 slider grid before popping; whatever duration it
+        // confirms must be the duration booked here, unchanged.
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        planner.setScheduleResult(true);
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+          durationMinutes: 180,
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isSuccess, isTrue);
+        expect(planner.lastScheduledDurationMinutes, equals(180));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {
