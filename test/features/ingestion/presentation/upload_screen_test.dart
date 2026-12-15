@@ -1097,6 +1097,67 @@ void main() {
         }
       });
 
+      testWidgets('View queue snackbar action scrolls queue into view',
+          (tester) async {
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(2);
+
+        try {
+          await tester.pumpWidget(_buildWidgetWithBulkService(
+            bulkService: bulkService,
+          ));
+          await tester.pump();
+
+          await tester.enterText(find.byType(TextField).first, 'Bulk Notes');
+          await tester.pump();
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pump();
+          await tester.pumpAndSettle();
+
+          expect(find.text('View Queue'), findsOneWidget);
+          expect(find.text('Background Queue'), findsOneWidget);
+
+          // Scroll back to the top so the queue starts off-screen.
+          final scrollable = tester.state<ScrollableState>(
+            find.byType(Scrollable).first,
+          );
+          scrollable.position.jumpTo(0);
+          await tester.pump();
+          final viewportHeight =
+              tester.getSize(find.byType(Scaffold)).height;
+          expect(
+            tester.getCenter(find.text('Background Queue')).dy,
+            greaterThan(viewportHeight),
+            reason: 'queue should start below the viewport',
+          );
+
+          await tester.tap(find.text('View Queue'));
+          await tester.pumpAndSettle();
+
+          final centerDy =
+              tester.getCenter(find.text('Background Queue')).dy;
+          expect(centerDy, greaterThanOrEqualTo(0));
+          expect(centerDy, lessThanOrEqualTo(viewportHeight));
+          expect(scrollable.position.pixels, greaterThan(0));
+          expect(tester.takeException(), isNull);
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+
       testWidgets('bulk upload clears the form after enqueueing',
           (tester) async {
         final bulkService = BulkIngestionService(
