@@ -128,14 +128,6 @@ class TranscriptionExtractor {
       );
     }
     try {
-      final file = File(filePath);
-      if (!file.existsSync()) {
-        return const TranscriptionResult(
-          text: '',
-          extractionMethod: 'file_not_found',
-        );
-      }
-
       if (_asrEngine != null && _asrEngine.isAvailable) {
         final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
         if (asrResult.text.isNotEmpty) {
@@ -144,15 +136,28 @@ class TranscriptionExtractor {
         _logger.w('ASR returned empty result for $filePath, falling back to LLM');
       }
 
+      // No LLM configured: the outcome is file_no_llm regardless of the
+      // file, so return before touching it — reading/base64-encoding a
+      // large recording would be wasted work, and a read error would
+      // dishonestly mask this as file_read_error.
+      if (_llmService == null) {
+        return const TranscriptionResult(
+          text: '',
+          extractionMethod: 'file_no_llm',
+        );
+      }
+
+      final file = File(filePath);
+      if (!file.existsSync()) {
+        return const TranscriptionResult(
+          text: '',
+          extractionMethod: 'file_not_found',
+        );
+      }
+
       final bytes = await file.readAsBytes();
       final base64Str = base64Encode(bytes);
-      if (_llmService != null) {
-        return await _transcribeWithLlm(base64Str);
-      }
-      return const TranscriptionResult(
-        text: '',
-        extractionMethod: 'file_no_llm',
-      );
+      return await _transcribeWithLlm(base64Str);
     } catch (e) {
       _logger.w('Failed to read audio/video file', e);
       return const TranscriptionResult(

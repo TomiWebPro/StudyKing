@@ -146,7 +146,7 @@ class DocumentExtractor {
     return ExtractionResult(
       text: truncatedText,
       extractionMethod: result.extractionMethod,
-      pageCount: cappedChunks.isNotEmpty ? cappedChunks.length : result.pageCount,
+      pageCount: result.pageCount,
       ocrConfidence: result.ocrConfidence,
       transcriptionConfidence: result.transcriptionConfidence,
       durationSeconds: result.durationSeconds,
@@ -643,9 +643,10 @@ class DocumentExtractor {
   }
 
   List<SourceChunk> _chunkContent(String text) {
+    if (text.trim().isEmpty) return [];
+
     final chunks = <SourceChunk>[];
     final paragraphs = text.split(RegExp(r'\n\s*\n'));
-    if (paragraphs.length <= 1) return [];
 
     for (var i = 0; i < paragraphs.length; i++) {
       final para = paragraphs[i].trim();
@@ -656,6 +657,16 @@ class DocumentExtractor {
         text: para,
         heading: heading,
       ));
+    }
+
+    // Enforce the per-chunk ceiling and never yield zero chunks for
+    // non-empty text (#1083): a single-paragraph office document (DOCX/
+    // PPTX/XLSX/ODT emit single newlines) or any oversized paragraph must
+    // fall back to _splitFallbackText, which packs/slices to
+    // maxCharsPerChunk.
+    if (chunks.isEmpty ||
+        chunks.any((c) => c.text.length > maxCharsPerChunk)) {
+      return _splitFallbackText(text);
     }
     return chunks;
   }
@@ -706,7 +717,7 @@ class DocumentExtractor {
   /// DOM parser. This is a Readability-style two-pass extraction: non-content
   /// subtrees (script/style/nav/aside/footer/...) are removed, the most text-
   /// dense block is selected as the main content, and its text is rendered with
-  /// short/empty lines dropped. Falls back to naive tag-stripping if parsing
+  /// empty lines dropped. Falls back to naive tag-stripping if parsing
   /// fails.
   static String stripHtmlToText(String html) {
     try {
@@ -850,7 +861,7 @@ class DocumentExtractor {
     final lines = blocks
         .expand((b) => b.split(RegExp(r'\s*\n\s*')))
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && l.length >= 20)
+        .where((l) => l.isNotEmpty)
         .toList();
     return lines.join('\n\n');
   }
@@ -908,7 +919,7 @@ class DocumentExtractor {
     final lines = result
         .split('\n')
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && l.length > 20)
+        .where((l) => l.isNotEmpty)
         .toList();
     return lines.join('\n\n');
   }
@@ -951,14 +962,7 @@ class DocumentExtractor {
 
     final body = document.findAllElements('w:body').firstOrNull;
     if (body != null) {
-      for (final child in body.childElements) {
-        final localName = child.name.local;
-        if (localName == 'p') {
-          _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
-        } else if (localName == 'tbl') {
-          buffer.writeln(_extractDocxTable(child));
-        }
-      }
+      _walkDocxBody(body, archive, buffer, footnoteBuffer, figures);
     }
 
     final footnotes = _extractDocxFootnotes(archive);
@@ -970,6 +974,78 @@ class DocumentExtractor {
     }
 
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
+  }
+
+  /// DOCX body wrappers whose content is still body content: content
+  /// controls (`sdt`/`sdtContent`), tracked insertions (`ins`), and
+  /// `smartTag`/`customXml` ranges. Paragraphs and tables nested inside
+  /// them must be extracted in document order instead of being skipped.
+  static const _docxBodyWrappers = {
+    'sdt',
+    'sdtContent',
+    'ins',
+    'smartTag',
+    'customXml',
+  };
+
+  void _walkDocxBody(
+    XmlElement parent,
+    Archive archive,
+    StringBuffer buffer,
+    StringBuffer footnoteBuffer,
+    List<SourceFigure> figures,
+  ) {
+    for (final child in parent.childElements) {
+      final localName = child.name.local;
+      if (localName == 'p') {
+        _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
+      } else if (localName == 'tbl') {
+        // Table-cell paragraphs are rendered by _extractDocxTable only,
+        // so they are not visited again here (no duplication).
+        buffer.writeln(_extractDocxTable(child));
+      } else if (_docxBodyWrappers.contains(localName)) {
+        _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+      }
+    }
+  }
+
+  /// Walks a DOCX paragraph in document order: `w:t` text verbatim,
+  /// `w:tab` -> tab, `w:br`/`w:cr` -> newline, `w:noBreakHyphen` -> `-`.
+  /// Tracked deletions (`w:del`/`w:delText`) are skipped; insertions are
+  /// kept because their runs are ordinary children of the walk.
+  static String _docxParagraphText(XmlElement paragraph) {
+    final buffer = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 't':
+          buffer.write(node.innerText);
+          return;
+        case 'tab':
+          buffer.write('\t');
+          return;
+        case 'br':
+        case 'cr':
+          buffer.write('\n');
+          return;
+        case 'noBreakHyphen':
+          buffer.write('-');
+          return;
+        case 'del':
+        case 'delText':
+          return;
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final node in paragraph.nodes) {
+      writeNode(node);
+    }
+    return buffer.toString();
   }
 
   void _extractDocxParagraph(
@@ -984,9 +1060,7 @@ class DocumentExtractor {
         paragraph.findAllElements('wp:inline').isNotEmpty ||
         paragraph.findAllElements('wp:anchor').isNotEmpty;
 
-    for (final text in paragraph.findAllElements('w:t')) {
-      buffer.write(text.innerText);
-    }
+    buffer.write(_docxParagraphText(paragraph));
 
     if (hasFootnoteRef) {
       for (final ref in paragraph.findAllElements('w:footnoteReference')) {
@@ -1024,9 +1098,7 @@ class DocumentExtractor {
       for (final cell in row.findAllElements('w:tc')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('w:p')) {
-          for (final text in paragraph.findAllElements('w:t')) {
-            cellText.write(text.innerText);
-          }
+          cellText.write(_docxParagraphText(paragraph));
         }
         cells.add(cellText.toString());
       }
@@ -1094,8 +1166,13 @@ class DocumentExtractor {
         if (id == null || id < 1) continue;
 
         final text = StringBuffer();
-        for (final t in fn.findAllElements('w:t')) {
-          text.write(t.innerText);
+        for (final paragraph in fn.findAllElements('w:p')) {
+          text.write(_docxParagraphText(paragraph));
+        }
+        if (text.isEmpty) {
+          for (final t in fn.findAllElements('w:t')) {
+            text.write(t.innerText);
+          }
         }
         if (text.isNotEmpty) {
           footnotes[id] = text.toString();
@@ -1105,6 +1182,49 @@ class DocumentExtractor {
       _logger.w('Failed to extract DOCX footnotes: $e');
     }
     return footnotes;
+  }
+
+  /// Normalizes a ZIP entry path: drops empty and `.` segments and
+  /// resolves `..` segments without escaping above the archive root.
+  static String _normalizeZipPath(String path) {
+    final segments = <String>[];
+    for (final segment in path.split('/')) {
+      if (segment.isEmpty || segment == '.') continue;
+      if (segment == '..') {
+        if (segments.isNotEmpty) segments.removeLast();
+        continue;
+      }
+      segments.add(segment);
+    }
+    return segments.join('/');
+  }
+
+  /// Resolves an EPUB URI reference [href] against [opfDir] to a ZIP entry
+  /// name (#820): strips any fragment/query, percent-decodes, treats a
+  /// leading `/` as archive-root-relative, and normalizes `.`/`..`.
+  /// ZIP entries store literal names (e.g. `Chapter 1.xhtml`), so the
+  /// verbatim-concatenation lookup previously missed `Chapter%201.xhtml`,
+  /// `./chapter1.xhtml`, `../Text/chapter1.xhtml` and
+  /// `chapter1.xhtml#section` and silently dropped those chapters.
+  static String _resolveEpubHref(String opfDir, String href) {
+    var ref = href.trim();
+    final hashIndex = ref.indexOf('#');
+    if (hashIndex >= 0) ref = ref.substring(0, hashIndex);
+    final queryIndex = ref.indexOf('?');
+    if (queryIndex >= 0) ref = ref.substring(0, queryIndex);
+
+    String decoded;
+    try {
+      decoded = Uri.decodeComponent(ref);
+    } catch (e) {
+      _logger.w('EPUB href has invalid percent-encoding ($href): $e');
+      decoded = ref;
+    }
+
+    if (decoded.startsWith('/')) {
+      return _normalizeZipPath(decoded);
+    }
+    return _normalizeZipPath('$opfDir$decoded');
   }
 
   (String, List<SourceFigure>) _extractEpub(Archive archive) {
@@ -1130,7 +1250,7 @@ class DocumentExtractor {
         orElse: () => ArchiveFile('', 0, 0),
       );
       if (file.size == 0) return '';
-      return utf8.decode(file.content);
+      return utf8.decode(file.content, allowMalformed: true);
     }
 
     try {
@@ -1141,7 +1261,11 @@ class DocumentExtractor {
       final rootfile = container.findAllElements('rootfile').firstOrNull;
       if (rootfile == null) return ('', const []);
 
-      final opfPath = rootfile.getAttribute('full-path') ?? '';
+      final opfPathRaw = rootfile.getAttribute('full-path') ?? '';
+      if (opfPathRaw.isEmpty) return ('', const []);
+      // The OPF path is a URI reference too; resolve it the same way so a
+      // percent-encoded or `./`-prefixed full-path still matches its entry.
+      final opfPath = _resolveEpubHref('', opfPathRaw);
       if (opfPath.isEmpty) return ('', const []);
 
       final opfContent = readFileContent(archive, opfPath);
@@ -1169,14 +1293,36 @@ class DocumentExtractor {
       final buffer = StringBuffer();
       for (final ref in spineItemRefs) {
         final href = manifestItems[ref];
-        if (href == null) continue;
-
-        final fullPath = opfDir.isNotEmpty ? '$opfDir$href' : href;
-        final content = readFileContent(archive, fullPath);
-        if (content.isNotEmpty &&
-            (content.contains('<html') || content.contains('<!DOCTYPE html'))) {
-          buffer.writeln(stripHtmlTags(content));
+        if (href == null) {
+          _logger.w(
+            'EPUB spine itemref "$ref" has no manifest entry; skipping it',
+          );
+          continue;
         }
+
+        final fullPath = _resolveEpubHref(opfDir, href);
+        final content = readFileContent(archive, fullPath);
+        if (content.isEmpty) {
+          _logger.w(
+            'EPUB spine item "$ref" (href "$href") resolved to '
+            '"$fullPath" which is missing or empty in the archive; '
+            'skipping it',
+          );
+          continue;
+        }
+        // XHTML chapters usually carry an <html> root, but spine fragments
+        // without one are still text content: strip tags when markup is
+        // present and keep the raw text otherwise instead of dropping it.
+        final stripped =
+            content.contains('<') ? stripHtmlTags(content) : content.trim();
+        if (stripped.isEmpty) {
+          _logger.w(
+            'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
+            'contains no readable text; skipping it',
+          );
+          continue;
+        }
+        buffer.writeln(stripped);
       }
 
       return (buffer.toString().trim(), const []);
@@ -1376,13 +1522,41 @@ class DocumentExtractor {
       final buffer = StringBuffer();
       final figures = <SourceFigure>[];
 
-      for (final paragraph in document.findAllElements('text:p')) {
-        _extractOdtParagraph(archive, paragraph, buffer, figures);
+      // Walk the body in document order emitting paragraphs, headings
+      // (#819: ODF stores headings as <text:h>, not <text:p>) and tables
+      // where they occur. Tables are terminal here: their cell paragraphs
+      // are rendered once by _extractOdtTable (figures inside them are
+      // still collected), so cell text is never duplicated.
+      final body = document.findAllElements('office:text').firstOrNull;
+      final root = body ?? document.rootElement;
+
+      void walkOdtBody(XmlElement element) {
+        for (final child in element.childElements) {
+          final qualified = child.name.qualified;
+          if (qualified == 'table:table') {
+            for (final paragraph in child.findAllElements('text:p')) {
+              _collectOdtParagraphFigures(archive, paragraph, figures);
+            }
+            final tableText = _extractOdtTable(child);
+            if (tableText.isNotEmpty) buffer.writeln(tableText);
+          } else if (qualified == 'text:h') {
+            _extractOdtHeading(archive, child, buffer, figures);
+          } else if (qualified == 'text:p') {
+            // Defensive: a paragraph reached here outside a table (tables
+            // are terminal above) is body content; one inside a table cell
+            // would only be collected for figures.
+            if (_isInsideOdtTableCell(child)) {
+              _collectOdtParagraphFigures(archive, child, figures);
+            } else {
+              _extractOdtParagraph(archive, child, buffer, figures);
+            }
+          } else {
+            walkOdtBody(child);
+          }
+        }
       }
 
-      for (final table in document.findAllElements('table:table')) {
-        buffer.writeln(_extractOdtTable(table));
-      }
+      walkOdtBody(root);
 
       return (stripImagePlaceholders(buffer.toString().trim()), figures);
     } catch (e) {
@@ -1391,36 +1565,91 @@ class DocumentExtractor {
     }
   }
 
+  static bool _isInsideOdtTableCell(XmlElement element) {
+    XmlNode? current = element.parent;
+    while (current != null) {
+      if (current is XmlElement && current.name.local == 'table-cell') {
+        return true;
+      }
+      current = current.parent;
+    }
+    return false;
+  }
+
+  /// Walks [paragraph]'s nodes in document order, writing bare text nodes
+  /// verbatim and recursing into inline elements (`span`, `a`, …) so plain
+  /// text and link text are not dropped. `text:s`/`text:tab`/
+  /// `text:line-break` map to space/tab/newline.
+  static String _odtParagraphText(XmlElement paragraph) {
+    final buffer = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is XmlText) {
+        buffer.write(node.value);
+        return;
+      }
+      if (node is XmlElement) {
+        switch (node.name.local) {
+          case 'tab':
+            buffer.write('\t');
+            return;
+          case 'line-break':
+            buffer.writeln();
+            return;
+          case 's':
+            final count =
+                int.tryParse(node.getAttribute('text:c') ?? '') ?? 1;
+            buffer.write(' ' * (count > 0 ? count : 1));
+            return;
+          default:
+            for (final child in node.nodes) {
+              writeNode(child);
+            }
+        }
+      }
+    }
+
+    for (final node in paragraph.nodes) {
+      writeNode(node);
+    }
+    return buffer.toString();
+  }
+
   void _extractOdtParagraph(
     Archive archive,
     XmlElement paragraph,
     StringBuffer buffer,
     List<SourceFigure> figures,
   ) {
-    final hasChildElements = paragraph.childElements.isNotEmpty;
+    buffer.write(_odtParagraphText(paragraph));
+    _collectOdtParagraphFigures(archive, paragraph, figures);
+    buffer.writeln();
+  }
 
-    if (hasChildElements) {
-      for (final child in paragraph.childElements) {
-        final localName = child.name.local;
-        if (localName == 'span') {
-          buffer.write(child.innerText);
-        } else if (localName == 's') {
-          final textContent = child.innerText;
-          if (textContent.isNotEmpty) {
-            buffer.write(textContent);
-          } else {
-            buffer.write(' ');
-          }
-        } else if (localName == 'tab') {
-          buffer.write('\t');
-        } else if (localName == 'line-break') {
-          buffer.writeln();
-        }
-      }
-    } else {
-      buffer.write(paragraph.innerText);
-    }
+  /// Emits an ODT heading (`text:h`) as a markdown heading preserving its
+  /// outline level (`text:outline-level`, clamped to 1–6) (#819). Inline
+  /// content is walked exactly like paragraph text, and embedded figures
+  /// are collected the same way.
+  void _extractOdtHeading(
+    Archive archive,
+    XmlElement heading,
+    StringBuffer buffer,
+    List<SourceFigure> figures,
+  ) {
+    final text = _odtParagraphText(heading).trim();
+    _collectOdtParagraphFigures(archive, heading, figures);
+    if (text.isEmpty) return;
+    final level =
+        int.tryParse(heading.getAttribute('text:outline-level') ?? '') ?? 1;
+    final clamped = level.clamp(1, 6);
+    buffer.writeln('${'#' * clamped} $text');
+  }
 
+  void _collectOdtParagraphFigures(
+    Archive archive,
+    XmlElement paragraph,
+    List<SourceFigure> figures,
+  ) {
     for (final image in paragraph.findAllElements('draw:image')) {
       final href = image.getAttribute('xlink:href') ?? '';
       if (href.isNotEmpty && !href.startsWith('data:')) {
@@ -1442,8 +1671,6 @@ class DocumentExtractor {
         }
       }
     }
-
-    buffer.writeln();
   }
 
   String _extractOdtTable(XmlElement table) {
@@ -1453,9 +1680,7 @@ class DocumentExtractor {
       for (final cell in row.findAllElements('table:table-cell')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
-          for (final text in paragraph.findAllElements('text:span')) {
-            cellText.write(text.innerText);
-          }
+          cellText.write(_odtParagraphText(paragraph));
         }
         final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {

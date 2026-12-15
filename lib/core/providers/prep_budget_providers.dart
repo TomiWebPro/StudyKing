@@ -12,10 +12,12 @@ class PreparationGateState {
   final bool Function(String subjectId) isPrepEnabledForSubject;
 
   const PreparationGateState({
-    this.isPrepEnabledForSubject = _alwaysEnabled,
+    this.isPrepEnabledForSubject = _alwaysDisabled,
   });
 
-  static bool _alwaysEnabled(_) => true;
+  /// Fail-closed default: before any budget has been pushed into the gate,
+  /// no subject is prep-enabled (issue #1068).
+  static bool _alwaysDisabled(_) => false;
 
   PreparationGateState copyWith({
     bool Function(String subjectId)? isPrepEnabledForSubject,
@@ -40,20 +42,55 @@ final prepBudgetRepositoryProvider = Provider<PrepBudgetRepository>((ref) {
 /// restarts (vision Next-Term §4.2).
 final prepBudgetSettingsProvider =
     StateNotifierProvider<PrepBudgetSettingsController, PrepBudget>((ref) {
-  return PrepBudgetSettingsController(ref.watch(prepBudgetRepositoryProvider));
+  return PrepBudgetSettingsController(
+    ref.watch(prepBudgetRepositoryProvider),
+    onLoadErrorChanged: (error) =>
+        ref.read(prepBudgetLoadErrorProvider.notifier).state = error,
+  );
 });
+
+/// Error from the most recent attempt to load the persisted prep budget, or
+/// null when the last load succeeded (or has not run yet). Watched by the
+/// Settings surface so a failed load is shown — with a retry — instead of
+/// silently presenting permissive defaults (issue #1068).
+final prepBudgetLoadErrorProvider = StateProvider<String?>((ref) => null);
 
 class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   static final Logger _logger = const Logger('PrepBudgetSettingsController');
   final PrepBudgetRepository _repository;
+  final void Function(String? error)? _onLoadErrorChanged;
   bool _initialized = false;
+
+  /// Error from the most recent failed load/init, or null when the last
+  /// load succeeded. Exposed so the Settings UI (and tests) can surface the
+  /// failure and offer [reload] instead of presenting permissive defaults.
+  String? loadError;
+
   // Reactive preparation gate wired so IdleExecutor can always see fresh
   // budget predicates (subject-opt-in in particular must reflect the loaded
   // budget, not the construction-time default).
   PreparationGate? preparationGate;
 
-  PrepBudgetSettingsController(this._repository) : super(PrepBudget.defaults) {
+  /// Starts fail-closed ([PrepBudget.denyAll]): until a persisted budget
+  /// loads successfully, preparation stays off rather than briefly (or, on
+  /// a load failure, permanently) showing the permissive defaults.
+  PrepBudgetSettingsController(
+    this._repository, {
+    void Function(String? error)? onLoadErrorChanged,
+  })  : _onLoadErrorChanged = onLoadErrorChanged,
+        super(PrepBudget.denyAll) {
     _load();
+  }
+
+  void _setLoadError(String? error) {
+    loadError = error;
+    _onLoadErrorChanged?.call(error);
+  }
+
+  /// Retries loading the persisted budget (Settings "Retry" affordance).
+  Future<void> reload() async {
+    _initialized = false;
+    await _load();
   }
 
   Future<void> _load() async {
@@ -62,17 +99,32 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     final initResult = await _repository.init();
     if (!mounted) return;
     if (initResult.isFailure) {
-      _logger.w('Prep budget repository init failed: ${initResult.error}');
+      final error = initResult.error ?? 'Failed to open prep budget storage';
+      _logger.w('Prep budget repository init failed: $error');
+      _failLoad(error);
+      return;
     }
     final result = _repository.load();
     if (result.isSuccess && result.data != null) {
+      _setLoadError(null);
       state = result.data!;
       // Notify the reactive preparation gate so IdleExecutor's subject-opt-in
       // predicate reflects the loaded budget instead of stale defaults.
       preparationGate?.onBudgetChanged(result.data!);
     } else {
       _logger.w('Failed to load prep budget: ${result.error}');
+      _failLoad(result.error ?? 'Failed to load prep budget');
     }
+  }
+
+  /// Keeps the last-known (initially deny-all) budget and the preparation
+  /// gate untouched — never restoring permissive defaults — while exposing
+  /// [loadError] for the UI to surface. Reassigning a copy of the current
+  /// state guarantees watchers rebuild to read the new error even when the
+  /// controller was constructed without an error callback.
+  void _failLoad(String error) {
+    _setLoadError(error);
+    state = state.copyWith();
   }
 
   /// Toggles the "Prepare while I'm away" master switch.
@@ -114,6 +166,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
       quietHoursStart: startHour?.clamp(0, 23),
       quietHoursEnd: endHour?.clamp(0, 23),
       disabledSubjects: Set<String>.of(state.disabledSubjects),
+      window: state.window,
     );
     state = updated;
     final result = await _repository.save(updated);
@@ -186,8 +239,12 @@ class PreparationGate extends StateNotifier<PreparationGateState> {
     // QuietHours / system-load gates are still injected by callers at
     // IdleExecutor construction time — only the subject-opt-in predicate
     // is driven here because it depends directly on the loaded budget.
+    // The master switch is part of the predicate: with preparation off
+    // (including the fail-closed deny-all state) every subject is denied,
+    // so the gate never reports prep enabled from permissive defaults.
     state = PreparationGateState(
-      isPrepEnabledForSubject: budget.isPrepEnabledForSubject,
+      isPrepEnabledForSubject: (subjectId) =>
+          budget.enabled && budget.isPrepEnabledForSubject(subjectId),
     );
     _logger.d(
       'Preparation gate updated: enabled=${budget.enabled}, '

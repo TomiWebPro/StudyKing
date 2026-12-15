@@ -108,17 +108,24 @@ class ModelListingService {
         _httpClient = httpClient ?? http.Client(),
         _provider = provider;
 
-  Uri get _openRouterBaseUrl => ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl;
-
-  String get _effectiveBaseUrl {
-    if (_baseUrl.isNotEmpty) return _baseUrl;
-    switch (_provider ?? LlmProvider.openRouter) {
+  /// The single base URL used for both validation and the actual request
+  /// for [activeProvider]: an explicitly configured [_baseUrl] (gateway /
+  /// proxy) when present, otherwise the default host for the *active*
+  /// provider. Resolving from the active provider (not the constructor
+  /// [_provider]) means an explicit `fetchAvailableModels(provider: X)`
+  /// override validates and queries X's host.
+  String _requestBaseUrl(LlmProvider activeProvider) {
+    final configured = _baseUrl.trim();
+    if (configured.isNotEmpty) {
+      return configured.replaceFirst(RegExp(r'/+$'), '');
+    }
+    switch (activeProvider) {
       case LlmProvider.ollama:
         return ApiConfig.ollamaDefaultUrl;
       case LlmProvider.openAI:
         return ApiConfig.openAIDefaultUrl;
       case LlmProvider.openRouter:
-        return _openRouterBaseUrl.toString().replaceAll('/v1', '');
+        return ApiConfig.openRouterBaseUrlString;
       case LlmProvider.custom:
         // No safe default exists for a custom endpoint: returning another
         // provider's host here would send the custom provider's key there.
@@ -135,19 +142,22 @@ class ModelListingService {
     if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
       return Result.failure('Base URL required for custom provider');
     }
+    // Resolve once so the URL validated by the guard below is exactly the
+    // URL every _fetch*Models path requests.
+    final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
-      if(!isAllowedEndpoint(_effectiveBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
+      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
       switch (activeProvider) {
         case LlmProvider.ollama:
-          return Result.success(await _fetchOllamaModels());
+          return Result.success(await _fetchOllamaModels(requestBaseUrl));
         case LlmProvider.openAI:
-          return Result.success(await _fetchOpenAIModels());
+          return Result.success(await _fetchOpenAIModels(requestBaseUrl));
         case LlmProvider.openRouter:
-          return Result.success(await _fetchOpenRouterModels());
+          return Result.success(await _fetchOpenRouterModels(requestBaseUrl));
         case LlmProvider.custom:
-          return Result.success(await _fetchOpenAIModels());
+          return Result.success(await _fetchOpenAIModels(requestBaseUrl));
       }
     } catch (e) {
       _logger.w('Error fetching models', e);
@@ -155,9 +165,9 @@ class ModelListingService {
     }
   }
 
-  Future<List<AiModel>> _fetchOpenRouterModels() async {
+  Future<List<AiModel>> _fetchOpenRouterModels(String requestBaseUrl) async {
     final response = await _httpClient.get(
-      Uri.parse('$_openRouterBaseUrl/models'),
+      Uri.parse('$requestBaseUrl/models'),
       headers: {
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
         'HTTP-Referer': BuildConfig.appName,
@@ -174,9 +184,9 @@ class ModelListingService {
     }
   }
 
-  Future<List<AiModel>> _fetchOllamaModels() async {
+  Future<List<AiModel>> _fetchOllamaModels(String requestBaseUrl) async {
     final response = await _httpClient.get(
-      Uri.parse('$_effectiveBaseUrl/api/tags'),
+      Uri.parse('$requestBaseUrl/api/tags'),
     );
 
     if (response.statusCode == 200) {
@@ -189,9 +199,9 @@ class ModelListingService {
     }
   }
 
-  Future<List<AiModel>> _fetchOpenAIModels() async {
+  Future<List<AiModel>> _fetchOpenAIModels(String requestBaseUrl) async {
     final response = await _httpClient.get(
-      Uri.parse('$_effectiveBaseUrl/models'),
+      Uri.parse('$requestBaseUrl/models'),
       headers: {
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
       },

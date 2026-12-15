@@ -34,6 +34,31 @@ void main() {
       // Without Hive init, it will return null
       expect(store.recallFact('student-1', 'preferred_style'), isNull);
     });
+
+    test('writes before init fail loudly instead of vanishing', () async {
+      // Reproduces issue #384: writes used to be silent `_box?.put` no-ops.
+      final store = AgentMemoryStore();
+      expect(store.isInitialized, isFalse);
+
+      final factResult =
+          await store.rememberFact('student-1', 'key', 'value');
+      expect(factResult.isFailure, isTrue);
+
+      final summaryResult = await store.storeSessionSummary(
+          'student-1', 'session-1', 'summary');
+      expect(summaryResult.isFailure, isTrue);
+
+      final profileResult =
+          await store.storeStudentProfile('student-1', {'a': 1});
+      expect(profileResult.isFailure, isTrue);
+
+      final clearResult = await store.clearStudentMemory('student-1');
+      expect(clearResult.isFailure, isTrue);
+
+      // Nothing was persisted behind the caller's back.
+      expect(store.recallFact('student-1', 'key'), isNull);
+      expect(store.getSessionSummary('student-1', 'session-1'), isNull);
+    });
   });
 
   group('AgentMemoryStore session list encoding (Hive-backed)', () {

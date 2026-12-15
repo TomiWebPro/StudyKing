@@ -131,7 +131,9 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
         return Result.failure('Question_bank_not_open');
       }
       final questions = box.values.toList();
-      final filtered = questions.where((q) => q.markscheme != null).toList();
+      final filtered = questions
+          .where((q) => q.subjectId == subjectId && q.markscheme != null)
+          .toList();
 
       if (filtered.isEmpty) {
         return Result.failure(

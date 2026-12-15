@@ -590,6 +590,36 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
+      test('returns only markschemes for the requested subject', () async {
+        final ms = createTestMarkscheme();
+        await repository.create(
+          createTestQuestion(id: 'q1', subjectId: 's1', markscheme: ms),
+        );
+        await repository.create(
+          createTestQuestion(id: 'q2', subjectId: 's2', markscheme: ms),
+        );
+        final result = await repository.getQuestionsWithMarkschemes('s1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.length, 1);
+        expect(result.data?.first.question.subjectId, 's1');
+        expect(result.data?.first.question.id, 'q1');
+      });
+
+      test(
+          'returns No_markscheme_for_subject when requested subject has none '
+          'but another subject does', () async {
+        final ms = createTestMarkscheme();
+        await repository.create(
+          createTestQuestion(id: 'q1', subjectId: 's1'),
+        );
+        await repository.create(
+          createTestQuestion(id: 'q2', subjectId: 's2', markscheme: ms),
+        );
+        final result = await repository.getQuestionsWithMarkschemes('s1');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('No_markscheme_for_subject'));
+      });
+
       test('returns failure when box is not open', () async {
         final repo = QuestionRepository();
         repo.attachBox(_UnopenableBox());
