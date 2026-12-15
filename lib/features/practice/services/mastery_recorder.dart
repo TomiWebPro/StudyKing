@@ -212,17 +212,20 @@ class MasteryRecorder {
         return Result.failure(attemptResult.error);
       }
 
-      final masteryResult = await _masteryGraphService.recordAttempt(
+      // Topic mastery only: the question-level QuestionMasteryState is updated
+      // exactly once below (with the SM-2 nextReview). Calling the combined
+      // recordAttempt here would increment the same question state a second
+      // time (issue #182).
+      final masteryResult = await _masteryGraphService.recordTopicAttempt(
         studentId: studentId,
         topicId: topicId,
-        questionId: questionId,
         isCorrect: isCorrect,
         confidence: confidence,
         timeSpentMs: timeSpentMs,
         subjectId: subjectId,
       );
       if (masteryResult.isFailure) {
-        _logger.w('MasteryGraphService.recordAttempt failed: ${masteryResult.error}');
+        _logger.w('MasteryGraphService.recordTopicAttempt failed: ${masteryResult.error}');
       }
 
       final updatedQuestion = question.copyWith(
