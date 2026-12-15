@@ -28,6 +28,16 @@ class SubjectListScreen extends ConsumerWidget {
         title: Text(l10n.mySubjects),
         actions: [
           Semantics(
+            label: l10n.topics,
+            child: IconButton(
+              icon: const Icon(Icons.topic),
+              tooltip: l10n.topics,
+              onPressed: () {
+                Navigator.pushNamed(context, AppRoutes.topicList);
+              },
+            ),
+          ),
+          Semantics(
             label: l10n.addSubject,
             child: IconButton(
               icon: const Icon(Icons.add),

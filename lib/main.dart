@@ -61,12 +61,6 @@ final Logger _mainLogger = const Logger('App');
 EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
-final _appInitNotifier = ValueNotifier<bool>(false);
-
-/// Whether app initialization (Hive, DB, etc.) has completed.
-/// Widgets can listen to this to switch from splash to main screen.
-bool get isAppInitialized => _appInitNotifier.value;
-ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
 
 EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
 
@@ -179,7 +173,8 @@ void main() async {
   runApp(ProviderScope(child: StudyKingApp()));
 }
 
-Future<void> _runAppInitialization(StudyKingApp appEntry) async {
+Future<SettingsBox?> _runAppInitialization() async {
+  SettingsBox? settings;
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
@@ -249,12 +244,12 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
 
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
-    SettingsBox? settings;
     if (settingsResult.isSuccess) {
       settings = settingsResult.data!;
-      // Pre-load settings into the controller to avoid an async race where the
-      // widget tree renders with default settings before _loadSettings() completes.
-      preloadSettings(settings);
+      // Returned to the caller, which applies it explicitly to the
+      // SettingsController before the first initialized build (see
+      // _StudyKingAppState.initState) so startup settings do not depend
+      // on provider creation order.
       final secureKey = (await secureApiKeyService.getApiKey()).data ?? '';
       final secureBackupKey =
           (await secureApiKeyService.getBackupApiKey()).data ?? '';
@@ -341,10 +336,10 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
     // Run auto-backup check
     _runAutoBackupCheck();
 
-    _appInitNotifier.value = true;
+    return settings;
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    _appInitNotifier.value = true;
+    return settings;
   }
 }
 
@@ -420,8 +415,13 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _runAppInitialization(const StudyKingApp()).then((_) {
+      _runAppInitialization().then((preloadedSettings) {
         if (mounted) {
+          if (preloadedSettings != null) {
+            ref
+                .read(settingsProvider.notifier)
+                .applyPreloadedSettings(preloadedSettings);
+          }
           setState(() => _initialized = true);
           _startAutoBackupTimer();
         }
@@ -597,6 +597,12 @@ class AppMediaQueryOverrides extends StatelessWidget {
         boldText: boldText,
         highContrast: highContrast,
         disableAnimations: disableAnimations,
+        // Documented contract (docs/core/theme.md): the combined system
+        // text scale is clamped to the 1.0–2.0 range.
+        textScaler: MediaQuery.textScalerOf(context).clamp(
+          minScaleFactor: 1.0,
+          maxScaleFactor: 2.0,
+        ),
       ),
       child: child,
     );
