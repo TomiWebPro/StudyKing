@@ -864,6 +864,101 @@ void main() {
     });
   });
 
+  group('double-tap Next (#1728) and empty answer (#1727)', () {
+    Widget buildAppWithCapturingService(
+      _CapturingExamSessionService service,
+      List<Question> questions,
+    ) {
+      return ProviderScope(
+        overrides: [
+          questionRepositoryProvider.overrideWithValue(
+            _FakeQuestionRepository(questions),
+          ),
+          examSessionServiceProvider.overrideWithValue(service),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+          masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+          studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const ExamSessionScreen(subjectId: 'sub1', subjectName: 'Mathematics'),
+        ),
+      );
+    }
+
+    _CapturingExamSessionService capturingService() =>
+        _CapturingExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+        );
+
+    testWidgets(
+        'double-tapping Next before rebuild advances once and saves one result per question',
+        (tester) async {
+      final examService = capturingService();
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await _answerQuestion(tester, 'Answer q1');
+      await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Next'));
+      await tester.pump();
+
+      // Two taps dispatched in the same frame, no pump between: the
+      // synchronous re-entry guard must ignore the second one.
+      final nextButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Next'));
+      nextButton.onPressed!();
+      nextButton.onPressed!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
+
+      // Completing the rest single-tap yields exactly one saved result
+      // per question (q2 is not dropped from the persisted results).
+      await _answerQuestion(tester, 'Answer q2');
+      await _goNext(tester);
+      await _answerQuestion(tester, 'Answer q3');
+      await _goNext(tester);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final results = examService.capturedResults!;
+      expect(results.map((r) => r.question.id).toList(), ['q1', 'q2', 'q3']);
+      expect(results.where((r) => r.wasSkipped), isEmpty);
+    });
+
+    testWidgets('whitespace-only answer cannot be submitted in exam',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+
+      final submit = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Submit Answer'),
+      );
+      expect(submit.onPressed, isNull);
+    });
+  });
+
   group('exit during pending submit (#868)', () {
     Widget buildAppWithRecorder(
       _CapturingExamSessionService service,

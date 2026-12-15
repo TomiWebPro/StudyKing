@@ -569,6 +569,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       _questionsToday += result.questionsAnswered;
     }
     _loadDueCounts();
+    // This screen is kept alive, so accuracy / weekly activity / streak /
+    // mastery chips / recent sessions (loaded by _loadActivity) would
+    // otherwise stay stale until pull-to-refresh.
+    _loadActivity();
   }
 
   void _startSpacedRepetitionSession(Subject subject) async {
