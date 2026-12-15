@@ -7,7 +7,6 @@ import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
