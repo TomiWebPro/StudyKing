@@ -125,6 +125,65 @@ class SettingsRepository {
     }
   }
 
+  /// Reads a raw value stored directly in the settings box (keys outside
+  /// the typed [SettingsBox] payload, e.g. SR config or the daily cap).
+  /// Returns failure instead of throwing when the box is not initialized
+  /// or has been closed, so UI callers can fall back to defaults without
+  /// touching Hive directly (#1143/#1558).
+  Result<Object?> getRawValue(String key) {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      return Result.success(boxResult.data!.get(key));
+    } catch (e) {
+      _logger.w('Failed to read raw setting "$key"', e);
+      return Result.failure('Failed to read raw setting "$key": $e');
+    }
+  }
+
+  Result<int> getRawInt(String key, {required int defaultValue}) {
+    final result = getRawValue(key);
+    if (result.isFailure) return Result.failure(result.error);
+    final stored = result.data ?? defaultValue;
+    if (stored is int) return Result.success(stored);
+    if (stored is num) return Result.success(stored.toInt());
+    _logger.w('Raw setting "$key" is not an int (got ${stored.runtimeType}): $stored');
+    return Result.failure('Raw setting "$key" is not an int');
+  }
+
+  Result<String> getRawString(String key, {String defaultValue = ''}) {
+    final result = getRawValue(key);
+    if (result.isFailure) return Result.failure(result.error);
+    final stored = result.data ?? defaultValue;
+    if (stored is String) return Result.success(stored);
+    _logger.w('Raw setting "$key" is not a String (got ${stored.runtimeType}): $stored');
+    return Result.failure('Raw setting "$key" is not a String');
+  }
+
+  Future<Result<void>> setRawValue(String key, Object? value) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      await boxResult.data!.put(key, value);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to write raw setting "$key"', e);
+      return Result.failure('Failed to write raw setting "$key": $e');
+    }
+  }
+
+  Future<Result<void>> setRawValues(Map<String, Object?> values) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      await boxResult.data!.putAll(values);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to write raw settings $values', e);
+      return Result.failure('Failed to write raw settings: $e');
+    }
+  }
+
   Future<Result<UserProfile?>> getProfileData() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);

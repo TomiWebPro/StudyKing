@@ -25,7 +25,6 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/notification_service.dart';
-import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -62,7 +61,7 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider, settingsRepositoryProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
@@ -95,6 +94,83 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   static final Logger _logger = const Logger('SettingsScreen');
   final TextEditingController _modelSearchController = TextEditingController();
 
+  // Raw settings-box values (outside the typed SettingsBox payload) are
+  // cached here, loaded once in initState, so build() never reads storage
+  // (#1143) and writes update this cache via setState instead of
+  // invalidating settingsProvider, which would flash SettingsBox defaults
+  // and can cancel the scheduled daily-reminder alarm (#1144).
+  int _srMinIntervalDays = SrConfig.defaultMinIntervalDays;
+  int _srMaxIntervalDays = SrConfig.defaultMaxIntervalDays;
+  int _srDailyReviewLimit = SrConfig.defaultDailyReviewLimit;
+  int _dailyCapMinutes = 0;
+  int _autoBackupIntervalDays = 0;
+  String _lastAutoBackupDate = '';
+  String _lastAutoBackupPath = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRawSettings();
+  }
+
+  void _loadRawSettings() {
+    final repo = ref.read(settingsRepositoryProvider);
+    final minInterval = repo.getRawInt(
+      SrConfig.keyMinIntervalDays,
+      defaultValue: SrConfig.defaultMinIntervalDays,
+    );
+    if (minInterval.isSuccess && minInterval.data != null) {
+      _srMinIntervalDays = minInterval.data!;
+    }
+    final maxInterval = repo.getRawInt(
+      SrConfig.keyMaxIntervalDays,
+      defaultValue: SrConfig.defaultMaxIntervalDays,
+    );
+    if (maxInterval.isSuccess && maxInterval.data != null) {
+      _srMaxIntervalDays = maxInterval.data!;
+    }
+    final dailyLimit = repo.getRawInt(
+      SrConfig.keyDailyReviewLimit,
+      defaultValue: SrConfig.defaultDailyReviewLimit,
+    );
+    if (dailyLimit.isSuccess && dailyLimit.data != null) {
+      _srDailyReviewLimit = dailyLimit.data!;
+    }
+    final dailyCap = repo.getRawInt('dailyCapMinutes', defaultValue: 0);
+    if (dailyCap.isSuccess && dailyCap.data != null) {
+      _dailyCapMinutes = dailyCap.data!;
+    }
+    final autoBackupInterval = repo.getRawInt('autoBackupIntervalDays', defaultValue: 0);
+    if (autoBackupInterval.isSuccess && autoBackupInterval.data != null) {
+      _autoBackupIntervalDays = autoBackupInterval.data!;
+    }
+    final lastBackupDate = repo.getRawString('lastAutoBackupDate');
+    if (lastBackupDate.isSuccess && lastBackupDate.data != null) {
+      _lastAutoBackupDate = lastBackupDate.data!;
+    }
+    final lastBackupPath = repo.getRawString('lastAutoBackupPath');
+    if (lastBackupPath.isSuccess && lastBackupPath.data != null) {
+      _lastAutoBackupPath = lastBackupPath.data!;
+    }
+  }
+
+  /// Persists one raw settings-box value through the repository, awaiting
+  /// the write. On failure the error is shown to the user and false is
+  /// returned so callers keep their dialog open instead of silently
+  /// closing as if saved (#1143/#1558).
+  Future<bool> _persistRawValue(String key, Object? value) async {
+    final result = await ref.read(settingsRepositoryProvider).setRawValue(key, value);
+    if (result.isSuccess) return true;
+    _logger.w('Failed to persist setting "$key"', result.error);
+    if (mounted) {
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+    }
+    return false;
+  }
+
   @override
   bool get wantKeepAlive => true;
 
@@ -117,13 +193,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       if (result.isSuccess) {
         if (!mounted) return true;
-        final box = Hive.box(HiveBoxNames.settings);
         final filePath = result.data!;
-        await box.putAll({
-          'lastAutoBackupDate': DateTime.now().toIso8601String(),
+        final backupDate = DateTime.now();
+        final backupDateStr = backupDate.toIso8601String();
+        final savedMeta = await ref.read(settingsRepositoryProvider).setRawValues({
+          'lastAutoBackupDate': backupDateStr,
           'lastAutoBackupPath': filePath,
         });
+        if (savedMeta.isFailure) {
+          _logger.w('Failed to persist auto-backup metadata', savedMeta.error);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(l10n.backupExportFailedWithError(l10n.somethingWentWrong)),
+            ));
+          }
+          return false;
+        }
         if (!mounted) return true;
+        setState(() {
+          _lastAutoBackupDate = backupDateStr;
+          _lastAutoBackupPath = filePath;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.backupCompleted),
@@ -133,7 +223,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 await SharePlus.instance.share(
                   ShareParams(
                     files: [XFile(filePath)],
-                    text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
+                    text: l10n.backupShareText(DateFormat('yyyy-MM-dd').format(backupDate)),
                   ),
                 );
               },
@@ -387,10 +477,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  '${_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)} ${l10n.days}',
+                  '$_srMinIntervalDays ${l10n.days}',
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  '${_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)} ${l10n.days}',
+                  '$_srMaxIntervalDays ${l10n.days}',
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -620,13 +710,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    // Hoisted outside the StatefulBuilder: declaring it inside the builder
+    // re-initialized it from `currentSize` on every rebuild, snapping the
+    // thumb and label back to the opening value mid-drag (#1141/#1556).
+    var localSize = currentSize.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.fontSize),
         content: FocusTraversalGroup(
-          child: StatefulBuilder(builder: (context, setInnerState) {
-            double localSize = currentSize;
+          child: StatefulBuilder(builder: (ctx, setInnerState) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -644,7 +737,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     onChanged: (value) {
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       setInnerState(() => localSize = validSize);
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(fontSize: validSize));
+                    },
+                    // Persist once when the drag settles instead of writing
+                    // on every tick, and surface failures (#1141/#1556).
+                    onChangeEnd: (value) async {
+                      final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
+                      final result = await ref
+                          .read(settingsProvider.notifier)
+                          .updateSettings(SettingsUpdate(fontSize: validSize));
+                      if (result.isFailure) {
+                        _logger.w('Failed to persist font size', result.error);
+                        if (mounted) {
+                          final errorL10n = AppLocalizations.of(context)!;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(errorL10n.somethingWentWrong)),
+                          );
+                        }
+                      }
                     },
                   ),
                 ),
@@ -736,50 +845,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {
-    try {
-      final cap = SettingsService.getDailyCapMinutes();
-      return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
-    } catch (e) {
-      _logger.w('Failed to get daily cap label', e);
-      return l10n.noLimit;
-    }
+    return _dailyCapMinutes > 0 ? l10n.minutesValue(_dailyCapMinutes) : l10n.noLimit;
   }
 
   Future<void> _showDailyCapDialog() async {
-    try {
-      final current = SettingsService.getDailyCapMinutes();
-      final options = [0, 30, 60, 90, 120, 180, 240];
-      final l10n = AppLocalizations.of(context)!;
-      showModalBottomSheet(
-        context: context,
-        builder: (_) => ListView(
-          children: options
-              .map((m) => ListTile(
-                    title: Text(m == 0 ? l10n.noLimit : l10n.minutesValue(m)),
-                    trailing: m == current
-                        ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
-                        : null,
-                  onTap: () {
-                      try {
-                        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
-                        }
-                      } catch (e) {
-                        _logger.w('Failed to set daily cap: $e', e);
-                      }
-                      ref.invalidate(settingsProvider);
-                      Navigator.pop(context);
-                    },
-                  ))
-              .toList(),
-        ),
-      );
-    } catch (e) {
-      _logger.w('Failed to show daily cap dialog: $e');
-    }
+    final options = [0, 30, 60, 90, 120, 180, 240];
+    final l10n = AppLocalizations.of(context)!;
+    showModalBottomSheet(
+      context: context,
+      builder: (_) => ListView(
+        children: options
+            .map((m) => ListTile(
+                  title: Text(m == 0 ? l10n.noLimit : l10n.minutesValue(m)),
+                  trailing: m == _dailyCapMinutes
+                      ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                      : null,
+                  onTap: () async {
+                    final saved = await _persistRawValue('dailyCapMinutes', m);
+                    if (!saved || !mounted) return;
+                    setState(() => _dailyCapMinutes = m);
+                    Navigator.pop(context);
+                  },
+                ))
+            .toList(),
+      ),
+    );
   }
 
   void _showAutoBackupDialog() {
+    // Refresh the cached raw values at handler time (never during build)
+    // so a malformed restored date renders a fallback instead of throwing
+    // in the sheet builder.
+    _loadRawSettings();
     final l10n = AppLocalizations.of(context)!;
     final options = [
       {'label': l10n.backupIntervalNever, 'value': 0},
@@ -787,75 +884,74 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       {'label': l10n.backupIntervalWeekly, 'value': 7},
     ];
 
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      final current = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
-      final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
-      final lastBackupPath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+    final lastBackupDate = DateTime.tryParse(_lastAutoBackupDate);
+    final lastBackupPath = _lastAutoBackupPath;
 
-      showModalBottomSheet(
-        context: context,
-        builder: (ctx) => ListView(
-          children: [
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 16, top: 16, end: 16, bottom: 8),
+            child: FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _performAutoBackup();
+              },
+              icon: const Icon(Icons.backup, size: 18),
+              label: Text(l10n.backupNow),
+            ),
+          ),
+          const Divider(),
+          if (lastBackupDate != null)
             Padding(
-              padding: const EdgeInsetsDirectional.only(start: 16, top: 16, end: 16, bottom: 8),
-              child: FilledButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _performAutoBackup();
-                },
-                icon: const Icon(Icons.backup, size: 18),
-                label: Text(l10n.backupNow),
+              padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 8),
+              child: Text(
+                '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(lastBackupDate)}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
-            const Divider(),
-            if (lastBackupStr.isNotEmpty)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 8),
-                child: Text(
-                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(DateTime.parse(lastBackupStr))}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (lastBackupPath.isNotEmpty)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 16, top: 0, end: 16, bottom: 8),
-                child: TextButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    await SharePlus.instance.share(
-                      ShareParams(
-                        files: [XFile(lastBackupPath)],
-                        text: l10n.backupShareText(lastBackupStr.substring(0, 10)),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.share, size: 16),
-                  label: Text(l10n.shareLastBackup, style: Theme.of(context).textTheme.bodySmall),
-                ),
-              ),
-            ...options.map((opt) {
-              final days = opt['value'] as int;
-              return ListTile(
-                title: Text(opt['label'] as String),
-                trailing: current == days
-                    ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
-                    : null,
-                onTap: () {
-                  box.put('autoBackupIntervalDays', days);
-                  ref.invalidate(settingsProvider);
+          if (lastBackupPath.isNotEmpty)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 16, top: 0, end: 16, bottom: 8),
+              child: TextButton.icon(
+                onPressed: () async {
                   Navigator.pop(ctx);
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      files: [XFile(lastBackupPath)],
+                      text: l10n.backupShareText(
+                        lastBackupDate != null
+                            ? DateFormat('yyyy-MM-dd').format(lastBackupDate)
+                            : '',
+                      ),
+                    ),
+                  );
                 },
-              );
-            }),
-          ],
-        ),
-      );
-    } catch (e) {
-      _logger.w('Failed to show auto backup dialog: $e');
-    }
+                icon: const Icon(Icons.share, size: 16),
+                label: Text(l10n.shareLastBackup, style: Theme.of(context).textTheme.bodySmall),
+              ),
+            ),
+          ...options.map((opt) {
+            final days = opt['value'] as int;
+            return ListTile(
+              title: Text(opt['label'] as String),
+              trailing: _autoBackupIntervalDays == days
+                  ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                  : null,
+              onTap: () async {
+                final saved = await _persistRawValue('autoBackupIntervalDays', days);
+                if (!saved || !mounted || !ctx.mounted) return;
+                setState(() => _autoBackupIntervalDays = days);
+                Navigator.pop(ctx);
+              },
+            );
+          }),
+        ],
+      ),
+    );
   }
 
   Future<void> _showDailyReminderTimePicker(SettingsBox settings) async {
@@ -909,29 +1005,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  int _getSrValue(String key, int defaultValue) {
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      return box.get(key, defaultValue: defaultValue) as int;
-    } catch (e) {
-      _logger.w('Failed to read SR config value for key "$key"', e);
-      return defaultValue;
-    }
-  }
-
-  void _setSrValue(String key, int value) {
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      box.put(key, value);
-      ref.invalidate(settingsProvider);
-    } catch (e) {
-      _logger.w('Failed to set SR config: $e');
-    }
-  }
-
   void _showSrMinIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays);
     final options = [1, 2, 3, 5, 7, 14, 30];
     showModalBottomSheet(
       context: context,
@@ -939,11 +1014,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text('$d ${l10n.days}'),
-                  trailing: d == current
+                  trailing: d == _srMinIntervalDays
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyMinIntervalDays, d);
+                  onTap: () async {
+                    final saved = await _persistRawValue(SrConfig.keyMinIntervalDays, d);
+                    if (!saved || !mounted) return;
+                    setState(() => _srMinIntervalDays = d);
                     Navigator.pop(context);
                   },
                 ))
@@ -954,7 +1031,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showSrMaxIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays);
     final options = [30, 60, 90, 180, 365];
     showModalBottomSheet(
       context: context,
@@ -962,11 +1038,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text('$d ${l10n.days}'),
-                  trailing: d == current
+                  trailing: d == _srMaxIntervalDays
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyMaxIntervalDays, d);
+                  onTap: () async {
+                    final saved = await _persistRawValue(SrConfig.keyMaxIntervalDays, d);
+                    if (!saved || !mounted) return;
+                    setState(() => _srMaxIntervalDays = d);
                     Navigator.pop(context);
                   },
                 ))
@@ -976,13 +1054,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyReviewLimitLabel(AppLocalizations l10n) {
-    final limit = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
-    return limit == 0 ? l10n.noLimit : l10n.questionsCount(limit);
+    return _srDailyReviewLimit == 0 ? l10n.noLimit : l10n.questionsCount(_srDailyReviewLimit);
   }
 
   void _showSrDailyReviewLimitDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
     final options = [0, 5, 10, 15, 20, 30, 50];
     showModalBottomSheet(
       context: context,
@@ -990,11 +1066,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text(d == 0 ? l10n.noLimit : l10n.questionsCount(d)),
-                  trailing: d == current
+                  trailing: d == _srDailyReviewLimit
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyDailyReviewLimit, d);
+                  onTap: () async {
+                    final saved = await _persistRawValue(SrConfig.keyDailyReviewLimit, d);
+                    if (!saved || !mounted) return;
+                    setState(() => _srDailyReviewLimit = d);
                     Navigator.pop(context);
                   },
                 ))
@@ -1526,6 +1604,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
       if (mounted) {
+        _loadRawSettings();
         ref.invalidate(settingsProvider);
         ref.invalidate(databaseProvider);
         ref.invalidate(subjectListProvider);

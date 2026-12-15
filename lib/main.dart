@@ -676,12 +676,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       }
 
       if (mounted) {
-        final settingsBox = Hive.box(HiveBoxNames.settings);
+        // Route through the settings repository: it returns a failure
+        // instead of throwing HiveError when the box is closed (#1558).
+        final settingsRepository = ref.read(settingsRepositoryProvider);
         final apiKey = ref.read(apiKeyProvider);
         final permanentlyDismissed =
-            settingsBox.get(_bannerPermanentlyDismissedKey, defaultValue: false)
-                as bool;
-        final dismissedTime = settingsBox.get(_bannerDismissedTimeKey) as int?;
+            settingsRepository.getRawValue(_bannerPermanentlyDismissedKey).data == true;
+        final dismissedRaw =
+            settingsRepository.getRawValue(_bannerDismissedTimeKey).data;
+        final dismissedTime = dismissedRaw is num ? dismissedRaw.toInt() : null;
         final shouldShow =
             apiKey.isEmpty &&
             !permanentlyDismissed &&
@@ -861,18 +864,32 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       bodyContent: bodyContent,
       banner: _showApiKeyBanner && !_apiKeyBannerDismissed
           ? ApiKeyBanner(
-              onDismiss: () {
+              onDismiss: () async {
                 setState(() => _apiKeyBannerDismissed = true);
-                final box = Hive.box(HiveBoxNames.settings);
-                box.put(
-                  _bannerDismissedTimeKey,
-                  DateTime.now().millisecondsSinceEpoch,
-                );
+                final result = await ref
+                    .read(settingsRepositoryProvider)
+                    .setRawValue(
+                      _bannerDismissedTimeKey,
+                      DateTime.now().millisecondsSinceEpoch,
+                    );
+                if (result.isFailure) {
+                  _mainLogger.w(
+                    'Failed to persist API key banner dismissal',
+                    result.error,
+                  );
+                }
               },
-              onDontShowAgain: () {
+              onDontShowAgain: () async {
                 setState(() => _apiKeyBannerDismissed = true);
-                final box = Hive.box(HiveBoxNames.settings);
-                box.put(_bannerPermanentlyDismissedKey, true);
+                final result = await ref
+                    .read(settingsRepositoryProvider)
+                    .setRawValue(_bannerPermanentlyDismissedKey, true);
+                if (result.isFailure) {
+                  _mainLogger.w(
+                    'Failed to persist API key banner permanent dismissal',
+                    result.error,
+                  );
+                }
               },
             )
           : null,

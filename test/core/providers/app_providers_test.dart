@@ -401,6 +401,23 @@ class _FakeSettingsRepository implements SettingsRepository {
     return Result.success(null);
   }
 
+  @override
+  Result<Object?> getRawValue(String key) => Result.success(null);
+
+  @override
+  Result<int> getRawInt(String key, {required int defaultValue}) => Result.success(defaultValue);
+
+  @override
+  Result<String> getRawString(String key, {String defaultValue = ''}) => Result.success(defaultValue);
+
+  @override
+  Future<Result<void>> setRawValue(String key, Object? value) async =>
+      shouldThrow ? Result.failure('raw write error') : Result.success(null);
+
+  @override
+  Future<Result<void>> setRawValues(Map<String, Object?> values) async =>
+      shouldThrow ? Result.failure('raw write error') : Result.success(null);
+
   SettingsBox get currentSettings => _settings;
 }
 

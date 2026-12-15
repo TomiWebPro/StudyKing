@@ -33,9 +33,24 @@ class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
+  final Map<String, Object?> rawValues = {};
+  bool failSetRawValue = false;
+  int fontSizeUpdateCount = 0;
+  int setRawCallCount = 0;
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
+  }
+
+  /// Clears raw settings-box values and write counters so dialog tests
+  /// that persist SR/daily-cap/auto-backup values cannot leak them into
+  /// later tests sharing this fake (aggregated suites run in one isolate).
+  void resetRawState() {
+    rawValues.clear();
+    failSetRawValue = false;
+    failUpdateSettings = false;
+    fontSizeUpdateCount = 0;
+    setRawCallCount = 0;
   }
 
   @override
@@ -46,6 +61,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.fontSize != null) fontSizeUpdateCount++;
     if (failUpdateSettings) return Result.failure('Simulated update failure');
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,
@@ -100,6 +116,41 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
   @override
   Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+
+  @override
+  Result<Object?> getRawValue(String key) => Result.success(rawValues[key]);
+
+  @override
+  Result<int> getRawInt(String key, {required int defaultValue}) {
+    final value = rawValues[key] ?? defaultValue;
+    return value is num
+        ? Result.success(value.toInt())
+        : Result.failure('Raw setting "$key" is not an int');
+  }
+
+  @override
+  Result<String> getRawString(String key, {String defaultValue = ''}) {
+    final value = rawValues[key] ?? defaultValue;
+    return value is String
+        ? Result.success(value)
+        : Result.failure('Raw setting "$key" is not a String');
+  }
+
+  @override
+  Future<Result<void>> setRawValue(String key, Object? value) async {
+    setRawCallCount++;
+    if (failSetRawValue) return Result.failure('Simulated raw write failure');
+    rawValues[key] = value;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> setRawValues(Map<String, Object?> values) async {
+    setRawCallCount++;
+    if (failSetRawValue) return Result.failure('Simulated raw write failure');
+    rawValues.addAll(values);
+    return Result.success(null);
+  }
 }
 
 final fakeRepo = FakeSettingsRepository();
@@ -311,6 +362,7 @@ Widget buildSettingsScreen({
         settingsProvider.overrideWith((ref) => _ThrowingSettingsNotifier())
       else
         settingsProvider.overrideWith((ref) => _TestSettingsNotifier(fakeRepo.settings, fakeRepo)),
+      settingsRepositoryProvider.overrideWithValue(fakeRepo),
       apiKeyProvider.overrideWith((ref) => ApiCredential(apiKey)),
       selectedModelProvider.overrideWith((ref) => selectedModel),
       llmTaskManagerProvider.overrideWith((ref) => effectiveTaskManager),

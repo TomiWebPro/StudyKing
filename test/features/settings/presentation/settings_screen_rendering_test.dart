@@ -6,6 +6,7 @@ import '../../../helpers/navigator_observer_helper.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.resetRawState();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,

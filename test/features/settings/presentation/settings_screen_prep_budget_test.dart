@@ -8,6 +8,7 @@ import 'settings_screen_test_helpers.dart';
 void main() {
   group('SettingsScreen - Preparation Budget', () {
     setUp(() {
+      fakeRepo.resetRawState();
       fakeRepo.settings = SettingsBox();
     });
 
@@ -257,6 +258,7 @@ void main() {
 
   group('SettingsScreen - Quiet Hours', () {
     setUp(() {
+      fakeRepo.resetRawState();
       fakeRepo.settings = SettingsBox();
     });
 
@@ -431,6 +433,7 @@ void main() {
 
   group('SettingsScreen - Per-subject preparation', () {
     setUp(() {
+      fakeRepo.resetRawState();
       fakeRepo.settings = SettingsBox();
     });
 

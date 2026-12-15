@@ -88,6 +88,16 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
   @override
   Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  @override
+  Result<Object?> getRawValue(String key) => Result.success(null);
+  @override
+  Result<int> getRawInt(String key, {required int defaultValue}) => Result.success(defaultValue);
+  @override
+  Result<String> getRawString(String key, {String defaultValue = ''}) => Result.success(defaultValue);
+  @override
+  Future<Result<void>> setRawValue(String key, Object? value) async => Result.success(null);
+  @override
+  Future<Result<void>> setRawValues(Map<String, Object?> values) async => Result.success(null);
 }
 
 final fakeApiRepo = FakeSettingsRepository();

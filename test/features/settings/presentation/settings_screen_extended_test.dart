@@ -34,6 +34,7 @@ class _FailingSignOutBackup extends FakeDataBackupService {
 
 void main() {
   setUp(() {
+    fakeRepo.resetRawState();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -93,6 +94,7 @@ void main() {
     });
 
     testWidgets('font size change updates state', (tester) async {
+      fakeRepo.fontSizeUpdateCount = 0;
       await pumpWithSettings(tester,
         initialSettings: SettingsBox(fontSize: 16.0),
       );
@@ -105,9 +107,20 @@ void main() {
         matching: find.byType(Slider),
       );
       expect(slider, findsOneWidget);
+      expect(tester.widget<Slider>(slider).value, 16.0);
+      expect(find.text('16'), findsOneWidget);
 
       await tester.drag(slider, const Offset(100, 0));
       await tester.pumpAndSettle();
+
+      // The thumb/label must keep the dragged value (no snap-back to the
+      // opening size, #1141/#1556) and exactly one write must be persisted
+      // for the settled value.
+      final settledValue = tester.widget<Slider>(slider).value;
+      expect(settledValue, isNot(16.0));
+      expect(find.text(settledValue.round().toString()), findsOneWidget);
+      expect(fakeRepo.settings.fontSize, settledValue);
+      expect(fakeRepo.fontSizeUpdateCount, 1);
     });
 
     testWidgets('master enable notifications toggle updates state', (tester) async {

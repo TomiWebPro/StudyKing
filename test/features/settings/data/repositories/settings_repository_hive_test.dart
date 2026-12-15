@@ -1005,6 +1005,70 @@ void main() {
       });
     });
 
+    group('raw values', () {
+      test('operations before init return failure instead of throwing', () async {
+        expect(repository.getRawValue('dailyCapMinutes').isFailure, isTrue);
+        expect(repository.getRawInt('dailyCapMinutes', defaultValue: 0).isFailure, isTrue);
+        expect(repository.getRawString('lastAutoBackupDate').isFailure, isTrue);
+        expect((await repository.setRawValue('dailyCapMinutes', 60)).isFailure, isTrue);
+        expect((await repository.setRawValues({'dailyCapMinutes': 60})).isFailure, isTrue);
+      });
+
+      group('initialized', () {
+        setUp(() async {
+          await repository.init();
+        });
+
+        test('setRawValue then getRawInt round-trips through the box', () async {
+          final write = await repository.setRawValue('dailyCapMinutes', 90);
+          expect(write.isSuccess, isTrue);
+
+          final read = repository.getRawInt('dailyCapMinutes', defaultValue: 0);
+          expect(read.isSuccess, isTrue);
+          expect(read.data, 90);
+
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          expect(box.get('dailyCapMinutes'), 90);
+        });
+
+        test('getRawInt returns the default for an absent key', () async {
+          final read = repository.getRawInt('srMinIntervalDays', defaultValue: 1);
+          expect(read.isSuccess, isTrue);
+          expect(read.data, 1);
+        });
+
+        test('getRawInt fails on a type-mismatched stored value', () async {
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.put('srMinIntervalDays', 'oops');
+          final read = repository.getRawInt('srMinIntervalDays', defaultValue: 1);
+          expect(read.isFailure, isTrue);
+        });
+
+        test('setRawValues writes every entry', () async {
+          final write = await repository.setRawValues({
+            'lastAutoBackupDate': '2026-01-15T10:00:00.000',
+            'lastAutoBackupPath': '/tmp/backup.skbak',
+          });
+          expect(write.isSuccess, isTrue);
+          expect(repository.getRawString('lastAutoBackupDate').data, '2026-01-15T10:00:00.000');
+          expect(repository.getRawString('lastAutoBackupPath').data, '/tmp/backup.skbak');
+        });
+
+        test('getRawString returns the default for an absent key', () async {
+          final read = repository.getRawString('lastAutoBackupPath');
+          expect(read.isSuccess, isTrue);
+          expect(read.data, '');
+        });
+
+        test('writes after the box is closed fail instead of throwing', () async {
+          await Hive.close();
+          final write = await repository.setRawValue('dailyCapMinutes', 60);
+          expect(write.isFailure, isTrue);
+          expect(repository.getRawInt('dailyCapMinutes', defaultValue: 0).isFailure, isTrue);
+        });
+      });
+    });
+
     group('cross-operation persistence', () {
       setUp(() async {
         await repository.init();

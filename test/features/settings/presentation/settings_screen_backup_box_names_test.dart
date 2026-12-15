@@ -42,6 +42,7 @@ Future<void> _openExportSummaryDialog(WidgetTester tester, String exportTileText
 
 void main() {
   setUp(() {
+    fakeRepo.resetRawState();
     fakeRepo.settings = SettingsBox(themeMode: 0, fontSize: 16.0);
   });
 

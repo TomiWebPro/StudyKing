@@ -9,6 +9,7 @@ void main() {
   final List<MethodCall> notificationCalls = [];
 
   setUp(() {
+    fakeRepo.resetRawState();
     notificationCalls.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
