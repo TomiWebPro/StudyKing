@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/data/models/session_model.dart';
+import '../../../core/utils/clock.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/services/mastery_graph_service.dart';
@@ -28,6 +29,14 @@ class DashboardService {
   final PlanAdherenceRepository _adherenceRepo;
   final TopicRepository _topicRepo;
 
+  /// Clock anchoring "today" focus stats. Defaults to the session
+  /// repository's clock so focus stats agree with the repository's
+  /// today-duration queries.
+  final Clock _clock;
+
+  static Clock _resolveClock(Clock? clock, SessionRepository? sessionRepo) =>
+      clock ?? sessionRepo?.clock ?? SystemClock();
+
   DashboardService({
     MasteryGraphService? masteryService,
     StudyProgressTracker? progressTracker,
@@ -36,7 +45,9 @@ class DashboardService {
     PlanAdherenceRepository? adherenceRepo,
     TopicRepository? topicRepo,
     AppLocalizations? l10n,
-  })  : _masteryService = masteryService ?? MasteryGraphService(),
+    Clock? clock,
+  })  : _clock = _resolveClock(clock, sessionRepo),
+        _masteryService = masteryService ?? MasteryGraphService(),
         _progressTracker = progressTracker ??
             StudyProgressTracker(
               attemptRepo: AttemptRepository(),
@@ -101,7 +112,7 @@ class DashboardService {
 
   Future<Result<FocusTodayStats?>> getFocusStats() async {
     try {
-      final todayResult = await _sessionRepo.getByDate(DateTime.now());
+      final todayResult = await _sessionRepo.getByDate(_clock.now());
       final todaySessions = todayResult.data ?? [];
       final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
       if (focusToday.isEmpty) return Result.success(null);

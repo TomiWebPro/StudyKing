@@ -5,6 +5,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
@@ -201,12 +202,19 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
       Result.success(_weeklyRecords);
 }
 
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
+
 class _FakeSessionRepo extends SessionRepository {
   final List<Session> _sessions;
   final bool _throwOnGetByDate;
   bool used = false;
 
-  _FakeSessionRepo({List<Session> sessions = const [], bool throwOnGetByDate = false})
+  _FakeSessionRepo({List<Session> sessions = const [], bool throwOnGetByDate = false, super.clock})
       : _sessions = sessions,
         _throwOnGetByDate = throwOnGetByDate;
 
@@ -666,6 +674,39 @@ void main() {
       expect(result.completedSessions, 1);
       expect(result.plannedMinutes, 60);
     });
+
+    // #1736: the provider reads "today" via the session repository's
+    // clock (getToday), not wall time.
+    for (final anchor in [
+      DateTime(2026, 6, 15, 23, 59),
+      DateTime(2026, 6, 16, 0, 1),
+    ]) {
+      test('uses the repository clock day $anchor', () async {
+        final sessionRepo = _FakeSessionRepo(
+          clock: _FixedClock(anchor),
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 's1',
+              type: SessionType.focus,
+              startTime: anchor,
+              actualDurationMs: 3600000,
+              completed: true,
+              plannedDurationMinutes: 60,
+            ),
+          ],
+        );
+        final container = _createContainer(sessionRepo: sessionRepo);
+        addTearDown(container.dispose);
+
+        final result = await container.read(
+          dashboardFocusStatsProvider('s1').future,
+        );
+
+        expect(result!.totalSeconds, 3600);
+        expect(result.totalSessions, 1);
+      });
+    }
   });
 
   group('dashboardInitProvider', () {

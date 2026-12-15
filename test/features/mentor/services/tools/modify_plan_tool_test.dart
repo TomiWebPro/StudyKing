@@ -133,6 +133,59 @@ void main() {
       expect(result['strategy'], equals('all_remaining'));
     });
 
+    test('redistribute next_3_days reports the applied strategy', () async {
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'redistribute',
+        'missedMinutes': 60,
+        'redistributionStrategy': 'next_3_days',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['strategy'], equals('next_3_days'));
+    });
+
+    test(
+      'redistribute normalizes case/whitespace and echoes applied value',
+      () async {
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'redistribute',
+          'missedMinutes': 60,
+          'redistributionStrategy': ' ALL_REMAINING ',
+        });
+
+        expect(result['success'], isTrue);
+        expect(result['strategy'], equals('all_remaining'));
+      },
+    );
+
+    // #1734: an unknown strategy must be rejected before any mutation,
+    // not silently applied as days:3 while echoing the requested string.
+    for (final unknown in ['bogus', 'all', 'next-3-days']) {
+      test('redistribute rejects unknown strategy "$unknown"', () async {
+        final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+        final tool = ModifyPlanTool(plannerService: tripwire, localeName: 'en');
+
+        final result = await tool.execute({
+          'action': 'redistribute',
+          'missedMinutes': 120,
+          'redistributionStrategy': unknown,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['message'], contains('redistributionStrategy'));
+        expect(
+          result['requiresConfirmation'],
+          isNot(isTrue),
+          reason: 'an unknown strategy must not create a proposal',
+        );
+        expect(tripwire.mutatingCalls, 0);
+      });
+    }
+
     test('change_targets updates daily targets after confirmation', () async {
       final tool = ModifyPlanTool(
         plannerService: planner,

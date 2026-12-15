@@ -1,11 +1,19 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/mentor/services/tools/get_adherence_trends_tool.dart';
 import 'test_helpers.dart';
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
 
 DateTime _startOfWeek(DateTime date) {
   final day = DateTime(date.year, date.month, date.day);
@@ -101,6 +109,50 @@ void main() {
       expect(breakdown.length, equals(8));
       expect(breakdown.first['adherence'], equals(0.9));
     });
+
+    // #1736: the lookback window is calendar-day based on the injected
+    // clock — [today - days, tomorrow) by local date construction, not
+    // elapsed 24h arithmetic. The 2026-03-08 case sits on the US DST
+    // spring-forward date; local DateTime construction keeps the
+    // bounds at wall-clock midnights regardless of the zone.
+    for (final (anchor, expectedStart, expectedEnd) in [
+      (
+        DateTime(2026, 6, 16, 0, 1),
+        DateTime(2026, 6, 9),
+        DateTime(2026, 6, 17),
+      ),
+      (DateTime(2026, 3, 8, 0, 1), DateTime(2026, 3, 1), DateTime(2026, 3, 9)),
+    ]) {
+      test('uses the calendar-day window for pinned clock $anchor', () async {
+        repo = FakePlanAdherenceRepository([
+          _recordAt('at-start', expectedStart, 0.5),
+          _recordAt(
+            'just-after-start',
+            expectedStart.add(const Duration(minutes: 1)),
+            0.5,
+          ),
+          _recordAt(
+            'today-late',
+            expectedEnd.subtract(const Duration(minutes: 1)),
+            0.5,
+          ),
+          _recordAt('at-end', expectedEnd, 0.5),
+        ]);
+        orchestrator = FakePlanAdherenceOrchestrator(repo);
+        final tool = GetAdherenceTrendsTool(
+          orchestrator: orchestrator,
+          studentIdService: studentIdService,
+          clock: _FixedClock(anchor),
+        );
+
+        final result = await tool.execute({'days': 7});
+
+        expect(repo.lastRangeStart, expectedStart);
+        expect(repo.lastRangeEnd, expectedEnd);
+        // Only the two strictly-inside records fall in the window.
+        expect(result['totalDays'], equals(2));
+      });
+    }
 
     test('locks the 2-decimal rounding behavior for averageAdherence',
         () async {

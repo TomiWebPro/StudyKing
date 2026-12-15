@@ -3,6 +3,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/conversation_memory.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -39,21 +40,27 @@ class MentorScheduleHandler {
   final String _localeName;
   final ConversationMemory _memory;
 
+  /// Clock anchoring proposed/next-free-slot times. Injectable so tests
+  /// can pin "now" at day boundaries (23:59/00:01).
+  final Clock _clock;
+
   MentorScheduleHandler({
     required DatabaseService database,
     required PlannerService plannerService,
     required PendingActionRepository pendingActionRepo,
     required String localeName,
     required ConversationMemory memory,
+    Clock? clock,
   })  : _database = database,
         _plannerService = plannerService,
         _pendingActionRepo = pendingActionRepo,
         _localeName = localeName,
-        _memory = memory;
+        _memory = memory,
+        _clock = clock ?? SystemClock();
 
   ScheduleProposal extractScheduleProposal(
       String topicTitle, int extractedDurationMinutes) {
-    final proposedTime = DateTime.now().add(Timeouts.hour);
+    final proposedTime = _clock.now().add(Timeouts.hour);
     final nextHour = DateTime(
       proposedTime.year,
       proposedTime.month,
@@ -146,7 +153,7 @@ class MentorScheduleHandler {
   }
 
   DateTime _findNextFreeSlot(List<Session> existingLessons, int durationMinutes) {
-    final now = DateTime.now();
+    final now = _clock.now();
     var candidate = DateTime(now.year, now.month, now.day, now.hour + 1, 0);
     final sorted = List<Session>.from(existingLessons)
       ..sort((a, b) => a.startTime.compareTo(b.startTime));
@@ -240,7 +247,7 @@ class MentorScheduleHandler {
 
     final studentId = _plannerService.studentId;
     final action = PendingActionModel(
-      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'resched_${_clock.now().millisecondsSinceEpoch}',
       studentId: studentId,
       actionType: PendingActionType.reschedule.name,
       topicTitle: topicTitle,

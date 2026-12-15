@@ -14,6 +14,15 @@ class SessionRepository extends Repository<Session> {
 
   SessionRepository({Clock? clock}) : _clock = clock ?? SystemClock(), super(boxName: HiveBoxNames.sessionsTyped);
 
+  /// The clock anchoring this repository's "today" queries, exposed so
+  /// callers that bucket sessions by calendar day can share the same
+  /// anchor instead of reading wall time themselves.
+  Clock get clock => _clock;
+
+  /// Sessions starting on the clock's current calendar day. Delegates to
+  /// [getByDate] so subclasses overriding it keep working.
+  Future<Result<List<Session>>> getToday() => getByDate(_clock.now());
+
   Future<Result<void>> init() async {
     return Result.capture(() async {
       await openBox(HiveBoxNames.sessionsTyped);

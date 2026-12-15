@@ -118,7 +118,7 @@ final dashboardFocusStatsProvider =
   await ref.watch(dashboardInitProvider.future);
   try {
     final sessionRepo = ref.watch(sessionRepositoryProvider);
-    final todayResult = await sessionRepo.getByDate(DateTime.now());
+        final todayResult = await sessionRepo.getToday();
     final todaySessions = todayResult.data ?? [];
     final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
     if (focusToday.isEmpty) return null;

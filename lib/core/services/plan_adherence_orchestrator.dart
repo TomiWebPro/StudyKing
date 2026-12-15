@@ -2,6 +2,7 @@ import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import '../utils/clock.dart';
 import '../utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -53,7 +54,18 @@ class PlanAdherenceOrchestrator {
   final PlanRepository _planRepository;
   final PersonalLearningPlanService _planService;
   final StudentIdService? _studentIdService;
+  final Clock _clock;
   AppLocalizations? _l10n;
+
+  /// The clock anchoring this orchestrator's today/day-walk math. Defaults
+  /// to the adherence repository's clock so the missed-minutes walk and
+  /// the repository's streak walk share the same anchor day.
+  Clock get clock => _clock;
+
+  static Clock _resolveClock(
+    Clock? clock,
+    PlanAdherenceRepository? repository,
+  ) => clock ?? repository?.clock ?? SystemClock();
 
   PlanAdherenceOrchestrator({
     PlanAdherenceRepository? adherenceRepository,
@@ -62,7 +74,9 @@ class PlanAdherenceOrchestrator {
     MasteryGraphService? masteryService,
     AppLocalizations? l10n,
     StudentIdService? studentIdService,
+    Clock? clock,
   })  : _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
+       _clock = _resolveClock(clock, adherenceRepository),
         _planRepository = planRepository ?? PlanRepository(),
         _planService = planService ?? PersonalLearningPlanService(l10n: l10n),
         _studentIdService = studentIdService,
@@ -183,7 +197,7 @@ class PlanAdherenceOrchestrator {
         countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
-      var expected = DateTime.now().dateOnly;
+      var expected = _clock.now().dateOnly;
       if (!scoreSumByDay.containsKey(expected)) {
         expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
@@ -324,7 +338,7 @@ class PlanAdherenceOrchestrator {
       if (plan == null) return Result.success(null);
 
       await _adherenceRepository.init();
-      final today = DateTime.now();
+      final today = _clock.now();
       final todayStart = today.dateOnly;
 
       int plannedMinutes = 0;

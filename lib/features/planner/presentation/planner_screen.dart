@@ -178,7 +178,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                 if (goal.isEmpty) return;
                 final daysStr = daysText.trim();
                 final days = int.tryParse(daysStr);
-                if (daysStr.isNotEmpty && days == null) {
+                if (daysStr.isNotEmpty && (days == null || days < 1)) {
                   setDialogState(() {
                     daysError = l10n.enterValidNumber;
                   });

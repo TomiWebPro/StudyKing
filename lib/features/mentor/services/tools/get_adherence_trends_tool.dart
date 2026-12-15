@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -50,11 +51,18 @@ class GetAdherenceTrendsTool extends AgentTool {
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
 
+  /// Clock anchoring the lookback window. Defaults to the orchestrator's
+  /// clock (which defaults to the adherence repository's clock) so this
+  /// tool's window agrees with the adherence day walks.
+  final Clock _clock;
+
   GetAdherenceTrendsTool({
     required PlanAdherenceOrchestrator orchestrator,
     required StudentIdService studentIdService,
+    Clock? clock,
   })  : _orchestrator = orchestrator,
-        _studentIdService = studentIdService;
+       _studentIdService = studentIdService,
+       _clock = clock ?? orchestrator.clock;
 
   @override
   String get name => 'get_adherence_trends';
@@ -86,9 +94,12 @@ class GetAdherenceTrendsTool extends AgentTool {
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
 
-    final now = DateTime.now();
-    final start = now.subtract(Duration(days: days));
-    final recordsResult = await repo.getByDateRange(studentId, start, now);
+    // Calendar-day window: [today - days, tomorrow) by local date
+    // construction, not elapsed 24h arithmetic (DST days are 23h/25h).
+    final today = _clock.now().dateOnly;
+    final start = DateTime(today.year, today.month, today.day - days);
+    final end = DateTime(today.year, today.month, today.day + 1);
+    final recordsResult = await repo.getByDateRange(studentId, start, end);
     final records = recordsResult.data ?? [];
 
     if (records.isEmpty) {

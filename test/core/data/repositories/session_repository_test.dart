@@ -550,6 +550,45 @@ void main() {
       });
     });
 
+    group('getToday (#1736)', () {
+      test('returns only the clock day sessions at 23:59', () async {
+        final repo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 23, 59)),
+        );
+        await repo.save(
+          'today',
+          createSession(id: 'today', startTime: DateTime(2024, 6, 15, 10, 0)),
+        );
+        await repo.save(
+          'tomorrow',
+          createSession(id: 'tomorrow', startTime: DateTime(2024, 6, 16, 0, 1)),
+        );
+
+        final result = await repo.getToday();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((s) => s.id), ['today']);
+      });
+
+      test('rolls to the next calendar day at 00:01', () async {
+        final repo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 16, 0, 1)),
+        );
+        await repo.save(
+          'today',
+          createSession(id: 'today', startTime: DateTime(2024, 6, 15, 23, 59)),
+        );
+        await repo.save(
+          'tomorrow',
+          createSession(id: 'tomorrow', startTime: DateTime(2024, 6, 16, 0, 1)),
+        );
+
+        final result = await repo.getToday();
+
+        expect(result.data!.map((s) => s.id), ['tomorrow']);
+      });
+    });
+
     group('getTodayDurationBySubject', () {
       test('returns per-subject durations for today', () async {
         final today = clock.now();

@@ -343,6 +343,67 @@ void main() {
       expect(deadlines[0].isSameDay(DateTime(2026, 3, 14)), isTrue);
       expect(deadlines[1].isSameDay(DateTime(2026, 3, 21)), isTrue);
     });
+
+    // #1745: zero/negative days must not persist an overdue roadmap.
+    for (final badDays in [0, -5]) {
+      test('rejects days=$badDays without persisting a roadmap', () async {
+        final result = await service.createRoadmap(
+          goal: 'Learn Physics',
+          days: badDays,
+          l10n: l10n,
+        );
+
+        expect(result.isFailure, isTrue);
+        final loaded = await roadmapRepo.getRoadmapsByStudent('test-student');
+        expect(loaded.data ?? const [], isEmpty);
+      });
+    }
+
+    test(
+      'every milestone deadline lies in (now, targetCompletionDate]',
+      () async {
+        final now = DateTime(2026, 6, 1, 12);
+        final fixedService = createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: planService,
+          adherenceRepo: FakeAdherenceRepo(),
+          syllabusResolver: SyllabusResolver(
+            topicRepository: topicRepo,
+            masteryRepository: masteryRepo,
+          ),
+          clock: _FixedClock(now),
+        );
+
+        for (final days in [1, 14]) {
+          final roadmap = await fixedService.createRoadmap(
+            goal: 'Learn Physics',
+            days: days,
+            l10n: l10n,
+          );
+          expect(roadmap.data, isNotNull, reason: 'days=$days');
+          final target = roadmap.data!.targetCompletionDate!;
+          expect(target.isAfter(now), isTrue, reason: 'days=$days');
+          for (final milestone in roadmap.data!.milestones) {
+            expect(
+              milestone.deadline.isAfter(now),
+              isTrue,
+              reason: 'days=$days deadline must be after now',
+            );
+            expect(
+              milestone.deadline.isAfter(target),
+              isFalse,
+              reason: 'days=$days deadline must not exceed the target',
+            );
+          }
+        }
+      },
+    );
   });
 
   group('toggleMilestoneCompletion', () {
@@ -495,6 +556,7 @@ void main() {
             .isSameDay(DateTime(2026, 3, 21)),
         isTrue,
       );
+
     });
 
     test('returns null when roadmap does not exist', () async {
@@ -506,6 +568,31 @@ void main() {
       );
       expect(result.data, isNull);
     });
+
+    // #1745: updateRoadmap must not re-anchor a roadmap into the past.
+    for (final badDays in [0, -5]) {
+      test('rejects days=$badDays and leaves the roadmap unchanged', () async {
+        final roadmap = await service.createRoadmap(
+          goal: 'Original goal',
+          days: 14,
+          l10n: l10n,
+        );
+        expect(roadmap.data, isNotNull);
+        final originalTarget = roadmap.data!.targetCompletionDate;
+
+        final result = await service.updateRoadmap(
+          roadmapId: roadmap.data!.id,
+          goal: 'Pushed into the past',
+          days: badDays,
+          l10n: l10n,
+        );
+
+        expect(result.isFailure, isTrue);
+        final stored = (await roadmapRepo.loadRoadmap(roadmap.data!.id)).data;
+        expect(stored!.goal, 'Original goal');
+        expect(stored.targetCompletionDate, originalTarget);
+      });
+    }
   });
 
   group('addSubjectToPlan', () {

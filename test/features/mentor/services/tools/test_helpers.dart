@@ -44,6 +44,8 @@ class FakeStudentIdService extends StudentIdService {
 
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> records;
+  DateTime? lastRangeStart;
+  DateTime? lastRangeEnd;
   FakePlanAdherenceRepository([this.records = const []]);
 
   @override
@@ -55,6 +57,8 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     DateTime start,
     DateTime end,
   ) async {
+    lastRangeStart = start;
+    lastRangeEnd = end;
     final filtered = records
         .where((r) =>
             r.studentId == studentId &&

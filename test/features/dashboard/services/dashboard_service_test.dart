@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/dashboard/services/dashboard_service.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -104,12 +105,20 @@ class _FakeProgressTracker extends StudyProgressTracker {
   }
 }
 
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
+
 class _FakeSessionRepo extends SessionRepository {
   final List<Session>? _sessions;
   final bool _throwOnGetByDate;
   final bool _returnNullData;
+  DateTime? lastRequestedDate;
 
-  _FakeSessionRepo({List<Session>? sessions, bool throwOnGetByDate = false, bool returnNullData = false})
+  _FakeSessionRepo({List<Session>? sessions, bool throwOnGetByDate = false, bool returnNullData = false, super.clock})
       : _sessions = sessions, _throwOnGetByDate = throwOnGetByDate, _returnNullData = returnNullData;
 
   @override
@@ -117,6 +126,7 @@ class _FakeSessionRepo extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByDate(DateTime date) async {
+    lastRequestedDate = date;
     if (_throwOnGetByDate) throw Exception('getByDate error');
     if (_returnNullData) return Result.success(<Session>[]);
     return Result.success(_sessions ?? []);
@@ -397,6 +407,40 @@ void main() {
         final stats = await service.getFocusStats();
         expect(stats.data, isNull);
       });
+
+      // #1736: "today" comes from the session repository's clock by
+      // default, so focus stats cannot disagree with repository day
+      // queries at a 23:59/00:01 boundary.
+      for (final anchor in [
+        DateTime(2026, 6, 15, 23, 59),
+        DateTime(2026, 6, 16, 0, 1),
+      ]) {
+        test('queries the pinned clock day $anchor', () async {
+          final sessionRepo = _FakeSessionRepo(
+            clock: _FixedClock(anchor),
+            sessions: [
+              Session(
+                id: 's1',
+                studentId: 's1',
+                type: SessionType.focus,
+                startTime: anchor,
+                actualDurationMs: 3600000,
+                completed: true,
+                plannedDurationMinutes: 60,
+              ),
+            ],
+          );
+          final service = DashboardService(
+            masteryService: _FakeMasteryGraphService(),
+            sessionRepo: sessionRepo,
+          );
+
+          final stats = await service.getFocusStats();
+
+          expect(sessionRepo.lastRequestedDate, anchor);
+          expect(stats.data!.totalSeconds, 3600);
+        });
+      }
     });
 
     group('getAdherenceData', () {

@@ -15,6 +15,11 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       : _clock = clock ?? SystemClock(),
         super(boxName: HiveBoxNames.planAdherence);
 
+  /// The clock anchoring this repository's day walks, exposed so callers
+  /// (e.g. `PlanAdherenceOrchestrator`) can share the same anchor instead
+  /// of reading wall time themselves.
+  Clock get clock => _clock;
+
   Future<Result<void>> init() async {
     return Result.capture(() async {
       await openBox(HiveBoxNames.planAdherence);
@@ -52,7 +57,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async {
-    final now = DateTime.now();
+    final now = _clock.now();
     final weekAgo = now.subtract(Timeouts.week);
     return getByDateRange(studentId, weekAgo, now);
   }

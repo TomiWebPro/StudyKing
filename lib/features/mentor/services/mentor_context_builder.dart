@@ -6,6 +6,7 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -39,6 +40,11 @@ class MentorContextBuilder {
   final MasteryGraphService _masteryService;
   final PlannerService _plannerService;
   final SessionRepository _sessionRepository;
+
+  /// Clock anchoring today's plan/session math. Defaults to the session
+  /// repository's clock so "today's sessions" and "today's duration"
+  /// (which reads the repository clock) can never disagree.
+  final Clock _clock;
   final LearningMethodAnalyticsService? _learningAnalyticsService;
   final SourceRepository? _sourceRepository;
 
@@ -115,10 +121,12 @@ class MentorContextBuilder {
     ReadinessScorer? readinessScorer,
     AgentMemoryStore? agentMemoryStore,
     LessonRecapRepository? lessonRecapRepository,
+    Clock? clock,
   })  : _progressTracker = progressTracker,
         _masteryService = masteryService,
         _plannerService = plannerService,
         _sessionRepository = sessionRepository,
+       _clock = clock ?? sessionRepository.clock,
         _learningAnalyticsService = learningAnalyticsService,
         _sourceRepository = sourceRepository,
         _questionRepository = questionRepository,
@@ -277,7 +285,7 @@ class MentorContextBuilder {
       if (lastRedistribution != null) {
         buffer.writeln('$bullet Redistribution was applied for the absence.');
         final remainingDays = plan.dailyPlans.where((d) =>
-          d.date.dateOnly.isAfter(DateTime.now().dateOnly) && !d.isRestDay
+          d.date.dateOnly.isAfter(_clock.now().dateOnly) && !d.isRestDay
         ).length;
         final extraPerDay = (plan.targetMinutesPerDay * 0.5).ceil();
         if (remainingDays > 0) {
@@ -453,7 +461,7 @@ class MentorContextBuilder {
       buffer.writeln('$bullet$wellbeingLine');
     }
 
-    final recentResult = await _sessionRepository.getByDate(DateTime.now());
+      final recentResult = await _sessionRepository.getByDate(_clock.now());
     if (recentResult.isSuccess) {
       final todaySessions = recentResult.data!;
       if (todaySessions.isNotEmpty) {
@@ -716,7 +724,7 @@ class MentorContextBuilder {
   }
 
   int _getPlanDay(PersonalLearningPlan plan) {
-    final now = DateTime.now();
+    final now = _clock.now();
     final today = now.dateOnly;
     for (final day in plan.dailyPlans) {
       final dDay = day.date.dateOnly;

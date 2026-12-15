@@ -49,6 +49,17 @@ class SyllabusResolver {
     try {
       await _topicRepository.init();
       final topicsResult = await _topicRepository.getBySubject(subjectId);
+      if (topicsResult.isFailure) {
+        _logger.w(
+          'resolveSyllabus failed to load topics for subject $subjectId',
+          topicsResult.error,
+        );
+        final detail = topicsResult.error ?? 'topic read failed';
+        return Result.failure(
+          l10n?.failedToResolveSyllabus(detail) ??
+              'Failed to resolve syllabus: $detail',
+        );
+      }
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {
         return Result.failure(
@@ -57,20 +68,38 @@ class SyllabusResolver {
       }
 
       final depsResult = await _masteryRepository.getAllDependencies();
+      if (depsResult.isFailure) {
+        _logger.w(
+          'resolveSyllabus failed to load dependencies for subject $subjectId',
+          depsResult.error,
+        );
+        final detail = depsResult.error ?? 'dependency read failed';
+        return Result.failure(
+          l10n?.failedToResolveSyllabus(detail) ??
+              'Failed to resolve syllabus: $detail',
+        );
+      }
       final dependencyMap = <String, TopicDependency>{};
-      if (depsResult.isSuccess) {
-        for (final dep in depsResult.data!) {
-          dependencyMap[dep.topicId] = dep;
-        }
+      for (final dep in depsResult.data ?? const <TopicDependency>[]) {
+        dependencyMap[dep.topicId] = dep;
       }
 
       Map<String, MasteryState> masteryMap = {};
       if (studentId != null) {
         final masteryResult = await _masteryRepository.getAllMasteryStates(studentId);
-        if (masteryResult.isSuccess) {
-          for (final state in masteryResult.data!) {
-            masteryMap[state.topicId] = state;
-          }
+        if (masteryResult.isFailure) {
+          _logger.w(
+            'resolveSyllabus failed to load mastery states for student $studentId',
+            masteryResult.error,
+          );
+          final detail = masteryResult.error ?? 'mastery read failed';
+          return Result.failure(
+            l10n?.failedToResolveSyllabus(detail) ??
+                'Failed to resolve syllabus: $detail',
+          );
+        }
+        for (final state in masteryResult.data ?? const <MasteryState>[]) {
+          masteryMap[state.topicId] = state;
         }
       }
 
@@ -131,6 +160,17 @@ class SyllabusResolver {
     try {
       await _questionRepository.init();
       final allQuestionsResult = await _questionRepository.getAll();
+      if (allQuestionsResult.isFailure) {
+        _logger.w(
+          'getQuestionsForTopic failed to load questions for topic $topicId',
+          allQuestionsResult.error,
+        );
+        final detail = allQuestionsResult.error ?? 'question read failed';
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopic(detail) ??
+              'Failed to get questions for topic: $detail',
+        );
+      }
       final allQuestions = allQuestionsResult.data ?? [];
       final questions = allQuestions
           .where((q) => q.topicId == topicId)
@@ -151,6 +191,17 @@ class SyllabusResolver {
     try {
       await _questionRepository.init();
       final allQuestionsResult = await _questionRepository.getAll();
+      if (allQuestionsResult.isFailure) {
+        _logger.w(
+          'getQuestionsForTopics failed to load questions',
+          allQuestionsResult.error,
+        );
+        final detail = allQuestionsResult.error ?? 'question read failed';
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopics(detail) ??
+              'Failed to get questions for topics: $detail',
+        );
+      }
       final allQuestions = allQuestionsResult.data ?? [];
       final result = <String, List<Question>>{};
       for (final topicId in topicIds) {

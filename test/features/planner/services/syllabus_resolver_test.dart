@@ -14,6 +14,7 @@ class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
   bool throwOnGetBySubject = false;
   bool throwOnInit = false;
+  bool failOnGetBySubject = false;
 
   void addTopic(Topic topic) => _topics[topic.id] = topic;
 
@@ -25,6 +26,7 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    if (failOnGetBySubject) return Result.failure('topic read failed');
     if (throwOnGetBySubject) throw Exception('get by subject error');
     return Result.success(_topics.values.where((t) => t.subjectId == subjectId).toList());
   }
@@ -36,6 +38,7 @@ class _FakeTopicRepository extends TopicRepository {
 class _FakeMasteryRepository extends MasteryGraphRepository {
   final List<TopicDependency> _dependencies = [];
   final Map<String, MasteryState> _masteryStates = {};
+  bool failOnGetAllMasteryStates = false;
 
   void addDependency(TopicDependency dep) => _dependencies.add(dep);
 
@@ -53,6 +56,9 @@ class _FakeMasteryRepository extends MasteryGraphRepository {
 
   @override
   Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
+    if (failOnGetAllMasteryStates) {
+      return Result.failure('mastery read failed');
+    }
     return Result.success(
       _masteryStates.values.where((s) => s.studentId == studentId).toList(),
     );
@@ -71,6 +77,7 @@ class _FakeMasteryRepository extends MasteryGraphRepository {
 class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions = [];
   bool throwOnInit = false;
+  bool failOnGetAll = false;
 
   void addQuestion(Question q) => _questions.add(q);
 
@@ -81,6 +88,7 @@ class _FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<List<Question>>> getAll() async {
+    if (failOnGetAll) return Result.failure('question read failed');
     return Result.success(_questions);
   }
 }
@@ -693,7 +701,8 @@ void main() {
     });
 
     group('resolveSyllabus with empty dep results', () {
-      test('handles failed dependency fetching gracefully', () async {
+      test('propagates failed dependency fetching as failure (#1742)',
+          () async {
         topicRepo.addTopic(Topic(
           id: 'topic-1', subjectId: 'sub_phys', title: 'T1', description: '',
           syllabusText: '',
@@ -705,8 +714,75 @@ void main() {
           questionRepository: questionRepo,
         );
         final result = await res.resolveSyllabus(subjectId: 'sub_phys');
+        // Previously this reported success with fabricated readiness
+        // (isReady=true for every topic); the read failure must now
+        // propagate instead.
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+      });
+    });
+
+    group('repository read failures propagate (#1742)', () {
+      Topic topic(String id) => Topic(
+            id: id,
+            subjectId: 'sub_physics',
+            title: id,
+            description: '',
+            syllabusText: '',
+          );
+
+      test('failed topic read is a failure, not empty success', () async {
+        topicRepo.failOnGetBySubject = true;
+        final result = await resolver.resolveSyllabus(
+          subjectId: 'sub_physics',
+          studentId: 'student-1',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic read failed'));
+        expect(result.data, isNull);
+      });
+
+      test('failed mastery read is a failure, not fabricated priority',
+          () async {
+        topicRepo.addTopic(topic('topic-1'));
+        masteryRepo.failOnGetAllMasteryStates = true;
+        final result = await resolver.resolveSyllabus(
+          subjectId: 'sub_physics',
+          studentId: 'student-1',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('mastery read failed'));
+        expect(result.data, isNull);
+      });
+
+      test('successful empty reads still succeed with empty defaults',
+          () async {
+        topicRepo.addTopic(topic('topic-1'));
+        final result = await resolver.resolveSyllabus(
+          subjectId: 'sub_physics',
+          studentId: 'student-1',
+        );
         expect(result.isSuccess, isTrue);
-        expect(result.data!.first.isReady, isTrue);
+        expect(result.data!.single.isReady, isTrue);
+      });
+
+      test('getQuestionsForTopic propagates a failed question read',
+          () async {
+        questionRepo.failOnGetAll = true;
+        final result = await resolver.getQuestionsForTopic('topic-1');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('question read failed'));
+        expect(result.data, isNull);
+      });
+
+      test('getQuestionsForTopics propagates a failed question read',
+          () async {
+        questionRepo.failOnGetAll = true;
+        final result =
+            await resolver.getQuestionsForTopics(['topic-1', 'topic-2']);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('question read failed'));
+        expect(result.data, isNull);
       });
     });
 

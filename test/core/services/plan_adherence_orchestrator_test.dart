@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -15,10 +16,19 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
+
 class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _storage = [];
   bool failOnInit = false;
   bool failOnGetAverage = false;
+
+  _FakePlanAdherenceRepository({super.clock});
 
   @override
   Future<Result<void>> init() async {
@@ -247,6 +257,47 @@ void main() {
         expect(result.isSuccess, true);
         expect(result.data!.missedMinutes, 180);
       });
+
+      // #1736: the missed-minutes walk must anchor on the repository's
+      // injected clock (shared with the streak walk), not wall time.
+      // Records are pinned in June 2026 while wall time is far later, so
+      // a wall-clock anchor would find no records and report 0.
+      for (final anchor in [
+        DateTime(2026, 6, 15, 23, 59),
+        DateTime(2026, 6, 16, 0, 1),
+      ]) {
+        test('missedMinutes walks from the pinned clock day $anchor', () async {
+          final fixedRepo = _FakePlanAdherenceRepository(
+            clock: _FixedClock(anchor),
+          );
+          final fixedAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: fixedRepo,
+            planRepository: planRepo,
+            planService: _FakePlanService(adherenceRepo: fixedRepo),
+          );
+          // The orchestrator shares the repository's clock by default.
+          expect(fixedAdapter.clock.now(), anchor);
+
+          for (var i = 0; i < 3; i++) {
+            await fixedRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_fixed_$i',
+                studentId: 'student-1',
+                date: DateTime(2026, 6, 15).subtract(Duration(days: i)),
+                plannedMinutes: 60,
+                actualMinutes: 0,
+                adherenceScore: 0.0,
+              ),
+            );
+          }
+
+          final result = await fixedAdapter.checkAdherence('student-1');
+
+          expect(result.isSuccess, true);
+          expect(result.data!.consecutiveLowDays, 3);
+          expect(result.data!.missedMinutes, 180);
+        });
+      }
 
       test('missedMinutes uses each affected day\'s own target, including '
           'rest days at zero', () async {

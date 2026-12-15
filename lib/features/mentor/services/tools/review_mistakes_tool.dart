@@ -1,5 +1,6 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
@@ -31,13 +32,19 @@ class ReviewMistakesTool extends AgentTool {
   /// LLM having to restate it.
   final SyllabusFocusService? _focusService;
 
+  /// Clock anchoring the `daysBack` lookback. Injectable so the calendar
+  /// window can be pinned in tests at day boundaries.
+  final Clock _clock;
+
   ReviewMistakesTool({
     required MistakeReviewService mistakeReviewService,
     required StudentIdService studentIdService,
     SyllabusFocusService? focusService,
+    Clock? clock,
   })  : _mistakeReviewService = mistakeReviewService,
         _studentIdService = studentIdService,
-        _focusService = focusService;
+       _focusService = focusService,
+       _clock = clock ?? SystemClock();
 
   @override
   String get name => 'review_mistakes';
@@ -105,8 +112,12 @@ class ReviewMistakesTool extends AgentTool {
 
     final daysBack = AgentTool.intArg(args, 'daysBack') ?? 7;
     final limit = AgentTool.intArg(args, 'limit') ?? 10;
-    final after =
-        daysBack > 0 ? DateTime.now().subtract(Duration(days: daysBack)) : null;
+    // Calendar-day lookback bound: local midnight `daysBack` days before
+    // today, not elapsed 24h arithmetic (DST days are 23h/25h long).
+    final today = _clock.now();
+    final after = daysBack > 0
+        ? DateTime(today.year, today.month, today.day - daysBack)
+        : null;
 
     final result = await _mistakeReviewService.getMistakesFromSession(
       studentId: studentId,

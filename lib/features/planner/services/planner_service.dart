@@ -548,6 +548,10 @@ class PlannerService {
     String? subjectId,
   }) async {
     try {
+      if (days < 1) {
+        _logger.w('createRoadmap rejected non-positive days: $days');
+        return Result.failure('Roadmap days must be at least 1 (got $days)');
+      }
       final now = _clock.now();
       final targetDate = addCalendarDays(now, days);
       final numMilestones = (days / 7).ceil().clamp(1, 52);
@@ -562,6 +566,17 @@ class PlannerService {
         );
         if (result.isSuccess) {
           syllabusTopicIds = result.data!.map((n) => n.topic.id).toList();
+        } else {
+          // Degraded, not fabricated: the roadmap is still created with
+          // empty milestone topic coverage. A subject with no topics is
+          // a successful empty read, not a read failure, and must not
+          // block roadmap creation (#1742 fixes the resolver-level
+          // propagation; this caller only uses topic ids).
+          _logger.w(
+            'createRoadmap could not resolve syllabus for subject '
+            '$subjectId; continuing with no topic coverage',
+            result.error,
+          );
         }
       }
 
@@ -581,7 +596,7 @@ class PlannerService {
               : l10n.milestoneForWeek(i + 1),
           deadline: addCalendarDays(
             now,
-            ((i + 1) * days / numMilestones).round(),
+              ((i + 1) * days / numMilestones).round().clamp(1, days),
           ),
           order: i + 1,
           topicsCovered: milestoneTopics,
@@ -619,6 +634,10 @@ class PlannerService {
     String? subjectId,
   }) async {
     try {
+      if (days < 1) {
+        _logger.w('updateRoadmap rejected non-positive days: $days');
+        return Result.failure('Roadmap days must be at least 1 (got $days)');
+      }
       await roadmapRepo.init();
       final existingResult = await roadmapRepo.loadRoadmap(roadmapId);
       final existing = existingResult.data;

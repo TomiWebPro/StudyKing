@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -320,7 +321,18 @@ class ModifyPlanTool extends AgentTool {
       case 'extend':
         return requireRange('extendDays', minExtendDays, maxExtendDays);
       case 'redistribute':
-        return requirePositive('missedMinutes');
+        final missing = requirePositive('missedMinutes');
+        if (missing != null) return missing;
+        final strategy = _normalizedRedistributionStrategy(args);
+        if (strategy == null) {
+          final raw = args['redistributionStrategy'];
+          final message =
+              'redistributionStrategy must be one of '
+              'next_3_days, all_remaining (got $raw).';
+          _logger.w('modify_plan rejected $message');
+          return {'success': false, 'message': message, 'error': message};
+        }
+        return null;
       case 'change_targets':
         final minutes = AgentTool.intArg(args, 'newDailyMinutes');
         final questions = AgentTool.intArg(args, 'newDailyQuestions');
@@ -484,6 +496,19 @@ class ModifyPlanTool extends AgentTool {
     };
   }
 
+  /// The normalized redistribution strategy from [args], defaulting to
+  /// `next_3_days` when absent, or null when the supplied value is not one
+  /// of the schema enum values.
+  static String? _normalizedRedistributionStrategy(Map<String, dynamic> args) {
+    final raw = args['redistributionStrategy'];
+    if (raw == null) return 'next_3_days';
+    final normalized = raw.toString().normalized;
+    if (normalized == 'next_3_days' || normalized == 'all_remaining') {
+      return normalized;
+    }
+    return null;
+  }
+
   Future<Map<String, dynamic>> _redistribute(
     Map<String, dynamic> args,
     AppLocalizations l10n,
@@ -496,7 +521,19 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
-    final strategyStr = args['redistributionStrategy'] as String? ?? 'next_3_days';
+    final strategyStr = _normalizedRedistributionStrategy(args);
+    if (strategyStr == null) {
+      final raw = args['redistributionStrategy'];
+      final message =
+          'redistributionStrategy must be one of '
+          'next_3_days, all_remaining (got $raw).';
+      _logger.w('modify_plan rejected $message');
+      return {
+        'success': false,
+        'message': message,
+        'error': message,
+      };
+    }
     final strategy = strategyStr == 'all_remaining' ? 'all' : 'days:3';
 
     final planResult = await _plannerService.loadExistingPlan();

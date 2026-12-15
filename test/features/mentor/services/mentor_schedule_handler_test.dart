@@ -9,6 +9,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/services/conversation_memory.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -21,6 +22,13 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
 
 class _FakeSessionRepo extends SessionRepository {
   @override
@@ -127,6 +135,7 @@ MentorScheduleHandler _createHandler({
   PendingActionRepository? pendingActionRepo,
   ConversationMemory? memory,
   String localeName = 'en',
+  Clock? clock,
 }) {
   final db = database ?? DatabaseService(
     topicRepository: TopicRepository(),
@@ -144,6 +153,7 @@ MentorScheduleHandler _createHandler({
     pendingActionRepo: pendingActionRepo ?? _FakePendingActionRepo(),
     localeName: localeName,
     memory: memory ?? ConversationMemory(),
+    clock: clock,
   );
 }
 
@@ -180,6 +190,22 @@ void main() {
         final proposal = handler.extractScheduleProposal('Math', 45);
         expect(proposal.proposedTime.minute, equals(0));
         expect(proposal.proposedTime.second, equals(0));
+      });
+
+      // #1736: proposed times anchor on the injected clock, so a
+      // 23:59 pin rolls the proposal to the next calendar day.
+      test('anchors proposals on the injected clock at day boundaries', () {
+        final lateHandler = _createHandler(
+          clock: _FixedClock(DateTime(2026, 6, 15, 23, 59)),
+        );
+        final lateProposal = lateHandler.extractScheduleProposal('Math', 45);
+        expect(lateProposal.proposedTime, DateTime(2026, 6, 16));
+
+        final earlyHandler = _createHandler(
+          clock: _FixedClock(DateTime(2026, 6, 16, 0, 1)),
+        );
+        final earlyProposal = earlyHandler.extractScheduleProposal('Math', 45);
+        expect(earlyProposal.proposedTime, DateTime(2026, 6, 16, 1));
       });
     });
 

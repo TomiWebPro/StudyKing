@@ -18,6 +18,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
@@ -32,11 +33,21 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
+
 class _FakeSessionRepo extends SessionRepository {
   List<Session> _allSessions = [];
   List<Session> _todaySessions = [];
   int _todayDurationMs = 0;
   Map<String, int> _todayDurationBySubject = {};
+  DateTime? lastRequestedDate;
+
+  _FakeSessionRepo({super.clock});
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
@@ -48,7 +59,10 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(DateTime date) async {
+    lastRequestedDate = date;
+    return Result.success(_todaySessions);
+  }
 
   @override
   Future<Result<int>> getTodayDurationMs() async => Result.success(_todayDurationMs);
@@ -330,6 +344,24 @@ void main() {
         expect(result.data, contains('Weekly activity: 5'));
         expect(result.data, contains('Total study time: 2.5'));
       });
+
+      // #1736: "today" comes from the session repository's clock, so
+      // today's sessions can never disagree with today's duration at
+      // a 23:59/00:01 boundary.
+      for (final anchor in [
+        DateTime(2026, 6, 15, 23, 59),
+        DateTime(2026, 6, 16, 0, 1),
+      ]) {
+        test('queries sessions for the pinned clock day $anchor', () async {
+          final sessionRepo = _FakeSessionRepo(clock: _FixedClock(anchor));
+          final builder = _createBuilder(sessionRepository: sessionRepo);
+
+          final result = await builder.buildContextPrompt();
+
+          expect(result.isSuccess, isTrue);
+          expect(sessionRepo.lastRequestedDate, anchor);
+        });
+      }
 
       test('includes learning method insights when analytics has data',
           () async {

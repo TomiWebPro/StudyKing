@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
@@ -13,9 +14,17 @@ import 'test_helpers.dart';
 /// Hand-written fake that overrides the one method the tool calls
 /// ([MistakeReviewService.getMistakesFromSession]) so we can control
 /// the mistake data without any Hive I/O.
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
+}
+
 class FakeMistakeReviewService extends MistakeReviewService {
   List<MistakeEntry> mistakes = const [];
   bool shouldFail = false;
+  DateTime? lastAfter;
 
   FakeMistakeReviewService()
       : super(
@@ -29,6 +38,7 @@ class FakeMistakeReviewService extends MistakeReviewService {
     required String subjectId,
     DateTime? after,
   }) async {
+    lastAfter = after;
     if (shouldFail) {
       return Result.failure('Storage unavailable');
     }
@@ -110,11 +120,13 @@ void main() {
 
     ReviewMistakesTool buildTool({
       bool withFocus = false,
+      Clock? clock,
     }) {
       return ReviewMistakesTool(
         mistakeReviewService: mistakeService,
         studentIdService: studentIdService,
         focusService: withFocus ? focusService : null,
+        clock: clock,
       );
     }
 
@@ -346,6 +358,26 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['totalFound'], 1);
     });
+
+    // #1736: daysBack is a calendar-day bound on the injected clock
+    // (local midnight N days ago), not elapsed 24h arithmetic. The
+    // second case crosses a month boundary at 23:59.
+    for (final (anchor, expectedAfter) in [
+      (DateTime(2026, 6, 16, 0, 1), DateTime(2026, 6, 9)),
+      (DateTime(2026, 3, 1, 23, 59), DateTime(2026, 2, 22)),
+    ]) {
+      test('anchors the daysBack window on the pinned clock $anchor', () async {
+        mistakeService.mistakes = [
+          _buildMistake(questionId: 'q1', topicId: 'fractions'),
+        ];
+        final tool = buildTool(clock: _FixedClock(anchor));
+
+        final result = await tool.execute({'subjectId': 'math', 'daysBack': 7});
+
+        expect(result['success'], isTrue);
+        expect(mistakeService.lastAfter, expectedAfter);
+      });
+    }
 
     // -----------------------------------------------------------------
     // Behavioural: error handling

@@ -415,7 +415,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     String? subjectId,
   }) async {
     try {
-      await _service.updateRoadmap(
+      final roadmapResult = await _service.updateRoadmap(
         roadmapId: roadmapId,
         goal: goal,
         days: days,
@@ -423,7 +423,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         subjectId: subjectId,
       );
       await loadRoadmaps();
-      state = state.copyWith(successMessage: l10n.roadmapUpdated);
+      if (roadmapResult.isFailure) {
+        state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      } else {
+        state = state.copyWith(successMessage: l10n.roadmapUpdated);
+      }
     } catch (e) {
       _logger.w('Failed to update roadmap', e);
       state = state.copyWith(error: l10n.failedToCreateRoadmap);
