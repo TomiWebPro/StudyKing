@@ -1,3 +1,4 @@
+import 'dart:convert' show latin1;
 import 'dart:io' show InternetAddress;
 import 'dart:typed_data' show Uint8List;
 
@@ -6,6 +7,33 @@ import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
+
+/// Hand-written fake client that streams a fixed body in chunks, so the
+/// mid-stream size-limit path in WebScraper can be exercised (MockClient
+/// can only return whole Response objects with a known contentLength).
+class _StreamedClient extends http.BaseClient {
+  _StreamedClient(this._stream, {this.contentTypeOverride});
+
+  final Stream<List<int>> _stream;
+
+  /// When set, replaces the content-type header after construction
+  /// (http response constructors reject an unparseable content-type
+  /// eagerly, so it cannot be passed in directly).
+  final String? contentTypeOverride;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = http.StreamedResponse(
+      _stream,
+      200,
+      headers: {'content-type': 'text/html; charset=utf-8'},
+    );
+    if (contentTypeOverride != null) {
+      response.headers['content-type'] = contentTypeOverride!;
+    }
+    return response;
+  }
+}
 
 void main() {
   const htmlBody = '<html><head><title>Page</title></head>'
@@ -314,6 +342,11 @@ void main() {
         'http://2130706433/',
         'http://0x7f.0.0.1/',
         'http://0177.0.0.1/',
+        'http://127.1/',
+        'http://127.0.1/',
+        // IPv6 zone identifier: host contains ':' but does not parse
+        // as an IP literal, so the guard fails closed.
+        'http://[fe80::1%25eth0]/',
       ];
       for (final url in blocked) {
         final result = await scraper.fetchPageContent(url);
@@ -500,6 +533,99 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.content, contains('Readable web page content'));
+    });
+
+    test('still scrapes a public IPv6 literal url', () async {
+      final client = MockClient((_) async => okResponse());
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: unexpectedLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('http://[2606:4700:4700::1111]/');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('Readable web page content'));
+    });
+  });
+
+  group('web scraper response handling', () {
+    Future<List<InternetAddress>> publicLookup(String host) async =>
+        [InternetAddress.fromRawAddress(Uint8List.fromList([93, 184, 216, 34]))];
+
+    test('rejects a stream that exceeds the download size limit mid-body',
+        () async {
+      final client = _StreamedClient(
+        Stream<List<int>>.fromIterable([
+          List<int>.filled(5 * 1024 * 1024, 97),
+          List<int>.filled(4 * 1024 * 1024, 97),
+        ]),
+      );
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('download size limit'));
+    });
+
+    test('returns failure when the http client throws', () async {
+      final client =
+          MockClient((_) async => throw StateError('boom fetch'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('boom fetch'));
+    });
+
+    test('falls back to text decoding for an unparseable content-type',
+        () async {
+      final client = _StreamedClient(
+        Stream<List<int>>.value(htmlBody.codeUnits),
+        contentTypeOverride: '%%%not a media type%%%',
+      );
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('Readable web page content'));
+    });
+
+    test('decodes a latin-1 body using the declared charset', () async {
+      const latin1Html = '<html><body><p>Readable café page content '
+          'used by scraper tests.</p></body></html>';
+      final client = MockClient((_) async => http.Response.bytes(
+            latin1.encode(latin1Html),
+            200,
+            headers: {'content-type': 'text/html; charset=iso-8859-1'},
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostLookup: publicLookup,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('café page content'));
     });
   });
 }

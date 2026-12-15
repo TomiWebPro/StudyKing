@@ -338,7 +338,11 @@ class WebScraper {
         value & 0xff,
       ];
     } else {
-      final lastMax = numbers.length == 4 ? 255 : 65535;
+      final lastMax = numbers.length == 4
+          ? 255
+          : numbers.length == 3
+              ? 65535
+              : 0xffffff;
       for (var i = 0; i < numbers.length - 1; i++) {
         if (numbers[i] < 0 || numbers[i] > 255) return null;
       }
@@ -346,9 +350,17 @@ class WebScraper {
       if (last < 0 || last > lastMax) return null;
       bytes = numbers.sublist(0, numbers.length - 1);
       // Forms with fewer than 4 parts pack the remaining bits of the
-      // address into the last part (16 bits for 2- and 3-part hosts).
-      final tailBytes =
-          numbers.length == 4 ? [last] : [(last >> 8) & 0xff, last & 0xff];
+      // address into the last part (24 bits for 2-part hosts, 16 bits
+      // for 3-part hosts), matching inet_aton semantics.
+      final tailBytes = numbers.length == 4
+          ? [last]
+          : numbers.length == 3
+              ? [(last >> 8) & 0xff, last & 0xff]
+              : [
+                  (last >> 16) & 0xff,
+                  (last >> 8) & 0xff,
+                  last & 0xff,
+                ];
       bytes = [...bytes, ...tailBytes];
     }
     return InternetAddress.fromRawAddress(Uint8List.fromList(bytes));
