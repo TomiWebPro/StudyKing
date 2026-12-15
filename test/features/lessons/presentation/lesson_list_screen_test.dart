@@ -346,6 +346,86 @@ void main() {
     });
 
     testWidgets(
+        'shows planned tutoring session as Not Started, not In Progress '
+        '(#1780)', (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1'],
+              type: SessionType.tutoring,
+              startTime: now.add(const Duration(days: 1)),
+              plannedDurationMinutes: 30,
+              endTime: null,
+              completed: false,
+              status: SessionStatus.planned,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not Started'), findsOneWidget);
+      expect(find.text('In Progress'), findsNothing);
+      expect(find.byIcon(Icons.play_circle_filled), findsNothing);
+    });
+
+    testWidgets(
+        'cancelled tutoring session contributes no status chip (#1780)',
+        (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: null,
+              completed: false,
+              status: SessionStatus.cancelled,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('In Progress'), findsNothing);
+      expect(find.text('Not Started'), findsNothing);
+      expect(find.byIcon(Icons.play_circle_filled), findsNothing);
+      expect(find.byIcon(Icons.book), findsOneWidget);
+    });
+
+    testWidgets(
       'keys status cache by session.lessonIds even when topicId matches no lesson id',
       (tester) async {
         final now = DateTime.now();

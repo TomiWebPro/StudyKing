@@ -21,7 +21,8 @@ import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider, ingestionTopicRepositoryProvider;
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
@@ -76,6 +77,60 @@ class _FakeSourceRepo extends SourceRepository {
 class _FakeTopicRepo extends TopicRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
+}
+
+class _FailingTopicRepo extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.failure('topics read failed');
+}
+
+class _ImmediateSubjects extends SubjectRepository {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.success([Subject(id: 's1', name: 'Math')]);
+}
+
+/// Executor whose prep-tool enqueue can be switched to throwing, to
+/// exercise the retry-enqueue failure path (#1785).
+class _ThrowingRetryExecutor extends IdleExecutor {
+  bool throwOnEnqueuePrepTool = false;
+
+  @override
+  Future<void> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    if (throwOnEnqueuePrepTool) {
+      throw Exception('executor unavailable');
+    }
+    await super.enqueuePrepTool(
+      description,
+      task,
+      requiresHeavy: requiresHeavy,
+      feature: feature,
+      taskType: taskType,
+      subjectId: subjectId,
+      estimatedInputTokens: estimatedInputTokens,
+      estimatedOutputTokens: estimatedOutputTokens,
+      jobId: jobId,
+      payload: payload,
+    );
+  }
 }
 
 class _FakeQuestionRepo extends QuestionRepository {
@@ -385,12 +440,18 @@ Widget _buildWidgetWithBulkService({
   required BulkIngestionService bulkService,
   ContentPipeline? pipeline,
   TestNavigatorObserver? navigatorObserver,
+  SubjectRepository? subjects,
+  TopicRepository? topicRepository,
+  String? preselectedSubjectId,
 }) {
   return ProviderScope(
     overrides: [
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
       bulkIngestionServiceProvider.overrideWith((ref) => bulkService),
+      if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
+      if (topicRepository != null)
+        ingestionTopicRepositoryProvider.overrideWithValue(topicRepository),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -400,6 +461,7 @@ Widget _buildWidgetWithBulkService({
       home: UploadScreen(
         pipeline: pipeline,
         bulkIngestionService: bulkService,
+        preselectedSubjectId: preselectedSubjectId,
         fixedModelId: 'test-model',
         fixedStudentId: 'test-student',
       ),
@@ -1364,6 +1426,106 @@ void main() {
 
         expect(find.text('Background Queue'), findsOneWidget);
         expect(find.text('provider-job.pdf'), findsOneWidget);
+      });
+
+      testWidgets(
+          'failed topic read logs and surfaces classification-skipped '
+          'error instead of silently enqueueing (#1788)', (tester) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        final service = _DelayedBulkService();
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        addTearDown(service.dispose);
+        try {
+          await tester.pumpWidget(_buildWidgetWithBulkService(
+            bulkService: service,
+            subjects: _ImmediateSubjects(),
+            topicRepository: _FailingTopicRepo(),
+            preselectedSubjectId: 's1',
+          ));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+              find.byType(TextField).first, 'Topic Failure Notes');
+          await tester.pump();
+
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text('Classification skipped: topics unavailable'),
+            findsOneWidget,
+          );
+          expect(service.started, isFalse);
+          expect(service.enqueueCallCount, 0);
+          expect(
+            logs.where((l) =>
+                l.contains('[W]') &&
+                l.contains('classification skipped: topics unavailable')),
+            isNotEmpty,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugPrint = original;
+        }
+      });
+
+      testWidgets(
+          'Retry tap with a throwing retry enqueue shows an error, '
+          'reverts the job to failed, and raises no zone error (#1785)',
+          (tester) async {
+        final executor = _ThrowingRetryExecutor();
+        final bulkService = BulkIngestionService(
+          pipeline: _FailingPipeline(),
+          idleExecutor: executor,
+        );
+        addTearDown(bulkService.dispose);
+
+        await bulkService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/retry-fails.pdf',
+              fileName: 'retry-fails.pdf',
+              title: 'Retry Fails',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 'test-student',
+          classificationModelId: 'test-model',
+          summarizationModelId: 'test-model',
+          generationModelId: 'test-model',
+        );
+
+        await tester.pumpWidget(
+            _buildWidgetWithBulkService(bulkService: bulkService));
+        await tester.pumpAndSettle();
+
+        final job = bulkService.jobs.single;
+        expect(job.isFailed, isTrue);
+
+        executor.throwOnEnqueuePrepTool = true;
+        await tester.ensureVisible(find.text('Retry'));
+        await tester.pump();
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.textContaining('executor unavailable'), findsWidgets);
+        expect(job.isFailed, isTrue);
+        expect(job.isPending, isFalse);
+        expect(tester.takeException(), isNull);
       });
     });
   });

@@ -51,6 +51,16 @@ class _ErrorSubjectRepository extends SubjectRepository {
   }
 }
 
+class _ResultFailingSubjectRepository extends SubjectRepository {
+  bool failLoad = true;
+
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    if (failLoad) return Result.failure('subjects box unavailable');
+    return Result.success(const []);
+  }
+}
+
 class _FailingNotifier extends SubjectsRepositoryNotifier {
   @override
   Future<SubjectRepository> build() async {
@@ -221,6 +231,30 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.bySemanticsLabel('Physics'), findsOneWidget);
+    });
+
+    testWidgets(
+        'shows error/retry state (not empty state) when getAll returns '
+        'Result.failure (#1779)', (tester) async {
+      final repo = _ResultFailingSubjectRepository();
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+      expect(find.text('Add your first subject to begin studying'),
+          findsNothing);
+
+      // Retry re-reads through a fresh future and recovers.
+      repo.failLoad = false;
+      // The repo has no subjects, so recovery lands on the empty state.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No subjects yet'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
     });
 
     testWidgets('shows provider error state', (tester) async {

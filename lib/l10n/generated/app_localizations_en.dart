@@ -1787,6 +1787,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get classificationSkippedTopicsUnavailable =>
+      'Classification skipped: topics unavailable';
+
+  @override
   String get planSummary => 'Plan Summary';
 
   @override

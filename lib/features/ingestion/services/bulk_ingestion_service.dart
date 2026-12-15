@@ -540,8 +540,14 @@ class BulkIngestionService extends ChangeNotifier {
   ///
   /// The job must be in [BulkJobStatus.failed] state. It is re-enqueued
   /// to the [IdleExecutor] and its retry count is incremented.
-  Future<void> retryJob(BulkIngestionJob job) async {
-    if (!job.isFailed) return;
+  ///
+  /// If the enqueue itself throws, the job is reverted to
+  /// [BulkJobStatus.failed] (never stranded in `pending` with no queued
+  /// task), the failure is logged, and [Result.failure] is returned so
+  /// callers can surface it instead of producing an unhandled async
+  /// error (#1785).
+  Future<Result<void>> retryJob(BulkIngestionJob job) async {
+    if (!job.isFailed) return Result.success(null);
 
     job.retryCount++;
     job.status = BulkJobStatus.pending;
@@ -549,18 +555,33 @@ class BulkIngestionService extends ChangeNotifier {
     job.description = '';
     notifyListeners();
 
-    await _idleExecutor.enqueuePrepTool(
-      'Retry "${job.fileName}"',
-      () => _processJob(job),
-      requiresHeavy: true,
-      feature: PrepCategory.pdfIngestion.taskTypeKey,
-      taskType: PrepCategory.pdfIngestion.taskTypeKey,
-      subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-      estimatedInputTokens: estimatedIngestionInputTokens,
-      estimatedOutputTokens: estimatedIngestionOutputTokens,
-      jobId: job.id,
-    );
+    try {
+      await _idleExecutor.enqueuePrepTool(
+        'Retry "${job.fileName}"',
+        () => _processJob(job),
+        requiresHeavy: true,
+        feature: PrepCategory.pdfIngestion.taskTypeKey,
+        taskType: PrepCategory.pdfIngestion.taskTypeKey,
+        subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+        estimatedInputTokens: estimatedIngestionInputTokens,
+        estimatedOutputTokens: estimatedIngestionOutputTokens,
+        jobId: job.id,
+      );
+    } catch (e) {
+      _logger.w(
+        'Failed to re-enqueue retry for job "${job.fileName}": $e',
+        e,
+      );
+      job.status = BulkJobStatus.failed;
+      job.error = e.toString();
+      job.description = 'Failed';
+      job.completedAt = DateTime.now();
+      notifyListeners();
+      _persistJobs();
+      return Result.failure(e.toString());
+    }
     _persistJobs();
+    return Result.success(null);
   }
 
   /// Cancel a job. If it is currently running, the underlying pipeline

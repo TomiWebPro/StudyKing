@@ -2263,6 +2263,10 @@
       }
     }
   },
+  "classificationSkippedTopicsUnavailable": "Classification skipped: topics unavailable",
+  "@classificationSkippedTopicsUnavailable": {
+    "description": "Error shown when the topic read fails during upload so classification cannot run"
+  },
   "planSummary": "Plan Summary",
   "@planSummary": {
     "description": "Section title for plan summary"

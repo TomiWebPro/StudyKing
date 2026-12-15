@@ -25,6 +25,7 @@ class UploadScreen extends ConsumerStatefulWidget {
   final String? preselectedSubjectId;
   final ContentPipeline? pipeline;
   final BulkIngestionService? bulkIngestionService;
+  final TopicRepository? topicRepository;
   final String? fixedStudentId;
   final String? fixedModelId;
 
@@ -33,6 +34,7 @@ class UploadScreen extends ConsumerStatefulWidget {
     this.preselectedSubjectId,
     this.pipeline,
     this.bulkIngestionService,
+    this.topicRepository,
     this.fixedStudentId,
     this.fixedModelId,
   });
@@ -130,8 +132,71 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         return l10n.modelNotConfigured;
       case _UploadError.uploadFailed:
         return l10n.uploadFailed(_errorDetail);
+      case _UploadError.topicsUnavailable:
+        return l10n.classificationSkippedTopicsUnavailable;
       case null:
         return '';
+    }
+  }
+
+  TopicRepository? _getTopicRepository() {
+    if (widget.topicRepository != null) return widget.topicRepository;
+    try {
+      return ref.read(ingestionTopicRepositoryProvider);
+    } catch (e) {
+      _logger.w('TopicRepository not available via provider: $e', e);
+      return null;
+    }
+  }
+
+  /// Loads the possible topic titles for the selected subject.
+  ///
+  /// Returns `null` when the topic read fails (init or getBySubject
+  /// `Result.failure`, or a thrown error): the failure is logged as
+  /// "classification skipped: topics unavailable" and callers must
+  /// surface it instead of silently proceeding as "no possible topics"
+  /// (#1788). An empty list is returned only when no subject is selected
+  /// or the subject genuinely has no topics.
+  Future<List<String>?> _loadPossibleTopics() async {
+    final subjectId = _selectedSubjectId;
+    if (subjectId == null || subjectId.isEmpty) return const [];
+    final topicRepo = _getTopicRepository();
+    if (topicRepo == null) {
+      _logger.w(
+        'Failed to load topics for subject $subjectId: '
+        'classification skipped: topics unavailable '
+        '(TopicRepository unavailable)',
+      );
+      return null;
+    }
+    try {
+      final initResult = await topicRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to load topics for subject $subjectId: '
+          'classification skipped: topics unavailable: ${initResult.error}',
+        );
+        return null;
+      }
+      final topicsResult = await topicRepo.getBySubject(subjectId);
+      if (topicsResult.isFailure) {
+        _logger.w(
+          'Failed to load topics for subject $subjectId: '
+          'classification skipped: topics unavailable: ${topicsResult.error}',
+        );
+        return null;
+      }
+      return (topicsResult.data ?? [])
+          .map((t) => t.title)
+          .where((t) => t.isNotEmpty)
+          .toList();
+    } catch (e) {
+      _logger.w(
+        'Failed to load topics for subject $subjectId: '
+        'classification skipped: topics unavailable: $e',
+        e,
+      );
+      return null;
     }
   }
 
@@ -265,23 +330,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final generationModelId =
         fixedModelId ?? router.resolve(LlmTaskType.generation);
 
-    List<String> possibleTopics = [];
-    if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
-      try {
-        final topicRepo = TopicRepository();
-        await topicRepo.init();
-        if (!mounted) return;
-        final topicsResult = await topicRepo.getBySubject(_selectedSubjectId!);
-        possibleTopics = (topicsResult.data ?? [])
-            .map((t) => t.title)
-            .where((t) => t.isNotEmpty)
-            .toList();
-      } catch (e) {
-        _logger.w('Failed to load topics: $e', e);
-      }
-    }
+    final possibleTopics = await _loadPossibleTopics();
 
     if (!mounted) return;
+    if (possibleTopics == null) {
+      // A failed topic read must not silently degrade to "no possible
+      // topics" (which would skip classification). Surface it and do
+      // not enqueue (#1788).
+      setState(() => _error = _UploadError.topicsUnavailable);
+      return;
+    }
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
       final sourceType =
@@ -511,19 +569,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           }
         }
 
-        List<String> possibleTopics = [];
-        if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
-          try {
-            final topicRepo = TopicRepository();
-            await topicRepo.init();
-            final topicsResult = await topicRepo.getBySubject(_selectedSubjectId!);
-            possibleTopics = (topicsResult.data ?? [])
-                .map((t) => t.title)
-                .where((t) => t.isNotEmpty)
-                .toList();
-          } catch (e) {
-            _logger.w('Failed to load topics: $e');
-          }
+        final possibleTopics = await _loadPossibleTopics();
+        if (!mounted) return;
+        if (possibleTopics == null) {
+          // Same guard as the bulk path (#1788): do not silently run the
+          // pipeline with no possible topics when the topic read failed.
+          _processingStopwatch.stop();
+          setState(() {
+            _error = _UploadError.topicsUnavailable;
+            _isUploading = false;
+          });
+          return;
         }
 
         final actualContent = (_useFilePicker && _selectedFiles.isNotEmpty)
@@ -1263,8 +1319,38 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   style: TextButton.styleFrom(foregroundColor: errorForeground),
                   icon: const Icon(Icons.refresh, size: 18),
                   label: Text(l10n.retry),
-                  onPressed: () {
-                    _getBulkIngestionService()?.retryJob(job);
+                  onPressed: () async {
+                    final service = _getBulkIngestionService();
+                    if (service == null) return;
+                    // Await the retry enqueue (#1785): discarding the
+                    // future stranded the job in `pending` with an
+                    // unhandled async error when the enqueue threw.
+                    // retryJob reverts the job to `failed` and returns
+                    // Result.failure in that case; surface it here.
+                    try {
+                      final result = await service.retryJob(job);
+                      if (!mounted) return;
+                      if (result.isFailure) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              l10n.uploadFailed(result.error ?? ''),
+                            ),
+                            backgroundColor:
+                                Theme.of(context).colorScheme.error,
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      _logger.w('Retry enqueue failed for "${job.fileName}": $e', e);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.uploadFailed(e.toString())),
+                          backgroundColor: Theme.of(context).colorScheme.error,
+                        ),
+                      );
+                    }
                   },
                 ),
               ),
@@ -1275,4 +1361,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 }
 
-enum _UploadError { fillRequiredFields, modelNotConfigured, uploadFailed }
+enum _UploadError {
+  fillRequiredFields,
+  modelNotConfigured,
+  uploadFailed,
+  topicsUnavailable,
+}

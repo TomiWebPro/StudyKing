@@ -167,6 +167,9 @@ class _SyncIdleExecutor extends IdleExecutor {
   final List<String> enqueuedDescriptions = [];
   final List<_EnqueuedPrepTool> enqueuedPrepTools = [];
 
+  /// When true, [enqueuePrepTool] throws instead of enqueueing (#1785).
+  bool throwOnEnqueuePrepTool = false;
+
   @override
   Future<void> enqueuePrepTool(
     String description,
@@ -180,6 +183,9 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? jobId,
     String? payload,
   }) async {
+    if (throwOnEnqueuePrepTool) {
+      throw Exception('executor unavailable');
+    }
     enqueuedDescriptions.add(description);
     enqueuedPrepTools.add(_EnqueuedPrepTool(
       description: description,
@@ -467,6 +473,44 @@ void main() {
 
         expect(service.jobs.first.isCompleted, isTrue);
         expect(service.jobs.first.retryCount, 1);
+      });
+
+      test(
+          'returns failure and reverts job to failed when the retry '
+          'enqueue throws (#1785)', () async {
+        pipeline.failCount = 100;
+        pipeline.failureError = 'Invalid API key: unauthorized';
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/retry_enqueue_throws.pdf',
+              fileName: 'retry_enqueue_throws.pdf',
+              title: 'Retry Enqueue Throws',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        final job = service.jobs.first;
+        expect(job.isFailed, isTrue);
+
+        executor.throwOnEnqueuePrepTool = true;
+        // Must not throw (no unhandled async error) — the failure is
+        // reported as a Result and the job goes back to failed instead
+        // of being stranded in pending.
+        final result = await service.retryJob(job);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('executor unavailable'));
+        expect(job.isFailed, isTrue);
+        expect(job.status, BulkJobStatus.failed);
+        expect(job.error, contains('executor unavailable'));
+        expect(job.isPending, isFalse);
       });
     });
 

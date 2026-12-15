@@ -3116,6 +3116,12 @@ abstract class AppLocalizations {
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
 
+  /// Error shown when the topic read fails during upload so classification cannot run
+  ///
+  /// In en, this message translates to:
+  /// **'Classification skipped: topics unavailable'**
+  String get classificationSkippedTopicsUnavailable;
+
   /// Section title for plan summary
   ///
   /// In en, this message translates to:

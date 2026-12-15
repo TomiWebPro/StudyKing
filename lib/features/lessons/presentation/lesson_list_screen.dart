@@ -99,13 +99,25 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         _statusLoadFailed = false;
         _statusCache.clear();
         for (final session in sessions) {
+          // Derive the chip from Session.status, not completed/endTime
+          // alone (#1780): a planner-booked tutoring session is exactly
+          // "not completed, endTime == null" with a future startTime, and
+          // a cancelled session also keeps endTime null — both were
+          // rendering as In Progress. Only a session whose status is
+          // actually inProgress is In Progress; planned is Not Started;
+          // cancelled contributes no status.
           final LessonStatusDisplay? status;
-          if (session.completed) {
+          if (session.status == SessionStatus.cancelled) {
+            continue;
+          } else if (session.status == SessionStatus.completed ||
+              session.completed) {
             status = LessonStatusDisplay.completed;
           } else if (session.type == SessionType.tutoring &&
-              !session.completed &&
-              session.endTime == null) {
+              session.status == SessionStatus.inProgress) {
             status = LessonStatusDisplay.inProgress;
+          } else if (session.type == SessionType.tutoring &&
+              session.status == SessionStatus.planned) {
+            status = LessonStatusDisplay.notStarted;
           } else {
             continue;
           }

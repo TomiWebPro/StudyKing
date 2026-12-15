@@ -2257,6 +2257,10 @@
       }
     }
   },
+  "classificationSkippedTopicsUnavailable": "Clasificación omitida: temas no disponibles",
+  "@classificationSkippedTopicsUnavailable": {
+    "description": "Error shown when the topic read fails during upload so classification cannot run"
+  },
   "planSummary": "Resumen del plan",
   "@planSummary": {
     "description": "Section title for plan summary"
