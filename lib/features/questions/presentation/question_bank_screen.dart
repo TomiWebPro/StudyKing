@@ -369,7 +369,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         : await QuestionExportUtils.exportAsJson(filtered);
 
     if (result.isSuccess && mounted) {
-      await QuestionExportUtils.shareFile(result.data!);
+      final shareResult =
+          await QuestionExportUtils.shareFile(result.data!);
+      if (shareResult.isFailure && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(shareResult.error ?? ''))),
+        );
+      }
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(result.error ?? ''))),

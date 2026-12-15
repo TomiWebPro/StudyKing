@@ -1,10 +1,23 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
+
+/// Hand-written fake share platform: succeeds or throws on demand.
+class _FakeSharePlatform extends SharePlatform {
+  bool fail = false;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    if (fail) throw Exception('share unavailable');
+    return const ShareResult('ok', ShareResultStatus.success);
+  }
+}
 
 void main() {
   late Directory tmpDir;
@@ -140,6 +153,31 @@ void main() {
       expect(result.isSuccess, true);
       final content = await File(result.data!).readAsString();
       expect(content, contains('"Hello, world"'));
+    });
+
+    group('shareFile', () {
+      test('returns success when the share platform succeeds', () async {
+        final platform = _FakeSharePlatform();
+        final result = await QuestionExportUtils.shareFile(
+          '${tmpDir.path}/questions_export.csv',
+          sharePlus: SharePlus.custom(platform),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.error, isNull);
+      });
+
+      test('returns a failure Result instead of throwing when the share '
+          'platform throws', () async {
+        final platform = _FakeSharePlatform()..fail = true;
+        final result = await QuestionExportUtils.shareFile(
+          '${tmpDir.path}/questions_export.csv',
+          sharePlus: SharePlus.custom(platform),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('share unavailable'));
+      });
     });
   });
 }

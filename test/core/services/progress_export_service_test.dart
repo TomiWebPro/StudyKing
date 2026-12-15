@@ -619,6 +619,15 @@ void main() {
           'Date range: 1/1/2026 to 1/10/2026',
         );
       });
+
+      test('returns a placeholder for an empty attempt list instead of '
+          'throwing', () async {
+        expect(
+          () => ProgressExportService.dateRangeLabel([], l10n),
+          returnsNormally,
+        );
+        expect(ProgressExportService.dateRangeLabel([], l10n), '-');
+      });
     });
 
     group('swallowed Result failures', () {
