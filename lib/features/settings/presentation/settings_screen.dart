@@ -642,8 +642,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     max: 30,
                     divisions: 20,
                     onChanged: (value) {
+                      // Persist only on settle (onChangeEnd): writing on
+                      // every tick raced other settings writes (#1553).
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       setInnerState(() => localSize = validSize);
+                    },
+                    onChangeEnd: (value) {
+                      final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(fontSize: validSize));
                     },
                   ),

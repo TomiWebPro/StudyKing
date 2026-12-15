@@ -33,6 +33,7 @@ class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
+  int updateSettingsCallCount = 0;
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
@@ -46,6 +47,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    updateSettingsCallCount++;
     if (failUpdateSettings) return Result.failure('Simulated update failure');
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -625,6 +626,84 @@ void main() {
         expect(settings.totalSessionCount, equals(10));
         expect(settings.totalStudyTimeMs, equals(5000));
         expect(settings.totalQuestions, equals(50));
+      });
+    });
+
+    group('concurrent writes (lost update)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('two overlapping updateSettings for different fields both persist', () async {
+        // First update carries an apiKey so it awaits secure storage
+        // between reading the snapshot and writing it back — the exact
+        // window where the second update used to be lost.
+        final first = repository.updateSettings(
+          SettingsUpdate(apiKey: 'sk-concurrent', fontSize: 20.0),
+        );
+        final second = repository.updateSettings(
+          SettingsUpdate(themeMode: ThemeMode.dark, selectedModel: 'model-concurrent'),
+        );
+        final results = await Future.wait([first, second]);
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(20.0));
+        expect(settings.themeMode, equals(ThemeMode.dark.index));
+        expect(settings.selectedModel, equals('model-concurrent'));
+        expect((await repository.getApiKey(service: 'default')).data, equals('sk-concurrent'));
+      });
+
+      test('concurrent updateStats does not overwrite concurrent updateSettings', () async {
+        final stats = repository.updateStats(sessionCount: 12, studyTimeMs: 6000, questions: 42);
+        final settingsUpdate = repository.updateSettings(SettingsUpdate(fontSize: 21.0));
+        final results = await Future.wait([stats, settingsUpdate]);
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.totalSessionCount, equals(12));
+        expect(settings.totalStudyTimeMs, equals(6000));
+        expect(settings.totalQuestions, equals(42));
+        expect(settings.fontSize, equals(21.0));
+      });
+
+      test('updateSettings after concurrent updateStats preserves stats', () async {
+        final settingsUpdate = repository.updateSettings(
+          SettingsUpdate(apiKey: 'sk-stats-race', selectedModel: 'race-model'),
+        );
+        final stats = repository.updateStats(sessionCount: 3, questions: 9);
+        final results = await Future.wait([settingsUpdate, stats]);
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.selectedModel, equals('race-model'));
+        expect(settings.totalSessionCount, equals(3));
+        expect(settings.totalQuestions, equals(9));
+        expect((await repository.getApiKey(service: 'default')).data, equals('sk-stats-race'));
+      });
+
+      test('many overlapping writes all persist', () async {
+        final writes = <Future<Result<void>>>[
+          repository.updateSettings(SettingsUpdate(fontSize: 22.0)),
+          repository.updateSettings(SettingsUpdate(highContrastEnabled: true)),
+          repository.updateStats(sessionCount: 7),
+          repository.updateSettings(SettingsUpdate(weeklyDigestEnabled: false)),
+          repository.updateStats(questions: 99),
+          repository.updateSettings(SettingsUpdate(themeMode: ThemeMode.light)),
+        ];
+        final results = await Future.wait(writes);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(22.0));
+        expect(settings.highContrastEnabled, isTrue);
+        expect(settings.totalSessionCount, equals(7));
+        expect(settings.weeklyDigestEnabled, isFalse);
+        expect(settings.totalQuestions, equals(99));
+        expect(settings.themeMode, equals(ThemeMode.light.index));
       });
     });
 

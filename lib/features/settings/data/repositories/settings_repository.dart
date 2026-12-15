@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -22,6 +24,30 @@ class SettingsRepository {
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
+  // Tail of the FIFO chain serializing every read-modify-write of the
+  // 'settings' key. Callers fire writes unawaited (toggles, slider ticks,
+  // session-end stats), so without this two overlapping calls read the
+  // same snapshot and the later box.put silently drops the earlier change.
+  Future<void> _settingsWriteTail = Future<void>.value();
+
+  Future<Result<T>> _serializedSettingsWrite<T>(
+    Future<Result<T>> Function() operation,
+  ) async {
+    final previous = _settingsWriteTail;
+    final release = Completer<void>();
+    _settingsWriteTail = release.future;
+    try {
+      await previous;
+    } catch (e, st) {
+      _logger.w('Previous settings write failed; continuing queued write', e, st);
+    }
+    try {
+      return await operation();
+    } finally {
+      if (!release.isCompleted) release.complete();
+    }
+  }
+
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
     if (box == null || !box.isOpen) {
@@ -42,7 +68,7 @@ class SettingsRepository {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
-      return await _migrateCredentials(_settingsBox!);
+      return await _serializedSettingsWrite(() => _migrateCredentials(_settingsBox!));
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
       return Result.failure('Failed to initialize settings repository: $e');
@@ -159,7 +185,13 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<SettingsBox>> getSettings() async {
+  Future<Result<SettingsBox>> getSettings() {
+    return _serializedSettingsWrite(_getSettingsUnlocked);
+  }
+
+  // Caller must already hold the serialization chain (updateSettings,
+  // updateStats, clearSettings); re-entering getSettings would deadlock.
+  Future<Result<SettingsBox>> _getSettingsUnlocked() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
@@ -206,12 +238,16 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+  Future<Result<void>> updateSettings(SettingsUpdate update) {
+    return _serializedSettingsWrite(() => _updateSettingsUnlocked(update));
+  }
+
+  Future<Result<void>> _updateSettingsUnlocked(SettingsUpdate update) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final currentResult = await getSettings();
+      final currentResult = await _getSettingsUnlocked();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
       if(update.apiKey!=null){
@@ -265,12 +301,26 @@ class SettingsRepository {
     int? sessionCount,
     int? studyTimeMs,
     int? questions,
+  }) {
+    return _serializedSettingsWrite(
+      () => _updateStatsUnlocked(
+        sessionCount: sessionCount,
+        studyTimeMs: studyTimeMs,
+        questions: questions,
+      ),
+    );
+  }
+
+  Future<Result<void>> _updateStatsUnlocked({
+    int? sessionCount,
+    int? studyTimeMs,
+    int? questions,
   }) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final currentResult = await getSettings();
+      final currentResult = await _getSettingsUnlocked();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
       final updated = currentResult.data!.copyWith(
@@ -286,7 +336,11 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> clearSettings() async {
+  Future<Result<void>> clearSettings() {
+    return _serializedSettingsWrite(_clearSettingsUnlocked);
+  }
+
+  Future<Result<void>> _clearSettingsUnlocked() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;

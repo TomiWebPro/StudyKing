@@ -14,101 +14,109 @@ class SettingsBox {
   static const int defaultDailyReminderHour = 9;
   static const String defaultOcrMode = 'hybrid';
 
+  // Fields 0 and 28 are legacy secret-carrying fields. They stay declared
+  // (with defaults) so the generated adapter still reads old SettingsBox
+  // binaries; SettingsRepository._migrateCredentials moves them to secure
+  // storage and rewrites the entry as a secret-free JSON map.
+  // Every field carries a defaultValue so regenerated read() tolerates
+  // binaries written before that field existed (e.g. field 31).
+  @HiveField(0, defaultValue: '')
   late String apiKey;
 
-  @HiveField(1)
+  @HiveField(1, defaultValue: 'https://openrouter.ai/api/v1')
   late String apiBaseUrl;
 
-  @HiveField(2)
+  @HiveField(2, defaultValue: '')
   late String selectedModel;
 
-  @HiveField(3)
+  @HiveField(3, defaultValue: 0)
   late int themeMode;
 
-  @HiveField(4)
+  @HiveField(4, defaultValue: 16.0)
   late double fontSize;
 
-  @HiveField(5)
+  @HiveField(5, defaultValue: 0)
   late int totalSessionCount;
 
-  @HiveField(6)
+  @HiveField(6, defaultValue: 0)
   late int totalStudyTimeMs;
 
-  @HiveField(7)
+  @HiveField(7, defaultValue: 0)
   late int totalQuestions;
 
-  @HiveField(8)
+  @HiveField(8, defaultValue: true)
   late bool studyRemindersEnabled;
 
-  @HiveField(9)
+  @HiveField(9, defaultValue: 120)
   late int requestTimeoutSeconds;
 
-  @HiveField(10)
+  @HiveField(10, defaultValue: 30)
   late int sessionDurationMinutes;
 
-  @HiveField(11)
+  @HiveField(11, defaultValue: false)
   late bool highContrastEnabled;
 
-  @HiveField(12)
+  @HiveField(12, defaultValue: false)
   late bool largeTouchTargets;
 
-  @HiveField(13)
+  @HiveField(13, defaultValue: false)
   late bool reduceMotion;
 
-  @HiveField(14)
+  @HiveField(14, defaultValue: true)
   late bool revisionRemindersEnabled;
 
-  @HiveField(15)
+  @HiveField(15, defaultValue: true)
   late bool lessonNotificationsEnabled;
 
-  @HiveField(16)
+  @HiveField(16, defaultValue: true)
   late bool overworkAlertsEnabled;
 
-  @HiveField(17)
+  @HiveField(17, defaultValue: true)
   late bool planAdjustmentNotificationsEnabled;
 
-  @HiveField(18)
+  @HiveField(18, defaultValue: 300)
   late int breakDurationSeconds;
 
-  @HiveField(19)
+  @HiveField(19, defaultValue: 9)
   late int dailyReminderHour;
 
-  @HiveField(20)
+  @HiveField(20, defaultValue: 0)
   late int dailyReminderMinute;
 
-  @HiveField(21)
+  @HiveField(21, defaultValue: true)
   late bool firstFocusVisit;
 
-  @HiveField(22)
+  @HiveField(22, defaultValue: false)
   late bool dailyReminderEnabled;
 
-  @HiveField(23)
+  @HiveField(23, defaultValue: 'openRouter')
   late String llmProviderName;
 
-  @HiveField(24)
+  @HiveField(24, defaultValue: 0)
   late int lastConnectionTestMs;
 
-  @HiveField(25)
+  @HiveField(25, defaultValue: '')
   late String lastLlmError;
 
-  @HiveField(26)
+  @HiveField(26, defaultValue: false)
   late bool boldText;
 
-  @HiveField(27)
+  @HiveField(27, defaultValue: '')
   late String backupLlmProviderName;
 
+  @HiveField(28, defaultValue: '')
   late String backupApiKey;
 
-  @HiveField(29)
+  @HiveField(29, defaultValue: '')
   late String backupBaseUrl;
 
-  @HiveField(30)
+  @HiveField(30, defaultValue: '')
   late String backupModel;
 
-  @HiveField(31)
+  @HiveField(31, defaultValue: true)
   late bool weeklyDigestEnabled;
 
-  @HiveField(32)
+  @HiveField(32, defaultValue: 'hybrid')
   late String ocrMode;
 
   SettingsBox({

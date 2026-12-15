@@ -62,6 +62,28 @@ void main() {
       ), findsOneWidget);
     });
 
+    testWidgets('font size slider writes once per settled value, not per tick', (tester) async {
+      await pumpWithSettings(tester, initialSettings: SettingsBox(fontSize: 16.0));
+
+      await tester.tap(find.text('Font Size'));
+      await tester.pumpAndSettle();
+
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
+      expect(slider, findsOneWidget);
+
+      fakeRepo.updateSettingsCallCount = 0;
+      await tester.drag(slider, const Offset(80, 0));
+      await tester.pumpAndSettle();
+
+      // The drag fires onChanged many times; only the settled value
+      // (onChangeEnd) may persist, exactly once.
+      expect(fakeRepo.updateSettingsCallCount, equals(1));
+      expect(fakeRepo.settings.fontSize, greaterThan(16.0));
+    });
+
     testWidgets('tapping session duration opens duration dialog', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(sessionDurationMinutes: 30));
 
