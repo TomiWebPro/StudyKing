@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/adapters/personal_learning_plan_adapter.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
@@ -330,6 +331,68 @@ void main() {
           isNotNull,
         );
       });
+
+      test('loadPlan falls back to the scan when the active id is stale',
+          () async {
+        final contextRepo = _StubPlanContextRepository(activeId: 'missing-id');
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'uuid-plan-1');
+        expect(contextRepo.getCalls, 1);
+      });
+
+      test('loadPlan falls back to the scan when plan context init fails',
+          () async {
+        final contextRepo = _StubPlanContextRepository(
+          getFails: true,
+          initFails: true,
+        );
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'uuid-plan-1');
+        expect(contextRepo.getCalls, 1);
+        expect(contextRepo.initCalls, 1);
+      });
+
+      test('loadPlan falls back to the scan when the active-id re-read fails',
+          () async {
+        final contextRepo = _StubPlanContextRepository(getFails: true);
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'uuid-plan-1');
+        // First read fails, init succeeds, the re-read fails again.
+        expect(contextRepo.getCalls, 2);
+        expect(contextRepo.initCalls, 1);
+      });
+
+      test('loadPlan propagates a failure reading the active plan by id',
+          () async {
+        final contextRepo = _StubPlanContextRepository(activeId: 'uuid-plan-1');
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        scoped.attachBox(_ThrowingPlanBox());
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isFailure, isTrue);
+        expect(stored.error, isNotNull);
+      });
     });
 
     group('getAllPlans', () {
@@ -361,5 +424,36 @@ class _ThrowingPlanBox implements Box<PersonalLearningPlan> {
   @override
   dynamic noSuchMethod(Invocation invocation) {
     throw Exception('Simulated Hive error');
+  }
+}
+
+/// Hand-written fake plan-context store driving the resolution fallbacks
+/// in [PlanRepository.loadPlan]: a stale active id, a failing init, and
+/// a failing re-read after init.
+class _StubPlanContextRepository extends PlanContextRepository {
+  _StubPlanContextRepository({
+    this.activeId,
+    this.getFails = false,
+    this.initFails = false,
+  });
+
+  final String? activeId;
+  final bool getFails;
+  final bool initFails;
+  int getCalls = 0;
+  int initCalls = 0;
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async {
+    getCalls++;
+    if (getFails) return Result.failure('context read failed');
+    return Result.success(activeId);
+  }
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (initFails) return Result.failure('context init failed');
+    return Result.success(null);
   }
 }
