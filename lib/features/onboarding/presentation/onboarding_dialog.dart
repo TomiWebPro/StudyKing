@@ -7,6 +7,7 @@ import 'package:studyking/core/providers/app_providers.dart'
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../providers/onboarding_providers.dart';
 import '../services/onboarding_service.dart';
 
 class OnboardingDialog extends ConsumerStatefulWidget {
@@ -32,18 +33,38 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     super.dispose();
   }
 
-  OnboardingService get _service => widget.service ?? OnboardingService();
+  // Prefer an explicitly injected service (tests); otherwise use the
+  // Riverpod-provided instance so overrides and provider invalidation
+  // reach this path instead of a directly constructed service (#1792).
+  OnboardingService get _service =>
+      widget.service ?? ref.read(onboardingServiceProvider);
 
   Future<void> _completeOnboarding() async {
     if (_isSaving) return;
     setState(() => _isSaving = true);
     final service = _service;
     try {
-      if (_dontShowAgain) {
-        await service.markDontShowAgain();
-      } else {
-        await service.markCompleted();
+      final result = _dontShowAgain
+          ? await service.markDontShowAgain()
+          : await service.markCompleted();
+      if (result.isFailure) {
+        _logger.w('Failed to complete onboarding', result.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)?.somethingWentWrong ??
+                    'Something went wrong',
+              ),
+            ),
+          );
+        }
+        return;
       }
+      // Invalidate the cached launch-state providers so readers reflect
+      // the completed state instead of the pre-completion value (#1792).
+      ref.invalidate(onboardingNeededProvider);
+      ref.invalidate(isFirstLaunchProvider);
     } catch (e) {
       _logger.w('Failed to complete onboarding', e);
       if (mounted) {

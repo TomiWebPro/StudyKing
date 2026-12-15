@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -1063,6 +1064,54 @@ void main() {
       final result = await service.isOnboardingNeeded();
       expect(result.data, isFalse);
     });
+
+    testWidgets(
+      'dialog without service uses onboardingServiceProvider and invalidates caches (#1792)',
+      (tester) async {
+        final container = ProviderContainer(
+          overrides: [
+            settingsProvider.overrideWith(
+              (ref) => _FakeSettingsController(),
+            ),
+            onboardingServiceProvider.overrideWithValue(service),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        // Prime the cached launch-state providers.
+        expect(await container.read(onboardingNeededProvider.future), isTrue);
+        expect(await container.read(isFirstLaunchProvider.future), isTrue);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              locale: const Locale('en'),
+              home: const Scaffold(body: OnboardingDialog()),
+              routes: {
+                AppRoutes.dashboard: (_) => const Scaffold(
+                      body: Center(child: Text('Dashboard')),
+                    ),
+              },
+            ),
+          ),
+        );
+        await tester.pump();
+
+        await tester.tap(find.text('Skip'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        // The provider-injected service (not a directly constructed one)
+        // recorded completion...
+        expect((await service.isOnboardingNeeded()).data, isFalse);
+        // ...and the dialog invalidated the cached providers.
+        expect(await container.read(onboardingNeededProvider.future), isFalse);
+        expect(await container.read(isFirstLaunchProvider.future), isFalse);
+      },
+    );
 
     testWidgets('Skip with dontShowAgain persists dontShowAgain flag',
         (tester) async {

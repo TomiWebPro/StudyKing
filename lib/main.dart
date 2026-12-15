@@ -663,10 +663,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _handleFirstLaunch() async {
     try {
-      final result = await ref
-          .read(onboardingServiceProvider)
-          .isOnboardingNeeded();
-      final isFirst = result.data ?? false;
+      // Go through the provider (not the service directly) so overrides
+      // and invalidations apply at launch too (#1792).
+      final isFirst = await ref.read(onboardingNeededProvider.future);
       if (isFirst && mounted) {
         await showDialog(
           context: context,

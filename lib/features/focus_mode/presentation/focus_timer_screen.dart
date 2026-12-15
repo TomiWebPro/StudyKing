@@ -1145,8 +1145,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _startInlinePractice(Subject subject) async {
     // Snapshot pre-practice mastery so the completion summary reports a real
-    // delta instead of the topic's absolute accuracy.
-    await _captureMasteryBefore();
+    // delta instead of the topic's absolute accuracy. Free Focus is
+    // untracked, so there is no mastery delta to capture (#1793).
+    if (_sessionType != FocusSessionType.freeFocus) {
+      await _captureMasteryBefore();
+    }
     if (!mounted) return;
     setState(() {
       _inlinePracticeActive = true;
@@ -1156,7 +1159,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _startAllSubjectsInlinePractice() async {
-    await _captureMasteryBefore();
+    if (_sessionType != FocusSessionType.freeFocus) {
+      await _captureMasteryBefore();
+    }
     if (!mounted) return;
     setState(() {
       _inlinePracticeActive = true;
@@ -1169,6 +1174,14 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
+    // Free Focus is untracked (#1793): persist the session duration only,
+    // with no tracked answers, topic breakdown, or mastery changes.
+    final isFreeFocus = _sessionType == FocusSessionType.freeFocus;
+    if (isFreeFocus) {
+      correct = 0;
+      total = 0;
+      perTopic = const {};
+    }
     var studentId = ref.read(studentIdValueProvider);
     final now = DateTime.now();
     final accuracy = total > 0 ? correct / total : 0.0;
@@ -1180,9 +1193,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
-      final masteryService = ref.read(masteryGraphServiceProvider);
+      final masteryService = isFreeFocus
+          ? null
+          : ref.read(masteryGraphServiceProvider);
 
-      for (final entry in perTopic.entries) {
+      for (final entry in (isFreeFocus ? const <String, TopicAccuracy>{} : perTopic).entries) {
         final topicId = entry.key;
         final topicAcc = entry.value;
         final topicPerformance = TopicPerformance(
@@ -1194,8 +1209,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         topicBreakdown[topicId] = topicPerformance;
       }
 
-      final currentWeakTopics = await masteryService.getWeakTopics(studentId);
-      if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
+      final currentWeakTopics = masteryService == null
+          ? null
+          : await masteryService.getWeakTopics(studentId);
+      if (currentWeakTopics != null &&
+          currentWeakTopics.isSuccess &&
+          currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
           final tid = topic.topicId;
           final beforeValue = _masteryBeforeValues[tid] ?? 0.0;

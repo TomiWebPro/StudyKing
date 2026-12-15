@@ -16,6 +16,13 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 
 final _logger = Logger('SettingsRepoHiveTest');
 
+/// Simulates web secure storage (session-only, non-persistent) on the
+/// VM test platform so the #1791 migration guard is exercised.
+class _SessionOnlySecureApiKeyService extends SecureApiKeyService {
+  @override
+  bool get isSessionOnly => true;
+}
+
 void main() {
   late String hivePath;
   late SettingsRepository repository;
@@ -900,6 +907,36 @@ void main() {
 
         await repository.updateSettings(SettingsUpdate(themeMode: ThemeMode.system));
         expect((await repository.getSettings()).data!.themeModeEnum, equals(ThemeMode.system));
+      });
+    });
+
+    group('web key migration (#1791)', () {
+      test('session-only migration keeps Hive copy readable after reload', () async {
+        // Seed legacy persistent keys before the repository migrates them.
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-legacy-web');
+        await box.put('backupApiKey', 'sk-legacy-backup');
+
+        final keys = _SessionOnlySecureApiKeyService();
+        final repo = SettingsRepository(keys: keys);
+        expect((await repo.init()).isSuccess, isTrue);
+        expect((await repo.getApiKey(service: 'default')).data, 'sk-legacy-web');
+
+        // The persistent Hive copies must not be deleted on web, where
+        // secure storage is session-only and vanishes on reload.
+        expect(box.get('apiKey'), 'sk-legacy-web');
+        expect(box.get('backupApiKey'), 'sk-legacy-backup');
+
+        // Simulate a page reload: secure/session storage is empty again.
+        FlutterSecureStorage.setMockInitialValues({});
+        final reloadedKeys = _SessionOnlySecureApiKeyService();
+        final reloadedRepo = SettingsRepository(keys: reloadedKeys);
+        expect((await reloadedRepo.init()).isSuccess, isTrue);
+        expect(
+          (await reloadedRepo.getApiKey(service: 'default')).data,
+          'sk-legacy-web',
+        );
+        expect((await reloadedKeys.getBackupApiKey()).data, 'sk-legacy-backup');
       });
     });
 

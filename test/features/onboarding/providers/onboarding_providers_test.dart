@@ -130,6 +130,47 @@ void main() {
       final result = await container.read(onboardingNeededProvider.future);
       expect(result, isTrue);
     });
+
+    test('cache is stale until invalidated, then reflects completion (#1792)', () async {
+      final container = ProviderContainer(
+        overrides: [
+          onboardingServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      expect(await container.read(onboardingNeededProvider.future), isTrue);
+
+      await service.markCompleted();
+      // Cached value is not refreshed implicitly...
+      expect(await container.read(onboardingNeededProvider.future), isTrue);
+
+      // ...until the completion path invalidates it.
+      container.invalidate(onboardingNeededProvider);
+      container.invalidate(isFirstLaunchProvider);
+      expect(await container.read(onboardingNeededProvider.future), isFalse);
+
+      await service.resetOnboarding();
+      container.invalidate(onboardingNeededProvider);
+      container.invalidate(isFirstLaunchProvider);
+      expect(await container.read(onboardingNeededProvider.future), isTrue);
+    });
+
+    test('isFirstLaunch cache reflects completion after invalidation (#1792)', () async {
+      final container = ProviderContainer(
+        overrides: [
+          onboardingServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      expect(await container.read(isFirstLaunchProvider.future), isTrue);
+
+      await service.markCompleted();
+      container.invalidate(onboardingNeededProvider);
+      container.invalidate(isFirstLaunchProvider);
+      expect(await container.read(isFirstLaunchProvider.future), isFalse);
+    });
   });
 
   group('isFirstLaunchProvider', () {

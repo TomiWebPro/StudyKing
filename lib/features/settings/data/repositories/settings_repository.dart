@@ -62,6 +62,12 @@ class SettingsRepository {
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
       services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
+    // On web (and any session-only secure storage) the migrated keys
+    // live only in memory and vanish on reload. Keep the persistent
+    // Hive/IndexedDB copies as the fallback so the next launch's
+    // migration can restore them; deleting them here would destroy
+    // the user's only persistent API-key copy (#1791).
+    if (_keys.isSessionOnly) return Result.success(null);
     if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
     if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
     await box.deleteAll(names);

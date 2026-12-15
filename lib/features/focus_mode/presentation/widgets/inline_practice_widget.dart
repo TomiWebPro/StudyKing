@@ -35,6 +35,10 @@ class InlinePracticeWidget extends ConsumerStatefulWidget {
 
   bool get isQuickPractice => sessionType == FocusSessionType.quickPractice;
 
+  /// Free Focus is untracked practice (docs/features/focus_mode.md):
+  /// answers must not be written to mastery or counted as tracked.
+  bool get isFreeFocus => sessionType == FocusSessionType.freeFocus;
+
   @override
   ConsumerState<InlinePracticeWidget> createState() => _InlinePracticeWidgetState();
 }
@@ -66,6 +70,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
   int _selectedConfidence = 3;
+  bool _isRecording = false;
   final _answerRecords = <PracticeAnswerRecord>[];
   late AnswerValidationService _validationService;
   late final MasteryRecorder _masteryRecorder;
@@ -148,40 +153,84 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _isCorrect = isCorrect;
     });
 
-    if (isCorrect) _correctCount++;
+    // Free Focus is untracked: keep feedback/correctness for display,
+    // but do not count the answer or build a per-topic breakdown.
+    if (!widget.isFreeFocus) {
+      if (isCorrect) _correctCount++;
 
-    final topicId = question.topicId;
-    _perTopicCorrect[topicId] = (_perTopicCorrect[topicId] ?? 0) + (isCorrect ? 1 : 0);
-    _perTopicTotal[topicId] = (_perTopicTotal[topicId] ?? 0) + 1;
+      final topicId = question.topicId;
+      _perTopicCorrect[topicId] = (_perTopicCorrect[topicId] ?? 0) + (isCorrect ? 1 : 0);
+      _perTopicTotal[topicId] = (_perTopicTotal[topicId] ?? 0) + 1;
+    }
 
-    _answerRecords.add(PracticeAnswerRecord(
-      questionId: question.id,
-      questionType: question.type,
-      userAnswer: _currentAnswer!,
-      isCorrect: isCorrect,
-      timeSpent: Duration.zero,
-    ));
+    if (!widget.isFreeFocus) {
+      _answerRecords.add(PracticeAnswerRecord(
+        questionId: question.id,
+        questionType: question.type,
+        userAnswer: _currentAnswer!,
+        isCorrect: isCorrect,
+        timeSpent: Duration.zero,
+      ));
+    }
   }
 
   Future<void> _nextQuestion() async {
-    try {
-      final question = _questions[_currentIndex];
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
+    if (_isRecording) return;
+    // Free Focus is untracked (#1793): skip the mastery write entirely.
+    if (!widget.isFreeFocus) {
+      setState(() => _isRecording = true);
+      try {
+        final question = _questions[_currentIndex];
+        var studentId = ref.read(studentIdValueProvider);
+        if (studentId.isEmpty) {
+          studentId = await ref.read(studentIdProvider.future);
+        }
+        final recordResult = await _masteryRecorder.recordAttempt(
+          questionId: question.id,
+          studentId: studentId,
+          subjectId: question.subjectId,
+          topicId: question.topicId,
+          isCorrect: _isCorrect,
+          timeSpentMs: 0,
+          confidence: _selectedConfidence,
+          userAnswer: _currentAnswer ?? '',
+        );
+        if (!mounted) return;
+        if (recordResult.isFailure) {
+          // MasteryRecorder reports write failures via Result.failure
+          // (it compensates instead of throwing). Surface the failure
+          // and stay on this question so Next/Done retries the write
+          // instead of silently advancing (#1756). Counters were
+          // incremented once at submit, so a retry cannot double-count.
+          _logger.w(
+            'Failed to record attempt in inline practice',
+            recordResult.error,
+          );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)?.somethingWentWrong ??
+                    'Something went wrong',
+              ),
+            ),
+          );
+          return;
+        }
+      } catch (e) {
+        _logger.w('Failed to record attempt in inline practice', e);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)?.somethingWentWrong ??
+                  'Something went wrong',
+            ),
+          ),
+        );
+        return;
+      } finally {
+        if (mounted) setState(() => _isRecording = false);
       }
-      await _masteryRecorder.recordAttempt(
-        questionId: question.id,
-        studentId: studentId,
-        subjectId: question.subjectId,
-        topicId: question.topicId,
-        isCorrect: _isCorrect,
-        timeSpentMs: 0,
-        confidence: _selectedConfidence,
-        userAnswer: _currentAnswer ?? '',
-      );
-    } catch (e) {
-      _logger.w('Failed to record attempt in inline practice', e);
     }
 
     if (!mounted) return;
@@ -260,7 +309,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               ],
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies),
+                // Free Focus reports no tracked answers (#1793).
+                onPressed: () => widget.isFreeFocus
+                    ? widget.onComplete(0, 0, const {})
+                    : widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies),
                 child: Text(l10n.close),
               ),
             ],
@@ -314,7 +366,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _nextQuestion,
+              onPressed: _isRecording ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),
             ),

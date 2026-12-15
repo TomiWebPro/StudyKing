@@ -87,6 +87,7 @@ class _FakeQuestionRepository extends QuestionRepository {
 
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
+  int failuresRemaining = 0;
   bool? lastIsCorrect;
   final List<int> recordedConfidences = [];
   final List<String> recordedQuestionIds = [];
@@ -122,6 +123,10 @@ class _FakeMasteryRecorder extends MasteryRecorder {
       await recordAttemptGate!.future;
     }
     recordAttemptCallCount++;
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      return Result.failure('fake mastery write failure');
+    }
     lastIsCorrect = isCorrect;
     recordedConfidences.add(confidence);
     recordedQuestionIds.add(questionId);
@@ -571,6 +576,98 @@ void main() {
         find.byType(LinearProgressIndicator),
       );
       expect(progress.value, closeTo(1 / 10, 0.01));
+    });
+
+    testWidgets('free focus does not record attempts or count tracked answers (#1793)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      int? capturedCorrect;
+      int? capturedTotal;
+      Map<String, TopicAccuracy>? capturedAccuracies;
+      final past = DateTime.now().subtract(const Duration(hours: 2));
+      final questions = [typedQuestion(id: 'q1', nextReview: past)];
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.freeFocus,
+          onComplete: (correct, total, accuracies) {
+            capturedCorrect = correct;
+            capturedTotal = total;
+            capturedAccuracies = accuracies;
+          },
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 0);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      expect(capturedCorrect, 0);
+      expect(capturedTotal, 0);
+      expect(capturedAccuracies, isEmpty);
+    });
+
+    testWidgets('failed recordAttempt is surfaced and does not advance until retry succeeds (#1756)', (tester) async {
+      final recorder = _FakeMasteryRecorder()..failuresRemaining = 1;
+      int? capturedCorrect;
+      int? capturedTotal;
+      final questions = [typedQuestion(id: 'q1')];
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: (correct, total, accuracies) {
+            capturedCorrect = correct;
+            capturedTotal = total;
+          },
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      // First Done: mastery write fails -> snackbar, still on question.
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(recorder.recordAttemptCallCount, 1);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      // Still on the question: completion card (Close) not shown. The
+      // check_circle icon also appears in correct-answer feedback, so
+      // it cannot distinguish the completion state here.
+      expect(find.text('Close'), findsNothing);
+
+      // Retry Done: write now succeeds -> completion, counted once.
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 2);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      expect(capturedCorrect, 1);
+      expect(capturedTotal, 1);
     });
   });
 }

@@ -12,6 +12,11 @@ class SecureApiKeyService {
   SecureApiKeyService({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage();
 
+  /// True when keys live only in the in-memory session map (web), so
+  /// they do not survive a page reload. Callers migrating legacy Hive
+  /// keys must not delete the persistent Hive copy in that case (#1791).
+  bool get isSessionOnly => kIsWeb;
+
   Future<String?> _read(String name) async =>
       kIsWeb ? _session[name] : await _storage.read(key: name);
 

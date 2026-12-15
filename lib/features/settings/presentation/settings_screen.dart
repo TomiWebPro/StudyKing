@@ -1936,12 +1936,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     ref.read(selectedModelProvider.notifier).state = '';
     ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
     ref.read(backupModelProvider.notifier).state = '';
+    // Sign-out must not leave stale onboarding launch state cached (#1792).
+    ref.invalidate(onboardingNeededProvider);
+    ref.invalidate(isFirstLaunchProvider);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Future<void> _showOnboardingTour(BuildContext context) async {
     await ref.read(onboardingServiceProvider).resetOnboarding();
+    // Reflect the reset immediately instead of serving the cached
+    // launch-state values forever (#1792).
+    ref.invalidate(onboardingNeededProvider);
+    ref.invalidate(isFirstLaunchProvider);
     if (!context.mounted) return;
     await showDialog(
       context: context,
