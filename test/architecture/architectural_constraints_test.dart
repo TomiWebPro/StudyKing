@@ -220,58 +220,103 @@ void main() {
     });
 
     group('Service/Repository throw statements', () {
-      // Allowlist: known raw `throw` sites that are intentionally retained
-      // (config validation, unrecoverable parse errors, or startup guards).
-      final throwAllowlist = <String>{
-        'lib/features/focus_mode/data/repositories/focus_session_repository.dart',
-        'lib/features/teaching/data/repositories/lesson_feedback_repository.dart',
-        'lib/features/practice/services/exam_session_service.dart',
-        'lib/features/settings/services/data_backup_service.dart',
-        'lib/core/services/learning_method_analytics_service.dart',
+      // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
+      // `Future.error` sites. The value is the exact number of sites (as
+      // counted by the regex below) that may remain in the file, e.g.
+      // config/startup guards, throws inside a `Result.capture` block that
+      // are converted to a `Result.failure`, a private helper whose callers
+      // in the same file catch, and stream generators that rethrow after
+      // cleanup so callers observe the failure. Any *additional* site in an
+      // allowlisted file still fails this guard, as does any site in a file
+      // not listed here. When an intentional site is removed, lower the
+      // baseline (or delete the entry, as for the two entries at 0).
+      final throwBaselineAllowlist = <String, int>{
+        'lib/features/focus_mode/data/repositories/focus_session_repository.dart': 1,
+        'lib/features/teaching/data/repositories/lesson_feedback_repository.dart': 0,
+        'lib/features/practice/services/exam_session_service.dart': 0,
+        'lib/features/settings/services/data_backup_service.dart': 4,
+        'lib/core/services/learning_method_analytics_service.dart': 1,
+        // Provider-stream internals: typed provider/cancellation errors are
+        // thrown and rethrown to the streaming callers that handle them.
+        'lib/core/services/llm/llm_chat_service.dart': 33,
+        // Throw inside Result.capture is converted to a Result.failure.
+        'lib/core/services/secure_api_key_service.dart': 1,
+        // Private _ensureBox helper; every caller in this file catches.
+        'lib/features/ingestion/services/page_metadata.dart': 1,
+        // Stream generator rethrows after persisting the partial turn.
+        'lib/features/mentor/services/mentor_service.dart': 1,
+        // Stream generators rethrow after cleanup/partial persistence.
+        'lib/features/teaching/services/conversation_manager.dart': 2,
+        // Rethrow / Future.error after rolling back a failed lesson start.
+        'lib/features/teaching/services/tutor_service.dart': 2,
       };
 
       test('no raw throw in service and repository files', () {
-        final searchDirs = <String>[];
-        // Collect all services and repositories directories
-        void collectSearchDirs(Directory dir) {
+        // Scan every .dart file under a services/repositories tree,
+        // recursively. The previous version only read direct children of
+        // directories literally named `services`/`repositories`, so nested
+        // files (e.g. core/services/llm/, mentor/services/tools/) escaped.
+        final scannedFiles = <String>[];
+        void collectFiles(Directory dir) {
           for (final entity in dir.listSync()) {
-            if (entity is Directory) {
-              final name = entity.path.split('/').last;
-              if (name == 'services' || name == 'repositories') {
-                searchDirs.add(entity.path);
+            if (entity is File && entity.path.endsWith('.dart')) {
+              final relative = entity.path
+                  .replaceAll(r'\', '/')
+                  .substring(projectRoot.length + 1);
+              if (relative.contains('/services/') ||
+                  relative.contains('/repositories/')) {
+                scannedFiles.add(relative);
               }
-              collectSearchDirs(entity);
+            } else if (entity is Directory) {
+              collectFiles(entity);
             }
           }
         }
-        collectSearchDirs(Directory('$libDir/features'));
-        collectSearchDirs(Directory('$libDir/core'));
+
+        collectFiles(Directory('$libDir/features'));
+        collectFiles(Directory('$libDir/core'));
+
+        if (scannedFiles.isEmpty) {
+          fail('No service/repository files found under $libDir; '
+              'the throw guard would be vacuous');
+        }
+
+        // Matches `throw`, `rethrow` and `Future.error` anywhere on a line,
+        // so inline forms such as `if (x) throw ...;` are counted too. The
+        // previous `startsWith('throw ')` prefix check missed all of these.
+        final throwPattern = RegExp(r'\bthrow\b|\brethrow\b|\bFuture\.error\b');
 
         final violations = <String>[];
-        for (final dirPath in searchDirs) {
-          final dir = Directory(dirPath);
-          if (!dir.existsSync()) continue;
-
-          for (final entity in dir.listSync()) {
-            if (entity is! File || !entity.path.endsWith('.dart')) continue;
-            final file = entity.path;
-            final relative = file.replaceAll('$projectRoot/', '');
-            if (throwAllowlist.contains(relative)) continue;
-
-            final content = File(file).readAsStringSync();
-            final lines = content.split('\n');
-            int count = 0;
-            for (final line in lines) {
-              final trimmed = line.trim();
-              if (trimmed.startsWith('throw ') &&
-                  !trimmed.contains('Result.failure')) {
-                count++;
+        for (final relative in scannedFiles) {
+          final allowed = throwBaselineAllowlist[relative] ?? 0;
+          final content = File('$projectRoot/$relative').readAsStringSync();
+          var count = 0;
+          var inBlockComment = false;
+          for (final line in content.split('\n')) {
+            final trimmed = line.trim();
+            if (inBlockComment) {
+              if (trimmed.contains('*/')) inBlockComment = false;
+              continue;
+            }
+            if (trimmed.startsWith('/*')) {
+              if (!trimmed.substring(2).contains('*/')) {
+                inBlockComment = true;
               }
+              continue;
             }
+            if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+              continue;
+            }
+            count += throwPattern.allMatches(line).length;
+          }
 
-            if (count > 0) {
-              violations.add('$relative: $count throw(s)');
-            }
+          if (count > allowed) {
+            final baseline = throwBaselineAllowlist.containsKey(relative)
+                ? ' (allowed baseline: $allowed)'
+                : '';
+            violations.add(
+              '$relative: $count throw/rethrow/Future.error site(s)$baseline',
+            );
           }
         }
 
