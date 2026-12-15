@@ -403,6 +403,41 @@ void main() {
       expect(capturedAccuracies!['top-1']!.total, 1);
     });
 
+    testWidgets('double tap on Close calls onComplete exactly once (#1153)', (tester) async {
+      var completeCalls = 0;
+      final questions = [typedQuestion(id: 'q1')];
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: (correct, total, accuracies) {
+            completeCalls++;
+          },
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      final closeButton = find.widgetWithText(FilledButton, 'Close');
+      expect(closeButton, findsOneWidget);
+      await tester.tap(closeButton);
+      await tester.pump();
+      expect(completeCalls, 1);
+
+      // The button disables itself after the first press, so a second
+      // tap cannot fire the completion handler again.
+      await tester.tap(closeButton);
+      await tester.pump();
+      expect(completeCalls, 1);
+    });
+
     testWidgets('shows completion card with score after finishing', (tester) async {
       final questions = [typedQuestion(id: 'q1')];
       await tester.pumpWidget(_buildTestApp(

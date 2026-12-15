@@ -83,6 +83,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
+  bool _timerActionInFlight = false;
+  bool _savingFocusSession = false;
   bool _capDialogOpen = false;
 
   @override
@@ -116,10 +118,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
     if (expectedMs > 2000) {
       final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-      final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-      _service.reconcileElapsedMs(clampedMs);
-      if (_service.elapsedMs >= maxPlannedMs) {
+      // Clamp against the time remaining in the plan, not the full
+      // planned duration: background time is added on top of the time
+      // already elapsed before backgrounding, so crediting the full
+      // plan could record up to twice the planned duration (#1601).
+      final remainingMs = maxPlannedMs - _service.elapsedMs;
+      if (remainingMs <= 0) {
         _service.completeSession();
+      } else {
+        _service.reconcileElapsedMs(expectedMs.clamp(0, remainingMs));
+        if (_service.elapsedMs >= maxPlannedMs) {
+          _service.completeSession();
+        }
       }
       _checkMidSessionCap();
     }
@@ -462,16 +472,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _captureMasteryBefore() async {
+    // Clear any previous session's baselines up front: if this capture
+    // fails, deltas must be skipped (no topic is present in both maps)
+    // rather than computed against stale values from an earlier
+    // session (#1619).
+    _masteryBeforeValues = {};
     try {
       var studentId = ref.read(studentIdValueProvider);
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
       final masteryService = ref.read(masteryGraphServiceProvider);
-      final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isSuccess && weakResult.data != null) {
+      // Snapshot ALL topics, not only weak ones: a topic that starts
+      // above the weak threshold can regress during practice, and its
+      // delta would be lost if the baseline only held weak topics
+      // (#1619).
+      final allResult = await masteryService.getAllTopicMastery(studentId);
+      if (allResult.isSuccess && allResult.data != null) {
         final beforeValues = <String, double>{};
-        for (final topic in weakResult.data!) {
+        for (final topic in allResult.data!) {
           beforeValues[topic.topicId] = topic.accuracy;
         }
         _masteryBeforeValues = beforeValues;
@@ -1169,6 +1188,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
+    // The completion card stays tappable while this handler awaits the
+    // mastery read and the session save; a second tap would persist a
+    // duplicate FocusSession (#1153). Ignore re-entrant calls.
+    if (_savingFocusSession) return;
+    _savingFocusSession = true;
+    try {
+      await _onInlinePracticeCompleteImpl(correct, total, perTopic);
+    } finally {
+      _savingFocusSession = false;
+    }
+  }
+
+  Future<void> _onInlinePracticeCompleteImpl(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
     var studentId = ref.read(studentIdValueProvider);
     final now = DateTime.now();
     final accuracy = total > 0 ? correct / total : 0.0;
@@ -1194,13 +1226,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         topicBreakdown[topicId] = topicPerformance;
       }
 
-      final currentWeakTopics = await masteryService.getWeakTopics(studentId);
-      if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
-        for (final topic in currentWeakTopics.data!) {
+      // Read ALL post-practice mastery states and emit after - before
+      // only for topics present in both snapshots (#1619): reading only
+      // weak topics (accuracy < 0.7) loses topics that improved past
+      // the threshold, and defaulting a missing baseline to 0.0 turns
+      // a newly weak topic's regression into a positive delta.
+      final currentResult = await masteryService.getAllTopicMastery(studentId);
+      if (currentResult.isSuccess && currentResult.data != null) {
+        for (final topic in currentResult.data!) {
           final tid = topic.topicId;
-          final beforeValue = _masteryBeforeValues[tid] ?? 0.0;
-          final afterValue = topic.accuracy;
-          masteryChanges[tid] = afterValue - beforeValue;
+          final beforeValue = _masteryBeforeValues[tid];
+          if (beforeValue == null) continue;
+          masteryChanges[tid] = topic.accuracy - beforeValue;
         }
       }
     } catch (e) {
@@ -1321,6 +1358,50 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  Future<void> _handleCompleteAction() async {
+    if (_timerActionInFlight) return;
+    _timerActionInFlight = true;
+    if (mounted) setState(() {});
+    try {
+      final result = await _service.completeSession();
+      if (result.isFailure && mounted) {
+        final completeL10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(completeL10n
+                  .failedToSaveSession(result.error ?? ''))),
+        );
+      }
+    } finally {
+      _timerActionInFlight = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _handleCancelAction() async {
+    if (_timerActionInFlight) return;
+    _timerActionInFlight = true;
+    if (mounted) setState(() {});
+    try {
+      final result = await _service.cancelSession();
+      if (!mounted) return;
+      if (result.isFailure) {
+        final cancelL10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(cancelL10n
+                  .failedToSaveSession(result.error ?? ''))),
+        );
+        return;
+      }
+      setState(() {});
+      _loadStats();
+    } finally {
+      _timerActionInFlight = false;
+      if (mounted) setState(() {});
+    }
+  }
+
   Widget _buildActiveSessionView(ThemeData theme, AppLocalizations l10n) {
     return Card(
       margin: EdgeInsets.zero,
@@ -1334,34 +1415,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               isPaused: _service.isPaused,
               isActive: true,
               reduceMotion: ref.watch(settingsProvider).reduceMotion,
-              onPause: () => setState(() { _service.pauseSession(); }),
-              onResume: () => setState(() { _service.resumeSession(); }),
-              onComplete: () async {
-                final result = await _service.completeSession();
-                if (result.isFailure && mounted) {
-                  final completeL10n = AppLocalizations.of(context)!;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(completeL10n
-                            .failedToSaveSession(result.error ?? ''))),
-                  );
-                }
-              },
-              onCancel: () async {
-                final result = await _service.cancelSession();
-                if (!mounted) return;
-                if (result.isFailure) {
-                  final cancelL10n = AppLocalizations.of(context)!;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(cancelL10n
-                            .failedToSaveSession(result.error ?? ''))),
-                  );
-                  return;
-                }
-                setState(() {});
-                _loadStats();
-              },
+              // While a complete/cancel action is in flight its
+              // callback is null (button disabled) and the handlers
+              // below early-return, so a second tap cannot re-enter
+              // and cancel/complete the session twice (#1151).
+              onPause: _timerActionInFlight
+                  ? null
+                  : () => setState(() { _service.pauseSession(); }),
+              onResume: _timerActionInFlight
+                  ? null
+                  : () => setState(() { _service.resumeSession(); }),
+              onComplete: _timerActionInFlight ? null : _handleCompleteAction,
+              onCancel: _timerActionInFlight ? null : _handleCancelAction,
             ),
           ],
         ),

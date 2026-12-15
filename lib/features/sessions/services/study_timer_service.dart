@@ -56,7 +56,17 @@ class StudyTimerService {
 
   Result<void> reconcileElapsedMs(int expectedMs) {
     if (!hasActiveSession || _isPaused) return Result.success(null);
-    _elapsedMs += expectedMs;
+    // Never credit background time beyond the planned duration: the
+    // gap is added on top of time already elapsed before backgrounding,
+    // so clamp against what remains of the plan, not the full plan
+    // (#1601). A session already at/over its plan credits nothing more
+    // and falls through to the completion check below.
+    final plannedMs =
+        (_currentSession!.plannedDurationMinutes ?? 25) * msPerMinute;
+    final remainingMs = plannedMs - _elapsedMs;
+    if (remainingMs > 0) {
+      _elapsedMs += expectedMs.clamp(0, remainingMs);
+    }
     // Reset the tick clock so the next periodic tick measures only
     // post-reconcile time. Without this, `_lastTickTime` still points
     // at the tick before the (suspended) background period and the

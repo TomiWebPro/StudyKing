@@ -62,6 +62,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isCorrect = false;
   bool _isLoading = true;
   bool _isComplete = false;
+  bool _completionSent = false;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
@@ -260,7 +261,15 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               ],
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies),
+                // Disable after the first press: the completion
+                // handler awaits a save, during which a second tap
+                // would persist a duplicate session (#1153).
+                onPressed: _completionSent
+                    ? null
+                    : () {
+                        setState(() => _completionSent = true);
+                        widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies);
+                      },
                 child: Text(l10n.close),
               ),
             ],
