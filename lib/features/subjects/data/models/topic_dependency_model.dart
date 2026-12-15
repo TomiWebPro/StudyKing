@@ -92,12 +92,15 @@ class TopicDependency extends HiveObject {
   };
 
   factory TopicDependency.fromJson(Map<String, dynamic> json) => TopicDependency(
-    topicId: json['topicId'],
+    topicId: json['topicId'] as String? ?? '',
     prerequisites: List<String>.from(json['prerequisites'] ?? []),
     downstreamTopics: List<String>.from(json['downstreamTopics'] ?? []),
     syllabusWeight: (json['syllabusWeight'] ?? 1.0).toDouble(),
     dependencyWeights: json['dependencyWeights'] != null
-        ? Map<String, double>.from(json['dependencyWeights'])
+        ? (json['dependencyWeights'] as Map<dynamic, dynamic>).map(
+            (key, value) =>
+                MapEntry(key.toString(), (value as num).toDouble()),
+          )
         : {},
     estimatedQuestions: json['estimatedQuestions'] ?? 10,
     estimatedMinutes: json['estimatedMinutes'] ?? 30,

@@ -575,11 +575,12 @@ void main() {
       });
 
       group('getAllSessions', () {
-        test('handles box error gracefully (returns empty)', () async {
+        test('returns failure (not empty list) when box read fails', () async {
           errorBox.throwOnValues = true;
           final result = await repository.getAllSessions();
-          expect(result.isSuccess, true);
-          expect(result.data, isEmpty);
+          expect(result.isFailure, true);
+          expect(result.error, contains('Failed to get all'));
+          expect(result.data, isNull);
         });
       });
 

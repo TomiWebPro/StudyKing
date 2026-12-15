@@ -22,46 +22,62 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
     return super.get(id);
   }
 
+  // Newest first; id tie-break keeps selection deterministic when
+  // generatedAt values are equal.
+  static int _newestFirst(LessonRecapModel a, LessonRecapModel b) {
+    final byTime = b.generatedAt.compareTo(a.generatedAt);
+    if (byTime != 0) return byTime;
+    return b.id.compareTo(a.id);
+  }
+
   Future<Result<LessonRecapModel?>> getBySession(String sessionId) async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      for (final recap in all) {
-        if (recap.sessionId == sessionId) return recap;
-      }
-      return null;
-    }, context: 'getBySession');
+    final allResult = await getAll();
+    if (allResult.isFailure) {
+      return Result.failure(allResult.error);
+    }
+    final all = allResult.data ?? [];
+    final matching = all.where((r) => r.sessionId == sessionId).toList()
+      ..sort(_newestFirst);
+    return Result.success(matching.isEmpty ? null : matching.first);
   }
 
   Future<Result<LessonRecapModel?>> getByLesson(String lessonId) async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      for (final recap in all) {
-        if (recap.lessonId == lessonId) return recap;
-      }
-      return null;
-    }, context: 'getByLesson');
+    final allResult = await getAll();
+    if (allResult.isFailure) {
+      return Result.failure(allResult.error);
+    }
+    final all = allResult.data ?? [];
+    final matching = all.where((r) => r.lessonId == lessonId).toList()
+      ..sort(_newestFirst);
+    return Result.success(matching.isEmpty ? null : matching.first);
   }
 
   Future<Result<List<LessonRecapModel>>> getStudentRecaps(
       String studentId) async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      final matching = all.where((r) => r.studentId == studentId).toList();
-      matching.sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
-      return matching;
-    }, context: 'getStudentRecaps');
+    final allResult = await getAll();
+    if (allResult.isFailure) {
+      return Result.failure(allResult.error);
+    }
+    final all = allResult.data ?? [];
+    final matching = all.where((r) => r.studentId == studentId).toList()
+      ..sort(_newestFirst);
+    return Result.success(matching);
   }
 
   Future<Result<void>> deleteForSession(String sessionId) async {
-    return Result.capture(() async {
-      final existing = await getBySession(sessionId);
-      if (existing.data != null) {
-        await delete(existing.data!.id);
+    final allResult = await getAll();
+    if (allResult.isFailure) {
+      return Result.failure(allResult.error);
+    }
+    final all = allResult.data ?? [];
+    final matching = all.where((r) => r.sessionId == sessionId).toList();
+    for (final recap in matching) {
+      final deleteResult = await delete(recap.id);
+      if (deleteResult.isFailure) {
+        return Result.failure(deleteResult.error);
       }
-    }, context: 'deleteForSession');
+    }
+    return Result.success(null);
   }
 
   Future<Result<void>> clearAll() async {

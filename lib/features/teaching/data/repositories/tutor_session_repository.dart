@@ -27,12 +27,13 @@ class TutorSessionRepository extends Repository<TutorSession> {
   }
 
   Future<Result<List<TutorSession>>> getAllSessions() async {
-    return Result.capture(() async {
-      final getAllResult = await getAll();
-      final all = getAllResult.data ?? [];
-      all.sort((a, b) => b.startTime.compareTo(a.startTime));
-      return all;
-    }, context: 'getAllSessions');
+    final getAllResult = await getAll();
+    if (getAllResult.isFailure) {
+      return Result.failure(getAllResult.error);
+    }
+    final all = getAllResult.data ?? [];
+    all.sort((a, b) => b.startTime.compareTo(a.startTime));
+    return Result.success(all);
   }
 
   Future<Result<List<TutorSession>>> getStudentSessions(

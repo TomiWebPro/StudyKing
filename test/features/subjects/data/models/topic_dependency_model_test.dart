@@ -318,6 +318,24 @@ void main() {
         expect(dep.syllabusWeight, 2.0);
         expect(dep.masteryThreshold, 1.0);
       });
+
+      test('handles integral dependency weights', () {
+        final json = {
+          'topicId': topicId,
+          'dependencyWeights': {'t0': 1, 't2': 0.5},
+        };
+        final dep = TopicDependency.fromJson(json);
+        expect(dep.dependencyWeights, {'t0': 1.0, 't2': 0.5});
+        expect(dep.dependencyWeights['t0'], isA<double>());
+      });
+
+      test('handles missing topicId without throwing', () {
+        final dep = TopicDependency.fromJson({
+          'dependencyWeights': {'t0': 1},
+        });
+        expect(dep.topicId, '');
+        expect(dep.dependencyWeights, {'t0': 1.0});
+      });
     });
 
     group('serialization roundtrip', () {
