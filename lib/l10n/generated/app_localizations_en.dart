@@ -2830,6 +2830,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quietHoursEnd => 'Quiet Hours End';
 
   @override
+  String get quietHoursEqualHoursError =>
+      'Start and end hours must be different — a window that begins and ends at the same hour pauses nothing. Choose a different hour.';
+
+  @override
   String get exportComprehensiveReport => 'Export Full Progress Report';
 
   @override

@@ -5,6 +5,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
@@ -578,6 +579,46 @@ void main() {
         final profileResult = await fakeRepo.getProfileData();
         expect(profileResult.isSuccess, isTrue);
         expect(profileResult.data!.learningGoal, equals('Pass Final Exam'));
+      });
+
+      testWidgets(
+          'saving a name change preserves studentId, preferredStudyTime '
+          'and accessibilityPrefs (#1081)', (tester) async {
+        final prefs = AccessibilityPreferences(
+          boldText: true,
+          highContrast: true,
+          reduceMotion: true,
+          largeTouchTargets: true,
+        );
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'preserve-test',
+          name: 'Old Name',
+          studentId: '424242',
+          learningGoal: 'Pass exams',
+          preferredStudyTime: 'morning',
+          notificationsEnabled: true,
+          language: 'en',
+          accessibilityPrefs: prefs,
+        ));
+
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, 'New Name');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.save));
+        await tester.pumpAndSettle();
+
+        final saved = (await fakeRepo.getProfileData()).data!;
+        expect(saved.name, equals('New Name'));
+        expect(saved.studentId, equals('424242'));
+        expect(saved.preferredStudyTime, equals('morning'));
+        expect(saved.accessibilityPrefs, isNotNull);
+        expect(saved.accessibilityPrefs!.boldText, isTrue);
+        expect(saved.accessibilityPrefs!.highContrast, isTrue);
+        expect(saved.accessibilityPrefs!.reduceMotion, isTrue);
+        expect(saved.accessibilityPrefs!.largeTouchTargets, isTrue);
+        expect(saved.learningGoal, equals('Pass exams'));
       });
 
       testWidgets('save shows loading indicator during save', (tester) async {

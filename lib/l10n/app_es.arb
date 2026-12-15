@@ -3646,6 +3646,10 @@
   "@quietHoursEnd": {
     "description": "End time for quiet hours"
   },
+  "quietHoursEqualHoursError": "La hora de inicio y la de fin deben ser distintas: un período que empieza y termina a la misma hora no pausa nada. Elija una hora distinta.",
+  "@quietHoursEqualHoursError": {
+    "description": "Error shown when quiet-hours start and end hours are equal"
+  },
   "exportComprehensiveReport": "Exportar informe completo",
   "@exportComprehensiveReport": {
     "description": "Button to export comprehensive report"

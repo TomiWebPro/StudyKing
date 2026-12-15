@@ -2354,9 +2354,15 @@ class _QuietHoursSection extends ConsumerWidget {
                       ),
                       child: DropdownButton<int>(
                         value: budget.quietHoursStart,
-                        items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(v, budget.quietHoursEnd),
+                        items: _hourItems(disabledHour: budget.quietHoursEnd),
+                        onChanged: (v) {
+                          if (v == null) return;
+                          if (v == budget.quietHoursEnd) {
+                            _showEqualHoursError(context);
+                            return;
+                          }
+                          onQuietHoursChanged(v, budget.quietHoursEnd);
+                        },
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2371,9 +2377,15 @@ class _QuietHoursSection extends ConsumerWidget {
                       ),
                       child: DropdownButton<int>(
                         value: budget.quietHoursEnd,
-                        items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(budget.quietHoursStart, v),
+                        items: _hourItems(disabledHour: budget.quietHoursStart),
+                        onChanged: (v) {
+                          if (v == null) return;
+                          if (v == budget.quietHoursStart) {
+                            _showEqualHoursError(context);
+                            return;
+                          }
+                          onQuietHoursChanged(budget.quietHoursStart, v);
+                        },
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2403,10 +2415,27 @@ class _QuietHoursSection extends ConsumerWidget {
     );
   }
 
-  List<DropdownMenuItem<int>> get _hourItems => _hours
+  /// Hour items for a dropdown; [disabledHour] (the opposite end of the
+  /// window) is disabled so start == end cannot be selected — that pair
+  /// defers nothing (#1078).
+  List<DropdownMenuItem<int>> _hourItems({int? disabledHour}) => _hours
       .map((h) => DropdownMenuItem(
-          value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
+          value: h,
+          enabled: h != disabledHour,
+          child: Text('${h.toString().padLeft(2, '0')}:00')))
       .toList();
+
+  void _showEqualHoursError(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n?.quietHoursEqualHoursError ??
+              'Start and end hours must be different — a window that begins and ends at the same hour pauses nothing. Choose a different hour.',
+        ),
+      ),
+    );
+  }
 
   void _showStartHourPicker(BuildContext context) {
     showModalBottomSheet<int?>(
@@ -2432,7 +2461,10 @@ class _QuietHoursSection extends ConsumerWidget {
       context: context,
       builder: (_) => Column(
         mainAxisSize: MainAxisSize.min,
+        // The start hour itself is not offered as an end hour: an equal
+        // pair would be a no-op window that defers nothing (#1078).
         children: _hours
+            .where((h) => h != startHour)
             .map((h) => ListTile(
                   title: Text('${h.toString().padLeft(2, '0')}:00'),
                   onTap: () => Navigator.pop(context, h),
@@ -2441,6 +2473,11 @@ class _QuietHoursSection extends ConsumerWidget {
       ),
     ).then((end) {
       if (end == null) return;
+      if (!context.mounted) return;
+      if (end == startHour) {
+        _showEqualHoursError(context);
+        return;
+      }
       onQuietHoursChanged(startHour, end);
     });
   }

@@ -42,7 +42,7 @@ Abstract interface with `HiveOnboardingStorage` (production, uses `HiveBoxNames.
 5. **Completion:** User taps "Get Started" or "Skip"; `OnboardingService.markCompleted()` or `markDontShowAgain()` is called
 6. **Redirect:** After completion, user is navigated to the dashboard
 7. **ApiKeyBanner:** A persistent banner shown when no API key is configured, linking to the API config screen
-8. **LocalDataNotice:** Alert dialog explaining local data storage, shown on first data-sensitive operations
+8. **LocalDataNotice:** Alert dialog explaining local data storage, shown exactly once (persisted `local_data_notice_shown` flag) from the first-launch handler in `main.dart`, after onboarding completes
 
 ## Key UI Features
 

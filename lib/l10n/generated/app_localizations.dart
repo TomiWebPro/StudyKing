@@ -4760,6 +4760,12 @@ abstract class AppLocalizations {
   /// **'Quiet Hours End'**
   String get quietHoursEnd;
 
+  /// Error shown when quiet-hours start and end hours are equal
+  ///
+  /// In en, this message translates to:
+  /// **'Start and end hours must be different — a window that begins and ends at the same hour pauses nothing. Choose a different hour.'**
+  String get quietHoursEqualHoursError;
+
   /// Button to export comprehensive report
   ///
   /// In en, this message translates to:

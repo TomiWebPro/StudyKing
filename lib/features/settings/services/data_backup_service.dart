@@ -66,6 +66,37 @@ import '../../../core/data/hive_box_names.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 
+/// JSON-encodes [backup] and gzip-compresses it. Top-level so it can run
+/// through `compute` off the UI isolate (#1079); exposed for tests.
+@visibleForTesting
+Uint8List encodeBackupGzip(Map<String, dynamic> backup) {
+  final json = const JsonEncoder.withIndent('  ').convert(backup);
+  return Uint8List.fromList(GZipEncoder().encode(utf8.encode(json))!);
+}
+
+/// JSON-encodes [backup] to UTF-8 bytes. Top-level so it can run through
+/// `compute` off the UI isolate (#1079); exposed for tests.
+@visibleForTesting
+Uint8List encodeBackupJsonBytes(Map<String, dynamic> backup) {
+  final json = const JsonEncoder.withIndent('  ').convert(backup);
+  return Uint8List.fromList(utf8.encode(json));
+}
+
+/// Gunzips [bytes], UTF-8 decodes and JSON-decodes a backup payload.
+/// Top-level so it can run through `compute` off the UI isolate (#1079);
+/// exposed for tests.
+@visibleForTesting
+Map<String, dynamic> decodeBackupGzip(Uint8List bytes) {
+  final decompressed = GZipDecoder().decodeBytes(bytes);
+  return jsonDecode(utf8.decode(decompressed)) as Map<String, dynamic>;
+}
+
+/// JSON-decodes an uncompressed backup payload. Top-level so it can run
+/// through `compute` off the UI isolate (#1079); exposed for tests.
+@visibleForTesting
+Map<String, dynamic> decodeBackupJson(String jsonStr) =>
+    jsonDecode(jsonStr) as Map<String, dynamic>;
+
 class DataBackupService {
   static final Logger _logger = const Logger('DataBackupService');
   static const _encryptedMagic = [0x53, 0x4b, 0x42, 0x33]; // SKB3
@@ -427,7 +458,6 @@ class DataBackupService {
         'boxes': boxData,
       };
 
-      final json = const JsonEncoder.withIndent('  ').convert(backup);
       final dir = outputDir == 'persistent'
           ? await getApplicationDocumentsDirectory()
           : await getTemporaryDirectory();
@@ -442,15 +472,16 @@ class DataBackupService {
       final stagingFile = File(path.join(stagingDir.path, 'backup'));
       try {
         if (compress) {
-          var data = Uint8List.fromList(
-            GZipEncoder().encode(utf8.encode(json))!,
-          );
+          // Encode + gzip off the UI isolate (#1079); encryption (when
+          // requested) already ran through compute below.
+          var data = await compute(encodeBackupGzip, backup);
           if (encrypted) {
             data = await compute(_encryptData, (data, password));
           }
           await stagingFile.writeAsBytes(data, flush: true);
         } else {
-          await stagingFile.writeAsString(json, flush: true);
+          final bytes = await compute(encodeBackupJsonBytes, backup);
+          await stagingFile.writeAsBytes(bytes, flush: true);
         }
         await stagingFile.rename(file.path);
       } finally {
@@ -577,12 +608,11 @@ class DataBackupService {
           }
         }
 
-        final decompressed = GZipDecoder().decodeBytes(bytes);
-        final jsonStr = utf8.decode(decompressed);
-        data = jsonDecode(jsonStr) as Map<String, dynamic>;
+        // Gunzip + UTF-8/JSON decode off the UI isolate (#1079).
+        data = await compute(decodeBackupGzip, bytes);
       } else {
         final json = await file.readAsString();
-        data = jsonDecode(json) as Map<String, dynamic>;
+        data = await compute(decodeBackupJson, json);
       }
 
       if (!const [1, 2, 3].contains(data['version']) ||

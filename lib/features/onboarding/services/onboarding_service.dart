@@ -7,6 +7,7 @@ class OnboardingService {
 
   static const String onboardingKey = 'onboarding_completed';
   static const String dontShowAgainKey = 'onboarding_dont_show_again';
+  static const String localDataNoticeShownKey = 'local_data_notice_shown';
 
   final OnboardingStorage _storage;
 
@@ -54,10 +55,34 @@ class OnboardingService {
     }
   }
 
+  /// Whether the one-time local-data notice has already been shown (#1080).
+  Future<Result<bool>> isLocalDataNoticeShown() async {
+    try {
+      final shown = await _storage.getBool(localDataNoticeShownKey);
+      return Result.success(shown);
+    } catch (e) {
+      _logger.w('Failed to check local data notice shown: $e');
+      return Result.success(false);
+    }
+  }
+
+  /// Persists that the local-data notice has been shown, so it is
+  /// displayed exactly once.
+  Future<Result<void>> markLocalDataNoticeShown() async {
+    try {
+      await _storage.setBool(localDataNoticeShownKey, true);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to mark local data notice shown', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> resetOnboarding() async {
     try {
       await _storage.setBool(onboardingKey, false);
       await _storage.setBool(dontShowAgainKey, false);
+      await _storage.setBool(localDataNoticeShownKey, false);
       _logger.w('Onboarding has been reset');
       return Result.success(null);
     } catch (e) {

@@ -60,6 +60,33 @@ void main() {
       });
     });
 
+    group('local data notice shown flag (#1080)', () {
+      test('returns false by default and true after marking shown',
+          () async {
+        final before = await service.isLocalDataNoticeShown();
+        expect(before.data, isFalse);
+
+        await service.markLocalDataNoticeShown();
+
+        final after = await service.isLocalDataNoticeShown();
+        expect(after.data, isTrue);
+      });
+
+      test('resetOnboarding clears the notice flag', () async {
+        await service.markLocalDataNoticeShown();
+        await service.resetOnboarding();
+
+        final result = await service.isLocalDataNoticeShown();
+        expect(result.data, isFalse);
+      });
+
+      test('storage throwing falls back to not shown', () async {
+        final svc = OnboardingService(storage: _ThrowingOnboardingStorage());
+        final result = await svc.isLocalDataNoticeShown();
+        expect(result.data, isFalse);
+      });
+    });
+
     group('InMemory storage', () {
       test('uses InMemoryOnboardingStorage when set', () async {
         final svc = OnboardingService(

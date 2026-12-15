@@ -104,6 +104,20 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// Configures the quiet-hours window (vision §4.2). Pass null for either
   /// hour to disable quiet hours. Hours are clamped to 0–23.
   Future<void> setQuietHours({int? startHour, int? endHour}) async {
+    final clampedStart = startHour?.clamp(0, 23);
+    final clampedEnd = endHour?.clamp(0, 23);
+    // An equal start/end pair is a no-op window: PrepBudget treats
+    // start == end as "no quiet hours", so persisting it would show a
+    // configured window that defers nothing (#1078). Reject it and keep
+    // the previously saved window unchanged.
+    if (clampedStart != null &&
+        clampedEnd != null &&
+        clampedStart == clampedEnd) {
+      _logger.w(
+        'Rejected quiet hours with equal start/end hour: $clampedStart',
+      );
+      return;
+    }
     // Build directly rather than via copyWith: the ?? cascade in copyWith
     // treats an explicit null as "keep current value", so passing null here
     // (i.e. clearing quiet hours) would be silently ignored. Constructing the
@@ -111,8 +125,8 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     final updated = PrepBudget(
       enabled: state.enabled,
       caps: Map<PrepCategory, int>.of(state.caps),
-      quietHoursStart: startHour?.clamp(0, 23),
-      quietHoursEnd: endHour?.clamp(0, 23),
+      quietHoursStart: clampedStart,
+      quietHoursEnd: clampedEnd,
       disabledSubjects: Set<String>.of(state.disabledSubjects),
     );
     state = updated;

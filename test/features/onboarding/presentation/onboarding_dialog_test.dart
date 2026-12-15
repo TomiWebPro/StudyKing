@@ -992,6 +992,47 @@ void main() {
       expect(find.byType(LocalDataNotice), findsNothing);
     });
 
+    Future<void> pumpNoticeTrigger(
+      WidgetTester tester,
+      OnboardingService service,
+    ) async {
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showLocalDataNoticeOnce(context, service),
+              child: const Text('Trigger'),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+    }
+
+    testWidgets('showLocalDataNoticeOnce shows the notice once (#1080)',
+        (tester) async {
+      final service =
+          OnboardingService(storage: InMemoryOnboardingStorage());
+      await pumpNoticeTrigger(tester, service);
+
+      await tester.tap(find.text('Trigger'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LocalDataNotice), findsOneWidget);
+      expect((await service.isLocalDataNoticeShown()).data, isTrue);
+
+      await tester.tap(find.text('I Understand'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LocalDataNotice), findsNothing);
+
+      // Second launch/trigger: the persisted flag suppresses it.
+      await tester.tap(find.text('Trigger'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LocalDataNotice), findsNothing);
+    });
+
     testWidgets('LocalDataNotice renders correctly in dark theme',
         (tester) async {
       await tester.pumpWidget(MaterialApp(

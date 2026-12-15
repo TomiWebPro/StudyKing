@@ -675,6 +675,17 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         );
       }
 
+      // Local-data notice: shown exactly once (persisted flag), right
+      // after onboarding on first launch and on the next launch for
+      // users who completed onboarding before this notice was wired up
+      // (#1080).
+      if (mounted) {
+        await showLocalDataNoticeOnce(
+          context,
+          ref.read(onboardingServiceProvider),
+        );
+      }
+
       if (mounted) {
         final settingsBox = Hive.box(HiveBoxNames.settings);
         final apiKey = ref.read(apiKeyProvider);

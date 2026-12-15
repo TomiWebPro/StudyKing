@@ -429,6 +429,24 @@ class ApiKeyBanner extends StatelessWidget {
   }
 }
 
+/// Shows [LocalDataNotice] exactly once: the persisted flag is set before
+/// the dialog is presented, so later launches (or a dialog dismissed by
+/// the app being killed) never show it again (#1080). Called from the
+/// first-launch onboarding flow in `main.dart`.
+Future<void> showLocalDataNoticeOnce(
+  BuildContext context,
+  OnboardingService service,
+) async {
+  final shown = await service.isLocalDataNoticeShown();
+  if ((shown.data ?? false) || !context.mounted) return;
+  await service.markLocalDataNoticeShown();
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (_) => const LocalDataNotice(),
+  );
+}
+
 class LocalDataNotice extends StatelessWidget {
   const LocalDataNotice({super.key});
 

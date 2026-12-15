@@ -693,4 +693,43 @@ void main() {
       });
     });
   });
+
+  // The encode/gzip and decode steps run through `compute` in production
+  // (#1079); these pure top-level entry points are what compute invokes,
+  // so exercising them directly covers the off-isolate work.
+  group('off-isolate backup codec entry points (#1079)', () {
+    final backup = <String, dynamic>{
+      'version': 2,
+      'exportedAt': '2026-12-15T00:00:00.000',
+      'boxes': {
+        'attempts': [
+          for (var i = 0; i < 2000; i++)
+            {'id': 'a$i', 'score': i % 100, 'note': 'record $i'},
+        ],
+      },
+    };
+
+    test('encodeBackupGzip round-trips through decodeBackupGzip', () {
+      final encoded = encodeBackupGzip(backup);
+      // Gzip magic bytes.
+      expect(encoded[0], 0x1f);
+      expect(encoded[1], 0x8b);
+
+      final decoded = decodeBackupGzip(encoded);
+      expect(decoded['version'], 2);
+      final boxes = decoded['boxes'] as Map<String, dynamic>;
+      final attempts = boxes['attempts'] as List;
+      expect(attempts.length, 2000);
+      expect((attempts.first as Map)['id'], 'a0');
+      expect((attempts.last as Map)['id'], 'a1999');
+    });
+
+    test('encodeBackupJsonBytes round-trips through decodeBackupJson', () {
+      final bytes = encodeBackupJsonBytes(backup);
+      final decoded = decodeBackupJson(utf8.decode(bytes));
+      expect(decoded['exportedAt'], '2026-12-15T00:00:00.000');
+      final boxes = decoded['boxes'] as Map<String, dynamic>;
+      expect((boxes['attempts'] as List).length, 2000);
+    });
+  });
 }

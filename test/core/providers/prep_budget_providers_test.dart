@@ -221,6 +221,30 @@ void main() {
       expect(fakeRepo.current.quietHoursEnd, 0);
     });
 
+    test('setQuietHours rejects equal start and end hours (#1078)', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      fakeRepo.current = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+      final savesBefore = fakeRepo.saveCallCount;
+
+      await controller.setQuietHours(startHour: 10, endHour: 10);
+
+      // The no-op equal window is not saved; the previous window stands.
+      expect(fakeRepo.saveCallCount, savesBefore);
+      expect(fakeRepo.current.quietHoursStart, 22);
+      expect(fakeRepo.current.quietHoursEnd, 8);
+      expect(container.read(prepBudgetSettingsProvider).quietHoursStart, 22);
+      expect(container.read(prepBudgetSettingsProvider).quietHoursEnd, 8);
+    });
+
     test('setSubjectPrepEnabled adds subject to disabled set when false', () async {
       final fakeRepo = FakePrepBudgetRepositoryImpl();
       final container = ProviderContainer(

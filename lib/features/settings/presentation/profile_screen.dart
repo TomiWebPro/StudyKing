@@ -38,6 +38,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String? _error;
   bool _errorIsLocalized = false;
   bool _isSaving = false;
+  UserProfile? _loadedProfile;
   String _profileId = 'default_profile';
   bool _notificationsEnabled = true;
   String _language = 'en';
@@ -85,6 +86,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             : 'en';
         setState(() {
           _isLoading = false;
+          _loadedProfile = profile;
           _profileId = profile.id;
           _avatarIconKey = profile.avatarIcon;
           _nameController.text = profile.name;
@@ -123,15 +125,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     setState(() => _isSaving = true);
 
     try {
-      // Create profile data
-      final profile = UserProfile(
-        id: _profileId,
-        name: trimmedName,
-        avatarIcon: _avatarIconKey,
-        learningGoal: _learningGoalController.text.trim().isEmpty ? null : _learningGoalController.text.trim(),
-        notificationsEnabled: _notificationsEnabled,
-        language: _language,
-      );
+      // Create profile data, carrying over the fields this form does not
+      // edit (studentId, preferredStudyTime, accessibilityPrefs) from the
+      // loaded profile so saving a name change does not silently drop them
+      // (#1081). Built explicitly rather than via copyWith so clearing the
+      // learning-goal field still stores null instead of keeping the old goal.
+      final trimmedGoal = _learningGoalController.text.trim();
+      final loaded = _loadedProfile;
+      final profile = loaded == null
+          ? UserProfile(
+              id: _profileId,
+              name: trimmedName,
+              avatarIcon: _avatarIconKey,
+              learningGoal: trimmedGoal.isEmpty ? null : trimmedGoal,
+              notificationsEnabled: _notificationsEnabled,
+              language: _language,
+            )
+          : UserProfile(
+              id: loaded.id,
+              name: trimmedName,
+              studentId: loaded.studentId,
+              avatarIcon: _avatarIconKey,
+              learningGoal: trimmedGoal.isEmpty ? null : trimmedGoal,
+              preferredStudyTime: loaded.preferredStudyTime,
+              notificationsEnabled: _notificationsEnabled,
+              language: _language,
+              accessibilityPrefs: loaded.accessibilityPrefs,
+            );
 
       // Save to repository
       final saveResult = await ref.read(settingsRepositoryProvider).saveProfileData(profile);
@@ -143,6 +163,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         }
         return;
       }
+      _loadedProfile = profile;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

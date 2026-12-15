@@ -377,6 +377,62 @@ void main() {
       expect(fakePrepRepo.current.quietHoursEnd, 10);
     });
 
+    testWidgets('end-hour dropdown disables the start hour (#1078)',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      fakePrepRepo.setQuietHours(22, 8);
+      await pumpWithSettings(
+        tester,
+        prepBudgetRepository: fakePrepRepo,
+      );
+
+      await scrollToWidget(tester, find.text('Quiet Hours'));
+      await tester.pumpAndSettle();
+
+      // Open the end-hour dropdown and attempt to pick 22:00 (the start
+      // hour): that menu item is disabled, so the equal start==end window
+      // must never be saved (#1078).
+      final endDropdown = find.ancestor(
+        of: find.text('08:00'),
+        matching: find.byType(DropdownButton<int>),
+      );
+      await tester.ensureVisible(endDropdown);
+      await tester.tap(endDropdown);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('22:00').last);
+      await tester.pumpAndSettle();
+      expect(fakePrepRepo.current.quietHoursStart, 22);
+      expect(fakePrepRepo.current.quietHoursEnd, 8);
+    });
+
+    testWidgets('end-hour picker sheet omits the start hour (#1078)',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(
+        tester,
+        prepBudgetRepository: fakePrepRepo,
+      );
+
+      await scrollToWidget(tester, find.text('Set quiet hours'));
+      await tester.tap(find.text('Set quiet hours'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('22:00').last);
+      await tester.tap(find.text('22:00').last);
+      await tester.pumpAndSettle();
+
+      // The end-hour sheet must not offer 22:00 (start == end defers
+      // nothing); picking another hour still saves the window.
+      expect(find.text('22:00'), findsNothing);
+      await tester.ensureVisible(find.text('08:00').last);
+      await tester.tap(find.text('08:00').last);
+      await tester.pumpAndSettle();
+
+      expect(fakePrepRepo.current.quietHoursStart, 22);
+      expect(fakePrepRepo.current.quietHoursEnd, 8);
+    });
+
     testWidgets('wraparound window shows both dropdowns with correct values',
         (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();

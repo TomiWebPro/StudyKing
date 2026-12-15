@@ -2860,6 +2860,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get quietHoursEnd => 'Fin horas de silencio';
 
   @override
+  String get quietHoursEqualHoursError =>
+      'La hora de inicio y la de fin deben ser distintas: un período que empieza y termina a la misma hora no pausa nada. Elija una hora distinta.';
+
+  @override
   String get exportComprehensiveReport => 'Exportar informe completo';
 
   @override

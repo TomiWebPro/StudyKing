@@ -3665,6 +3665,10 @@
   "@quietHoursEnd": {
     "description": "End time for quiet hours"
   },
+  "quietHoursEqualHoursError": "Start and end hours must be different — a window that begins and ends at the same hour pauses nothing. Choose a different hour.",
+  "@quietHoursEqualHoursError": {
+    "description": "Error shown when quiet-hours start and end hours are equal"
+  },
   "exportComprehensiveReport": "Export Full Progress Report",
   "@exportComprehensiveReport": {
     "description": "Button to export comprehensive report"
