@@ -489,9 +489,18 @@ class QuestionAnswerValidator {
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
         );
       case QuestionType.multiChoice:
-        final userAnswers = userAnswer.split(',').map((a) => a.normalized).toList();
-        final correctAnswers = markscheme.correctAnswer.split(',').map((a) => a.normalized).toList();
-        final isAllCorrect = userAnswers.every((a) => correctAnswers.contains(a)) &&
+        // Canonical separator is ',' (the markscheme/grading format and
+        // what both multi-choice widgets now emit). '||' is accepted for
+        // answers persisted by older widget versions that joined with it.
+        List<String> parseChoices(String raw) => raw
+            .split(RegExp(r'\|\||,'))
+            .map((a) => a.normalized)
+            .where((a) => a.isNotEmpty)
+            .toList();
+        final userAnswers = parseChoices(userAnswer);
+        final correctAnswers = parseChoices(markscheme.correctAnswer);
+        final isAllCorrect = userAnswers.isNotEmpty &&
+            userAnswers.every((a) => correctAnswers.contains(a)) &&
             correctAnswers.every((a) => userAnswers.contains(a));
         return ValidationResult(
           isCorrect: isAllCorrect,

@@ -65,7 +65,9 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
         widget.currentAnswer!.isNotEmpty) {
       _multiSelected
         ..clear()
-        ..addAll(widget.currentAnswer!.split('||').map((e) => e.trim()).where((e) => e.isNotEmpty));
+        // Canonical separator is ','; '||' restores answers persisted
+        // by older versions that joined multi-select answers with it.
+        ..addAll(widget.currentAnswer!.split(RegExp(r'\|\||,')).map((e) => e.trim()).where((e) => e.isNotEmpty));
     }
   }
 
@@ -80,7 +82,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
         _multiSelected
           ..clear()
           ..addAll((widget.currentAnswer ?? '')
-              .split('||')
+              .split(RegExp(r'\|\||,'))
               .map((e) => e.trim())
               .where((e) => e.isNotEmpty));
       }
@@ -283,7 +285,9 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                         } else {
                           _multiSelected.remove(option);
                         }
-                        _localAnswer = _multiSelected.join('||');
+                        // Canonical grading separator (see
+                        // AnswerValidationService.validateMCQAnswer).
+                        _localAnswer = _multiSelected.join(',');
                       });
                       widget.onAnswerChanged?.call(_localAnswer);
                     },
@@ -481,12 +485,12 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     if (correct == null || _localAnswer == null) return false;
     if (widget.question.type == QuestionType.multiChoice) {
       final selected = _localAnswer!
-          .split('||')
+          .split(RegExp(r'\|\||,'))
           .map((e) => e.normalized)
           .where((e) => e.isNotEmpty)
           .toSet();
       final expected = correct
-          .split(',')
+          .split(RegExp(r'\|\||,'))
           .map((e) => e.normalized)
           .where((e) => e.isNotEmpty)
           .toSet();

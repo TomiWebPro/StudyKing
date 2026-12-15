@@ -67,8 +67,10 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
     final selected = <String>{};
     if (currentAnswer != null && currentAnswer!.isNotEmpty) {
       selected.addAll(
+        // Canonical separator is ','; '||' restores drafts persisted by
+        // older versions that joined multi-select answers with it.
         currentAnswer!
-            .split('||')
+            .split(RegExp(r'\|\||,'))
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty),
       );
@@ -96,7 +98,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                         updated.remove(option);
                       }
                       onAnswerSelected(
-                        updated.isEmpty ? null : updated.join('||'),
+                        // Canonical grading separator (see
+                        // AnswerValidationService.validateMCQAnswer).
+                        updated.isEmpty ? null : updated.join(','),
                       );
                     },
               controlAffinity: ListTileControlAffinity.leading,

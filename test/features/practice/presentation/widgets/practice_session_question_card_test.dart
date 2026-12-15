@@ -179,6 +179,35 @@ void main() {
       expect(captured, 'Option B');
     });
 
+    testWidgets('joins two multi-choice selections with the canonical comma separator',
+        (tester) async {
+      // #1887: the widget must emit the same ',' encoding the validator
+      // grades against, not the legacy '||' join.
+      String? captured;
+      Widget card(String? currentAnswer) => PracticeSessionQuestionCard(
+            question: question(
+              type: QuestionType.multiChoice,
+              options: ['Alpha', 'Beta', 'Gamma'],
+              correctAnswer: 'Alpha,Beta',
+            ),
+            currentAnswer: currentAnswer,
+            isSubmitted: false,
+            isFeedbackVisible: false,
+            onAnswerSelected: (v) => captured = v,
+          );
+
+      await tester.pumpWidget(buildApp(card(null)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alpha'));
+      expect(captured, 'Alpha');
+
+      // Rebuild as the controlled parent would, with the new answer.
+      await tester.pumpWidget(buildApp(card(captured)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Beta'));
+      expect(captured, 'Alpha,Beta');
+    });
+
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(
