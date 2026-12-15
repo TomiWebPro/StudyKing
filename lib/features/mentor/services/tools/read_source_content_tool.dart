@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -117,6 +118,17 @@ class ReadSourceContentTool extends AgentTool {
     String sourceId,
     Map<String, dynamic> args,
   ) async {
+    // `sourceId` is untrusted LLM-supplied JSON. Scope the read to the
+    // current student exactly like list mode (#1046): a source owned by
+    // another student (or by nobody, e.g. a legacy empty studentId, or
+    // when no student can be resolved) is indistinguishable from a
+    // missing source, so ids cannot be probed across students.
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    if (studentId.normalized.isEmpty) {
+      _logger.w('Source not found: $sourceId (no current student resolved)');
+      return {'error': 'Source not found: $sourceId'};
+    }
+
     final result = await _sourceRepo.get(sourceId);
     if (result.isFailure || result.data == null) {
       _logger.w('Source not found: $sourceId', result.error);
@@ -124,6 +136,10 @@ class ReadSourceContentTool extends AgentTool {
     }
 
     final source = result.data!;
+    if (source.studentId.normalized != studentId.normalized) {
+      _logger.w('Source not found: $sourceId (not owned by current student)');
+      return {'error': 'Source not found: $sourceId'};
+    }
     final chunks = SourceChunk.parse(source.chunks);
 
     // Single-chunk read by index.

@@ -5,6 +5,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/presentation/content_library_screen.dart';
@@ -88,16 +89,41 @@ class _FakeSourceRepo extends SourceRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   bool deleteShouldFail = false;
+  final Map<String, Question> questions;
+
+  _FakeQuestionRepo([Map<String, Question>? seed])
+      : questions = seed ?? <String, Question>{};
 
   @override
   Future<void> init() async {}
 
   @override
+  Future<Result<Question?>> get(String key) async =>
+      Result.success(questions[key]);
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    questions[question.id] = question;
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> delete(String key) async {
     if (deleteShouldFail) return Result.failure('Hive write failed');
+    questions.remove(key);
     return Result.success(null);
   }
 }
+
+Question _question(String id) => Question(
+      id: id,
+      text: 'Question $id',
+      type: QuestionType.typedAnswer,
+      subjectId: 'sub1',
+      topicId: 'topic1',
+      createdAt: DateTime(2024, 1, 15),
+      updatedAt: DateTime(2024, 1, 15),
+    );
 
 Widget _buildWidget({
   SourceRepository? sourceRepo,
@@ -346,7 +372,13 @@ void main() {
         createdAt: DateTime(2024, 1, 15),
         generatedQuestionIds: ['q1', 'q2'],
       );
-      final questionRepo = _FakeQuestionRepo();
+      // Seed the referenced questions: the delete flow snapshots them
+      // before deleting, so they must exist for the delete (and its
+      // failure warning) to occur.
+      final questionRepo = _FakeQuestionRepo({
+        'q1': _question('q1'),
+        'q2': _question('q2'),
+      });
       await tester.pumpWidget(_buildWidget(
         sourceRepo: _FakeSourceRepo([sourceWithQuestions]),
         subjectRepo: _FakeSubjectRepo(subjects),
@@ -383,6 +415,94 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('Source deleted'), findsOneWidget);
+    });
+
+    testWidgets('undo after also-delete-questions restores source and its questions',
+        (tester) async {
+      final sourceWithQuestions = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        createdAt: DateTime(2024, 1, 15),
+        generatedQuestionIds: ['q1', 'q2'],
+      );
+      final questionRepo = _FakeQuestionRepo({
+        'q1': _question('q1'),
+        'q2': _question('q2'),
+      });
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo([sourceWithQuestions]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        questionRepo: questionRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckboxListTile, 'Also delete questions generated from this source'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(questionRepo.questions, isEmpty);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      // Undo restores the source AND the questions it references.
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(questionRepo.questions.keys, containsAll(['q1', 'q2']));
+    });
+
+    testWidgets('failed source delete keeps questions when also-delete-questions checked',
+        (tester) async {
+      final sourceWithQuestions = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        createdAt: DateTime(2024, 1, 15),
+        generatedQuestionIds: ['q1', 'q2'],
+      );
+      final sourceRepo = _FakeSourceRepo([sourceWithQuestions]);
+      sourceRepo.deleteShouldFail = true;
+      final questionRepo = _FakeQuestionRepo({
+        'q1': _question('q1'),
+        'q2': _question('q2'),
+      });
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        questionRepo: questionRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckboxListTile, 'Also delete questions generated from this source'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // The source row stays and its questions were never destroyed.
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(questionRepo.questions.keys, containsAll(['q1', 'q2']));
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('cancelling the single swipe confirmation keeps the row', (tester) async {

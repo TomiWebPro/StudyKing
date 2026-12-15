@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -132,7 +133,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
       try {
         final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        final lastSessionResult = await focusSessionRepo.getLatest();
+        var studentId = ref.read(studentIdValueProvider);
+        if (studentId.isEmpty) {
+          studentId = await ref.read(studentIdProvider.future);
+        }
+        final lastSessionResult = await focusSessionRepo.getLatest(studentId);
         if (lastSessionResult.isSuccess && lastSessionResult.data != null) {
           _lastFocusSession = lastSessionResult.data;
         }
@@ -280,7 +285,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
       final exceeded = exceededResult.data ?? false;
-      if (exceeded && mounted && !_capDialogOpen) {
+      // The session may have ended while the cap check was in flight
+      // (tick auto-complete / background reconciliation); showing the
+      // dialog then would surface a stale End action over the break view.
+      if (exceeded && mounted && !_capDialogOpen && _service.hasActiveSession) {
         _capDialogOpen = true;
         try {
           final l10n = AppLocalizations.of(context)!;
@@ -297,6 +305,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 FilledButton(
                   onPressed: () async {
                     Navigator.pop(ctx);
+                    // Session may have ended while this dialog was open;
+                    // completing again would fail with No_active_session.
+                    if (!_service.hasActiveSession) return;
                     final endResult = await _service.completeSession();
                     if (!mounted) return;
                     if (endResult.isFailure) {
@@ -508,13 +519,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
         return;
       }
-      if (mounted) {
+      // One practice session accepts one subjectId, so group the weak
+      // questions per subject and run each group with its exact ids;
+      // otherwise the session loads every question of the subject and
+      // weak topics in other subjects are never practised.
+      final bySubject = <String, List<Question>>{};
+      for (final question in weakQuestions) {
+        (bySubject[question.subjectId] ??= []).add(question);
+      }
+      for (final entry in bySubject.entries) {
+        if (!mounted) return;
         await Navigator.pushNamed(context, AppRoutes.practiceSession,
           arguments: PracticeSessionArgs(
-            subjectId: weakQuestions.first.subjectId,
-            questionCount: weakQuestions.length,
+            subjectId: entry.key,
+            questionCount: entry.value.length,
+            orderedQuestionIds: entry.value.map((q) => q.id).toList(),
           ),
         );
+      }
+      if (mounted) {
         _loadDueCounts();
       }
     } catch (e) {

@@ -7,6 +7,20 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/llm_defaults.dart' show evaluationPromptTemplate;
 import '../data/models/evaluation_result.dart';
 
+/// Strips an outer markdown code fence (``` or ```json) from an LLM
+/// response, mirroring LessonRecapService._parseRecapJson, so a fenced
+/// but otherwise valid JSON reply is not rejected as unevaluable.
+String stripOuterMarkdownFence(String response) {
+  var cleaned = response.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '');
+    final end = cleaned.lastIndexOf('```');
+    if (end != -1) cleaned = cleaned.substring(0, end);
+    cleaned = cleaned.trim();
+  }
+  return cleaned;
+}
+
 class ExerciseEvaluator {
   static final Logger _logger = const Logger('ExerciseEvaluator');
 
@@ -81,7 +95,7 @@ class ExerciseEvaluator {
       }
 
       try {
-        final json = jsonDecode(response) as Map<String, dynamic>;
+        final json = jsonDecode(stripOuterMarkdownFence(response)) as Map<String, dynamic>;
         return Result.success(EvaluationResult.fromJson(json));
       } catch (e, st) {
         _logger.w('Failed to parse evaluation response', e, st);

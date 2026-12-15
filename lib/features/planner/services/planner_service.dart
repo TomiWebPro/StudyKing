@@ -1386,7 +1386,9 @@ class PlannerService {
           subjectTitle: goal.subjectTitle,
           syllabusCode: goal.syllabusCode,
           targetDays: goal.targetDays,
-          targetHoursPerDay: targetHoursPerDay.round(),
+          // Clamp into the validated per-subject range so no caller
+          // can persist a goal the pace slider cannot represent.
+          targetHoursPerDay: targetHoursPerDay.round().clamp(1, 8),
         );
       }).toList();
 

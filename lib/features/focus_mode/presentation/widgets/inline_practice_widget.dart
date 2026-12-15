@@ -196,6 +196,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _currentAnswer = null;
       _isSubmitted = false;
       _isCorrect = false;
+      _selectedConfidence = 3;
     });
   }
 
@@ -305,6 +306,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           ),
           const SizedBox(height: 12),
           ConfidenceSelector(
+            key: ValueKey('confidence_q$_currentIndex'),
             value: _selectedConfidence,
             onChanged: (v) => setState(() => _selectedConfidence = v),
           ),

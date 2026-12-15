@@ -8,6 +8,10 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 
 class LongTermMemory {
   static final Logger _logger = const Logger('LongTermMemory');
+  // Suffix counter so action items created within the same millisecond
+  // (e.g. several follow-ups from one LLM response) get distinct Hive keys;
+  // `box.put` would otherwise silently overwrite the earlier item.
+  static int _actionItemCounter = 0;
   final AgentMemoryStore _store;
   final PendingActionRepository _pendingActionRepo;
   bool _initialized = false;
@@ -161,7 +165,7 @@ class LongTermMemory {
       String? sessionId,
       Map<String, dynamic> payload = const {}}) async {
     final action = PendingActionModel(
-      id: 'ltm_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+      id: 'ltm_${DateTime.now().millisecondsSinceEpoch}_${studentId}_${_actionItemCounter++}',
       studentId: studentId,
       actionType: actionType,
       topicTitle: topicTitle,
