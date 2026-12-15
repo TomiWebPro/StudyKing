@@ -534,7 +534,7 @@ void main() {
       );
     });
 
-    test('recordRichAttempt records manual review when no evaluator configured', () async {
+    test('recordRichAttempt flags manual review without persisting when no evaluator configured (#863)', () async {
       final noEvalRecorder = MasteryRecorder(
         masteryGraphService: fakeMasteryGraph,
         srEngine: fakeEngine,
@@ -551,12 +551,20 @@ void main() {
         confidence: 3,
       );
 
+      // The UI still receives the manual-review outcome and its feedback...
       expect(result.isSuccess, isTrue);
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
-      expect(fakeAttemptRepo.attempts, hasLength(1));
-      expect(fakeAttemptRepo.attempts.first.isCorrect, isFalse);
-      expect(fakeMasteryGraph.lastIsCorrect, isFalse);
+      expect(result.data!.feedback, isNotNull);
+      // ...but nothing was graded: no attempt row, no SM-2 schedule, no
+      // topic/question mastery mutation, and the question row is untouched.
+      expect(fakeAttemptRepo.attempts, isEmpty);
+      expect(fakeMasteryGraph.lastIsCorrect, isNull);
+      expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      final saved = await fakeQuestionRepo.get('q-rich');
+      expect(saved.data?.nextReview, isNull);
+      expect(saved.data?.srDataJson, isNull);
     });
 
     test('recordRichAttempt uses evaluator result when available', () async {
@@ -583,7 +591,7 @@ void main() {
       expect(fakeEvaluator.graphCallCount, 1);
     });
 
-    test('recordRichAttempt flags manual review when evaluator has low confidence', () async {
+    test('recordRichAttempt flags manual review without persisting when evaluator has low confidence (#863)', () async {
       await fakeQuestionRepo.save('q-rich', buildRichQuestion(QuestionType.fileUpload));
       fakeEvaluator.nextResult = const EvaluationResult(
         isCorrect: true,
@@ -600,12 +608,22 @@ void main() {
         confidence: 3,
       );
 
+      // Low-confidence verdict is surfaced (not silently advanced) ...
       expect(result.isSuccess, isTrue);
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.feedback, 'Uncertain');
+      // ... and must not mutate SM-2/mastery as a graded correct attempt.
+      expect(fakeAttemptRepo.attempts, isEmpty);
+      expect(fakeMasteryGraph.lastIsCorrect, isNull);
+      expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      final saved = await fakeQuestionRepo.get('q-rich');
+      expect(saved.data?.nextReview, isNull);
+      expect(saved.data?.srDataJson, isNull);
     });
 
-    test('recordRichAttempt falls back to manual review on evaluator failure', () async {
+    test('recordRichAttempt falls back to manual review without persisting on evaluator failure (#863)', () async {
       await fakeQuestionRepo.save('q-rich', buildRichQuestion(QuestionType.audioRecording));
       fakeEvaluator.shouldFail = true;
 
@@ -620,6 +638,16 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+      expect(result.data!.feedback, isNotNull);
+      // Evaluator-unavailable outcome must not be persisted as a graded
+      // incorrect attempt either.
+      expect(fakeAttemptRepo.attempts, isEmpty);
+      expect(fakeMasteryGraph.lastIsCorrect, isNull);
+      expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      final saved = await fakeQuestionRepo.get('q-rich');
+      expect(saved.data?.nextReview, isNull);
+      expect(saved.data?.srDataJson, isNull);
     });
 
     test('recordRichAttempt rejects non-rich question types', () async {
@@ -1013,6 +1041,8 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
 }
 
 class _FakeSrEngine extends SpacedRepetitionEngine {
+  int scheduleReviewCallCount = 0;
+
   @override
   SM2Result scheduleReview({
     required String questionId,
@@ -1020,6 +1050,7 @@ class _FakeSrEngine extends SpacedRepetitionEngine {
     QuestionSRData? currentData,
     DateTime? now,
   }) {
+    scheduleReviewCallCount++;
     final reviewTime = now ?? DateTime.now();
     return SM2Result(
       nextReview: reviewTime.add(const Duration(days: 1)),

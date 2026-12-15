@@ -72,8 +72,11 @@ class MasteryRecorder {
   /// Records an attempt for a rich question type (graph drawing, file upload,
   /// audio recording). The answer is graded by the injected [LlmAnswerEvaluator]
   /// when available. When the evaluator is unavailable or returns a low-confidence
-  /// result, the attempt is flagged for manual review rather than silently graded
-  /// correct. Returns a [RichAttemptOutcome] describing the result.
+  /// result, the attempt is flagged for manual review rather than graded: no
+  /// attempt, SM-2, question-mastery or topic-mastery state is persisted for a
+  /// manual-review outcome — only the outcome (with `needsManualReview` and
+  /// feedback) is returned so the UI can route it to a reviewer. Returns a
+  /// [RichAttemptOutcome] describing the result.
   Future<Result<RichAttemptOutcome>> recordRichAttempt({
     required String studentId,
     required Question question,
@@ -109,6 +112,22 @@ class MasteryRecorder {
         feedback: 'No automated evaluation available; flagged for manual review.',
         needsManualReview: true,
       );
+    }
+
+    // Manual-review outcomes were never actually graded (evaluator
+    // unavailable/failed, or low confidence): persisting them would record
+    // a graded attempt and mutate SM-2/mastery from a synthetic verdict.
+    // Return the outcome untouched instead.
+    if (evaluation.needsManualReview) {
+      _logger.w(
+        'Rich attempt flagged for manual review; skipping attempt/SM-2/mastery persistence for question ${question.id}',
+      );
+      return Result.success(RichAttemptOutcome(
+        isCorrect: evaluation.isCorrect,
+        needsManualReview: true,
+        score: evaluation.score,
+        feedback: evaluation.feedback,
+      ));
     }
 
     final recordResult = await _persistAttempt(
