@@ -366,11 +366,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 SizedBox(height: vs),
                 _buildRemainingLessonsCard(context, studentId),
                 if (syllabusGoalsAsync.isLoading ||
-                    syllabusGoals.isNotEmpty) ...[
+                    syllabusGoals.isNotEmpty ||
+                    syllabusGoalsAsync.hasError) ...[
                   SizedBox(height: vs),
                   DashboardCard(
                     key: const ValueKey('dashboard-syllabus-progress'),
                     asyncValue: syllabusGoalsAsync,
+                    onRetry: _onRetry(dashboardSyllabusProgressProvider(studentId)),
+                    errorWidget: ErrorRetryWidget(
+                      title: l10n.dashboardLoadFailed,
+                      onRetry: _onRetry(dashboardSyllabusProgressProvider(studentId)),
+                    ),
                     loadingSkeleton: _cardSkeleton(optionalHeight),
                     body: _buildSyllabusProgress(
                       context,
@@ -384,11 +390,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ),
                 ],
                 if (syllabusBreakdownAsync.isLoading ||
-                    syllabusBreakdown.isNotEmpty) ...[
+                    syllabusBreakdown.isNotEmpty ||
+                    syllabusBreakdownAsync.hasError) ...[
                   SizedBox(height: vs),
                   DashboardCard(
                     key: const ValueKey('dashboard-syllabus-breakdown'),
                     asyncValue: syllabusBreakdownAsync,
+                    onRetry: _onRetry(dashboardSyllabusBreakdownProvider(studentId)),
+                    errorWidget: ErrorRetryWidget(
+                      title: l10n.dashboardLoadFailed,
+                      onRetry: _onRetry(dashboardSyllabusBreakdownProvider(studentId)),
+                    ),
                     loadingSkeleton: _cardSkeleton(optionalHeight),
                     body: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -542,6 +554,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   body: BadgesCard(badges: badgesData),
                 ),
                 if (learningInsightsAsync.isLoading ||
+                    learningInsightsAsync.hasError ||
                     learningInsightsData?['hasData'] == true) ...[
                   SizedBox(height: vs),
                   DashboardCard(
@@ -667,11 +680,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           ? Theme.of(context).colorScheme.onSurfaceVariant
           : Theme.of(context).colorScheme.primary,
       title: l10n.contentLibrary,
-      subtitle: isZero
-          ? l10n.noSourcesAvailable
-          : (sourceCountAsync.isLoading
-                ? l10n.loading
-                : l10n.sourcesCount(count)),
+      subtitle: sourceCountAsync.hasError
+          ? l10n.dashboardLoadFailed
+          : (isZero
+                ? l10n.noSourcesAvailable
+                : (sourceCountAsync.isLoading
+                      ? l10n.loading
+                      : l10n.sourcesCount(count))),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
   }

@@ -78,24 +78,36 @@ class _FakeProgressTracker extends StudyProgressTracker {
   final List<Map<String, dynamic>> _trend;
   final List<Map<String, dynamic>> _badges;
   final bool _failBadges;
+  final bool _failStats;
+  final bool _failWeeklyTrend;
 
   _FakeProgressTracker({
     Map<String, dynamic> stats = const {},
     List<Map<String, dynamic>> trend = const [],
     List<Map<String, dynamic>> badges = const [],
     bool failBadges = false,
+    bool failStats = false,
+    bool failWeeklyTrend = false,
   })  : _stats = stats,
         _trend = trend,
         _badges = badges,
         _failBadges = failBadges,
+        _failStats = failStats,
+        _failWeeklyTrend = failWeeklyTrend,
         super(attemptRepo: _FakeAttemptRepo(), l10n: lookupAppLocalizations(const Locale('en')));
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async => Result.success(_stats);
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (_failStats) return Result.failure('stats unavailable');
+    return Result.success(_stats);
+  }
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(int weeks,
-      {String? studentId, DateTime? now}) async => Result.success(_trend);
+      {String? studentId, DateTime? now}) async {
+    if (_failWeeklyTrend) return Result.failure('trend unavailable');
+    return Result.success(_trend);
+  }
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
@@ -107,10 +119,11 @@ class _FakeProgressTracker extends StudyProgressTracker {
 class _FakeSessionRepo extends SessionRepository {
   final List<Session>? _sessions;
   final bool _throwOnGetByDate;
+  final bool _failGetByDate;
   final bool _returnNullData;
 
-  _FakeSessionRepo({List<Session>? sessions, bool throwOnGetByDate = false, bool returnNullData = false})
-      : _sessions = sessions, _throwOnGetByDate = throwOnGetByDate, _returnNullData = returnNullData;
+  _FakeSessionRepo({List<Session>? sessions, bool throwOnGetByDate = false, bool failGetByDate = false, bool returnNullData = false})
+      : _sessions = sessions, _throwOnGetByDate = throwOnGetByDate, _failGetByDate = failGetByDate, _returnNullData = returnNullData;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -118,6 +131,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getByDate(DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
+    if (_failGetByDate) return Result.failure('sessions unavailable');
     if (_returnNullData) return Result.success(<Session>[]);
     return Result.success(_sessions ?? []);
   }
@@ -267,13 +281,13 @@ void main() {
         expect(result.data!.averageAccuracy, 0.75);
       });
 
-      test('returns null when mastery service returns failure', () async {
+      test('returns failure when mastery service fails, not success-null', () async {
         final service = DashboardService(
           masteryService: _FakeMasteryGraphService(failSnapshot: true),
         );
         final result = await service.getMasterySnapshot('s1');
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isNull);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('fail'));
       });
 
       test('uses default values when snapshot map is empty', () async {
@@ -316,6 +330,16 @@ void main() {
         expect(stats.data, isNotNull);
         expect(stats.data!.isEmpty, isTrue);
       });
+
+      test('returns failure when progress tracker stats read fails', () async {
+        final service = DashboardService(
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeProgressTracker(failStats: true),
+        );
+        final stats = await service.getOverallStats('s1');
+        expect(stats.isFailure, isTrue);
+        expect(stats.error, contains('stats unavailable'));
+      });
     });
 
     group('getWeeklyTrend', () {
@@ -341,6 +365,16 @@ void main() {
         expect(trend.data![0].week, 1);
         expect(trend.data![0].attempts, 10);
         expect(trend.data![1].accuracy, 85);
+      });
+
+      test('returns failure when weekly trend read fails', () async {
+        final service = DashboardService(
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeProgressTracker(failWeeklyTrend: true),
+        );
+        final trend = await service.getWeeklyTrend('s1');
+        expect(trend.isFailure, isTrue);
+        expect(trend.error, contains('trend unavailable'));
       });
     });
 
@@ -396,6 +430,24 @@ void main() {
         );
         final stats = await service.getFocusStats();
         expect(stats.data, isNull);
+      });
+
+      test('failed getByDate is failure, distinguishable from no focus sessions', () async {
+        final service = DashboardService(
+          masteryService: _FakeMasteryGraphService(),
+          sessionRepo: _FakeSessionRepo(failGetByDate: true),
+        );
+        final stats = await service.getFocusStats();
+        expect(stats.isFailure, isTrue);
+        expect(stats.error, contains('sessions unavailable'));
+
+        final emptyService = DashboardService(
+          masteryService: _FakeMasteryGraphService(),
+          sessionRepo: _FakeSessionRepo(),
+        );
+        final empty = await emptyService.getFocusStats();
+        expect(empty.isSuccess, isTrue);
+        expect(empty.data, isNull);
       });
     });
 

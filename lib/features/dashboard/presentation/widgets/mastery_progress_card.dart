@@ -60,10 +60,15 @@ class MasteryProgressCard extends StatelessWidget {
     final weakTopics = filtered
         ? masteryStates.where((m) => m.accuracy < 0.6).length
         : data.weakTopics;
+    // Pooled attempt rate, not the unweighted mean of per-topic rates:
+    // one attempt must not weigh as much as a hundred.
+    final pooledTotalAttempts =
+        masteryStates.fold<int>(0, (s, m) => s + m.totalAttempts);
+    final pooledCorrectAttempts =
+        masteryStates.fold<int>(0, (s, m) => s + m.correctAttempts);
     final avgAccuracy = filtered
-        ? (masteryStates.isNotEmpty
-              ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
-                    masteryStates.length
+        ? (pooledTotalAttempts > 0
+              ? pooledCorrectAttempts / pooledTotalAttempts
               : 0.0)
         : data.averageAccuracy;
     final avgReadiness = filtered

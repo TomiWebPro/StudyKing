@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/mastery_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -363,6 +364,40 @@ void main() {
 
       expect(find.text('Readiness'), findsOneWidget);
       expect(find.text('70%'), findsOneWidget);
+    });
+
+    testWidgets('syllabus accuracy is pooled attempt rate, not topic mean',
+        (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            MasteryState(
+              studentId: 's1',
+              topicId: 't1',
+              accuracy: 0.9,
+              totalAttempts: 100,
+              correctAttempts: 90,
+              lastAttempt: now,
+              lastUpdated: now,
+            ),
+            MasteryState(
+              studentId: 's1',
+              topicId: 't2',
+              accuracy: 0.0,
+              totalAttempts: 1,
+              correctAttempts: 0,
+              lastAttempt: now,
+              lastUpdated: now,
+            ),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Pooled 90/101 rounds to 89%; the old per-topic mean would show 45%.
+      expect(find.text('89%'), findsOneWidget);
+      expect(find.text('45%'), findsNothing);
     });
 
     testWidgets('handles null lastUpdated', (tester) async {

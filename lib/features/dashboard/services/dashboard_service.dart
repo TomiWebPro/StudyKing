@@ -71,7 +71,11 @@ class DashboardService {
 
   Future<Result<MasterySnapshot?>> getMasterySnapshot(String studentId) async {
     final result = await _masteryService.getMasterySnapshot(studentId);
-    if (result.isSuccess && result.data != null) {
+    if (result.isFailure) {
+      _logger.w('getMasterySnapshot failed: ${result.error}');
+      return Result.failure(result.error ?? 'Failed to load mastery snapshot');
+    }
+    if (result.data != null) {
       return Result.success(MasterySnapshot.fromMap(result.data!));
     }
     return Result.success(null);
@@ -80,6 +84,10 @@ class DashboardService {
   Future<Result<OverallStats?>> getOverallStats(String studentId) async {
     try {
       final statsResult = await _progressTracker.getOverallStats(studentId);
+      if (statsResult.isFailure) {
+        _logger.w('getOverallStats failed: ${statsResult.error}');
+        return Result.failure(statsResult.error ?? 'Failed to load overall stats');
+      }
       final stats = statsResult.data ?? <String, dynamic>{};
       return Result.success(OverallStats.fromMap(stats));
     } catch (e) {
@@ -91,6 +99,10 @@ class DashboardService {
   Future<Result<List<WeeklyTrendEntry>>> getWeeklyTrend(String studentId) async {
     try {
       final trendResult = await _progressTracker.getWeeklyTrend(8, studentId: studentId);
+      if (trendResult.isFailure) {
+        _logger.w('getWeeklyTrend failed: ${trendResult.error}');
+        return Result.failure(trendResult.error ?? 'Failed to load weekly trend');
+      }
       final trend = trendResult.data ?? [];
       return Result.success(trend.map((m) => WeeklyTrendEntry.fromMap(m)).toList());
     } catch (e) {
@@ -102,6 +114,10 @@ class DashboardService {
   Future<Result<FocusTodayStats?>> getFocusStats() async {
     try {
       final todayResult = await _sessionRepo.getByDate(DateTime.now());
+      if (todayResult.isFailure) {
+        _logger.w('Failed to get focus stats: ${todayResult.error}');
+        return Result.failure(todayResult.error ?? 'Failed to get focus stats');
+      }
       final todaySessions = todayResult.data ?? [];
       final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
       if (focusToday.isEmpty) return Result.success(null);

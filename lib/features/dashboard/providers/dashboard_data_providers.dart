@@ -52,8 +52,9 @@ final dashboardAllMasteryProvider =
   final result = await masteryService.getAllTopicMastery(studentId);
   if (result.isFailure) {
     _dashboardLogger.w('Failed to load dashboard mastery data: ${result.error}');
+    throw StateError(result.error ?? 'Failed to load dashboard mastery data');
   }
-  return result.isSuccess ? (result.data ?? []) : [];
+  return result.data ?? [];
 });
 
 final dashboardMasterySnapshotProvider =
@@ -61,8 +62,12 @@ final dashboardMasterySnapshotProvider =
   await ref.watch(dashboardInitProvider.future);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final result = await masteryService.getMasterySnapshot(studentId);
+  if (result.isFailure) {
+    _dashboardLogger.w('Failed to load mastery snapshot: ${result.error}');
+    throw StateError(result.error ?? 'Failed to load mastery snapshot');
+  }
   final snapshot = result.data;
-  return result.isSuccess && snapshot != null ? MasterySnapshot.fromMap(snapshot) : null;
+  return snapshot != null ? MasterySnapshot.fromMap(snapshot) : null;
 });
 
 final dashboardOverallStatsProvider =
@@ -83,11 +88,17 @@ final dashboardWeeklyTrendProvider =
   try {
     final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
     final trendResult = await tracker.getWeeklyTrend(8, studentId: studentId);
+    if (trendResult.isFailure) {
+      _dashboardLogger.w('Failed to get weekly trend: ${trendResult.error}');
+      throw StateError(trendResult.error ?? 'Failed to get weekly trend');
+    }
     final trend = trendResult.data ?? [];
     return trend.map((m) => WeeklyTrendEntry.fromMap(m)).toList();
-  } catch (e) {
-    _dashboardLogger.w('Failed to get weekly trend', e);
-    return [];
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get weekly trend', e, st);
+    throw StateError('Failed to get weekly trend: $e');
   }
 });
 
@@ -98,18 +109,41 @@ final dashboardDailyTrendProvider =
   try {
     final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
     final result = await tracker.getDailyTrend(365, studentId: studentId);
+    if (result.isFailure) {
+      _dashboardLogger.w('Failed to get daily trend: ${result.error}');
+      throw StateError(result.error ?? 'Failed to get daily trend');
+    }
     final trend = result.data ?? [];
-    return trend.map((m) => DailyTrendEntry(
-      date: DateTime.parse(m['date'] as String),
-      attempts: m['attempts'] as int? ?? 0,
-      accuracy: (m['accuracy'] as num?)?.toDouble() ?? 0.0,
-      focusSeconds: m['focusSeconds'] as int? ?? 0,
-      sessions: m['sessions'] as int? ?? 0,
-      compositeScore: (m['compositeScore'] as num?)?.toDouble() ?? 0.0,
-    )).toList();
-  } catch (e) {
-    _dashboardLogger.w('Failed to get daily trend', e);
-    return [];
+    int asInt(Object? value) => value is num ? value.toInt() : 0;
+    double asDouble(Object? value) => value is num ? value.toDouble() : 0.0;
+    final entries = <DailyTrendEntry>[];
+    var skipped = 0;
+    for (final m in trend) {
+      final rawDate = m['date'];
+      final date = rawDate is String ? DateTime.tryParse(rawDate) : null;
+      if (date == null) {
+        // Skip a single malformed row instead of wiping the whole trend.
+        skipped++;
+        continue;
+      }
+      entries.add(DailyTrendEntry(
+        date: date,
+        attempts: asInt(m['attempts']),
+        accuracy: asDouble(m['accuracy']),
+        focusSeconds: asInt(m['focusSeconds']),
+        sessions: asInt(m['sessions']),
+        compositeScore: asDouble(m['compositeScore']),
+      ));
+    }
+    if (skipped > 0) {
+      _dashboardLogger.w('Skipped $skipped malformed daily trend record(s)');
+    }
+    return entries;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get daily trend', e, st);
+    throw StateError('Failed to get daily trend: $e');
   }
 });
 
@@ -119,6 +153,10 @@ final dashboardFocusStatsProvider =
   try {
     final sessionRepo = ref.watch(sessionRepositoryProvider);
     final todayResult = await sessionRepo.getByDate(DateTime.now());
+    if (todayResult.isFailure) {
+      _dashboardLogger.w('Failed to get focus stats: ${todayResult.error}');
+      throw StateError(todayResult.error ?? 'Failed to get focus stats');
+    }
     final todaySessions = todayResult.data ?? [];
     final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
     if (focusToday.isEmpty) return null;
@@ -129,9 +167,11 @@ final dashboardFocusStatsProvider =
       'totalSessions': focusToday.length,
       'plannedMinutes': focusToday.fold<int>(0, (sum, s) => sum + (s.plannedDurationMinutes ?? 0)),
     });
-  } catch (e) {
-    _dashboardLogger.w('Failed to get focus stats', e);
-    return null;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get focus stats', e, st);
+    throw StateError('Failed to get focus stats: $e');
   }
 });
 
@@ -165,6 +205,10 @@ final dashboardTopicNamesProvider =
     final topicRepo = ref.watch(topicRepositoryProvider);
     final allMastery = await ref.watch(dashboardAllMasteryProvider(studentId).future);
     final allTopicsResult = await topicRepo.getAll();
+    if (allTopicsResult.isFailure) {
+      _dashboardLogger.w('Failed to get topic names: ${allTopicsResult.error}');
+      throw StateError(allTopicsResult.error ?? 'Failed to get topic names');
+    }
     final allTopics = allTopicsResult.data ?? [];
     final topicMap = <String, String>{};
     for (final topic in allTopics) {
@@ -174,9 +218,11 @@ final dashboardTopicNamesProvider =
       topicMap.putIfAbsent(state.topicId, () => state.topicId);
     }
     return topicMap;
-  } catch (e) {
-    _dashboardLogger.w('Failed to get topic names', e);
-    return {};
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get topic names', e, st);
+    throw StateError('Failed to get topic names: $e');
   }
 });
 
@@ -186,6 +232,10 @@ final dashboardBadgesProvider =
   final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
   try {
     final badgesResult = await tracker.getBadges(studentId);
+    if (badgesResult.isFailure) {
+      _dashboardLogger.w('Failed to get badges: ${badgesResult.error}');
+      throw StateError(badgesResult.error ?? 'Failed to get badges');
+    }
     final badges = badgesResult.data ?? [];
     return badges.map((b) {
       return BadgeDisplay(
@@ -195,9 +245,11 @@ final dashboardBadgesProvider =
         category: (b['category'] as String?) ?? 'general',
       );
     }).toList();
-  } catch (e) {
-    _dashboardLogger.w('Failed to get badges', e);
-    return [];
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get badges', e, st);
+    throw StateError('Failed to get badges: $e');
   }
 });
 
@@ -212,6 +264,10 @@ final dashboardWorkloadProvider =
     final questionRepo = ref.watch(questionRepositoryProvider);
 
     final allQuestionsResult = await questionRepo.getAll();
+    if (allQuestionsResult.isFailure) {
+      _dashboardLogger.w('Failed to estimate workload: ${allQuestionsResult.error}');
+      throw StateError(allQuestionsResult.error ?? 'Failed to estimate workload');
+    }
     final allQuestions = allQuestionsResult.data ?? [];
     final questionsPerTopic = <String, int>{};
     for (final q in allQuestions) {
@@ -221,7 +277,12 @@ final dashboardWorkloadProvider =
 
     final topicMasteryLevels = <String, double>{};
     for (final state in allMastery) {
-      topicMasteryLevels[state.topicId] = state.accuracy;
+      // Feed the estimator the real mastery level, not raw accuracy:
+      // accuracy is a short-window ratio (1.0 after two correct answers on
+      // a 100-question topic), so treating it as mastery reported the
+      // topic fully mastered with 0 lessons remaining.
+      topicMasteryLevels[state.topicId] =
+          state.masteryLevel.index / (MasteryLevel.values.length - 1);
     }
 
     final estimator = RemainingWorkloadEstimator();
@@ -232,9 +293,11 @@ final dashboardWorkloadProvider =
       questionsPerTopic: questionsPerTopic,
       topicMasteryLevels: topicMasteryLevels,
     );
-  } catch (e) {
-    _dashboardLogger.w('Failed to estimate workload', e);
-    return null;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to estimate workload', e, st);
+    throw StateError('Failed to estimate workload: $e');
   }
 });
 
@@ -245,6 +308,10 @@ final dashboardDueReviewsProvider =
     final subjectRepo = ref.watch(subjectRepositoryProvider);
     final srService = ref.watch(spacedRepetitionServiceProvider);
     final subjectsResult = await subjectRepo.getAll();
+    if (subjectsResult.isFailure) {
+      _dashboardLogger.w('Failed to load due reviews: ${subjectsResult.error}');
+      throw StateError(subjectsResult.error ?? 'Failed to load due reviews');
+    }
     final subjects = subjectsResult.data ?? [];
 
     int totalDue = 0;
@@ -252,6 +319,12 @@ final dashboardDueReviewsProvider =
     final dueCounts = <String, int>{};
     for (final subject in subjects) {
       final result = await srService.getSubjectDueCount(subject.id);
+      if (result.isFailure) {
+        _dashboardLogger.w(
+          'Failed to load due count for subject ${subject.id}: ${result.error}',
+        );
+        throw StateError(result.error ?? 'Failed to load due reviews');
+      }
       dueCounts[subject.id] = result.data ?? 0;
     }
     for (final subject in subjects) {
@@ -265,9 +338,11 @@ final dashboardDueReviewsProvider =
     }
 
     return DueReviewsData(totalDue: totalDue, subjectBreakdown: breakdown);
-  } catch (e) {
-    _dashboardLogger.w('Failed to load due reviews', e);
-    return null;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to load due reviews', e, st);
+    throw StateError('Failed to load due reviews: $e');
   }
 });
 
@@ -277,12 +352,14 @@ final dashboardSourceCountProvider = FutureProvider.family<int, String>((ref, st
     final sourcesResult = await repo.getByStudent(studentId);
     if (sourcesResult.isFailure) {
       _dashboardLogger.w('Failed to get source count: ${sourcesResult.error}');
-      return 0;
+      throw StateError(sourcesResult.error ?? 'Failed to get source count');
     }
     return sourcesResult.data?.length ?? 0;
-  } catch (e) {
-    _dashboardLogger.w('Failed to get source count', e);
-    return 0;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get source count', e, st);
+    throw StateError('Failed to get source count: $e');
   }
 });
 
@@ -292,12 +369,18 @@ final dashboardSyllabusProgressProvider =
     ref.watch(activePlanIdProvider);
     final plannerService = ref.watch(plannerServiceProvider);
     final planResult = await plannerService.loadExistingPlan();
+    if (planResult.isFailure) {
+      _dashboardLogger.w('Failed to load syllabus progress: ${planResult.error}');
+      throw StateError(planResult.error ?? 'Failed to load syllabus progress');
+    }
     final plan = planResult.data;
     if (plan == null) return [];
     return plan.syllabusGoals;
-  } catch (e) {
-    _dashboardLogger.w('Failed to load syllabus progress', e);
-    return [];
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to load syllabus progress', e, st);
+    throw StateError('Failed to load syllabus progress: $e');
   }
 });
 
@@ -305,21 +388,43 @@ final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgre
   try {
     final subjectRepo = ref.watch(subjectRepositoryProvider);
     final subjectsResult = await subjectRepo.getAll();
+    if (subjectsResult.isFailure) {
+      _dashboardLogger.w('Failed to get checklist progress: ${subjectsResult.error}');
+      throw StateError(subjectsResult.error ?? 'Failed to get checklist progress');
+    }
     final hasSubjects = (subjectsResult.data ?? []).isNotEmpty;
 
     final sourceRepo = ref.watch(sourceRepositoryProvider);
     final sourcesResult = await sourceRepo.getByStudent(studentId);
+    if (sourcesResult.isFailure) {
+      _dashboardLogger.w('Failed to get checklist progress: ${sourcesResult.error}');
+      throw StateError(sourcesResult.error ?? 'Failed to get checklist progress');
+    }
     final hasSources = (sourcesResult.data ?? []).isNotEmpty;
 
     final sessionRepo = ref.watch(sessionRepositoryProvider);
     final allSessionsResult = await sessionRepo.getAll();
+    if (allSessionsResult.isFailure) {
+      _dashboardLogger.w('Failed to get checklist progress: ${allSessionsResult.error}');
+      throw StateError(allSessionsResult.error ?? 'Failed to get checklist progress');
+    }
     final sessions = allSessionsResult.data ?? [];
     final hasPracticeSessions = sessions.any((s) => s.type == SessionType.practice);
 
     final plannerService = ref.watch(plannerServiceProvider);
     final lessonsResult = await plannerService.getScheduledLessons();
+    if (lessonsResult.isFailure) {
+      _dashboardLogger.w('Failed to get checklist progress: ${lessonsResult.error}');
+      throw StateError(lessonsResult.error ?? 'Failed to get checklist progress');
+    }
     final lessons = lessonsResult.data ?? [];
-    final hasScheduledLessons = lessons.isNotEmpty;
+    // `getScheduledLessons` only returns pending future lessons, so the
+    // step unchecked itself once the scheduled lesson was completed.
+    // A completed scheduled lesson remains in the session store as a
+    // tutoring session with a planned duration; keep the step checked.
+    final hasScheduledLessons = lessons.isNotEmpty ||
+        sessions.any((s) =>
+            s.type == SessionType.tutoring && s.plannedDurationMinutes != null);
 
     return ChecklistProgress(
       hasSubjects: hasSubjects,
@@ -327,9 +432,11 @@ final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgre
       hasPracticeSessions: hasPracticeSessions,
       hasScheduledLessons: hasScheduledLessons,
     );
-  } catch (e) {
-    _dashboardLogger.w('Failed to get checklist progress', e);
-    return const ChecklistProgress();
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get checklist progress', e, st);
+    throw StateError('Failed to get checklist progress: $e');
   }
 });
 
@@ -339,10 +446,16 @@ final dashboardLastFocusSessionProvider =
   try {
     final repo = await ref.watch(focusSessionRepositoryProvider.future);
     final result = await repo.getLatest(studentId);
+    if (result.isFailure) {
+      _dashboardLogger.w('Failed to load last focus session: ${result.error}');
+      throw StateError(result.error ?? 'Failed to load last focus session');
+    }
     return result.data;
-  } catch (e) {
-    _dashboardLogger.w('Failed to load last focus session', e);
-    return null;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to load last focus session', e, st);
+    throw StateError('Failed to load last focus session: $e');
   }
 });
 
@@ -356,13 +469,16 @@ final dashboardLearningInsightsProvider =
     // silently stays hidden on the first dashboard load after a lesson.
     await analyticsService.init();
     final result = await analyticsService.getLearningInsights(studentId);
-    if (result.isSuccess) {
-      return result.data;
+    if (result.isFailure) {
+      _dashboardLogger.w('Failed to get learning insights: ${result.error}');
+      throw StateError(result.error ?? 'Failed to get learning insights');
     }
-    return null;
-  } catch (e) {
-    _dashboardLogger.w('Failed to get learning insights', e);
-    return null;
+    return result.data;
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get learning insights', e, st);
+    throw StateError('Failed to get learning insights: $e');
   }
 });
 
@@ -375,12 +491,26 @@ final dashboardMasteryRemainingLessonsProvider =
     final topicRepo = ref.watch(topicRepositoryProvider);
 
     final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final states =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+    if (masteryResult.isFailure) {
+      _dashboardLogger.w(
+        'Failed to compute remaining lessons to mastery: ${masteryResult.error}',
+      );
+      throw StateError(
+        masteryResult.error ?? 'Failed to compute remaining lessons to mastery',
+      );
+    }
+    final states = masteryResult.data ?? <MasteryState>[];
 
     final dueResult = await srService.getQuestionsDueForReview();
-    final dueQuestions =
-        dueResult.isSuccess ? (dueResult.data ?? []) : <Question>[];
+    if (dueResult.isFailure) {
+      _dashboardLogger.w(
+        'Failed to compute remaining lessons to mastery: ${dueResult.error}',
+      );
+      throw StateError(
+        dueResult.error ?? 'Failed to compute remaining lessons to mastery',
+      );
+    }
+    final dueQuestions = dueResult.data ?? <Question>[];
     final duePerTopic = <String, int>{};
     for (final question in dueQuestions) {
       duePerTopic[question.topicId] =
@@ -398,9 +528,17 @@ final dashboardMasteryRemainingLessonsProvider =
     try {
       await topicRepo.init();
       final allTopics = await topicRepo.getAll();
+      if (allTopics.isFailure) {
+        throw StateError(
+          allTopics.error ?? 'Failed to load topic count for coverage',
+        );
+      }
       totalTopics = allTopics.data?.length ?? 0;
-    } catch (e) {
-      _dashboardLogger.w('Failed to load topic count for coverage', e);
+    } on StateError {
+      rethrow;
+    } catch (e, st) {
+      _dashboardLogger.w('Failed to load topic count for coverage', e, st);
+      throw StateError('Failed to load topic count for coverage: $e');
     }
 
     final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
@@ -411,12 +549,16 @@ final dashboardMasteryRemainingLessonsProvider =
       _dashboardLogger.w(
         'Failed to estimate remaining lessons to mastery: ${estimateResult.error}',
       );
-      return RemainingLessonsEstimate(0, 0);
+      throw StateError(
+        estimateResult.error ?? 'Failed to estimate remaining lessons to mastery',
+      );
     }
     return estimateResult.data!;
-  } catch (e) {
-    _dashboardLogger.w('Failed to compute remaining lessons to mastery', e);
-    return RemainingLessonsEstimate(0, 0);
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to compute remaining lessons to mastery', e, st);
+    throw StateError('Failed to compute remaining lessons to mastery: $e');
   }
 });
 
@@ -434,6 +576,10 @@ final dashboardSyllabusBreakdownProvider =
     ref.watch(activePlanIdProvider);
     final plannerService = ref.watch(plannerServiceProvider);
     final planResult = await plannerService.loadExistingPlan();
+    if (planResult.isFailure) {
+      _dashboardLogger.w('Failed to load syllabus breakdown: ${planResult.error}');
+      throw StateError(planResult.error ?? 'Failed to load syllabus breakdown');
+    }
     final plan = planResult.data;
     if (plan == null) return [];
     final goals = plan.syllabusGoals;
@@ -444,21 +590,35 @@ final dashboardSyllabusBreakdownProvider =
     final sessionRepo = ref.watch(sessionRepositoryProvider);
 
     final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final allMastery =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+    if (masteryResult.isFailure) {
+      _dashboardLogger.w('Failed to load syllabus breakdown: ${masteryResult.error}');
+      throw StateError(masteryResult.error ?? 'Failed to load syllabus breakdown');
+    }
+    final allMastery = masteryResult.data ?? <MasteryState>[];
 
     final sessionsResult = await sessionRepo.getAll();
-    final allSessions =
-        sessionsResult.isSuccess ? (sessionsResult.data ?? []) : <Session>[];
+    if (sessionsResult.isFailure) {
+      _dashboardLogger.w('Failed to load syllabus breakdown: ${sessionsResult.error}');
+      throw StateError(sessionsResult.error ?? 'Failed to load syllabus breakdown');
+    }
+    final allSessions = sessionsResult.data ?? <Session>[];
 
     final breakdowns = <SyllabusBreakdown>[];
     for (final goal in goals) {
       List<Topic> topics = [];
       try {
         final topicsResult = await topicRepo.getBySubject(goal.subjectId);
-        topics = topicsResult.isSuccess ? (topicsResult.data ?? []) : [];
-      } catch (e) {
-        _dashboardLogger.w('Failed to load topics for syllabus ${goal.subjectId}', e);
+        if (topicsResult.isFailure) {
+          throw StateError(
+            topicsResult.error ?? 'Failed to load topics for syllabus ${goal.subjectId}',
+          );
+        }
+        topics = topicsResult.data ?? [];
+      } on StateError {
+        rethrow;
+      } catch (e, st) {
+        _dashboardLogger.w('Failed to load topics for syllabus ${goal.subjectId}', e, st);
+        throw StateError('Failed to load topics for syllabus ${goal.subjectId}: $e');
       }
       final topicIds = topics.map((t) => t.id).toSet();
       final syllabusMastery =
@@ -471,9 +631,14 @@ final dashboardSyllabusBreakdownProvider =
       final weakMastery = syllabusMastery.where((m) => m.accuracy < 0.6).toList();
       final weakTopics = weakMastery.length;
       final weakTopicIds = weakMastery.map((m) => m.topicId).toList();
-      final accuracy = syllabusMastery.isNotEmpty
-          ? syllabusMastery.fold<double>(0.0, (sum, m) => sum + m.accuracy) /
-              syllabusMastery.length
+      // Pooled attempt rate, not the unweighted mean of per-topic rates:
+      // one attempt must not weigh as much as a hundred.
+      final pooledTotalAttempts =
+          syllabusMastery.fold<int>(0, (sum, m) => sum + m.totalAttempts);
+      final pooledCorrectAttempts =
+          syllabusMastery.fold<int>(0, (sum, m) => sum + m.correctAttempts);
+      final accuracy = pooledTotalAttempts > 0
+          ? pooledCorrectAttempts / pooledTotalAttempts
           : 0.0;
       final completionPercent = totalTopics > 0 ? masteredTopics / totalTopics : 0.0;
       final studyMs = allSessions
@@ -494,9 +659,11 @@ final dashboardSyllabusBreakdownProvider =
       ));
     }
     return breakdowns;
-  } catch (e) {
-    _dashboardLogger.w('Failed to load syllabus breakdown', e);
-    return [];
+  } on StateError {
+    rethrow;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to load syllabus breakdown', e, st);
+    throw StateError('Failed to load syllabus breakdown: $e');
   }
 });
 

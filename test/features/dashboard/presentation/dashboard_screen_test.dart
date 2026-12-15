@@ -957,7 +957,7 @@ void main() {
     });
 
     group('data loading failure paths', () {
-      testWidgets('getAllTopicMastery failure leaves _allMastery empty', (tester) async {
+      testWidgets('getAllTopicMastery failure shows error cards, not empty mastery', (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetAllMastery: true,
           snapshot: {
@@ -980,13 +980,16 @@ void main() {
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
         expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        // Failure is distinguishable from empty: mastery-backed cards
+        // show the load error with retry instead of the empty state.
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
-          findsOneWidget,
+          findsNothing,
         );
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
       });
 
-      testWidgets('getMasterySnapshot failure defaults to zeros', (tester) async {
+      testWidgets('getMasterySnapshot failure shows mastery card error, not zeros', (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetSnapshot: true,
           allMastery: [
@@ -1003,8 +1006,15 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('0'), findsAtLeast(1));
+        // Mastery card surfaces the failure instead of rendering zeros.
+        expect(find.text('Mastery Overview'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('dashboard-mastery')),
+            matching: find.text('Could not load the dashboard.'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Topic Performance'), findsAtLeast(1));
       });
     });
@@ -1887,17 +1897,29 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Could not load the dashboard.'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('dashboard-summary')),
+            matching: find.text('Could not load the dashboard.'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Summary'), findsNothing);
         tracker.failStats = false;
         final retry = find.descendant(
-          of: find.widgetWithText(DashboardCard, 'Could not load the dashboard.'),
+          of: find.byKey(const ValueKey('dashboard-summary')),
           matching: find.text('Retry'),
         );
         await tester.ensureVisible(retry);
         await tester.tap(retry);
         await tester.pumpAndSettle();
-        expect(find.text('Could not load the dashboard.'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('dashboard-summary')),
+            matching: find.text('Could not load the dashboard.'),
+          ),
+          findsNothing,
+        );
         expect(find.text('Summary'), findsOneWidget);
         expect(find.text('75%'), findsOneWidget);
       });
