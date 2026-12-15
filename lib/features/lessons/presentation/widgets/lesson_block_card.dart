@@ -15,27 +15,76 @@ class LessonBlockCard extends StatefulWidget {
   final List<LessonBlock>? allBlocks;
   final int? blockIndex;
 
+  /// Parent-owned answer state for this block.
+  ///
+  /// When supplied, submitted (and in-progress) quiz/exercise answers live
+  /// in this object rather than in the card's [State], so they survive the
+  /// card being disposed when it scrolls out of a `ListView.builder` /
+  /// `PageView` and rebuilt when it scrolls back. When omitted, the card
+  /// falls back to an internal instance scoped to its own [State] lifetime.
+  final LessonBlockAnswerState? answerState;
+
   const LessonBlockCard({
     super.key,
     required this.block,
     this.onStartTutor,
     this.allBlocks,
     this.blockIndex,
+    this.answerState,
   });
 
   @override
   State<LessonBlockCard> createState() => _LessonBlockCardState();
 }
 
+/// Mutable quiz/exercise answer state for a single [LessonBlock].
+///
+/// Owned by the parent screen (one instance per block id) so answers
+/// outlive the [LessonBlockCard] State when the card is scrolled out of
+/// view and disposed.
+class LessonBlockAnswerState {
+  String quizAnswer = '';
+  bool quizSubmitted = false;
+  bool quizCorrect = false;
+  String exerciseAnswer = '';
+  bool exerciseSubmitted = false;
+}
+
 class _LessonBlockCardState extends State<LessonBlockCard> {
   static final RegExp _declaredAnswerPattern =
       RegExp(r'answer\s*:\s*(.+)', caseSensitive: false);
 
-  String _quizAnswer = '';
-  bool _quizSubmitted = false;
-  bool _quizCorrect = false;
-  String _exerciseAnswer = '';
-  bool _exerciseSubmitted = false;
+  final LessonBlockAnswerState _internalAnswers = LessonBlockAnswerState();
+
+  LessonBlockAnswerState get _answers =>
+      widget.answerState ?? _internalAnswers;
+
+  late final TextEditingController _quizController;
+  late final TextEditingController _exerciseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _quizController = TextEditingController(text: _answers.quizAnswer);
+    _exerciseController =
+        TextEditingController(text: _answers.exerciseAnswer);
+  }
+
+  @override
+  void didUpdateWidget(LessonBlockCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.answerState != widget.answerState) {
+      _quizController.text = _answers.quizAnswer;
+      _exerciseController.text = _answers.exerciseAnswer;
+    }
+  }
+
+  @override
+  void dispose() {
+    _quizController.dispose();
+    _exerciseController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -226,34 +275,35 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
               textStyle: theme.textTheme.bodyLarge,
             ),
             const SizedBox(height: 16),
-            if (!_quizSubmitted) ...[
+            if (!_answers.quizSubmitted) ...[
               if (isShortAnswer)
                 TextField(
+                  controller: _quizController,
                   decoration: InputDecoration(
                     hintText: l10n.yourAnswer,
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
-                  onChanged: (v) => setState(() => _quizAnswer = v),
+                  onChanged: (v) => setState(() => _answers.quizAnswer = v),
                 )
               else
                 ..._buildQuizOptions(context, options),
               const SizedBox(height: 12),
               FilledButton(
-                onPressed: _quizAnswer.trim().isEmpty ? null : _submitQuiz,
+                onPressed: _answers.quizAnswer.trim().isEmpty ? null : _submitQuiz,
                 child: Text(l10n.submitAnswer),
               ),
             ] else ...[
               Icon(
-                _quizCorrect ? Icons.check_circle : Icons.cancel,
-                color: _quizCorrect ? cs.primary : cs.error,
+                _answers.quizCorrect ? Icons.check_circle : Icons.cancel,
+                color: _answers.quizCorrect ? cs.primary : cs.error,
                 size: AppIconSize.large,
               ),
               const SizedBox(height: 8),
               Text(
-                _quizCorrect ? l10n.correct : l10n.incorrectAnswer,
+                _answers.quizCorrect ? l10n.correct : l10n.incorrectAnswer,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: _quizCorrect ? cs.primary : cs.error,
+                  color: _answers.quizCorrect ? cs.primary : cs.error,
                 ),
               ),
               const SizedBox(height: 8),
@@ -278,11 +328,11 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
         spacing: 8,
         runSpacing: 8,
         children: options.map((clean) {
-          final selected = _quizAnswer == clean;
+          final selected = _answers.quizAnswer == clean;
           return ChoiceChip(
             label: Text(clean),
             selected: selected,
-            onSelected: (v) => setState(() => _quizAnswer = v ? clean : ''),
+            onSelected: (v) => setState(() => _answers.quizAnswer = v ? clean : ''),
           );
         }).toList(),
       ),
@@ -290,7 +340,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
   }
 
   void _submitQuiz() {
-    final answer = _quizAnswer.trim();
+    final answer = _answers.quizAnswer.trim();
     final answerKey = widget.block.answerKey;
     bool correct;
     if (answer.normalized.isEmpty) {
@@ -307,8 +357,8 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
       correct = keys.any((k) => k.isNotEmpty && answer.normalized == k);
     }
     setState(() {
-      _quizSubmitted = true;
-      _quizCorrect = correct;
+      _answers.quizSubmitted = true;
+      _answers.quizCorrect = correct;
     });
   }
 
@@ -339,21 +389,22 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
               textStyle: theme.textTheme.bodyLarge,
             ),
             const SizedBox(height: 16),
-            if (!_exerciseSubmitted) ...[
+            if (!_answers.exerciseSubmitted) ...[
               TextField(
+                controller: _exerciseController,
                 maxLines: 4,
                 decoration: InputDecoration(
                   hintText: l10n.yourAnswer,
                   border: const OutlineInputBorder(),
                   alignLabelWithHint: true,
                 ),
-                onChanged: (v) => setState(() => _exerciseAnswer = v),
+                onChanged: (v) => setState(() => _answers.exerciseAnswer = v),
               ),
               const SizedBox(height: 12),
               Row(
                 children: [
                   FilledButton(
-                    onPressed: _exerciseAnswer.isEmpty ? null : _submitExercise,
+                    onPressed: _answers.exerciseAnswer.isEmpty ? null : _submitExercise,
                     child: Text(l10n.submitAnswer),
                   ),
                   const SizedBox(width: 12),
@@ -377,7 +428,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                   children: [
                     Text(l10n.yourAnswer, style: theme.textTheme.labelMedium),
                     const SizedBox(height: 4),
-                    Text(_exerciseAnswer, style: theme.textTheme.bodyMedium),
+                    Text(_answers.exerciseAnswer, style: theme.textTheme.bodyMedium),
                   ],
                 ),
               ),
@@ -389,7 +440,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
   }
 
   void _submitExercise() {
-    setState(() => _exerciseSubmitted = true);
+    setState(() => _answers.exerciseSubmitted = true);
   }
 
   Widget _buildExampleCard(BuildContext context) {

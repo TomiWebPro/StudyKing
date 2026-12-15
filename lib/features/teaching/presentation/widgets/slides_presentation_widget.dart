@@ -32,6 +32,10 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   bool _showThumbnailGrid = false;
   bool _showControls = true;
 
+  /// Answer state per block id, owned here so submitted answers survive
+  /// leaving and returning to a slide in the PageView (#951).
+  final Map<String, LessonBlockAnswerState> _answerStates = {};
+
   @override
   void initState() {
     super.initState();
@@ -141,9 +145,14 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(12),
                     child: LessonBlockCard(
+                      key: ValueKey(widget.blocks[index].id),
                       block: widget.blocks[index],
                       allBlocks: widget.blocks,
                       blockIndex: index,
+                      answerState: _answerStates.putIfAbsent(
+                        widget.blocks[index].id,
+                        LessonBlockAnswerState.new,
+                      ),
                     ),
                   ),
                 ),

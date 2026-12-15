@@ -39,6 +39,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   Timer? _timer;
   bool _loadError = false;
 
+  /// Answer state per block id, owned here so submitted quiz/exercise
+  /// answers survive a block card being disposed while scrolled out of
+  /// the ListView and rebuilt when it scrolls back (#951).
+  final Map<String, LessonBlockAnswerState> _answerStates = {};
+
   @override
   void initState() {
     super.initState();
@@ -354,7 +359,14 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                   if (i < lesson.blocks.length) {
                     return Semantics(
                       label: lesson.blocks[i].content,
-                      child: LessonBlockCard(block: lesson.blocks[i]),
+                      child: LessonBlockCard(
+                        key: ValueKey(lesson.blocks[i].id),
+                        block: lesson.blocks[i],
+                        answerState: _answerStates.putIfAbsent(
+                          lesson.blocks[i].id,
+                          LessonBlockAnswerState.new,
+                        ),
+                      ),
                     );
                   }
                   return _LessonRecapCard(

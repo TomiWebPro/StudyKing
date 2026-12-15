@@ -97,6 +97,52 @@ void main() {
       expect(first['summary'], equals('Good progress'));
     });
 
+    test('reports the newest session when a lesson was retaken (#962)',
+        () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final older = TutorSession(
+        id: 'sess-old',
+        studentId: 'student-1',
+        subjectId: 's1',
+        topicId: 't1',
+        topicTitle: 'Topic',
+        startTime: DateTime.now().subtract(const Duration(days: 2)),
+        questionsAsked: 5,
+        questionsCorrect: 2,
+        tutorNotes: 'First attempt',
+        lessonId: 'l1',
+      );
+      final newer = TutorSession(
+        id: 'sess-new',
+        studentId: 'student-1',
+        subjectId: 's1',
+        topicId: 't1',
+        topicTitle: 'Topic',
+        startTime: DateTime.now().subtract(const Duration(hours: 1)),
+        questionsAsked: 10,
+        questionsCorrect: 9,
+        tutorNotes: 'Retry improved',
+        lessonId: 'l1',
+      );
+      // Real repository returns newest-first; the tool must keep that
+      // session instead of letting the older one overwrite it.
+      sessionRepo = FakeTutorSessionRepository([newer, older]);
+
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+      final first =
+          (result['lessons'] as List).first as Map<String, dynamic>;
+      expect(first['performance']['questionsAsked'], equals(10));
+      expect(first['performance']['questionsCorrect'], equals(9));
+      expect(first['performance']['accuracy'], equals(0.9));
+      expect(first['summary'], equals('Retry improved'));
+    });
+
     test('includes block content when includeContent is true', () async {
       lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
       final tool = GetLessonHistoryTool(
