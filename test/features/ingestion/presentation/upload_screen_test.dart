@@ -491,6 +491,102 @@ void main() {
         ]);
       });
     }
+
+    testWidgets(
+        'failed subject read shows an error, preserves preselection, '
+        'and offers retry (#1847)', (tester) async {
+      final repo = _Subjects();
+      await tester.pumpWidget(_buildWidget(
+        subjects: repo,
+        preselectedSubjectId: 's1',
+      ));
+      await tester.pump();
+
+      repo.response.complete(Result.failure('Hive read failed'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      // Inline error + retry, not a silent empty picker.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // Preselection preserved (not reset to None).
+      final dropdown =
+          tester.widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first);
+      expect(dropdown.value, 's1');
+    });
+  });
+
+  group('UploadScreen - snackbar action after leaving (#1695)', () {
+    testWidgets(
+        'tapping the success action after leaving the screen does not '
+        'throw and navigates', (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final subjects = _Subjects()
+        ..response.complete(Result.success(<Subject>[]));
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectRepositoryProvider.overrideWithValue(subjects),
+          whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+          ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          routes: {
+            '/content-library': (_) => const Scaffold(
+                  body: Center(child: Text('LibraryDestination')),
+                ),
+          },
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => UploadScreen(
+                      pipeline: pipeline,
+                      fixedModelId: 'test-model',
+                      fixedStudentId: 'test-student',
+                    ),
+                  ),
+                ),
+                child: const Text('open-upload'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open-upload'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.enterText(find.byType(TextField).first, 'Title');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).last, 'Content');
+      await tester.pump();
+      final uploadButton =
+          find.widgetWithText(FilledButton, 'Upload & Analyze');
+      await tester.ensureVisible(uploadButton);
+      await tester.pump();
+      await tester.tap(uploadButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Content Library'), findsOneWidget);
+
+      // Leave the upload screen while the snackbar is still showing.
+      Navigator.of(tester.element(find.byType(UploadScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(UploadScreen), findsNothing);
+
+      // The delayed action must not use the defunct State context.
+      await tester.tap(find.text('Content Library'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('LibraryDestination'), findsOneWidget);
+    });
   });
 
   group('UploadScreen', () {

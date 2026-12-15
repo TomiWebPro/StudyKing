@@ -355,7 +355,11 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         classificationModelId: classificationModelId,
         summarizationModelId: summarizationModelId,
         generationModelId: generationModelId,
-        generateQuestions: source.generatedQuestionIds.isNotEmpty,
+        // Always regenerate questions on reprocess: a source whose
+        // question stage failed (empty bank) must be able to retry it,
+        // and an existing bank is regenerated too (keep-old only controls
+        // whether the old IDs are deleted via oldQuestionIds above).
+        generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
