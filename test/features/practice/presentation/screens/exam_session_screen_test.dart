@@ -172,6 +172,39 @@ class _FailingMasteryRecorder extends MasteryRecorder {
   }
 }
 
+/// Hand-written fake whose [recordAttempt] parks on a completer, so a test
+/// can exit the exam while a submit is in flight and then release it.
+class _PendingMasteryRecorder extends MasteryRecorder {
+  _PendingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionMasteryRepo: QuestionMasteryStateRepository(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final Completer<Result<void>> completer = Completer<Result<void>>();
+  int attempts = 0;
+
+  void completeSuccess() => completer.complete(Result.success(null));
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return completer.future;
+  }
+}
+
 class _DeterministicExamSessionService extends ExamSessionService {
   final SessionRepository _repo;
   _DeterministicExamSessionService({
@@ -383,6 +416,23 @@ Future<void> _answerQuestion(WidgetTester tester, String answer) async {
   await tester.pump();
   await tester.tap(find.text('Submit Answer'));
   await tester.pump();
+}
+
+/// Invokes the exam screen's PopScope directly (the approach used by other
+/// PopScope widget tests) and lets the confirmation dialog appear.
+Future<void> _invokeExamPop(WidgetTester tester) async {
+  final popScopes = tester
+      .widgetList(find.byWidgetPredicate((w) => w is PopScope))
+      .cast<PopScope>()
+      .toList();
+  expect(popScopes, isNotEmpty);
+  final target = popScopes.firstWhere(
+    (p) => p.canPop == false,
+    orElse: () => popScopes.first,
+  );
+  target.onPopInvokedWithResult?.call(false, null);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 Future<void> _goNext(WidgetTester tester) async {
@@ -812,6 +862,127 @@ void main() {
       expect(results, hasLength(2));
       expect(results.where((r) => r.wasSkipped), hasLength(2));
       expect(results.map((r) => r.question.id).toList(), ['q1', 'q2']);
+    });
+  });
+
+  group('exit during pending submit (#868)', () {
+    Widget buildAppWithRecorder(
+      _CapturingExamSessionService service,
+      List<Question> questions,
+      MasteryRecorder recorder,
+    ) {
+      return ProviderScope(
+        overrides: [
+          questionRepositoryProvider.overrideWithValue(
+            _FakeQuestionRepository(questions),
+          ),
+          examSessionServiceProvider.overrideWithValue(service),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+          masteryRecorderProvider.overrideWith((ref) => recorder),
+          studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const ExamSessionScreen(subjectId: 'sub1', subjectName: 'Mathematics'),
+        ),
+      );
+    }
+
+    _CapturingExamSessionService capturingService() =>
+        _CapturingExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+        );
+
+    testWidgets('exiting during an in-flight submit records the answer, not skipped',
+        (tester) async {
+      final examService = capturingService();
+      final recorder = _PendingMasteryRecorder();
+      await tester.pumpWidget(buildAppWithRecorder(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      // The mastery write is parked in flight.
+      expect(recorder.attempts, 1);
+
+      await _invokeExamPop(tester);
+      expect(find.text('Exit practice session?'), findsOneWidget);
+      await tester.tap(find.text('Exit'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Exit is waiting on the in-flight submit: nothing finished yet.
+      expect(examService.capturedResults, isNull);
+
+      recorder.completeSuccess();
+      await tester.pumpAndSettle();
+
+      // The same submit was awaited (no second attempt) and the answered
+      // question was recorded with its real answer, not as skipped.
+      expect(recorder.attempts, 1);
+      final results = examService.capturedResults!;
+      expect(results, hasLength(2));
+      final q1Results = results.where((r) => r.question.id == 'q1').toList();
+      expect(q1Results, hasLength(1));
+      expect(q1Results.single.wasSkipped, isFalse);
+      expect(q1Results.single.userAnswer, 'Answer q1');
+      final skipped = results.where((r) => r.wasSkipped).toList();
+      expect(skipped, hasLength(1));
+      expect(skipped.single.question.id, 'q2');
+    });
+
+    testWidgets('exiting after a failed submit keeps the exam open, not skipped',
+        (tester) async {
+      final examService = capturingService();
+      final recorder = _FailingMasteryRecorder();
+      await tester.pumpWidget(buildAppWithRecorder(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(recorder.attempts, 1);
+      expect(find.text('Correct!'), findsNothing);
+
+      await _invokeExamPop(tester);
+      expect(find.text('Exit practice session?'), findsOneWidget);
+      await tester.tap(find.text('Exit'));
+      await tester.pumpAndSettle();
+
+      // The exit-path submit also failed: the exam was not finished and
+      // the answered question was not persisted as skipped. The student
+      // stays on the question and can retry Submit.
+      expect(recorder.attempts, greaterThanOrEqualTo(2));
+      expect(examService.capturedResults, isNull);
+      expect(find.text('Session Results'), findsNothing);
+      expect(find.text('Text question q1?'), findsOneWidget);
+      expect(find.text('Submit Answer'), findsOneWidget);
+
+      recorder.shouldFail = false;
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct!'), findsOneWidget);
     });
   });
 
