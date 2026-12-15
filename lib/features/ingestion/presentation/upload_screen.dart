@@ -366,6 +366,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         ? _urlController.text.trim()
         : _contentController.text.trim();
 
+    // The title is required on every path, including bulk file upload,
+    // which returns before the legacy required-fields guard below.
+    if (title.normalized.isEmpty) {
+      setState(() => _error = _UploadError.fillRequiredFields);
+      return;
+    }
+
     // If files are selected and the background service is available, enqueue
     // them for off-period processing. Otherwise fall through to the legacy
     // single-file pipeline path (backward compatible with tests that don't
@@ -420,7 +427,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               : SourceType.externalResource;
       final sourceType = _isSyllabus ? SourceType.syllabus : inferredType;
 
-      if (fullPipeline || _generateQuestions || _generateLessons || _generateFlashcards) {
+      // Save Only (fullPipeline: false) must never run the LLM pipeline,
+      // even when generation toggles are on (several default to on). The
+      // toggles only shape the full-pipeline path.
+      if (fullPipeline) {
         // Per-task model routing: classification, summarization and
         // generation each resolve through the model router (honoring
         // any per-task configuration) instead of always using the

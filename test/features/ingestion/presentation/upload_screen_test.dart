@@ -95,6 +95,8 @@ class _FakeContentPipeline extends ContentPipeline {
         );
 
   bool processUploadCalled = false;
+  bool processUploadOnlyCalled = false;
+  bool processFullPipelineCalled = false;
   String? lastTitle;
   String? lastContent;
   String? lastSourceUrl;
@@ -121,6 +123,7 @@ class _FakeContentPipeline extends ContentPipeline {
       throw Exception('Network error');
     }
     processUploadCalled = true;
+    processUploadOnlyCalled = true;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -163,6 +166,7 @@ class _FakeContentPipeline extends ContentPipeline {
       throw Exception('Network error');
     }
     processUploadCalled = true;
+    processFullPipelineCalled = true;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -637,6 +641,34 @@ void main() {
         expect(pipeline.lastContent, 'My study content here');
       });
 
+      testWidgets(
+          'Save Only uses processUpload with default generation toggles on',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Saved Notes');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Content to save only');
+        await tester.pump();
+
+        // Generation toggles default to on, but Save Only must not run
+        // the LLM pipeline.
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadOnlyCalled, isTrue);
+        expect(pipeline.processFullPipelineCalled, isFalse);
+        expect(pipeline.lastTitle, 'Saved Notes');
+      });
+
       testWidgets('shows success message after successful upload',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -961,6 +993,60 @@ void main() {
         service.pending.complete([]);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('bulk upload with empty title shows required-fields error '
+          'and enqueues nothing', (tester) async {
+        final service = _DelayedBulkService();
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(2);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        addTearDown(service.dispose);
+        await tester.pumpWidget(_buildWidgetWithBulkService(bulkService: service));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('File'));
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // No title entered — submit via Upload & Analyze.
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(service.started, isFalse);
+        expect(service.enqueueCallCount, 0);
+        expect(service.jobs, isEmpty);
+      });
+
+      testWidgets('bulk upload with whitespace-only title shows '
+          'required-fields error and enqueues nothing', (tester) async {
+        final service = _DelayedBulkService();
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        addTearDown(service.dispose);
+        await tester.pumpWidget(_buildWidgetWithBulkService(bulkService: service));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('File'));
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, '   ');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(service.enqueueCallCount, 0);
       });
 
       testWidgets('multi-pick enqueues N jobs and shows snackbar',
