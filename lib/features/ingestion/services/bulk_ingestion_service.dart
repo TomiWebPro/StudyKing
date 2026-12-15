@@ -333,7 +333,7 @@ class BulkIngestionService extends ChangeNotifier {
   /// pending/deferred. This is what lets a deferred bulk upload resume after
   /// the process restarts (Vision Next-Term §4.2).
   void _registerTaskReconstructor() {
-    _idleExecutor.setTaskReconstructor((task) {
+    _idleExecutor.addTaskReconstructor((task) {
       if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return null;
       final jobId = task.jobId;
       if (jobId == null) return null;

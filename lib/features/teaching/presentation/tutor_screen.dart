@@ -155,31 +155,38 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _startLesson() async {
-    final studentId = ref.read(studentIdValueProvider);
-    final l10n = AppLocalizations.of(context)!;
-    final startResult = await _tutorService.startLesson(
-      studentId: studentId,
-      subjectId: widget.subjectId,
-      topicId: widget.topicId,
-      topicTitle: widget.topicTitle,
-      durationMinutes: widget.durationMinutes,
-      scheduledSessionId: widget.scheduledSessionId,
-      localeName: l10n.localeName,
-    );
-    if (startResult.isFailure || startResult.data == null) {
-      _logger.w(
-          'Failed to initialize tutor conversation', startResult.error);
-      if (mounted) {
-        setState(() {
-          _initError = true;
-        });
+    try {
+      final l10n = AppLocalizations.of(context)!;
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
       }
-      return;
-    }
-    final manager = startResult.data!;
+      final startResult = await _tutorService.startLesson(
+        studentId: studentId,
+        subjectId: widget.subjectId,
+        topicId: widget.topicId,
+        topicTitle: widget.topicTitle,
+        durationMinutes: widget.durationMinutes,
+        scheduledSessionId: widget.scheduledSessionId,
+        localeName: l10n.localeName,
+      );
+      if (startResult.isFailure || startResult.data == null) {
+        _logger.w(
+            'Failed to initialize tutor conversation', startResult.error);
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
+        return;
+      }
+      final manager = startResult.data!;
 
-    if (!mounted) return;
-    _lessonPlan = manager.lessonPlan;
+      if (!mounted) return;
+      _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -205,6 +212,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
         _sendInitialGreeting();
       }
+    } catch (e) {
+      _logger.w('Failed to initialize tutor conversation', e);
+      if (mounted) {
+        setState(() {
+          _initError = true;
+        });
+      }
+    }
   }
 
   Future<void> _sendInitialGreeting() async {
@@ -653,17 +668,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _showSummaryDialog();
   }
 
-  Future<String> _endLessonInternal() async {
-    if (_manager == null) return '';
+  Future<void> _endLessonInternal() async {
+    if (_manager == null) return;
     _cancelClosingGraceTimer();
-    final summaryResult = await _manager!.generateSummary();
-    if (summaryResult.isFailure) {
-      _logger.w('Failed to generate summary: ${summaryResult.error}');
-    }
-    final summary = summaryResult.data ?? '';
+    // TutorService.endLesson already generates and stores the session
+    // summary and lesson recap; generating another summary here would be a
+    // duplicate LLM call whose text no caller displays.
     await _tutorService.endLesson();
     _timer?.cancel();
-    return summary;
   }
 
   void _startClosingGraceTimer() {
@@ -671,9 +683,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _closingTimer = Timer(const Duration(minutes: 3), () {
       if (!mounted || _manager == null) return;
       _logger.i('Closing grace period expired, auto-ending lesson');
-      _endLessonInternal().then((_) {
+      unawaited(_endLessonInternal().then<void>((_) {
         if (mounted) _showSummaryDialog();
-      });
+      }));
     });
   }
 

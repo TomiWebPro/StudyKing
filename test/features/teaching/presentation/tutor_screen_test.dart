@@ -44,6 +44,8 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  final List<String> chatFeatures = [];
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -56,6 +58,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
 
@@ -364,7 +367,7 @@ class _FakeTutorService extends TutorService {
   }
 
   @override
-  Future<void> endLesson() async {}
+  Future<Result<void>> endLesson() async => Result.success(null);
 }
 
 /// TutorService whose `startLesson` fails on the first call (the
@@ -921,6 +924,39 @@ void main() {
       expect(find.text('Lesson Complete'), findsOneWidget);
     });
 
+    testWidgets('end lesson does not generate a discarded summary', (tester) async {
+      final llm = _FakeLlmService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: llm),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Lesson Complete'), findsOneWidget);
+      // TutorService.endLesson generates/stores the session summary; the
+      // screen must not pay for a second summary nobody displays.
+      expect(llm.chatFeatures, isNot(contains('teaching_summary')));
+    });
+
     testWidgets('shows lesson time ended text when duration expires', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -1173,6 +1209,56 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 1));
 
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'error path does not setState after dispose when the error persist completes after the route is popped',
+      (tester) async {
+        final persistGate = Completer<void>();
+        final persistStarted = Completer<void>();
+        final tutorService = _GatedPersistTutorService(
+          llmService: _MidStreamFailureLlmService(),
+          persistGate: persistGate,
+          persistStarted: persistStarted,
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        // Lesson start + greeting stream (first stream call succeeds).
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Send a message; the reply streams one chunk, then the
+        // provider stream fails (connection refused).
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('partial tutor reply'), findsOneWidget);
+
+        // The catch block is now parked inside the error-message
+        // persist (addAssistantMessage).
+        await persistStarted.future;
+
+        // The screen is disposed (session exit) while the persist
+        // is still in flight.
+        await tester.pumpWidget(const SizedBox());
+
+        // The persist completes after the dispose.
+        persistGate.complete();
+        await tester.pump();
+
+        // Pre-fix, the catch block ran setState on the disposed
+        // State ("setState() called after dispose()").
         expect(tester.takeException(), isNull);
       },
     );

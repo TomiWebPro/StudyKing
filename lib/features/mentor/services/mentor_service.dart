@@ -4,6 +4,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/features/mentor/services/mentor_keywords.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -249,7 +250,11 @@ class MentorService {
           if (call.toolName == 'schedule_lesson') {
             agentHandledSchedule = true;
           }
-          final toolMsg = '[${call.toolName}] ${call.result ?? 'executed'}';
+          // Tool results are persisted to conversation memory: redact any key
+          // material (notably the switch_provider API key) so secrets never
+          // reach long-term storage outside the secure credential store.
+          final toolMsg = '[${call.toolName}] '
+              '${redactApiKeyValues(call.result ?? 'executed')}';
           await _memory.addSystemMessage(toolMsg);
         },
       )) {

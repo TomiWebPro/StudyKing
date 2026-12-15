@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load lesson progress.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load lesson progress.'**
+  String get lessonStatusesLoadFailed;
+
   /// Create a learning roadmap to organize your goals and track milestones.
   ///
   /// In en, this message translates to:
@@ -775,6 +781,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Correct Answers'**
   String get correctAnswers;
+
+  /// Review card header for a question, regardless of correctness
+  ///
+  /// In en, this message translates to:
+  /// **'Question {number}'**
+  String questionNumber(int number);
 
   /// Label for accuracy stat
   ///
@@ -8639,6 +8651,12 @@ abstract class AppLocalizations {
   /// **'Search in text'**
   String get searchInText;
 
+  /// Placeholder when a source text search has no matches
+  ///
+  /// In en, this message translates to:
+  /// **'No matches found in this source'**
+  String get noSearchMatches;
+
   /// Placeholder when no extracted text exists
   ///
   /// In en, this message translates to:
@@ -11426,6 +11444,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'In a browser, API keys are kept only for this session.'**
   String get webSessionKeys;
+
+  /// Label for the optional acceptable answers field for non-choice questions
+  ///
+  /// In en, this message translates to:
+  /// **'Acceptable answers (comma-separated, optional)'**
+  String get acceptableAnswersLabel;
+
+  /// Validation message shown when a non-choice question is saved without a correct answer
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the correct answer'**
+  String get correctAnswerRequired;
+
+  /// Import feedback reporting saved and failed question counts
+  ///
+  /// In en, this message translates to:
+  /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
+  String questionsSavedFailedCount(int saved, int failed);
 }
 
 class _AppLocalizationsDelegate

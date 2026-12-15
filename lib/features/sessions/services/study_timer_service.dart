@@ -142,7 +142,11 @@ class StudyTimerService {
   }) async {
     try {
       if (_currentSession != null) {
-        await cancelSession();
+        final c = await cancelSession();
+        if (c.isFailure) {
+          _logger.w('Failed to cancel previous session', c.error);
+          return Result.failure(c.error);
+        }
       }
 
       final now = _clock.now();

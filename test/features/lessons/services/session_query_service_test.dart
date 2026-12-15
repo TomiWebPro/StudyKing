@@ -26,11 +26,13 @@ class _FakeSessionRepository extends SessionRepository {
 
 class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
+  String? getError;
 
   void addTopic(Topic t) => _topics[t.id] = t;
 
   @override
   Future<Result<Topic?>> get(String id) async {
+    if (getError != null) return Result.failure(getError);
     return Result.success(_topics[id]);
   }
 }
@@ -141,6 +143,35 @@ void main() {
       expect(topics.length, 1);
       expect(topics.first.title, 'Algebra');
     });
+
+    test('omits successfully-looked-up missing topics', () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        studentId: studentId,
+        topicId: 'missing-topic',
+      ));
+
+      final result = await service.getTopicsWithLessons(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, isEmpty);
+    });
+
+    test('returns failure when topic lookup fails', () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        studentId: studentId,
+        topicId: 'topic-a',
+      ));
+      fakeTopicRepo.getError = 'topic box closed';
+
+      final result = await service.getTopicsWithLessons(studentId);
+      expect(result.isFailure, true);
+      expect(result.error, 'topic box closed');
+    });
   });
 
   group('getLessonCountBySubject', () {
@@ -226,6 +257,70 @@ void main() {
       final result = await service.getTotalStudyMinutes(studentId);
       expect(result.isSuccess, true);
       expect(result.data, 75);
+    });
+
+    test('sums milliseconds before converting so 2x59s is 1 minute', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        endTime: now.add(const Duration(seconds: 59)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 's2',
+        startTime: now,
+        endTime: now.add(const Duration(seconds: 59)),
+        studentId: studentId,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 1);
+    });
+
+    test('prefers actualDurationMs over the wall-clock span', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        endTime: now.add(const Duration(minutes: 60)),
+        studentId: studentId,
+        actualDurationMs: const Duration(minutes: 45).inMilliseconds,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 45);
+    });
+
+    test('uses actualDurationMs even when endTime is null', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        studentId: studentId,
+        plannedDurationMinutes: 30,
+        actualDurationMs: const Duration(minutes: 10).inMilliseconds,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 10);
+    });
+
+    test('negative span contributes 0', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        endTime: now.subtract(const Duration(minutes: 5)),
+        studentId: studentId,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 0);
     });
   });
 

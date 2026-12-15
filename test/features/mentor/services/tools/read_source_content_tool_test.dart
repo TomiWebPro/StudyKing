@@ -323,6 +323,79 @@ void main() {
         expect((result['chunks'] as List).length, 2);
       });
 
+      test('reports truncated when maxChunks drops matched chunks', () async {
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({
+          'sourceId': 's1',
+          'maxChunks': 2,
+        });
+
+        expect(result['truncated'], isTrue);
+        expect(result['totalMatched'], 3);
+        expect(result['chunkCount'], 2);
+        expect(result['totalMatched'] as int,
+            greaterThan(result['chunkCount'] as int));
+        expect(result['hint'], contains('next page'));
+      });
+
+      test('reports truncated:false on a full read', () async {
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'sourceId': 's1'});
+
+        expect(result['truncated'], isFalse);
+        expect(result['totalMatched'], 3);
+        expect(result['chunkCount'], 3);
+        expect(result.containsKey('hint'), isFalse);
+      });
+
+      test('clamps maxChunks -5 and 0 to 1 without throwing', () async {
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        for (final value in [-5, 0]) {
+          final result = await tool.execute({
+            'sourceId': 's1',
+            'maxChunks': value,
+          });
+          expect(result['chunkCount'], 1, reason: 'maxChunks=$value');
+          expect(result['totalMatched'], 3);
+          expect(result['truncated'], isTrue);
+        }
+      });
+
+      test('clamps maxChunks 10^6 to 100', () async {
+        final many = <Map<String, dynamic>>[
+          for (var i = 0; i < 150; i++)
+            {
+              'chunkIndex': i,
+              'pageStart': i + 1,
+              'pageEnd': i + 1,
+              'text': 'chunk $i',
+            },
+        ];
+        sourceRepo = FakeSourceRepository()
+          ..add(_source('many', 'Many', chunks: _chunksJson(many)));
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({
+          'sourceId': 'many',
+          'maxChunks': 1000000,
+        });
+
+        expect(result['chunkCount'], 100);
+        expect(result['totalMatched'], 150);
+        expect(result['truncated'], isTrue);
+      });
+
       test('returns error when source is not found', () async {
         final tool = ReadSourceContentTool(
           sourceRepo: sourceRepo,

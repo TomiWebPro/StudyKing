@@ -16,8 +16,9 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   Future<void> init() async {}
 
   @override
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
     _store['agent_fact_${studentId}_$key'] = value;
+    return Result.success(null);
   }
 
   @override
@@ -26,7 +27,7 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> storeSessionSummary(
+  Future<Result<void>> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
     _sessionSummaries['agent_session_${studentId}_$sessionId'] = summary;
     final listKey = 'agent_sessions_$studentId';
@@ -34,6 +35,7 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
     if (!_sessionLists[listKey]!.contains(sessionId)) {
       _sessionLists[listKey]!.add(sessionId);
     }
+    return Result.success(null);
   }
 
   @override
@@ -47,9 +49,10 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> storeStudentProfile(
+  Future<Result<void>> storeStudentProfile(
       String studentId, Map<String, dynamic> profile) async {
     _profiles[studentId] = profile;
+    return Result.success(null);
   }
 
   @override
@@ -58,11 +61,48 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> clearStudentMemory(String studentId) async {
+  Future<Result<void>> clearStudentMemory(String studentId) async {
     _store.removeWhere((k, _) => k.contains(studentId));
     _profiles.remove(studentId);
     _sessionLists.remove('agent_sessions_$studentId');
     _sessionSummaries.removeWhere((k, _) => k.contains(studentId));
+    return Result.success(null);
+  }
+}
+
+class _ReadyFakeAgentMemoryStore extends _FakeAgentMemoryStore {
+  @override
+  bool get isInitialized => true;
+}
+
+/// Hand-written fake [LlmService] that counts [chat] calls and returns a
+/// fixed summary, proving generateAndStoreSummary spends no tokens when the
+/// store cannot persist (no Hive I/O).
+class _FakeLlmService extends LlmService {
+  int chatCalls = 0;
+
+  _FakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    chatCalls++;
+    return Result.success('generated summary');
   }
 }
 
@@ -96,7 +136,7 @@ void main() {
   late LongTermMemory ltm;
 
   setUp(() {
-    fakeStore = _FakeAgentMemoryStore();
+    fakeStore = _ReadyFakeAgentMemoryStore();
     fakeRepo = _FakePendingActionRepository();
     ltm = LongTermMemory(
       store: fakeStore,
@@ -274,6 +314,53 @@ void main() {
     });
   });
 
+  group('LongTermMemory - generateAndStoreSummary init guard', () {
+    test('returns failure without calling the LLM when the store is not initialized', () async {
+      // Reproduces issue #384: the summary must fail (empty) instead of
+      // spending LLM tokens on text that would be silently discarded.
+      final fakeLlm = _FakeLlmService();
+      final uninitLtm = LongTermMemory(
+        store: AgentMemoryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final summary = await uninitLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: const [],
+      );
+      expect(summary.isFailure, isTrue);
+      expect(summary.error, contains('not initialized'));
+      expect(fakeLlm.chatCalls, 0,
+          reason: 'no tokens spent when the store cannot persist');
+    });
+
+    test('persists the summary when the store is initialized', () async {
+      final fakeLlm = _FakeLlmService();
+      final readyStore = _ReadyFakeAgentMemoryStore();
+      final readyLtm = LongTermMemory(
+        store: readyStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final summary = await readyLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: const [],
+      );
+      expect(summary.isSuccess, isTrue);
+      expect(summary.data, 'generated summary');
+      expect(fakeLlm.chatCalls, 1);
+      expect(
+        readyLtm.getSessionSummary('student1', 's1'),
+        'generated summary',
+        reason: 'tutor lesson summary persists once the store is initialized',
+      );
+    });
+  });
+
   group('LongTermMemory - failure propagation', () {
     test('addActionItem propagates create Result.failure', () async {
       final failCreateLtm = LongTermMemory(
@@ -435,17 +522,21 @@ class _FakeSummaryLlmService extends LlmService {
 
 class _ThrowingSummaryStore extends AgentMemoryStore {
   @override
+  bool get isInitialized => true;
+
+  @override
   Future<void> init() async {}
 
   @override
-  Future<void> rememberFact(
-      String studentId, String key, String value) async {}
+  Future<Result<void>> rememberFact(
+      String studentId, String key, String value) async =>
+      Result.success(null);
 
   @override
   String? recallFact(String studentId, String key) => null;
 
   @override
-  Future<void> storeSessionSummary(
+  Future<Result<void>> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
     throw Exception('store failed');
   }
@@ -457,12 +548,14 @@ class _ThrowingSummaryStore extends AgentMemoryStore {
   List<String> getSessionIds(String studentId) => const [];
 
   @override
-  Future<void> storeStudentProfile(
-      String studentId, Map<String, dynamic> profile) async {}
+  Future<Result<void>> storeStudentProfile(
+      String studentId, Map<String, dynamic> profile) async =>
+      Result.success(null);
 
   @override
   Map<String, dynamic>? getStudentProfile(String studentId) => null;
 
   @override
-  Future<void> clearStudentMemory(String studentId) async {}
+  Future<Result<void>> clearStudentMemory(String studentId) async =>
+      Result.success(null);
 }

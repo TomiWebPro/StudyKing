@@ -111,15 +111,34 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final topicsResult = await _topicRepo.getAll();
       final sourcesResult = await _sourceRepo.getAll();
 
+      var loadFailed = false;
+      if (questionsResult.isFailure) {
+        loadFailed = true;
+        _logger.w('Failed to load questions', questionsResult.error);
+      }
+      if (subjectsResult.isFailure) {
+        loadFailed = true;
+        _logger.w('Failed to load subjects', subjectsResult.error);
+      }
+      if (topicsResult.isFailure) {
+        loadFailed = true;
+        _logger.w('Failed to load topics', topicsResult.error);
+      }
+      if (sourcesResult.isFailure) {
+        loadFailed = true;
+        _logger.w('Failed to load sources', sourcesResult.error);
+      }
+
       if (mounted) {
         setState(() {
           _allQuestions = questionsResult.data ?? [];
           _subjects = subjectsResult.data ?? [];
           _allTopics = topicsResult.data ?? [];
           _allSources = sourcesResult.data ?? [];
+          _loadFailed = loadFailed;
           _isLoading = false;
         });
-        if (widget.initialQuestionId != null) {
+        if (!loadFailed && widget.initialQuestionId != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             final idx = _allQuestions.indexWhere((q) => q.id == widget.initialQuestionId);
             if (idx >= 0) {
@@ -158,6 +177,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// (agent_must_read.md §9; vision_next_term.md §4.3).
   bool _isAiGenerated(Question q) =>
       q.model != null || q.validationStatus == ValidationStatus.pending;
+
+  bool _isChoiceType(String typeName) =>
+      typeName == QuestionType.singleChoice.name ||
+      typeName == QuestionType.multiChoice.name;
+
+  List<String> _parseAcceptableAnswers(String? text) => (text ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
 
   String? _sourceName(String sourceId) {
     return _allSources.where((s) => s.id == sourceId).firstOrNull?.title;
@@ -388,19 +417,49 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         existingIds: _allQuestions.map((q) => q.id).toSet(),
         existingTexts: _allQuestions.map((q) => q.text.normalized).toSet(),
       );
-      if (importResult.isSuccess && importResult.data != null && mounted) {
+      if (importResult.isFailure) {
+        _logger.w('Failed to import questions from text', importResult.error);
+        // Defer to next frame: the dialog route is still deactivating and
+        // building/snackbars in the same frame trip the focus-scope guard.
+        await Future<void>.delayed(Duration.zero);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.importFailedWithError(
+                importResult.error ?? l10n.somethingWentWrong,
+              )),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+      } else if (importResult.isSuccess && importResult.data != null && mounted) {
         var saved = 0;
+        var failed = 0;
         for (final q in importResult.data!) {
           final saveResult = await _questionRepo.create(q);
           if (saveResult.isSuccess) {
             saved++;
             _allQuestions.add(q);
+          } else {
+            failed++;
+            _logger.w('Failed to save imported question ${q.id}', saveResult.error);
           }
         }
+        // Defer to next frame: see the import-failure branch above.
+        await Future<void>.delayed(Duration.zero);
         if (mounted) {
           setState(() {});
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.questionsCount(saved))),
+            SnackBar(
+              content: Text(
+                failed > 0
+                    ? l10n.questionsSavedFailedCount(saved, failed)
+                    : l10n.questionsCount(saved),
+              ),
+              backgroundColor: failed > 0
+                  ? Theme.of(context).colorScheme.error
+                  : null,
+            ),
           );
         }
       }
@@ -436,6 +495,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     );
     if (!mounted) return;
     if (importResult.isFailure) {
+      _logger.w('Failed to import questions from CSV', importResult.error);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(importResult.error ?? l10n.somethingWentWrong)),
       );
@@ -443,20 +503,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     }
     final csvResult = importResult.data!;
     var saved = 0;
+    var failed = 0;
     for (final q in csvResult.questions) {
       final saveResult = await _questionRepo.create(q);
       if (saveResult.isSuccess) {
         saved++;
         _allQuestions.add(q);
+      } else {
+        failed++;
+        _logger.w('Failed to save imported question ${q.id}', saveResult.error);
       }
     }
     if (!mounted) return;
     setState(() {});
     final malformed = csvResult.skippedRows.length;
     final skippedConflict = csvResult.skippedDueToConflict;
-    if (malformed > 0 || skippedConflict > 0) {
+    if (malformed > 0 || skippedConflict > 0 || failed > 0) {
       final parts = <String>[];
-      parts.add(l10n.questionsCount(saved));
+      parts.add(failed > 0
+          ? l10n.questionsSavedFailedCount(saved, failed)
+          : l10n.questionsCount(saved));
       if (malformed > 0) parts.add(l10n.malformedRowsSkipped(malformed));
       if (skippedConflict > 0) parts.add(l10n.duplicateRowsSkipped(skippedConflict));
       final message = parts.join(' — ');
@@ -511,12 +577,28 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     int? selectedCorrectOption;
     final selectedCorrectOptions = <int>{};
     final selectedSourceIds = Set<String>.from(question.sourceIds);
+    final correctAnswerController = TextEditingController();
+    final acceptableAnswersController = TextEditingController();
+    var answerKeyError = false;
 
     if (question.markscheme != null) {
       final correct = question.markscheme!.correctAnswer;
       final optIdx = question.options.indexOf(correct);
       if (optIdx >= 0) {
         selectedCorrectOption = optIdx;
+      }
+      if (question.type == QuestionType.multiChoice) {
+        for (final text in [
+          correct,
+          ...question.markscheme!.acceptableAnswers,
+        ]) {
+          final idx = question.options.indexOf(text);
+          if (idx >= 0) selectedCorrectOptions.add(idx);
+        }
+      } else if (!_isChoiceType(question.type.name)) {
+        correctAnswerController.text = correct;
+        acceptableAnswersController.text =
+            question.markscheme!.acceptableAnswers.join(', ');
       }
     }
 
@@ -745,7 +827,37 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ),
                     const Divider(),
                   ],
-                  const SizedBox(height: 12),
+                  if (!_isChoiceType(selectedType)) ...[
+                    const SizedBox(height: 16),
+                    const Divider(),
+                    Text(l10n.correctAnswerLabel, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: correctAnswerController,
+                      onChanged: (v) {
+                        if (v.trim().isNotEmpty && answerKeyError) {
+                          setInnerState(() => answerKeyError = false);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: l10n.correctAnswerLabel,
+                        errorText: answerKeyError &&
+                                correctAnswerController.text.trim().isEmpty
+                            ? l10n.correctAnswerRequired
+                            : null,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: acceptableAnswersController,
+                      decoration: InputDecoration(
+                        labelText: l10n.acceptableAnswersLabel,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   TextField(
                     controller: explanationController,
                     decoration: InputDecoration(
@@ -762,6 +874,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               FilledButton(
                 onPressed: () {
                   final isMulti = selectedType == QuestionType.multiChoice.name;
+                  if (!_isChoiceType(selectedType) &&
+                      correctAnswerController.text.trim().isEmpty) {
+                    setInnerState(() => answerKeyError = true);
+                    return;
+                  }
                   FocusScope.of(ctx).unfocus();
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
@@ -773,6 +890,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     'options': optionControllers.map((c) => c.text.trim()).where((s) => s.isNotEmpty).toList(),
                     'correctOption': isMulti ? null : selectedCorrectOption,
                     'correctOptions': isMulti ? selectedCorrectOptions.toList() : null,
+                    'correctAnswerText': _isChoiceType(selectedType)
+                        ? null
+                        : correctAnswerController.text.trim(),
+                    'acceptableAnswersText': _isChoiceType(selectedType)
+                        ? null
+                        : acceptableAnswersController.text.trim(),
                     'sourceIds': selectedSourceIds.toList(),
                   });
                 },
@@ -814,6 +937,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           markscheme = Markscheme(
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
+          );
+        }
+      } else {
+        final correctText = (result['correctAnswerText'] as String?)?.trim() ?? '';
+        if (correctText.isNotEmpty) {
+          markscheme = Markscheme(
+            correctAnswer: correctText,
+            acceptableAnswers: _parseAcceptableAnswers(
+              result['acceptableAnswersText'] as String?,
+            ),
           );
         }
       }
@@ -858,6 +991,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     } finally {
       textController.dispose();
       explanationController.dispose();
+      correctAnswerController.dispose();
+      acceptableAnswersController.dispose();
       for (final c in optionControllers) {
         c.dispose();
       }
@@ -869,6 +1004,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
     final textController = TextEditingController();
     final explanationController = TextEditingController();
+    final correctAnswerController = TextEditingController();
+    final acceptableAnswersController = TextEditingController();
+    var answerKeyError = false;
     final optionControllers = <TextEditingController>[];
     String selectedSubjectId = '';
     String selectedTopicId = '';
@@ -920,6 +1058,25 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
         }
+      } else if (!_isChoiceType(selectedType)) {
+        final correctText = correctAnswerController.text.trim();
+        if (correctText.isEmpty) {
+          _logger.w(
+            'Refusing to create non-choice question without a correct answer',
+          );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.correctAnswerRequired)),
+            );
+          }
+          return;
+        }
+        markscheme = Markscheme(
+          correctAnswer: correctText,
+          acceptableAnswers: _parseAcceptableAnswers(
+            acceptableAnswersController.text,
+          ),
+        );
       }
 
       final question = Question(
@@ -954,6 +1111,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.questionCreated)),
         );
+      } else if (saveResult.isFailure) {
+        _logger.w('Failed to create question ${question.id}', saveResult.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)),
+          );
+        }
       }
     }
 
@@ -1188,7 +1352,37 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       ),
                       const Divider(),
                     ],
-                    const SizedBox(height: 12),
+                    if (!_isChoiceType(selectedType)) ...[
+                      const SizedBox(height: 16),
+                      const Divider(),
+                      Text(l10n.correctAnswerLabel, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: correctAnswerController,
+                        onChanged: (v) {
+                          if (v.trim().isNotEmpty && answerKeyError) {
+                            setInnerState(() => answerKeyError = false);
+                          }
+                        },
+                        decoration: InputDecoration(
+                          labelText: l10n.correctAnswerLabel,
+                          errorText: answerKeyError &&
+                                  correctAnswerController.text.trim().isEmpty
+                              ? l10n.correctAnswerRequired
+                              : null,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: acceptableAnswersController,
+                        decoration: InputDecoration(
+                          labelText: l10n.acceptableAnswersLabel,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(
                       controller: explanationController,
                       decoration: InputDecoration(
@@ -1222,6 +1416,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                         optionControllers.any((c) => c.text.trim().isEmpty)) {
                       return;
                     }
+                    if (!_isChoiceType(selectedType) &&
+                        correctAnswerController.text.trim().isEmpty) {
+                      setInnerState(() => answerKeyError = true);
+                      return;
+                    }
                     FocusScope.of(ctx).unfocus();
                     Navigator.pop(ctx, {'saveAndAddAnother': saveAndAddAnother});
                   },
@@ -1241,6 +1440,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
         textController.clear();
         explanationController.clear();
+        correctAnswerController.clear();
+        acceptableAnswersController.clear();
+        answerKeyError = false;
         for (final c in optionControllers) {
           c.dispose();
         }
@@ -1255,6 +1457,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     } finally {
       textController.dispose();
       explanationController.dispose();
+      correctAnswerController.dispose();
+      acceptableAnswersController.dispose();
       for (final c in optionControllers) {
         c.dispose();
       }

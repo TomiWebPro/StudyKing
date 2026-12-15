@@ -11,6 +11,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 
@@ -291,6 +292,89 @@ void main() {
     });
   });
 
+  group('DocumentExtractor size ceiling (chunks)', () {
+    test('caps chunks to maxCharsPerSource for oversized single-paragraph pdf text',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      // No blank lines: previously this path wrapped everything in one
+      // giant SourceChunk holding the entire raw content.
+      final longText = 'a' * (DocumentExtractor.maxCharsPerSource + 5000);
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: longText,
+        sourceType: SourceType.pdf,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.truncated, isTrue);
+      expect(result.text.length, DocumentExtractor.maxCharsPerSource);
+      expect(result.chunks.length, greaterThan(1));
+      for (final chunk in result.chunks) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk));
+      }
+      final total =
+          result.chunks.fold<int>(0, (sum, c) => sum + c.text.length);
+      expect(total,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      // The persisted JSON payload respects the same ceiling.
+      final persisted = SourceChunk.parse(result.chunksToJson());
+      expect(
+          persisted.fold<int>(0, (sum, c) => sum + c.text.length),
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+    });
+
+    test('packs oversized multi-paragraph pdf text into per-chunk pieces',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final paragraph = 'w' * 2000;
+      final longText = List.filled(150, paragraph).join('\n\n');
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: longText,
+        sourceType: SourceType.pdf,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.truncated, isTrue);
+      expect(result.text.length, DocumentExtractor.maxCharsPerSource);
+      expect(result.chunks.length, greaterThan(1));
+      for (final chunk in result.chunks) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk));
+      }
+      final total =
+          result.chunks.fold<int>(0, (sum, c) => sum + c.text.length);
+      expect(total,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+    });
+
+    test('keeps the single-chunk shape for short pdf text', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'Plain pdf text content here.',
+        sourceType: SourceType.pdf,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.truncated, isFalse);
+      expect(result.chunks.length, 1);
+      expect(result.chunks.single.text, 'Plain pdf text content here.');
+    });
+  });
+
   group('DocumentExtractor chapter heading detection', () {
     test('detects chapter heading with title in PDF text', () async {
       final extractor = buildExtractor(
@@ -421,6 +505,27 @@ void main() {
 
       expect(text, contains('Some content here'));
       expect(text, isNot(contains('window.x')));
+    });
+
+    test('stripHtmlToText keeps short lines (#688)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>Intro</h1><p>Short.</p></body></html>',
+      );
+
+      expect(text, contains('Intro'));
+      expect(text, contains('Short.'));
+    });
+
+    test('stripHtmlToText keeps short headings, list items and cells (#688)',
+        () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h2>Setup</h2><ul><li>Yes</li></ul>'
+        '<table><tr><td>42</td></tr></table></body></html>',
+      );
+
+      expect(text, contains('Setup'));
+      expect(text, contains('Yes'));
+      expect(text, contains('42'));
     });
 
     test('extractPageMetadata parses head metadata', () {
@@ -947,6 +1052,128 @@ void main() {
     });
   });
 
+  group('DocumentExtractor DOCX walker/tab-br/truncation (#689, #690, #691)',
+      () {
+    Future<String> extractDocx(String bodyXml) async {
+      final documentXml = '<w:document xmlns:w="w" xmlns:r="r">'
+          '<w:body>$bodyXml</w:body></w:document>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          utf8.encode(documentXml).length,
+          utf8.encode(documentXml),
+        ));
+      final dir = await Directory.systemTemp.createTemp('sk_docx_689');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/test.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts paragraph inside w:sdt/w:sdtContent (#689)', () async {
+      final text = await extractDocx(
+        '<w:sdt><w:sdtContent>'
+        '<w:p><w:r><w:t>ControlText</w:t></w:r></w:p>'
+        '</w:sdtContent></w:sdt>',
+      );
+
+      expect(text, contains('ControlText'));
+      expect('ControlText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('extracts paragraphs inside w:ins and w:smartTag (#689)', () async {
+      final text = await extractDocx(
+        '<w:ins><w:p><w:r><w:t>InsertedText</w:t></w:r></w:p></w:ins>'
+        '<w:smartTag><w:p><w:r><w:t>TaggedText</w:t></w:r></w:p></w:smartTag>',
+      );
+
+      expect(text, contains('InsertedText'));
+      expect(text, contains('TaggedText'));
+    });
+
+    test('does not duplicate table-cell paragraphs (#689)', () async {
+      final text = await extractDocx(
+        '<w:tbl><w:tr><w:tc>'
+        '<w:p><w:r><w:t>CellText</w:t></w:r></w:p>'
+        '</w:tc></w:tr></w:tbl>',
+      );
+
+      expect('CellText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('preserves w:tab between runs (#690)', () async {
+      final text = await extractDocx(
+        '<w:p><w:r><w:t>Name</w:t><w:tab/><w:t>Age</w:t></w:r></w:p>',
+      );
+
+      expect(text, contains('Name\tAge'));
+    });
+
+    test('preserves w:br/w:cr and w:noBreakHyphen (#690)', () async {
+      final text = await extractDocx(
+        '<w:p><w:r><w:t>Line1</w:t><w:br/><w:t>Line2</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>First</w:t><w:cr/><w:t>Second</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>well</w:t><w:noBreakHyphen/><w:t>known</w:t></w:r></w:p>',
+      );
+
+      expect(text, contains('Line1\nLine2'));
+      expect(text, contains('First\nSecond'));
+      expect(text, contains('well-known'));
+    });
+
+    test('truncated PDF keeps original page count (#691)', () async {
+      final pdfResult = PdfExtractionResult(
+        text: 'a' * (DocumentExtractor.maxCharsPerSource + 100),
+        extractionMethod: 'pdf_parsed',
+        pageCount: 42,
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(pdfResult),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_691');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+
+        expect(result.isError, isFalse);
+        expect(result.truncated, isTrue);
+        expect(result.pageCount, 42);
+        expect(result.pageCount, isNot(result.chunks.length));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   group('DocumentExtractor office figure extraction', () {
     test('extracts DOCX embedded image as figure and strips [img:] placeholders', () async {
       final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
@@ -1100,6 +1327,87 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+  });
+
+  group('DocumentExtractor ODT text completeness (#686, #687)', () {
+    Future<String> extractOdt(String officeBodyXml) async {
+      final contentXml =
+          '<office:document-content xmlns:office="urn:o" '
+          'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+          '<office:text>$officeBodyXml</office:text>'
+          '</office:document-content>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'content.xml',
+          utf8.encode(contentXml).length,
+          utf8.encode(contentXml),
+        ));
+      final dir = await Directory.systemTemp.createTemp('sk_odt');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/doc.odt';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.isError, isFalse);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('keeps bare text around a span (#686)', () async {
+      final text = await extractOdt(
+        '<text:p>Hello <text:span>world</text:span></text:p>',
+      );
+
+      expect(text, contains('Hello world'));
+    });
+
+    test('keeps hyperlink text and surrounding bare text (#686)', () async {
+      final text = await extractOdt(
+        '<text:p>See <text:a xlink:href="https://example.com">the docs</text:a>'
+        ' now</text:p>',
+      );
+
+      expect(text, contains('See the docs now'));
+    });
+
+    test('extracts plain-text table cells (#686)', () async {
+      final text = await extractOdt(
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell><text:p>Physics</text:p></table:table-cell>'
+        '<table:table-cell><text:p>42</text:p></table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect(text, contains('Physics'));
+      expect(text, contains('42'));
+    });
+
+    test('one-cell table text appears exactly once (#687)', () async {
+      final text = await extractOdt(
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell><text:p><text:span>Alpha</text:span></text:p>'
+        '</table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect('Alpha'.allMatches(text).length, 1, reason: text);
     });
   });
 }

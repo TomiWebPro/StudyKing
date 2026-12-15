@@ -282,7 +282,7 @@ class SlideDeckGenerator {
       for (final item in slidesList) {
         try {
           final map = item as Map<String, dynamic>;
-          final typeStr = map['slideType'] as String? ?? 'concept';
+          final typeStr = map['slideType']?.toString() ?? 'concept';
           final slideType = SlideType.values.firstWhere(
             (s) => s.name == typeStr,
             orElse: () => SlideType.concept,
@@ -299,13 +299,13 @@ class SlideDeckGenerator {
             subjectId: '',
             lessonId: '',
             type: blockType,
-            content: map['content'] as String? ?? '',
+            content: map['content']?.toString() ?? '',
             order: order++,
-            answerKey: map['answerKey'] as String? ?? '',
+            answerKey: _coerceAnswerKey(map['answerKey']),
             chapterTitle: chapterTitle,
-            sectionTitle: map['sectionTitle'] as String?,
+            sectionTitle: map['sectionTitle']?.toString(),
             chapterOrder: chapterIndex,
-            sectionOrder: map['sectionOrder'] as int?,
+            sectionOrder: _coerceSectionOrder(map['sectionOrder']),
             slideType: slideType,
           );
           blocks.add(block);
@@ -319,6 +319,24 @@ class SlideDeckGenerator {
       _logger.w('Failed to parse slide deck response', e);
       return _parseSlidesFromText(llmResponse, chapterIndex, chapterTitle);
     }
+  }
+
+  // LLM JSON field types vary (1.0 vs 1, ["A","B"] vs "A||B"); coerce so
+  // one badly typed field does not drop the whole slide (#709).
+  static String _coerceAnswerKey(dynamic value) {
+    if (value == null) return '';
+    if (value is List) {
+      return value.map((e) => e?.toString() ?? '').join('||');
+    }
+    return value.toString();
+  }
+
+  static int? _coerceSectionOrder(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) {
+      return int.tryParse(value) ?? double.tryParse(value)?.toInt();
+    }
+    return null;
   }
 
   List<LessonBlock> _parseSlidesFromText(
@@ -438,12 +456,14 @@ class SlideDeckGenerator {
     for (var i = 0; i < chapters.length; i++) {
       final chapter = chapters[i];
       tocContent.writeln('Chapter ${i + 1}: ${chapter.title}');
+      final seenSectionLabels = <String>{};
       for (final block in chapter.blocks) {
         if (block.slideType == SlideType.title ||
             block.slideType == SlideType.concept ||
             block.slideType == SlideType.definition) {
           final sectionLabel = block.sectionTitle ?? '';
-          if (sectionLabel.isNotEmpty) {
+          if (sectionLabel.isNotEmpty &&
+              seenSectionLabels.add(sectionLabel)) {
             tocContent.writeln('  - $sectionLabel');
           }
         }

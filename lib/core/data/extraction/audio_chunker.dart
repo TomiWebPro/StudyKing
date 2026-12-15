@@ -329,12 +329,27 @@ class AudioChunker {
 
     final chunkSize = (targetSeconds * byteRate);
     final alignedChunk = chunkSize - (chunkSize % blockAlign);
+    // A corrupt header (e.g. byteRate=1, blockAlign=65535) can align down to
+    // a zero-size chunk; looping on it would never advance `offset`.
+    if (alignedChunk <= 0) {
+      return AudioChunkResult(
+        errorMessage: 'WAV fmt chunk has invalid byte rate or block align '
+            '(chunk size aligns to zero).',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
 
     final chunks = <AudioChunk>[];
     var offset = dataOffset;
     while (offset < dataOffset + dataSize) {
       var end = offset + alignedChunk;
       if (end > dataOffset + dataSize) end = dataOffset + dataSize;
+      if (end <= offset) {
+        return AudioChunkResult(
+          errorMessage: 'WAV chunking made no progress (zero-size chunk).',
+          estimatedDurationSeconds: _estimateDurationFromSize(b),
+        );
+      }
       final slice = _slice(b, offset, end);
       final dur = slice.length / byteRate;
       chunks.add(AudioChunk(_buildWav(fmtBytes, slice), dur));
@@ -352,7 +367,9 @@ class AudioChunker {
   static Uint8List _buildWav(Uint8List fmtBytes, Uint8List dataSlice) {
     // RIFF header: 'RIFF' + size + 'WAVE' + 'fmt ' + size + fmt + 'data' + size + data
     final dataLen = dataSlice.length;
-    final riffSize = 4 + fmtBytes.length + 4 + dataLen; // WAVE + fmtchunk + datachunk
+    // RIFF size = total file length - 8: WAVE(4) + fmt header(8) + fmt +
+    // data header(8) + data, i.e. 20 + fmt + data.
+    final riffSize = 20 + fmtBytes.length + dataLen;
     final out = BytesBuilder()
       ..add(_ascii('RIFF'))
       ..add(_packLe(riffSize, 4))

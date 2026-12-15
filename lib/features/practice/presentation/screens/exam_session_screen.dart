@@ -50,6 +50,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   ExamConfig? _config;
   List<Question> _questions = [];
+  List<Question> _pool = [];
   int _currentIndex = 0;
   String? _currentAnswer;
   bool _isSubmitted = false;
@@ -119,16 +120,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
         _totalAvailableQuestions = result.data!.length;
-        _config = ExamConfig(
-          durationMinutes: _durationMinutes,
-          questionCount: _questionCount,
-          subjectId: widget.subjectId,
-          easyCount: _easyCount > 0 ? _easyCount : null,
-          mediumCount: _mediumCount > 0 ? _mediumCount : null,
-          hardCount: _hardCount > 0 ? _hardCount : null,
-        );
+        _pool = result.data!;
+        _config = _buildConfig();
         final selected = _examService.selectQuestions(
-          pool: result.data!,
+          pool: _pool,
           config: _config!,
         );
         setState(() {
@@ -138,6 +133,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         });
       } else {
         _totalAvailableQuestions = 0;
+        _pool = [];
         setState(() {
           _isLoadingConfig = false;
           _isReloadingQuestions = false;
@@ -148,6 +144,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _logger.w('Failed to load exam questions', e);
       if (!mounted) return;
       _totalAvailableQuestions = 0;
+      _pool = [];
       setState(() {
         _isLoadingConfig = false;
         _isReloadingQuestions = false;
@@ -198,8 +195,28 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
   }
 
+  /// Builds the exam config from the current field values so duration,
+  /// question-count and difficulty choices made on the config screen reach
+  /// the timer, the question selection and the persisted result. Called both
+  /// when the pool loads (initial selection) and when the exam starts
+  /// (authoritative snapshot) so later field edits are never ignored.
+  ExamConfig _buildConfig() => ExamConfig(
+        durationMinutes: _durationMinutes,
+        questionCount: _questionCount,
+        subjectId: widget.subjectId,
+        easyCount: _easyCount > 0 ? _easyCount : null,
+        mediumCount: _mediumCount > 0 ? _mediumCount : null,
+        hardCount: _hardCount > 0 ? _hardCount : null,
+      );
+
   void _startExam() {
-    if (_config == null || _questions.isEmpty) return;
+    if (_pool.isEmpty) return;
+    // Rebuild from the live fields: duration chips and difficulty sliders
+    // only mutate the fields, so reusing the load-time snapshot would run
+    // the exam with stale duration/questions.
+    _config = _buildConfig();
+    _questions = _examService.selectQuestions(pool: _pool, config: _config!);
+    if (_questions.isEmpty) return;
     _examService.startExam(_config!);
     setState(() {
       _isExamActive = true;
@@ -234,23 +251,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   Future<void> _submitAnswer() async {
     if (_currentAnswer == null || _questions.isEmpty || _isSubmitting) return;
-    // The submit button stays enabled until the awaited mastery write
+    // The submit button stays disabled until the awaited mastery write
     // completes, so guard the async window: a fast second tap must not
     // append the result and record the attempt a second time.
     _isSubmitting = true;
     final question = _questions[_currentIndex];
     final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _computeTimeSpent();
+    final userAnswer = _currentAnswer!;
 
-    _results.add(ExamQuestionResult(
-      question: question,
-      userAnswer: _currentAnswer,
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      wasSkipped: false,
-    ));
-
-    await _masteryRecorder.recordAttempt(
+    final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
       questionId: question.id,
       subjectId: question.subjectId,
@@ -258,7 +268,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       confidence: _currentConfidence,
-      userAnswer: _currentAnswer!,
+      userAnswer: userAnswer,
     );
 
     // The mastery write performs several sequential repository
@@ -266,6 +276,25 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     // navigation) while it is in flight. Guard the post-await
     // UI mutation like the other async paths do.
     if (!mounted) return;
+
+    if (recordResult.isFailure) {
+      // The attempt was never persisted: do not record the result, do
+      // not show feedback, and re-enable Submit so the student can retry.
+      _logger.w('Failed to record mastery attempt', recordResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      setState(() => _isSubmitting = false);
+      return;
+    }
+
+    _results.add(ExamQuestionResult(
+      question: question,
+      userAnswer: userAnswer,
+      isCorrect: isCorrect,
+      timeSpentMs: timeSpentMs,
+      wasSkipped: false,
+    ));
 
     setState(() {
       _isSubmitted = true;

@@ -108,9 +108,11 @@ class TranscriptionPipeline {
         final chunkResult =
             await _transcribeFileChunked(filePath, fileSizeBytes);
         if (chunkResult.text.isNotEmpty) return chunkResult;
-        // Unsupported format is a specific, actionable error — preserve it
-        // rather than masking as a generic size-limit failure.
-        if (chunkResult.extractionMethod == 'asr_unsupported_format') {
+        // Unsupported format / failed chunks are specific, actionable
+        // errors — preserve them rather than masking as a generic
+        // size-limit failure.
+        if (chunkResult.extractionMethod == 'asr_unsupported_format' ||
+            chunkResult.isError) {
           return chunkResult;
         }
         // Over-sized and chunking could not recover (all chunks empty): fail
@@ -218,6 +220,8 @@ class TranscriptionPipeline {
       final segments = <TranscriptionSegment>[];
       var totalOffset = 0.0;
       var index = 0;
+      var failedChunks = 0;
+      final failureMessages = <String>[];
       for (final chunk in chunkResult.chunks) {
         final chunkPath = '${chunkDir.path}/${baseName}_chunk_$index$ext';
         final chunkFile = File(chunkPath);
@@ -225,7 +229,16 @@ class TranscriptionPipeline {
         chunkPaths.add(chunkPath);
 
         final asrResult = await _asrEngine!.transcribeFile(filePath: chunkPath);
-        if (asrResult.text.isNotEmpty) {
+        if (asrResult.isError) {
+          // An error (e.g. Whisper HTTP 429) is not silence: count it so the
+          // final result is flagged instead of reported as clean success,
+          // while keeping other chunks' segments.
+          failedChunks++;
+          failureMessages.add(asrResult.errorMessage ?? 'unknown ASR error');
+          _logger.w(
+            'Pipeline: ASR chunk $index failed: ${asrResult.errorMessage}',
+          );
+        } else if (asrResult.text.isNotEmpty) {
           if (asrResult.segments != null) {
             for (final seg in asrResult.segments!) {
               segments.add(TranscriptionSegment(
@@ -253,6 +266,15 @@ class TranscriptionPipeline {
       }
 
       if (segments.isEmpty) {
+        if (failedChunks > 0) {
+          return TranscriptionResult(
+            text: '',
+            extractionMethod: 'chunked_asr_failed',
+            errorMessage:
+                'ASR failed for all ${chunkResult.chunks.length} chunk(s): '
+                '${failureMessages.join('; ')}',
+          );
+        }
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'chunked_asr_empty',
@@ -269,15 +291,21 @@ class TranscriptionPipeline {
       return TranscriptionResult(
         text: fullText,
         durationSeconds: totalOffset.toInt(),
-        extractionMethod: 'chunked_asr',
+        extractionMethod:
+            failedChunks > 0 ? 'chunked_asr_partial' : 'chunked_asr',
+        errorMessage: failedChunks > 0
+            ? '$failedChunks of ${chunkResult.chunks.length} chunk(s) '
+                'failed ASR transcription: ${failureMessages.join('; ')}'
+            : null,
         confidence: avgConfidence,
         segments: segments,
       );
     } catch (e, st) {
       _logger.w('Pipeline: chunked ASR failed', e, st);
-      return const TranscriptionResult(
+      return TranscriptionResult(
         text: '',
         extractionMethod: 'chunked_asr_failed',
+        errorMessage: 'Chunked ASR transcription failed: $e',
       );
     } finally {
       for (final chunkPath in chunkPaths) {
@@ -310,7 +338,8 @@ class TranscriptionPipeline {
             final chunkResult =
                 await _transcribeFileChunked(downloadedPath, fileSizeBytes);
             if (chunkResult.text.isNotEmpty) return chunkResult;
-            if (chunkResult.extractionMethod == 'asr_unsupported_format') {
+            if (chunkResult.extractionMethod == 'asr_unsupported_format' ||
+                chunkResult.isError) {
               return chunkResult;
             }
             return _largeFileFailure(fileSizeBytes);
@@ -341,11 +370,26 @@ class TranscriptionPipeline {
     );
   }
 
+  /// Streams the audio at [url] to a temp file, aborting as soon as the
+  /// accumulated bytes exceed [maxFileSizeBytes]. Returns `null` when the
+  /// download fails or the ceiling is breached, so an oversized payload is
+  /// rejected before/while downloading — never buffered fully in memory and
+  /// only then compared. Mirrors the bounded pattern in
+  /// `WebScraper.fetchPageContent`.
   Future<String?> _downloadToTempFile(String url) async {
+    File? file;
     try {
-      final response = await _httpClient.get(Uri.parse(url));
+      final request = http.Request('GET', Uri.parse(url));
+      final response = await _httpClient.send(request);
       if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
         _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
+        return null;
+      }
+      if ((response.contentLength ?? 0) > maxFileSizeBytes) {
+        await response.stream.listen(null).cancel();
+        _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
+            'ceiling (content-length); aborting before buffering $url');
         return null;
       }
 
@@ -353,15 +397,39 @@ class TranscriptionPipeline {
       final ext = _extensionFromContentType(contentType, url);
 
       final tempDir = Directory.systemTemp;
-      final fileName = 'downloaded_audio_$ext';
+      final fileName =
+          'downloaded_audio_${DateTime.now().millisecondsSinceEpoch}$ext';
       final filePath = '${tempDir.path}/$fileName';
-      final file = File(filePath);
-      await file.writeAsBytes(response.bodyBytes);
+      file = File(filePath);
+      final sink = file.openWrite();
+      try {
+        var total = 0;
+        await for (final chunk in response.stream) {
+          total += chunk.length;
+          if (total > maxFileSizeBytes) {
+            _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
+                'ceiling while streaming; aborting $url');
+            await sink.close();
+            file = null;
+            await File(filePath).delete();
+            return null;
+          }
+          sink.add(chunk);
+        }
+        await sink.close();
+      } catch (e) {
+        await sink.close();
+        rethrow;
+      }
 
-      _logger.d('Pipeline: downloaded URL to $filePath (${response.bodyBytes.length} bytes)');
+      _logger.d('Pipeline: downloaded URL to $filePath');
+      file = null;
       return filePath;
     } catch (e) {
       _logger.w('Pipeline: failed to download URL', e);
+      if (file != null && file.existsSync()) {
+        await file.delete();
+      }
       return null;
     }
   }

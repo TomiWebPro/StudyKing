@@ -634,6 +634,41 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.feedback));
       });
 
+      test('marks the recorded exercise unevaluable on evaluator failure',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        exerciseEvaluator.shouldReturnFailure = true;
+
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+        expect(manager.evaluatedExercises.last.result.score, equals(0.5));
+      });
+
+      test('marks the recorded exercise unevaluable on evaluator throw',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        exerciseEvaluator.shouldThrow = true;
+
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+      });
+
+      test('marks graded exercises evaluable', () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isTrue);
+      });
+
       test('preserves exercise count after evaluator error during exercise', () async {
         await manager.sendMessage('Hello').toList();
         manager.phase = ConversationPhase.exercise;
@@ -776,6 +811,54 @@ void main() {
 
         expect(manager.capturedExerciseQuestion,
             equals('Solve: what is 2 + 2?'));
+      });
+
+      test('evaluates two consecutive answers in one exercise block',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+
+        await manager.sendMessage('wrong').toList();
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        expect(manager.consecutiveIncorrectCount, equals(1));
+
+        // Still in the exercise block (pending question not yet cleared):
+        // this second answer must be evaluated, not treated as plain chat.
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises.first.studentAnswer,
+            equals('wrong'));
+        expect(manager.evaluatedExercises.last.studentAnswer,
+            equals('correct'));
+        expect(exerciseEvaluator.recordedQuestions, hasLength(2));
+        expect(manager.consecutiveIncorrectCount, equals(0));
+      });
+
+      test('continue signal clears the pending question without evaluating',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('correct').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        await manager.sendMessage('next').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.capturedExerciseQuestion, equals(''));
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
+      test('confusion signal is not evaluated as an exercise answer',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('correct').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        await manager.sendMessage("I don't get it").toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
       });
     });
 

@@ -548,6 +548,49 @@ void main() {
         expect(toc.blocks.first.content, contains('Chapter 1: Ch1'));
         expect(toc.blocks.first.content, contains('Chapter 2: Ch2'));
       });
+
+      test('deduplicates repeated section labels in table of contents (#710)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'Ch1', 'sections': [], 'startIndex': 0, 'endIndex': 50},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': 'A', 'sectionTitle': 'Overview', 'sectionOrder': 0},
+              {'slideType': 'concept', 'content': 'B', 'sectionTitle': 'Overview', 'sectionOrder': 1},
+              {'slideType': 'definition', 'content': 'C', 'sectionTitle': 'Overview', 'sectionOrder': 2},
+              {'slideType': 'concept', 'content': 'D', 'sectionTitle': 'Details', 'sectionOrder': 3},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+        expect(result.isSuccess, isTrue);
+        final toc = result.data!.first;
+        final lines = toc.blocks.first.content.split('\n');
+        expect(lines.where((l) => l == '  - Overview').length, 1);
+        expect(lines.where((l) => l == '  - Details').length, 1);
+      });
     });
 
     group('_parseSlideResponse', () {
@@ -592,6 +635,70 @@ void main() {
         expect(chapter.blocks[0].content, 'Concept 1');
         expect(chapter.blocks[1].content, 'Concept 2');
         expect(chapter.blocks[0].sectionTitle, 'Sec1');
+      });
+
+      test('coerces badly typed slide fields instead of dropping slides (#709)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'Ch1', 'sections': [], 'startIndex': 0, 'endIndex': 50},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': 'X', 'sectionOrder': 1.0},
+              {
+                'slideType': 'quiz',
+                'content': 'Q',
+                'answerKey': ['A', 'B'],
+                'sectionOrder': 2,
+              },
+              {
+                'slideType': 42,
+                'content': 123,
+                'sectionTitle': 7,
+                'sectionOrder': '3',
+              },
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+        expect(result.isSuccess, isTrue);
+        final chapter = result.data!.firstWhere((l) => l.title == 'Ch1');
+        expect(chapter.blocks.length, 3);
+        expect(chapter.blocks[0].content, 'X');
+        expect(chapter.blocks[0].sectionOrder, 1);
+        expect(chapter.blocks[1].content, 'Q');
+        expect(chapter.blocks[1].sectionOrder, 2);
+        expect(chapter.blocks[1].answerKey, 'A||B');
+        expect(chapter.blocks[2].slideType, SlideType.concept);
+        expect(chapter.blocks[2].content, '123');
+        expect(chapter.blocks[2].sectionTitle, '7');
+        expect(chapter.blocks[2].sectionOrder, 3);
+        expect(
+          chapter.blocks.any((b) => b.content.contains('Content for')),
+          isFalse,
+          reason: 'real slides must not fall back to placeholders',
+        );
       });
 
       test('handles wrapped JSON with slides key', () async {
