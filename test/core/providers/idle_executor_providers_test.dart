@@ -208,5 +208,36 @@ void main() {
       expect(executor.isMonitoring, isFalse,
           reason: 'the provider owns the polling timer lifecycle');
     });
+
+    test('budget edits keep the same executor instance and take effect in place',
+        () async {
+      final container = await _readyContainer(PrepBudget.defaults);
+      addTearDown(container.dispose);
+
+      final first = container.read(idleExecutorProvider);
+      await first.initComplete;
+
+      // Edit a prep-budget setting: previously this rebuilt the executor via
+      // prepBudgetServiceProvider, disposing the running queue mid-flight
+      // so the fresh executor could re-run the in-flight task (issue #574).
+      final hour = DateTime.now().hour;
+      await container
+          .read(prepBudgetSettingsProvider.notifier)
+          .setQuietHours(startHour: hour, endHour: (hour + 1) % 24);
+      await _drainBudgetLoad();
+
+      final second = container.read(idleExecutorProvider);
+      expect(identical(first, second), isTrue,
+          reason: 'budget edits must not rebuild the shared executor');
+
+      // The edit takes effect without a rebuild: new prep defers.
+      second.removeTasksWhere((_) => true);
+      await second.enqueue('nightly pdf parse', () async {});
+      expect(
+        second.queuedTasks.single.deferredReason,
+        PrepDeferralReason.quietHours,
+        reason: 'the live executor must use the edited quiet-hours window',
+      );
+    });
   });
 }

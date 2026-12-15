@@ -48,6 +48,12 @@ final studentIdProvider = FutureProvider<String>((ref) async {
   return service.getStudentId().data ?? '';
 });
 
+/// Synchronous view of the student id. Returns `''` until
+/// [studentIdProvider]'s future resolves (e.g. on the very first read
+/// after a fresh launch), so async callbacks must not trust a single
+/// synchronous read: read this first and, when empty, await
+/// `ref.read(studentIdProvider.future)` (#765). Synchronous `watch`
+/// consumers rebuild automatically once the future resolves.
 final studentIdValueProvider = Provider<String>((ref) {
   return ref.watch(studentIdProvider).valueOrNull ?? '';
 });

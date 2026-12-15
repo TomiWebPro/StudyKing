@@ -6,7 +6,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart' show topicRepositoryProvider;
-import 'planner_providers.dart' show plannerServiceProvider;
+import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 
 final _logger = const Logger('SyllabusProviders');
 
@@ -26,6 +26,7 @@ class SyllabusProgressData {
 
 final syllabusProgressProvider =
     FutureProvider.family<SyllabusProgressData, String>((ref, studentId) async {
+  ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   try {
     final planResult = await service.loadExistingPlan();
@@ -117,6 +118,7 @@ class SyllabusProgressScope {
 final syllabusProgressForCardsProvider =
     FutureProvider.family<Map<String, SyllabusProgressScope>, String>(
         (ref, studentId) async {
+  ref.watch(activePlanIdProvider);
   try {
     final plannerService = ref.watch(plannerServiceProvider);
     final masteryService = ref.watch(masteryGraphServiceProvider);

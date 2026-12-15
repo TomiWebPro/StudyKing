@@ -22,12 +22,14 @@ class EngagementNudgeModelAdapter extends TypeAdapter<EngagementNudgeModel> {
       wasActedUpon: fields[7] as bool? ?? false,
       actedUponAt: fields[8] as DateTime?,
       hoursStudied: fields[9] as double?,
+      // Absent in records written before field 10 existed.
+      dayCount: fields[10] as int?,
     );
   }
 
   @override
   void write(BinaryWriter writer, EngagementNudgeModel obj) {
-    writer.writeByte(10);
+    writer.writeByte(11);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -48,5 +50,7 @@ class EngagementNudgeModelAdapter extends TypeAdapter<EngagementNudgeModel> {
     writer.write(obj.actedUponAt);
     writer.writeByte(9);
     writer.write(obj.hoursStudied);
+    writer.writeByte(10);
+    writer.write(obj.dayCount);
   }
 }

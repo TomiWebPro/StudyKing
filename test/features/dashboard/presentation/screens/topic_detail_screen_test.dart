@@ -188,11 +188,35 @@ Widget _buildTestApp(
   );
 }
 
+class _CountingScorer extends ReadinessScorer {
+  _CountingScorer() : super(masteryService: null, studentIdService: null);
+
+  int calls = 0;
+  Completer<void>? gate;
+
+  @override
+  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+    calls++;
+    if (gate != null) await gate!.future;
+    return questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  }
+}
+
+class _ThrowingScorer extends ReadinessScorer {
+  _ThrowingScorer() : super(masteryService: null, studentIdService: null);
+
+  @override
+  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+    throw Exception('scorer boom');
+  }
+}
+
 Widget _buildTestAppWithRoutes(
   Widget screen, {
   MasteryGraphService? masteryService,
   TestNavigatorObserver? navigatorObserver,
   QuestionRepository? questionRepository,
+  ReadinessScorer? readinessScorer,
 }) {
   return ProviderScope(
     overrides: [
@@ -212,7 +236,8 @@ Widget _buildTestAppWithRoutes(
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? _FakeQuestionRepo(),
       ),
-      readinessScorerProvider.overrideWithValue(_FakeReadinessScorer()),
+      readinessScorerProvider
+          .overrideWithValue(readinessScorer ?? _FakeReadinessScorer()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -632,6 +657,85 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('No topic data yet'), findsOneWidget);
+    });
+
+    // #973: double-submit guard + error handling on the practice launcher.
+    testWidgets('double tap starts at most one practice session',
+        (tester) async {
+      final service = _FakeMasteryGraphService(allMastery: [
+        _state(topicId: 'topic-1'),
+      ]);
+      final observer = TestNavigatorObserver();
+      final scorer = _CountingScorer()..gate = Completer<void>();
+
+      await tester.pumpWidget(_buildTestAppWithRoutes(
+        const TopicDetailScreen(topicId: 'topic-1', studentId: 'student-1'),
+        masteryService: service,
+        navigatorObserver: observer,
+        questionRepository: _FakeQuestionRepoWithQuestions(),
+        readinessScorer: scorer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice this topic'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // While the first launch is in flight both buttons are disabled.
+      final bodyButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Practice this topic'),
+      );
+      expect(bodyButton.onPressed, isNull);
+      final appBarButton =
+          tester.widget<IconButton>(find.byType(IconButton));
+      expect(appBarButton.onPressed, isNull);
+
+      // Further taps (body + app bar) must not start another launch.
+      await tester.tap(find.text('Practice this topic'));
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      scorer.gate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(scorer.calls, 1);
+      final practicePushes = observer.pushedRoutes
+          .where((r) => r.settings.name == AppRoutes.practiceSession)
+          .length;
+      expect(practicePushes, 1);
+    });
+
+    testWidgets('launcher failure shows an error snackbar, no navigation',
+        (tester) async {
+      final service = _FakeMasteryGraphService(allMastery: [
+        _state(topicId: 'topic-1'),
+      ]);
+      final observer = TestNavigatorObserver();
+
+      await tester.pumpWidget(_buildTestAppWithRoutes(
+        const TopicDetailScreen(topicId: 'topic-1', studentId: 'student-1'),
+        masteryService: service,
+        navigatorObserver: observer,
+        questionRepository: _FakeQuestionRepoWithQuestions(),
+        readinessScorer: _ThrowingScorer(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice this topic'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Failed to start practice session'), findsOneWidget);
+      expect(
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession),
+        isEmpty,
+      );
+
+      // The guard releases so the user can retry.
+      final bodyButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Practice this topic'),
+      );
+      expect(bodyButton.onPressed, isNotNull);
     });
   });
 

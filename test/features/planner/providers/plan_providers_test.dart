@@ -309,5 +309,88 @@ void main() {
         expect(entry.date.minute, 0);
       }
     });
+
+    test('a single >=0.5 record does not complete a low-mean day (#966)',
+        () async {
+      final service = _FakePlannerService();
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 3, 30, 12, 0),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 3, 28, 10, 0),
+            dayNumber: 1,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+          ),
+          DailyPlan(
+            date: DateTime(2026, 3, 29, 10, 0),
+            dayNumber: 2,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+          ),
+          DailyPlan(
+            date: DateTime(2026, 3, 30, 10, 0),
+            dayNumber: 3,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+            isRestDay: true,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 45,
+          totalMinutes: 180,
+          newTopics: 3,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      ));
+      PlanAdherenceModel record(String id, int day, double score) =>
+          PlanAdherenceModel(
+            id: id,
+            studentId: 'test-student',
+            date: DateTime(2026, 3, day, 10, 0),
+            plannedMinutes: 60,
+            actualMinutes: 10,
+            adherenceScore: score,
+          );
+      service.setAdherenceRecords([
+        // Mar 28 mean = (0.9+0.1+0.1+0.1)/4 = 0.30 -> not complete.
+        record('m1', 28, 0.9),
+        record('m2', 28, 0.1),
+        record('m3', 28, 0.1),
+        record('m4', 28, 0.1),
+        // Mar 29 mean = (0.8+0.6)/2 = 0.70 -> complete.
+        record('g1', 29, 0.8),
+        record('g2', 29, 0.6),
+      ]);
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(
+              _FixedClock(DateTime(2026, 3, 30, 12, 0))),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final progress = await container.read(planProgressProvider.future);
+      // Only Mar 29 (mean >= 0.5) and the rest day count as completed.
+      expect(progress.completedDays, 2);
+      expect(progress.totalPlanDays, 3);
+      expect(progress.cumulativeProgress, closeTo(2 / 3, 0.001));
+    });
   });
 }

@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -51,8 +53,24 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
-final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
-  final plannerService = ref.watch(plannerServiceProvider);
+/// Default base URL applied when a provider switch carries no explicit
+/// `baseUrl`. Custom providers have no safe default: an empty string forces
+/// downstream callers (e.g. model listing) to fail closed instead of reusing
+/// the previous endpoint or another provider's host.
+String defaultBaseUrlForProvider(LlmProvider provider) {
+  switch (provider) {
+    case LlmProvider.openRouter:
+      return ApiConfig.openRouterBaseUrlString;
+    case LlmProvider.openAI:
+      return ApiConfig.openAIDefaultUrl;
+    case LlmProvider.ollama:
+      return ApiConfig.ollamaDefaultUrl;
+    case LlmProvider.custom:
+      return '';
+  }
+}
+
+final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerService = ref.watch(plannerServiceProvider);
   final questionRepo = ref.watch(questionRepositoryProvider);
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
   final masteryService = ref.watch(masteryGraphServiceProvider);
@@ -102,12 +120,33 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
         required String subjectId,
         String? topicId,
       }) async {
-        final sid = studentIdService.getStudentId().data ?? '';
-        await masteryService.init();
+        // Surface every failure (#891): substituting empty results turned
+        // mastery/repository errors into a false "no weak areas" success.
+        final sidResult = studentIdService.getStudentId();
+        if (sidResult.isFailure) {
+          return Result.failure(
+            sidResult.error ?? 'Failed to determine student ID',
+          );
+        }
+        final sid = sidResult.data ?? '';
+        if (sid.isEmpty) {
+          return Result.failure('Failed to determine student ID');
+        }
+        final initResult = await masteryService.init();
+        if (initResult.isFailure) {
+          return Result.failure(
+            initResult.error ?? 'Failed to initialise mastery service',
+          );
+        }
         final weakResult = await masteryService.getWeakTopics(
           sid,
           subjectId: subjectId,
         );
+        if (weakResult.isFailure) {
+          return Result.failure(
+            weakResult.error ?? 'Failed to load weak topics',
+          );
+        }
         final weakTopics = weakResult.data ?? [];
 
         if (weakTopics.isEmpty) {
@@ -126,6 +165,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
             (selected.isNotEmpty ? selected : weakTopics).first;
 
         final questionsResult = await questionRepo.getBySubject(subjectId);
+        if (questionsResult.isFailure) {
+          return Result.failure(
+            questionsResult.error ?? 'Failed to load practice questions',
+          );
+        }
         final topicQuestions = (questionsResult.data ?? [])
             .where((q) => q.topicId == target.topicId)
             .toList();
@@ -223,18 +267,29 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
         required String? baseUrl,
         required String? model,
       }) async {
-        if(baseUrl!=null && baseUrl.isNotEmpty && !isAllowedEndpoint(baseUrl,ollama:provider==LlmProvider.ollama)){
+        // Resolve the endpoint for the NEW provider before mutating any
+        // state: a switch without an explicit baseUrl resets to the new
+        // provider's default instead of keeping the previous host, so the
+        // new key is never sent to the previous endpoint.
+        final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
+            ? baseUrl
+            : defaultBaseUrlForProvider(provider);
+        if (effectiveBaseUrl.isNotEmpty &&
+            !isAllowedEndpoint(effectiveBaseUrl,
+                ollama: provider == LlmProvider.ollama)) {
           return Result.failure('Insecure provider endpoint');
         }
-        // Never forward the previous provider's credentials to a new host.
+        // All validation passed: apply the switch atomically so the new key
+        // is only ever paired with the new endpoint.
         ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
         ref.read(llmProviderProvider.notifier).state = provider;
-        if (baseUrl != null && baseUrl.isNotEmpty) {
-          ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
-        }
-        if (model != null && model.isNotEmpty) {
-          ref.read(selectedModelProvider.notifier).state = model;
-        }
+        ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
+        // Always apply the resolved model: keeping the previous provider's
+        // model would send an incompatible model id to the new provider.
+        final effectiveModel = (model != null && model.isNotEmpty)
+            ? model
+            : defaultModelForProvider(provider);
+        ref.read(selectedModelProvider.notifier).state = effectiveModel;
         return Result.success(null);
       },
     ),

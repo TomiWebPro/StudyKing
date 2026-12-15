@@ -1,0 +1,385 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
+
+import '../shared_test_helpers.dart';
+
+final _l10n = AppLocalizationsEn();
+
+class _CapturingQuestionRepository extends FakeQuestionRepository {
+  _CapturingQuestionRepository(super.result);
+
+  final List<Question> created = [];
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    created.add(question);
+    return Result.success(null);
+  }
+}
+
+class _MistakeReviewServiceWithMistakes extends FakeMistakeReviewService {
+  _MistakeReviewServiceWithMistakes(this._mistake);
+
+  final MistakeEntry _mistake;
+
+  @override
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({
+    required String studentId,
+    required String subjectId,
+    DateTime? after,
+  }) async => Result.success([_mistake]);
+}
+
+/// The real orchestrator writes adherence to Hive boxes that are not
+/// open under test, which would stall session completion before the
+/// mistake-review sheet is shown.
+class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
+  int recordCalls = 0;
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    recordCalls++;
+    return Result.success(null);
+  }
+}
+
+class _ControllableVoiceService extends VoiceService {
+  _ControllableVoiceService() : super(platform: TargetPlatform.linux);
+
+  final StreamController<String> _controller =
+      StreamController<String>.broadcast();
+  bool _listening = false;
+  int stopCalls = 0;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  bool get isListening => _listening;
+
+  @override
+  Stream<String> get transcribedText => _controller.stream;
+
+  @override
+  Future<Result<void>> startListening({String? localeName}) async {
+    _listening = true;
+    return Result.success(null);
+  }
+
+  @override
+  Future<void> stopListening() async {
+    stopCalls++;
+    _listening = false;
+  }
+
+  void emit(String text) => _controller.add(text);
+}
+
+Finder _dialogSaveButton() => find.descendant(
+  of: find.byType(AlertDialog),
+  matching: find.widgetWithText(FilledButton, _l10n.save),
+);
+
+Future<void> _openCreateDialog(WidgetTester tester) async {
+  await tester.tap(find.text('Open Session'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip(_l10n.createQuestion));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('mistake review dismissal (#745)', () {
+    testWidgets('scrim dismissal completes the session exactly once', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final sessionRepo = FakeSessionRepository();
+      final q1 = question(
+        id: 'q1',
+        text: 'Only question',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      );
+      final mistakeService = _MistakeReviewServiceWithMistakes(
+        MistakeEntry(question: q1, correctAnswer: 'a'),
+      );
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          orderedQuestionIds: const ['q1'],
+          sessionRepo: sessionRepo,
+          mistakeReviewService: mistakeService,
+          planOrchestrator: _FakePlanOrchestrator(),
+        ),
+      );
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'wrong');
+      await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+
+      await tester.ensureVisible(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MistakeReviewWidget), findsOneWidget);
+      expect(find.text(_l10n.reviewMistakes), findsOneWidget);
+
+      // Dismiss by tapping the scrim above the sheet: no button
+      // callback runs, so completion must come from sheet dismissal.
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_l10n.reviewMistakes), findsNothing);
+      expect(find.text('Open Session'), findsOneWidget);
+      expect(sessionRepo.sessions, hasLength(1));
+    });
+  });
+
+  group('create question answer key (#746)', () {
+    testWidgets(
+      'non-choice question requires a correct answer and can be answered correctly',
+      (tester) async {
+        final repo = _CapturingQuestionRepository(
+          Result.success([
+            question(
+              id: 'q1',
+              text: 'Existing question',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+            ),
+          ]),
+        );
+
+        await tester.pumpWidget(
+          sessionApp(
+            result: Result.success(const []),
+            orderedQuestionIds: const ['q1'],
+            questionRepository: repo,
+          ),
+        );
+        await _openCreateDialog(tester);
+
+        expect(
+          tester.widget<FilledButton>(_dialogSaveButton()).onPressed,
+          isNull,
+        );
+
+        final dialogTextFields = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(dialogTextFields.first, 'Capital of France?');
+        await tester.pump();
+
+        // Switch the type dropdown to a non-choice (typed answer) type.
+        final typeDropdown = find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(DropdownButtonFormField<String>),
+            )
+            .first;
+        await tester.ensureVisible(typeDropdown);
+        await tester.tap(typeDropdown);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.textAnswer).last);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('createQuestionCorrectAnswer')),
+          findsOneWidget,
+        );
+        // Still no answer key: Save stays disabled.
+        expect(
+          tester.widget<FilledButton>(_dialogSaveButton()).onPressed,
+          isNull,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('createQuestionCorrectAnswer')),
+          'Paris',
+        );
+        await tester.pump();
+        expect(
+          tester.widget<FilledButton>(_dialogSaveButton()).onPressed,
+          isNotNull,
+        );
+
+        await tester.tap(_dialogSaveButton());
+        await tester.pumpAndSettle();
+
+        expect(repo.created, hasLength(1));
+        expect(repo.created.single.type, QuestionType.typedAnswer);
+        expect(repo.created.single.markscheme?.correctAnswer, 'Paris');
+
+        // The created question is inserted after the current one and
+        // can now be answered correctly.
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        expect(find.text('Capital of France?'), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField).first, 'Paris');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.correctFeedback), findsWidgets);
+      },
+    );
+
+    testWidgets('single-choice question requires a selected correct option', (
+      tester,
+    ) async {
+      final repo = _CapturingQuestionRepository(
+        Result.success([
+          question(
+            id: 'q1',
+            text: 'Existing question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ]),
+      );
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success(const []),
+          orderedQuestionIds: const ['q1'],
+          questionRepository: repo,
+        ),
+      );
+      await _openCreateDialog(tester);
+
+      final dialogTextFields = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(dialogTextFields.at(0), 'Pick Alpha');
+      await tester.pump();
+      await tester.enterText(dialogTextFields.at(1), 'Alpha');
+      await tester.pump();
+      await tester.enterText(dialogTextFields.at(2), 'Beta');
+      await tester.pump();
+
+      // Text and options are filled but no correct option is marked.
+      expect(
+        tester.widget<FilledButton>(_dialogSaveButton()).onPressed,
+        isNull,
+      );
+
+      final firstRadio = find
+          .descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byWidgetPredicate((w) => w is Radio),
+          )
+          .first;
+      await tester.ensureVisible(firstRadio);
+      await tester.tap(firstRadio);
+      await tester.pump();
+
+      expect(
+        tester.widget<FilledButton>(_dialogSaveButton()).onPressed,
+        isNotNull,
+      );
+
+      await tester.tap(_dialogSaveButton());
+      await tester.pumpAndSettle();
+
+      expect(repo.created, hasLength(1));
+      expect(repo.created.single.options, ['Alpha', 'Beta']);
+      expect(repo.created.single.markscheme?.correctAnswer, 'Alpha');
+    });
+  });
+
+  group('voice capture cancellation (#748)', () {
+    testWidgets(
+      'advancing cancels in-flight voice capture and applies no stale transcript',
+      (tester) async {
+        final voiceService = _ControllableVoiceService();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+          question(
+            id: 'q2',
+            text: 'Second question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          sessionApp(
+            result: Result.success(questions),
+            orderedQuestionIds: const ['q1', 'q2'],
+            voiceService: voiceService,
+          ),
+        );
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+        expect(find.text('First question'), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.mic_none));
+        await tester.pump();
+        expect(voiceService.isListening, isTrue);
+
+        voiceService.emit('stale voice answer');
+        await tester.pump();
+
+        // Skip advances without submitting: capture must be cancelled.
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Second question'), findsOneWidget);
+        expect(voiceService.isListening, isFalse);
+        expect(voiceService.stopCalls, greaterThanOrEqualTo(1));
+
+        // Neither late transcriptions nor the old 15 s timeout may
+        // pre-fill the next question's answer.
+        voiceService.emit('late stale answer');
+        await tester.pump(const Duration(seconds: 16));
+        await tester.pump();
+
+        expect(find.text('stale voice answer'), findsNothing);
+        expect(find.text('late stale answer'), findsNothing);
+        final submit = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, _l10n.submitAnswer),
+        );
+        expect(submit.onPressed, isNull);
+      },
+    );
+  });
+}

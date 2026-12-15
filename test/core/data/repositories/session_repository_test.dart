@@ -137,17 +137,11 @@ class InMemorySessionRepository extends SessionRepository {
     );
   }
 
-  @override
-  Future<Result<int>> getTodayDurationMs() async {
-    if (_failNextOperations) return Result.failure('Simulated failure');
-    final now = _clock.now();
-    final start = DateTime(now.year, now.month, now.day);
-    final end = DateTime(start.year, start.month, start.day + 1);
-    final today = _store.values.where((s) =>
-        !s.startTime.isBefore(start) &&
-        s.startTime.isBefore(end)).toList();
-    return Result.success(today.fold<int>(0, (sum, s) => sum + s.actualDurationMs));
-  }
+  // getTodayDurationMs is intentionally NOT overridden: the real
+  // SessionRepository implementation computes it (interval-clipped to the
+  // clock's calendar day) from getAll(), which this fake serves from _store.
+  // Keeping the fake on the real code path is what lets the regression
+  // tests below exercise running/cross-midnight sessions.
 
   @override
   Future<Result<bool>> hasSchedulingConflict({
@@ -453,6 +447,106 @@ void main() {
         final result = await repo.getTodayDurationMs();
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
+      });
+
+      test('counts a running session up to now even though it persisted 0ms', () async {
+        // Regression (#879): a session still in progress is persisted with
+        // actualDurationMs == 0 until it completes, so summing persisted
+        // durations missed it entirely at the evening overwork check.
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('running', createSession(
+          id: 'running',
+          startTime: DateTime(2024, 6, 15, 16, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.inProgress,
+        ));
+
+        final result = await eveningRepo.getTodayDurationMs();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, const Duration(hours: 5).inMilliseconds);
+      });
+
+      test('splits a session spanning midnight between the two days', () async {
+        // Regression (#879): 23:00-02:00 used to be attributed wholly to
+        // its start day, leaving the spill-over day at 0.
+        Session crossMidnight() => createSession(
+              id: 'cross',
+              startTime: DateTime(2024, 6, 15, 23, 0),
+              endTime: DateTime(2024, 6, 16, 2, 0),
+              actualDurationMs: const Duration(hours: 3).inMilliseconds,
+              completed: true,
+              status: SessionStatus.completed,
+            );
+
+        final beforeMidnightRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 23, 30)),
+        );
+        await beforeMidnightRepo.save('cross', crossMidnight());
+        // 23:00 to midnight is the first day's 1h share of the 3h session.
+        expect(
+          (await beforeMidnightRepo.getTodayDurationMs()).data,
+          const Duration(hours: 1).inMilliseconds,
+        );
+
+        final afterMidnightRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 16, 2, 0)),
+        );
+        await afterMidnightRepo.save('cross', crossMidnight());
+        expect(
+          (await afterMidnightRepo.getTodayDurationMs()).data,
+          const Duration(hours: 2).inMilliseconds,
+        );
+      });
+
+      test('planned lessons that never started do not count', () async {
+        // Regression (#879): a merely booked lesson — earlier today and
+        // missed, or still upcoming tonight — contributes no study time.
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('missed', createSession(
+          id: 'missed',
+          startTime: DateTime(2024, 6, 15, 10, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.planned,
+        ));
+        await eveningRepo.save('upcoming', createSession(
+          id: 'upcoming',
+          startTime: DateTime(2024, 6, 15, 22, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.planned,
+        ));
+
+        final result = await eveningRepo.getTodayDurationMs();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0);
+      });
+
+      test('finished sessions keep their recorded duration, not wall-clock span', () async {
+        // A completed session whose timer excluded paused time: 2h wall
+        // clock, 30min recorded. The recorded duration must win.
+        final repoWithClock = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await repoWithClock.save('paused', createSession(
+          id: 'paused',
+          startTime: DateTime(2024, 6, 15, 10, 0),
+          endTime: DateTime(2024, 6, 15, 12, 0),
+          actualDurationMs: const Duration(minutes: 30).inMilliseconds,
+          completed: true,
+          status: SessionStatus.completed,
+        ));
+
+        final result = await repoWithClock.getTodayDurationMs();
+
+        expect(result.data, const Duration(minutes: 30).inMilliseconds);
       });
     });
 

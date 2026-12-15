@@ -416,6 +416,63 @@ void main() {
       expect(result!.sortOrder, 2);
     });
 
+    testWidgets('save preserves estimated questions, minutes and weights (#715)',
+        (tester) async {
+      TopicDependency? result;
+      final existingDependency = TopicDependency(
+        topicId: 't-a',
+        prerequisites: [],
+        downstreamTopics: ['t-c'],
+        dependencyWeights: const {'t-b': 0.7},
+        estimatedQuestions: 20,
+        estimatedMinutes: 60,
+        masteryThreshold: 0.9,
+        isRequired: true,
+        syllabusWeight: 1.5,
+        sortOrder: 2,
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<TopicDependency>(
+                context: context,
+                builder: (_) => TopicDependencyDialog(
+                  topic: topicA,
+                  allTopics: allTopics,
+                  dependency: existingDependency,
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final geometryTile = find.ancestor(
+        of: find.text('Geometry'),
+        matching: find.byType(CheckboxListTile),
+      );
+      await tester.tap(geometryTile);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.prerequisites, contains('t-b'));
+      expect(result!.estimatedQuestions, 20);
+      expect(result!.estimatedMinutes, 60);
+      expect(result!.dependencyWeights, {'t-b': 0.7});
+      expect(result!.downstreamTopics, contains('t-c'));
+    });
+
     testWidgets('syllabus weight slider interaction changes value',
         (tester) async {
       await tester.pumpWidget(_buildTestApp(
