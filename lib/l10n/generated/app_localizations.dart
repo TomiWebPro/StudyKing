@@ -8984,7 +8984,7 @@ abstract class AppLocalizations {
   /// Label for plan adherence in mentor context
   ///
   /// In en, this message translates to:
-  /// **'Plan adherence: {percent}%'**
+  /// **'Plan adherence: {percent}'**
   String mentorContextPlanAdherence(String percent);
 
   /// Label for low adherence warning in mentor context

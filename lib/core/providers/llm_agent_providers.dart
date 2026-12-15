@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -282,9 +284,12 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
         ref.read(llmProviderProvider.notifier).state = provider;
         ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
-        if (model != null && model.isNotEmpty) {
-          ref.read(selectedModelProvider.notifier).state = model;
-        }
+        // Always apply the resolved model: keeping the previous provider's
+        // model would send an incompatible model id to the new provider.
+        final effectiveModel = (model != null && model.isNotEmpty)
+            ? model
+            : defaultModelForProvider(provider);
+        ref.read(selectedModelProvider.notifier).state = effectiveModel;
         return Result.success(null);
       },
     ),
