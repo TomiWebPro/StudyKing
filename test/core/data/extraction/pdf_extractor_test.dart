@@ -479,6 +479,93 @@ void main() {
       });
     });
 
+    group('indirect /Length (#930)', () {
+      test('extracts the same text as the direct-length PDF', () async {
+        final indirect = await extractor.extractFromBytes(
+          _buildPdfWithIndirectLength(),
+        );
+        final direct = await extractor.extractFromBytes(
+          _buildPdf(['IndirectLengthText']),
+        );
+        expect(indirect.isSuccess, isTrue);
+        final indirectData = indirect.fold((d) => d, (_) => null);
+        final directData = direct.fold((d) => d, (_) => null);
+        expect(indirectData!.text, directData!.text);
+        expect(indirectData.text, contains('IndirectLengthText'));
+      });
+    });
+
+    group('indirect /Contents array (#816)', () {
+      test(
+        'extracts text from streams referenced by an indirect array',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithIndirectContentsArray(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('FirstPart'));
+          expect(data.text, contains('SecondPart'));
+        },
+      );
+
+      test('cyclic /Contents terminates with no_text_found', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectContentsArray(cyclic: true),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+      });
+
+      test('missing /Contents object terminates with no_text_found', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithMissingContents(),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+      });
+    });
+
+    group('CID/Type0 fonts (#817)', () {
+      test('decodes CID text through its /ToUnicode CMap', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithCidText(withToUnicode: true),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloWXY'));
+        expect(data.hasUnmappedCidText, isFalse);
+        expect(data.pages!.single.hasUnmappedCidText, isFalse);
+        expect(data.text, isNot(contains('\u0000')));
+      });
+
+      test(
+        'unmapped CID text fails instead of reporting garbage success',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithCidText(withToUnicode: false),
+          );
+          expect(result.isFailure, isTrue);
+          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        },
+      );
+
+      test(
+        'mixed page keeps real text, drops CID garbage, flags unmapped',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithMixedSimpleAndUnmappedCidText(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('RealText'));
+          expect(data.hasUnmappedCidText, isTrue);
+          expect(data.pages!.single.hasUnmappedCidText, isTrue);
+          expect(data.text, isNot(contains('\u0000')));
+        },
+      );
+    });
+
     group('extractFromFile', () {
       test('returns file_not_found for missing file', () async {
         final result = await extractor.extractFromFile('/nonexistent/file.pdf');
@@ -575,4 +662,126 @@ Uint8List _buildPdfWithoutText() {
   buffer.writeln('0');
   buffer.writeln('%%EOF');
   return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose content stream uses an indirect `/Length 10 0 R`
+/// (#930). Object 10 holds the stream length as a bare integer, so the
+/// old length regex backtracked `10` down to a 1-byte declared length.
+Uint8List _buildPdfWithIndirectLength() {
+  const content = 'BT /F1 12 Tf (IndirectLengthText) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Length 10 0 R >>\nstream\n$content\nendstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    '<< >>',
+    '<< >>',
+    '<< >>',
+    '${content.length}',
+  ]);
+}
+
+/// One-page PDF whose page `/Contents 4 0 R` points at an indirect array
+/// object `[5 0 R 6 0 R]` holding the two content streams (#816). With
+/// [cyclic] the array references itself instead.
+Uint8List _buildPdfWithIndirectContentsArray({bool cyclic = false}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 7 0 R >> >> >>',
+    cyclic ? '[4 0 R]' : '[5 0 R 6 0 R]',
+    _streamBody('', 'BT /F1 12 Tf (FirstPart) Tj ET'.codeUnits),
+    _streamBody('', 'BT /F1 12 Tf (SecondPart) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF whose page references a nonexistent `/Contents` object.
+Uint8List _buildPdfWithMissingContents() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 99 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (NeverSeen) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF drawing CID codes with a Type0 font (#817): codes
+/// 0001..0005 map to H,e,l,l,o via `bfchar` and 0010..0012 to W,X,Y via
+/// `bfrange` in the `/ToUnicode` CMap (object 7, referenced only when
+/// [withToUnicode] is true). Decoded byte-by-byte the codes would read
+/// as NUL-laden garbage.
+Uint8List _buildPdfWithCidText({required bool withToUnicode}) {
+  const content =
+      'BT /F1 24 Tf [<000100020003> 20 <00030005001000110012>] TJ ET';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '/CIDSystemInfo',
+    '<< /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+    '/CMapName /Adobe-Identity-UCS def',
+    '/CMapType 2 def',
+    '1 begincodespacerange',
+    '<0000> <FFFF>',
+    'endcodespacerange',
+    '5 beginbfchar',
+    '<0001> <0048>',
+    '<0002> <0065>',
+    '<0003> <006C>',
+    '<0004> <006C>',
+    '<0005> <006F>',
+    'endbfchar',
+    '1 beginbfrange',
+    '<0010> <0012> <0057>',
+    'endbfrange',
+    'endcmap',
+    'CMapName currentdict /CMap defineredef',
+    'pop',
+    'end',
+    'end',
+  ].join('\n');
+  final fontBody = withToUnicode
+      ? '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+            '/Encoding /Identity-H /DescendantFonts [6 0 R] '
+            '/ToUnicode 7 0 R >>'
+      : '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+            '/Encoding /Identity-H /DescendantFonts [6 0 R] >>';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    fontBody,
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// Page mixing simple-font text with unmapped Type0 CID text (#817): the
+/// simple text must survive, the CID bytes must be dropped (no NULs), and
+/// the result must be flagged.
+Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
+  const content = 'BT /F1 12 Tf (RealText) Tj ET BT /F2 24 Tf <00010002> Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [7 0 R] >>',
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+  ]);
 }

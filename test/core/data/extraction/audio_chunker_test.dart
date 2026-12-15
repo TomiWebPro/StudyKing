@@ -84,6 +84,58 @@ int _le(Uint8List b, int offset, int width) {
 
 double _mp3Duration(int frames) => frames * _kMp3SamplesPerFrame / _kMp3SampleRate;
 
+// ---------------------------------------------------------------------------
+// Canonical ISO 11172-3 / 13818-3 bitrate tables (kbps) for bitrate index
+// 1..14. MPEG-2 and MPEG-2.5 share one set of tables (issue #815).
+// ---------------------------------------------------------------------------
+const _kMpeg1L1 = [
+  32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448
+];
+const _kMpeg1L2 = [
+  32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384
+];
+const _kMpeg1L3 = [
+  32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320
+];
+const _kMpeg2L1 = [
+  32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256
+];
+const _kMpeg2L2 = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+const _kMpeg2L3 = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+/// Builds a synthetic CBR MP3 stream for one (versionBits, layerBits,
+/// bitrateIndex) combination: [frames] zero-payload frames with a valid
+/// header each, sized with the ISO frame-size formula for [kbps] at
+/// [sampleRate] (sample-rate index 0, no padding).
+Uint8List _buildMp3Stream({
+  required int versionBits,
+  required int layerBits,
+  required int bitrateIndex,
+  required int kbps,
+  required int sampleRate,
+  required int frames,
+}) {
+  final int frameSize;
+  if (layerBits == 3) {
+    // Layer I: 384 samples/frame in 4-byte slots.
+    frameSize = ((12 * kbps * 1000) ~/ sampleRate) * 4;
+  } else {
+    final factor = versionBits == 3 ? 144 : 72;
+    frameSize = (factor * kbps * 1000) ~/ sampleRate;
+  }
+  final header = [
+    0xFF,
+    0xE0 | (versionBits << 3) | (layerBits << 1) | 1,
+    bitrateIndex << 4,
+    0x00,
+  ];
+  final bytes = Uint8List(frames * frameSize);
+  for (var f = 0; f < frames; f++) {
+    bytes.setRange(f * frameSize, f * frameSize + 4, header);
+  }
+  return bytes;
+}
+
 void main() {
   group('AudioChunker detection', () {
     test('detects MP3 by leading frame sync', () {
@@ -268,6 +320,172 @@ void main() {
       expect(result.chunks, isEmpty);
       expect(result.errorMessage, isNotNull);
     });
+  });
+
+  group('AudioChunker ISO bitrate tables (#815)', () {
+    test('320 kbps MPEG-1 Layer III stream is detected and chunked', () {
+      // Regression: index 14 (320 kbps) used to fall off the truncated
+      // Layer III table, so every frame was rejected as unsupported.
+      // Frame size = floor(144 * 320000 / 44100) = 1044 bytes.
+      final bytes = _buildMp3Stream(
+        versionBits: 3,
+        layerBits: 1,
+        bitrateIndex: 14,
+        kbps: 320,
+        sampleRate: 44100,
+        frames: 12,
+      );
+      expect(bytes.length, 12 * 1044);
+
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+      expect(result.isSuccess, isTrue,
+          reason: result.errorMessage ?? 'expected success');
+      expect(result.chunks.single.bytes.length, bytes.length);
+      expect(result.estimatedDurationSeconds,
+          closeTo(12 * 1152 / 44100, 0.001));
+    });
+
+    test('192 kbps MPEG-1 Layer III frames are 626 bytes at 44.1 kHz', () {
+      // Regression: index 11 (192 kbps) used to read as 224 kbps, giving a
+      // 731-byte frame size — the scanner skipped frames and reported
+      // roughly half the real duration. Correct size: 626 bytes.
+      final bytes = _buildMp3Stream(
+        versionBits: 3,
+        layerBits: 1,
+        bitrateIndex: 11,
+        kbps: 192,
+        sampleRate: 44100,
+        frames: 12,
+      );
+      expect(bytes.length, 12 * 626);
+
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+      expect(result.isSuccess, isTrue,
+          reason: result.errorMessage ?? 'expected success');
+      expect(result.chunks.single.bytes.length, bytes.length);
+      expect(result.estimatedDurationSeconds,
+          closeTo(12 * 1152 / 44100, 0.001));
+    });
+
+    test('reserved MPEG version bits (01) are rejected', () {
+      // Version bits 01 are reserved in ISO 11172-3/13818-3; MPEG-2 is 10.
+      final bytes = _buildMp3Stream(
+        versionBits: 1,
+        layerBits: 1,
+        bitrateIndex: 9,
+        kbps: 128,
+        sampleRate: 22050,
+        frames: 12,
+      );
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+      expect(result.isSuccess, isFalse);
+    });
+
+    // Every non-zero bitrate index (1..14) for MPEG-1/2/2.5 x Layer I/II/III.
+    // A wrong table entry desyncs the frame scanner: either no frames are
+    // found (success fails) or frames are skipped (duration/length mismatch).
+    final cases =
+        <({String label, int versionBits, int layerBits, List<int> table, int sampleRate, int samples})>[
+      (
+        label: 'MPEG-1 Layer I',
+        versionBits: 3,
+        layerBits: 3,
+        table: _kMpeg1L1,
+        sampleRate: 44100,
+        samples: 384,
+      ),
+      (
+        label: 'MPEG-1 Layer II',
+        versionBits: 3,
+        layerBits: 2,
+        table: _kMpeg1L2,
+        sampleRate: 44100,
+        samples: 1152,
+      ),
+      (
+        label: 'MPEG-1 Layer III',
+        versionBits: 3,
+        layerBits: 1,
+        table: _kMpeg1L3,
+        sampleRate: 44100,
+        samples: 1152,
+      ),
+      (
+        label: 'MPEG-2 Layer I',
+        versionBits: 2,
+        layerBits: 3,
+        table: _kMpeg2L1,
+        sampleRate: 22050,
+        samples: 384,
+      ),
+      (
+        label: 'MPEG-2 Layer II',
+        versionBits: 2,
+        layerBits: 2,
+        table: _kMpeg2L2,
+        sampleRate: 22050,
+        samples: 1152,
+      ),
+      (
+        label: 'MPEG-2 Layer III',
+        versionBits: 2,
+        layerBits: 1,
+        table: _kMpeg2L3,
+        sampleRate: 22050,
+        samples: 576,
+      ),
+      (
+        label: 'MPEG-2.5 Layer I',
+        versionBits: 0,
+        layerBits: 3,
+        table: _kMpeg2L1,
+        sampleRate: 11025,
+        samples: 384,
+      ),
+      (
+        label: 'MPEG-2.5 Layer II',
+        versionBits: 0,
+        layerBits: 2,
+        table: _kMpeg2L2,
+        sampleRate: 11025,
+        samples: 1152,
+      ),
+      (
+        label: 'MPEG-2.5 Layer III',
+        versionBits: 0,
+        layerBits: 1,
+        table: _kMpeg2L3,
+        sampleRate: 11025,
+        samples: 576,
+      ),
+    ];
+    for (final c in cases) {
+      for (var idx = 1; idx <= 14; idx++) {
+        final kbps = c.table[idx - 1];
+        test('${c.label} bitrate index $idx ($kbps kbps) chunks at ISO '
+            'frame size', () {
+          const frames = 8;
+          final bytes = _buildMp3Stream(
+            versionBits: c.versionBits,
+            layerBits: c.layerBits,
+            bitrateIndex: idx,
+            kbps: kbps,
+            sampleRate: c.sampleRate,
+            frames: frames,
+          );
+
+          final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+          expect(result.isSuccess, isTrue,
+              reason: result.errorMessage ?? 'expected success');
+          expect(result.chunks, hasLength(1));
+          expect(result.chunks.single.bytes.length, bytes.length);
+          expect(
+            result.estimatedDurationSeconds,
+            closeTo(frames * c.samples / c.sampleRate, 0.001),
+          );
+        });
+      }
+    }
   });
 
   group('AudioChunker fail-loud paths', () {

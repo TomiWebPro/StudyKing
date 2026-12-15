@@ -128,5 +128,78 @@ void main() {
       expect(json['metadata'], isNull);
       expect(json['leveledUp'], isFalse);
     });
+
+    test('fromJson round-trips toJson (backup restore regression)', () {
+      final metric = MasteryImprovementMetric(
+        date: baseDate,
+        studentId: 'stu1',
+        topicId: 'topic1',
+        previousAccuracy: 0.5,
+        currentAccuracy: 0.8,
+        accuracyDelta: 0.3,
+        previousMasteryLevel: 0.4,
+        currentMasteryLevel: 0.7,
+        previousLevel: MasteryLevel.browsing,
+        currentLevel: MasteryLevel.proficient,
+        metadata: {'source': 'backup'},
+      );
+
+      final restored = MasteryImprovementMetric.fromJson(metric.toJson());
+
+      // toJson serializes UTC, so compare instants, not zones.
+      expect(restored.date.millisecondsSinceEpoch,
+          metric.date.millisecondsSinceEpoch);
+      expect(restored.studentId, metric.studentId);
+      expect(restored.topicId, metric.topicId);
+      expect(restored.previousAccuracy, metric.previousAccuracy);
+      expect(restored.currentAccuracy, metric.currentAccuracy);
+      expect(restored.accuracyDelta, metric.accuracyDelta);
+      expect(restored.previousMasteryLevel, metric.previousMasteryLevel);
+      expect(restored.currentMasteryLevel, metric.currentMasteryLevel);
+      expect(restored.previousLevel, metric.previousLevel);
+      expect(restored.currentLevel, metric.currentLevel);
+      expect(restored.leveledUp, isTrue);
+      expect(restored.metadata, {'source': 'backup'});
+    });
+
+    test('fromJson accepts int numbers and null metadata', () {
+      final restored = MasteryImprovementMetric.fromJson({
+        'date': baseDate.toIso8601String(),
+        'studentId': 'stu1',
+        'topicId': 'topic1',
+        'previousAccuracy': 0,
+        'currentAccuracy': 1,
+        'accuracyDelta': 1,
+        'previousMasteryLevel': 0,
+        'currentMasteryLevel': 1,
+        'previousLevel': 0,
+        'currentLevel': 1,
+        'metadata': null,
+      });
+
+      expect(restored.previousAccuracy, 0.0);
+      expect(restored.currentAccuracy, 1.0);
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.browsing);
+      expect(restored.metadata, isNull);
+    });
+
+    test('fromJson bounds-checks out-of-range level indices', () {
+      final restored = MasteryImprovementMetric.fromJson({
+        'date': baseDate.toIso8601String(),
+        'studentId': 'stu1',
+        'topicId': 'topic1',
+        'previousAccuracy': 0.5,
+        'currentAccuracy': 0.8,
+        'accuracyDelta': 0.3,
+        'previousMasteryLevel': 0.4,
+        'currentMasteryLevel': 0.7,
+        'previousLevel': -5,
+        'currentLevel': 999,
+      });
+
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.values.last);
+    });
   });
 }

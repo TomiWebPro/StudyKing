@@ -43,4 +43,33 @@ class MasteryImprovementMetric {
     'leveledUp': leveledUp,
     'metadata': metadata,
   };
+
+  factory MasteryImprovementMetric.fromJson(Map<String, dynamic> json) {
+    double asDouble(Object? value) => value is num ? value.toDouble() : 0.0;
+
+    MasteryLevel asLevel(Object? value) {
+      final index = value is num ? value.toInt() : 0;
+      return MasteryLevel.values[index.clamp(
+        0,
+        MasteryLevel.values.length - 1,
+      )];
+    }
+
+    final rawDate = json['date'];
+    return MasteryImprovementMetric(
+      date: rawDate is DateTime ? rawDate : DateTime.parse(rawDate as String),
+      studentId: json['studentId'] as String? ?? '',
+      topicId: json['topicId'] as String? ?? '',
+      previousAccuracy: asDouble(json['previousAccuracy']),
+      currentAccuracy: asDouble(json['currentAccuracy']),
+      accuracyDelta: asDouble(json['accuracyDelta']),
+      previousMasteryLevel: asDouble(json['previousMasteryLevel']),
+      currentMasteryLevel: asDouble(json['currentMasteryLevel']),
+      previousLevel: asLevel(json['previousLevel']),
+      currentLevel: asLevel(json['currentLevel']),
+      metadata: json['metadata'] is Map
+          ? Map<String, dynamic>.from(json['metadata'] as Map)
+          : null,
+    );
+  }
 }
