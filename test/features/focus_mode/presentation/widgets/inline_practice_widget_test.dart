@@ -10,6 +10,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
@@ -86,9 +87,22 @@ class _FakeQuestionRepository extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
 }
 
+/// Clock whose time only moves when the test advances it, so elapsed
+/// per-question time is deterministic (#854).
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+
+  @override
+  DateTime now() => current;
+
+  void advance(Duration d) => current = current.add(d);
+}
+
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
+  int? lastTimeSpentMs;
   Completer<void>? recordAttemptGate;
 
   _FakeMasteryRecorder()
@@ -123,6 +137,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     }
     recordAttemptCallCount++;
     lastIsCorrect = isCorrect;
+    lastTimeSpentMs = timeSpentMs;
     return Result.success(null);
   }
 }
@@ -479,6 +494,50 @@ void main() {
 
       expect(recorder.recordAttemptCallCount, 1);
       expect(recorder.lastIsCorrect, false);
+    });
+
+    testWidgets('records real elapsed time per attempt, not zero (#854)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          clock: clock,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // First question was shown at t0; the student took 5 seconds.
+      clock.advance(const Duration(seconds: 5));
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.lastTimeSpentMs, 5000);
+
+      // Second question: timer restarted on advance; 2 seconds elapsed.
+      // (Different text than q1: the card retains its TextField value
+      // across questions, so re-entering 'Paris' would not fire onChanged.)
+      clock.advance(const Duration(seconds: 2));
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 2);
+      expect(recorder.lastTimeSpentMs, 2000);
     });
 
     testWidgets('avoids setState after dispose when popped while recordAttempt is in flight', (tester) async {

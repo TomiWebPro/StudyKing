@@ -1,6 +1,10 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:studyking/core/utils/image_capture_utils.dart';
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
@@ -959,6 +963,80 @@ void main() {
         await tester.pump();
 
         expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+      });
+    });
+
+    // #875: the ui.Image from toImage holds native memory; the capture
+    // helper used by both drawing widgets must dispose it on every path.
+    group('image capture disposal', () {
+      Future<RenderRepaintBoundary> pumpBoundary(WidgetTester tester) async {
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: RepaintBoundary(
+              key: key,
+              child: Container(width: 100, height: 100, color: Colors.red),
+            ),
+          ),
+        );
+        await tester.pump();
+        return key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      }
+
+      // boundary.toImage completes on the engine, so the capture must run
+      // in runAsync (outside the fake-async zone) in widget tests.
+      testWidgets('disposes the ui.Image after a successful encode', (tester) async {
+        final boundary = await pumpBoundary(tester);
+        final disposed = <ui.Image>[];
+        Uint8List? bytes;
+
+        await tester.runAsync(() async {
+          bytes = await captureRepaintBoundaryPng(
+            boundary,
+            disposeImage: disposed.add,
+          );
+        });
+
+        // PNG magic bytes prove a real capture happened, and the image
+        // was handed to the disposer exactly once.
+        expect(bytes, isNotNull);
+        expect(bytes!.length, greaterThan(8));
+        expect(bytes!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+        expect(disposed, hasLength(1));
+      });
+
+      testWidgets('disposes the ui.Image even when encoding fails', (tester) async {
+        final boundary = await pumpBoundary(tester);
+        final disposed = <ui.Image>[];
+        Object? caught;
+
+        await tester.runAsync(() async {
+          try {
+            await captureRepaintBoundaryPng(
+              boundary,
+              encodeImage: (_) async => throw StateError('encode failed'),
+              disposeImage: disposed.add,
+            );
+          } catch (e) {
+            caught = e;
+          }
+        });
+
+        expect(caught, isA<StateError>());
+        expect(disposed, hasLength(1));
+      });
+
+      testWidgets('default disposal path captures without error', (tester) async {
+        final boundary = await pumpBoundary(tester);
+        Uint8List? bytes;
+
+        await tester.runAsync(() async {
+          bytes = await captureRepaintBoundaryPng(boundary);
+        });
+
+        expect(bytes, isNotNull);
+        expect(bytes!.length, greaterThan(8));
+        expect(tester.takeException(), isNull);
       });
     });
   });

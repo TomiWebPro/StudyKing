@@ -105,6 +105,33 @@ class _FailingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Repository that returns a [Result.failure] (not an empty success), as
+/// a real Hive/box failure does after the Result migration (#869).
+class _ResultFailingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    return Result.failure('box not open: questions');
+  }
+}
+
+/// Fails with a [Result.failure] on the first call, then succeeds, so a
+/// test can verify the error dialog's Retry action reloads (#869).
+class _FlakyQuestionRepository extends QuestionRepository {
+  final List<Question> _questions;
+  int calls = 0;
+
+  _FlakyQuestionRepository(this._questions);
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls == 1) return Result.failure('transient box error');
+    return Result.success(
+      _questions.where((q) => q.subjectId == subjectId).toList(),
+    );
+  }
+}
+
 /// Hand-written fake whose [getBySubject] future only completes when the
 /// test explicitly resolves it, so a test can pop the screen while the
 /// repository call is still in flight.
@@ -1023,6 +1050,60 @@ void main() {
           } finally {
             debugPrint = original;
           }
+        });
+
+        testWidgets('Result.failure shows error dialog with retry, not no-questions (#869)',
+            (tester) async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          try {
+            await tester.pumpWidget(_buildTestApp(
+              questions: const [],
+              questionRepository: _ResultFailingQuestionRepository(),
+            ));
+            await tester.pumpAndSettle();
+
+            // A repository failure must surface as an error with retry,
+            // not as the misleading "no questions available" dialog.
+            expect(find.text('Unknown error'), findsOneWidget);
+            expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+            expect(find.text('Retry'), findsOneWidget);
+            expect(find.text('No Questions Available'), findsNothing);
+            expect(
+              logs.where((l) =>
+                  l.contains('[W]') &&
+                  l.contains('Failed to load exam questions') &&
+                  l.contains('box not open: questions')),
+              isNotEmpty,
+            );
+          } finally {
+            debugPrint = original;
+          }
+        });
+
+        testWidgets('retry after Result.failure reloads questions (#869)',
+            (tester) async {
+          final repo = _FlakyQuestionRepository([_createQuestion(id: 'q1')]);
+          await tester.pumpWidget(_buildTestApp(
+            questions: const [],
+            questionRepository: repo,
+          ));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+          expect(find.text('Retry'), findsOneWidget);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          // The retry re-ran the load: the second call succeeded and the
+          // config screen is shown instead of the error dialog.
+          expect(repo.calls, 2);
+          expect(find.text('Unknown error'), findsNothing);
+          expect(find.text('Exam Configuration'), findsOneWidget);
         });
       });
 

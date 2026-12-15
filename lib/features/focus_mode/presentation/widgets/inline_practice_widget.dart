@@ -11,6 +11,7 @@ import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -24,12 +25,18 @@ class InlinePracticeWidget extends ConsumerStatefulWidget {
   final FocusSessionType sessionType;
   final void Function(int correct, int total, Map<String, TopicAccuracy> perTopicAccuracies) onComplete;
 
+  /// Clock used to measure how long each question is displayed before it
+  /// is submitted. Injectable so tests can advance time deterministically;
+  /// defaults to the system clock in production.
+  final Clock? clock;
+
   const InlinePracticeWidget({
     super.key,
     this.subjectId,
     this.topicId,
     this.questionCount = 10,
     this.sessionType = FocusSessionType.spacedRepetition,
+    this.clock,
     required this.onComplete,
   });
 
@@ -69,6 +76,26 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   final _answerRecords = <PracticeAnswerRecord>[];
   late AnswerValidationService _validationService;
   late final MasteryRecorder _masteryRecorder;
+  late final Clock _clock = widget.clock ?? SystemClock();
+
+  /// When the current question was first displayed. Set on load (first
+  /// question) and whenever advancing to the next question, so the elapsed
+  /// time recorded on submit reflects time spent on that question (#854).
+  DateTime? _questionShownAt;
+
+  /// Elapsed milliseconds measured at submit time for the current
+  /// question, shared by the answer record and the mastery write.
+  int _currentTimeSpentMs = 1;
+
+  /// Elapsed time since the current question was shown, clamped to a
+  /// minimum of 1 ms so a paused/resumed flow or a clock that moved
+  /// backwards can never record zero or negative time (#854).
+  int _elapsedMs() {
+    final shownAt = _questionShownAt;
+    if (shownAt == null) return 1;
+    final elapsed = _clock.now().difference(shownAt).inMilliseconds;
+    return elapsed < 1 ? 1 : elapsed;
+  }
 
   @override
   void initState() {
@@ -118,6 +145,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         setState(() {
           _questions = selected;
           _isLoading = false;
+          // The first question is displayed now; start its timer (#854).
+          if (selected.isNotEmpty) {
+            _questionShownAt = _clock.now();
+          }
         });
       }
     } catch (e) {
@@ -154,12 +185,17 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _perTopicCorrect[topicId] = (_perTopicCorrect[topicId] ?? 0) + (isCorrect ? 1 : 0);
     _perTopicTotal[topicId] = (_perTopicTotal[topicId] ?? 0) + 1;
 
+    // Measure how long this question was on screen and share the value
+    // with both the answer record and the mastery write in
+    // _nextQuestion, instead of recording zero time (#854).
+    _currentTimeSpentMs = _elapsedMs();
+
     _answerRecords.add(PracticeAnswerRecord(
       questionId: question.id,
       questionType: question.type,
       userAnswer: _currentAnswer!,
       isCorrect: isCorrect,
-      timeSpent: Duration.zero,
+      timeSpent: Duration(milliseconds: _currentTimeSpentMs),
     ));
   }
 
@@ -176,7 +212,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         subjectId: question.subjectId,
         topicId: question.topicId,
         isCorrect: _isCorrect,
-        timeSpentMs: 0,
+        timeSpentMs: _currentTimeSpentMs,
         confidence: _selectedConfidence,
         userAnswer: _currentAnswer ?? '',
       );
@@ -196,6 +232,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _currentAnswer = null;
       _isSubmitted = false;
       _isCorrect = false;
+      // The next question is displayed now; restart its timer (#854).
+      _questionShownAt = _clock.now();
     });
   }
 

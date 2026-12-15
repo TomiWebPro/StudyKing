@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/image_capture_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../../../../core/utils/logger.dart';
 import 'package:flutter/rendering.dart';
@@ -613,9 +613,9 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   Future<Uint8List> _generateDrawingData() async {
     final boundary = _paintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) return Uint8List(0);
-    final image = await boundary.toImage(pixelRatio: 2);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    return byteData?.buffer.asUint8List() ?? Uint8List(0);
+    // captureRepaintBoundaryPng disposes the ui.Image in a finally block
+    // on every path, including a failed encode (#875).
+    return captureRepaintBoundaryPng(boundary, pixelRatio: 2);
   }
 
   void _loadInitialDrawing() {

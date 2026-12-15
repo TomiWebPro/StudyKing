@@ -118,6 +118,20 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     try {
       final result = await _questionRepo.getBySubject(widget.subjectId);
       if (!mounted) return;
+      if (result.isFailure) {
+        // A repository failure (e.g. a closed Hive box) is not an empty
+        // question bank: log it and offer a retry instead of pointing the
+        // student at "Upload Materials" (#869).
+        _logger.w('Failed to load exam questions', result.error ?? 'unknown error');
+        _totalAvailableQuestions = 0;
+        _pool = [];
+        setState(() {
+          _isLoadingConfig = false;
+          _isReloadingQuestions = false;
+        });
+        _showErrorDialog();
+        return;
+      }
       if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
         _totalAvailableQuestions = result.data!.length;
         _pool = result.data!;
@@ -157,12 +171,21 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.unknownError),
         content: Text(l10n.errorOccurred),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              if (!mounted) return;
+              setState(() => _isLoadingConfig = true);
+              _loadQuestions();
+            },
+            child: Text(l10n.retry),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
