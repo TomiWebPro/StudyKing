@@ -66,6 +66,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   // _autoSubmitExam and appends the remaining questions as skipped a
   // second time.
   bool _isFinishingExam = false;
+  // Synchronous re-entry guard for _nextQuestion: the Next button stays
+  // hit-testable until the next frame rebuilds, so a second tap in the
+  // same frame must not advance twice and drop a question from the
+  // persisted results. Cleared in a post-frame callback.
+  bool _isAdvancing = false;
   bool _isFeedbackVisible = false;
   bool _isCorrect = false;
   bool _examFinished = false;
@@ -272,7 +277,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       await inFlight;
       return;
     }
-    if (_currentAnswer == null ||
+    // '' / whitespace is not an answer: never record it as an attempt.
+    if (_currentAnswer?.trim().isNotEmpty != true ||
         _questions.isEmpty ||
         _isSubmitting ||
         _isSubmitted) {
@@ -354,6 +360,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   void _nextQuestion() {
+    // One tap, one navigation. The first call clears _isSubmitted
+    // synchronously (setState runs immediately) and sets _isAdvancing,
+    // so a second tap dispatched before the rebuild — while the old
+    // Next button is still hit-testable — is ignored instead of
+    // skipping a question out of _results. _isAdvancing is cleared
+    // post-frame, once the new question's buttons are on screen.
+    if (_isAdvancing || !_isSubmitted) return;
+    _isAdvancing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _isAdvancing = false;
+    });
     if (_currentIndex < _questions.length - 1) {
       setState(() {
         _currentIndex++;
@@ -553,7 +570,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                   if (!_isSubmitted)
                     FilledButton(
-                      onPressed: _currentAnswer != null && !_isSubmitting
+                      onPressed: _currentAnswer?.trim().isNotEmpty == true && !_isSubmitting
                           ? _submitAnswer
                           : null,
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
@@ -606,7 +623,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       ),
     );
     if (result == true) {
-      if (_currentAnswer != null && !_isSubmitted) {
+      if (_currentAnswer?.trim().isNotEmpty == true && !_isSubmitted) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
