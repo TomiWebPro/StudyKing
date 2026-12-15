@@ -7,6 +7,8 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
+import 'dart:convert';
+
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
@@ -324,6 +326,40 @@ void main() {
       addTearDown(() => container.dispose());
       final router = container.read(modelRouterProvider);
       expect(router.resolve(LlmTaskType.tutor), equals('gpt-4o-mini'));
+    });
+
+    test('applies a per-task config decoded from persisted settings JSON (#1072)', () {
+      // Simulate the restart path: the JSON stored on SettingsBox is
+      // decoded by taskModelConfigFromSettingsJson (as main.dart does) and
+      // fed to taskModelConfigProvider.
+      const persisted = TaskModelConfig(
+        mentorModelId: 'mentor-special',
+        transcriptionModelId: 'vision-ocr-model',
+      );
+      final restored = taskModelConfigFromSettingsJson(
+        jsonEncode(persisted.toJson()),
+      );
+      expect(restored, persisted);
+
+      final container = ProviderContainer(
+        overrides: [
+          selectedModelProvider.overrideWith((ref) => 'my-main-model'),
+          taskModelConfigProvider.overrideWith((ref) => restored),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      final router = container.read(modelRouterProvider);
+      // Behavioral: the configured per-task ids win over the global model.
+      expect(router.resolve(LlmTaskType.mentor), equals('mentor-special'));
+      expect(router.config.transcriptionModelId, equals('vision-ocr-model'));
+      expect(router.resolve(LlmTaskType.tutor), equals('my-main-model'));
+    });
+
+    test('taskModelConfigFromSettingsJson falls back to empty on bad input (#1072)', () {
+      expect(taskModelConfigFromSettingsJson(''), const TaskModelConfig());
+      expect(taskModelConfigFromSettingsJson('   '), const TaskModelConfig());
+      expect(taskModelConfigFromSettingsJson('not json'), const TaskModelConfig());
+      expect(taskModelConfigFromSettingsJson('[1,2]'), const TaskModelConfig());
     });
 
     test('routes classification to a cheap default regardless of main model', () {

@@ -7,6 +7,8 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart'
+    show TaskModelConfig;
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -58,15 +60,30 @@ void preloadSettings(SettingsBox settings) {
   _preloadedSettings = settings;
 }
 
+/// Aggregates the study-analytics counters (`totalSessionCount`,
+/// `totalStudyTimeMs`, `totalQuestions`) from the real tracking source
+/// (persisted sessions). Injected into [SettingsController] by
+/// `settingsProvider` so completing a session is reflected in Settings
+/// instead of the counters staying at their initial 0 forever (#991).
+typedef SettingsStatsSource = Future<
+        Result<
+            ({
+              int sessionCount,
+              int studyTimeMs,
+              int questions,
+            })>> Function();
+
 class SettingsController extends StateNotifier<SettingsBox> {
   static final Logger _logger = const Logger('SettingsController');
   final SettingsRepository _repository;
+  final SettingsStatsSource? _statsSource;
   bool _hasLoadedOnce = false;
 
   Future<void>? _loadFuture;
 
-  SettingsController(this._repository)
-      : super(_preloadedSettings ?? SettingsBox()) {
+  SettingsController(this._repository, {SettingsStatsSource? statsSource})
+      : _statsSource = statsSource,
+        super(_preloadedSettings ?? SettingsBox()) {
     final hadPreloadedData = _preloadedSettings != null;
     _preloadedSettings = null; // consume the preloaded value
     if (hadPreloadedData) {
@@ -91,6 +108,15 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final result = await _repository.getSettings();
     if (result.isSuccess && result.data != null) {
       state = result.data!;
+      // Settings load is the sanctioned refresh trigger for the analytics
+      // counters: recompute them from the real session aggregates so the
+      // tiles never stay at a stale 0 after sessions were completed (#991).
+      final statsResult = await refreshStats();
+      if (statsResult.isFailure) {
+        _logger.w(
+          'Error refreshing study-analytics counters on settings load: ${statsResult.error}',
+        );
+      }
     } else {
       _logger.w('Error loading settings: ${result.error}');
     }
@@ -129,7 +155,10 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<void> updateStats({
+  /// Writes the study-analytics counters and reloads state. Failures are
+  /// returned (never swallowed into a silent 0) so callers can surface
+  /// them (#991).
+  Future<Result<void>> updateStats({
     int? sessionCount,
     int? studyTimeMs,
     int? questions,
@@ -141,17 +170,81 @@ class SettingsController extends StateNotifier<SettingsBox> {
     );
     if (statsResult.isFailure) {
       _logger.w('Error updating stats: ${statsResult.error}');
-      return;
+      return Result.failure(statsResult.error);
     }
     final settingsResult = await _repository.getSettings();
-    if (settingsResult.isSuccess) {
+    if (settingsResult.isSuccess && settingsResult.data != null) {
       state = settingsResult.data!;
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after updating stats: ${settingsResult.error}');
+    return Result.failure(settingsResult.error);
+  }
+
+  /// Recomputes the analytics counters from the injected tracking source
+  /// and persists them when they changed. A source/repository failure is
+  /// returned as [Result.failure] (and logged) instead of overwriting the
+  /// displayed counters with 0 (#991). Without a wired source (direct
+  /// construction in tests) this is a successful no-op.
+  Future<Result<void>> refreshStats() async {
+    final source = _statsSource;
+    if (source == null) return Result.success(null);
+    final aggregatesResult = await source();
+    if (aggregatesResult.isFailure || aggregatesResult.data == null) {
+      _logger.w(
+        'Error refreshing study-analytics counters: ${aggregatesResult.error}',
+      );
+      return Result.failure(
+        aggregatesResult.error ?? 'Study-analytics source returned no data',
+      );
+    }
+    final aggregates = aggregatesResult.data!;
+    if (aggregates.sessionCount == state.totalSessionCount &&
+        aggregates.studyTimeMs == state.totalStudyTimeMs &&
+        aggregates.questions == state.totalQuestions) {
+      return Result.success(null);
+    }
+    return updateStats(
+      sessionCount: aggregates.sessionCount,
+      studyTimeMs: aggregates.studyTimeMs,
+      questions: aggregates.questions,
+    );
+  }
+
+  /// Persists a per-task model configuration (#1072). The JSON form is
+  /// stored on [SettingsBox.taskModelConfigJson] so it survives a restart;
+  /// callers that also own the router state must sync
+  /// `taskModelConfigProvider` after a successful result.
+  Future<Result<void>> updateTaskModelConfig(TaskModelConfig config) {
+    return updateSettings(SettingsUpdate(taskModelConfig: config));
   }
 }
 
 final settingsProvider = StateNotifierProvider<SettingsController, SettingsBox>((ref) {
-  return SettingsController(ref.watch(settingsRepositoryProvider));
+  final sessionRepository = ref.watch(databaseProvider).sessionRepository;
+  return SettingsController(
+    ref.watch(settingsRepositoryProvider),
+    // Feed the analytics counters from the real persisted sessions (#991):
+    // every stored session contributes its count, recorded duration and
+    // answered questions, mirroring StudyProgressTracker.getOverallStats.
+    statsSource: () async {
+      try {
+        final sessionsResult = await sessionRepository.getAll();
+        if (sessionsResult.isFailure || sessionsResult.data == null) {
+          return Result.failure(sessionsResult.error);
+        }
+        final sessions = sessionsResult.data!;
+        return Result.success((
+          sessionCount: sessions.length,
+          studyTimeMs: sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs),
+          questions: sessions.fold<int>(0, (sum, s) => sum + s.questionsAnswered),
+        ));
+      } catch (e) {
+        // SettingsController.refreshStats logs the returned failure.
+        return Result.failure('Failed to aggregate study sessions: $e');
+      }
+    },
+  );
 });
 
 final llmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);

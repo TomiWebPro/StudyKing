@@ -7033,4 +7033,36 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get perTaskModels => 'Per-Task Models';
+
+  @override
+  String get perTaskModelsDescription =>
+      'Override the model used for individual AI tasks. Leave a field empty to use the selected AI model.';
+
+  @override
+  String get taskModelTutor => 'Tutor model';
+
+  @override
+  String get taskModelMentor => 'Mentor model';
+
+  @override
+  String get taskModelClassification => 'Classification model';
+
+  @override
+  String get taskModelGeneration => 'Generation model';
+
+  @override
+  String get taskModelSummarization => 'Summarization model';
+
+  @override
+  String get taskModelEvaluation => 'Evaluation model';
+
+  @override
+  String get taskModelTranscription => 'Transcription model';
+
+  @override
+  String get useLocalModelForBackground =>
+      'Use local model for background tasks';
 }

@@ -51,8 +51,11 @@ class OcrExtractor {
   final http.Client _httpClient;
   final OcrHostResolver _hostResolver;
 
-  /// Whether [_httpClient] was created internally (and must be closed by
-  /// [dispose]) rather than injected by the caller.
+  /// Whether [_httpClient] must be closed by [dispose]: either it was
+  /// created internally, or the caller injected a client it created (via a
+  /// factory) and transferred ownership with `ownsHttpClient: true` (the
+  /// provider-lifecycle case, #1070). Injected clients without that flag
+  /// remain owned (and closed) by their caller.
   final bool _ownsClient;
 
   OcrExtractor({
@@ -64,6 +67,7 @@ class OcrExtractor {
     OcrEngine? llmEngine,
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
+    bool ownsHttpClient = false,
     OcrHostResolver? hostResolver,
   }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
        _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
@@ -76,7 +80,7 @@ class OcrExtractor {
            ),
        _lowConfidenceThreshold = lowConfidenceThreshold,
        _httpClient = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null {
+       _ownsClient = ownsHttpClient || httpClient == null {
     if (modelId.isEmpty && mode != OcrMode.fast) {
       _logger.w(
         'OcrExtractor created with empty modelId - '

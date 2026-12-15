@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -48,11 +51,40 @@ final backupBaseUrlProvider = StateProvider<String>((ref) => '');
 
 final backupModelProvider = StateProvider<String>((ref) => '');
 
+final _llmProvidersLogger = const Logger('LlmProviders');
+
 /// Per-task model configuration. UI in Settings can override individual
 /// task model IDs; empty values fall back to the router's sensible defaults.
 final taskModelConfigProvider = StateProvider<TaskModelConfig>(
   (ref) => const TaskModelConfig(),
 );
+
+/// Decodes the persisted per-task configuration (#1072) stored as JSON text
+/// on `SettingsBox.taskModelConfigJson`. Empty or malformed values fall back
+/// to the empty configuration (every task uses the global selected model)
+/// with a warning, never a crash at startup.
+TaskModelConfig taskModelConfigFromSettingsJson(String json) {
+  final trimmed = json.trim();
+  if (trimmed.isEmpty) return const TaskModelConfig();
+  try {
+    final decoded = jsonDecode(trimmed);
+    if (decoded is Map<String, dynamic>) {
+      return TaskModelConfig.fromJson(decoded);
+    }
+    if (decoded is Map) {
+      return TaskModelConfig.fromJson(
+        decoded.map((key, value) => MapEntry(key.toString(), value)),
+      );
+    }
+    _llmProvidersLogger.w(
+      'Persisted task model config is not a JSON object; using defaults',
+    );
+    return const TaskModelConfig();
+  } catch (e) {
+    _llmProvidersLogger.w('Failed to decode persisted task model config: $e');
+    return const TaskModelConfig();
+  }
+}
 
 /// Routes each [LlmTaskType] to a concrete model ID, applying capability-based
 /// fallback when a configured model lacks the required capability.

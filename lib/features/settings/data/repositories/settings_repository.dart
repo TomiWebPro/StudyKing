@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -197,6 +199,7 @@ class SettingsRepository {
         firstFocusVisit: box.get('firstFocusVisit', defaultValue: true),
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
+        taskModelConfigJson: box.get('taskModelConfigJson', defaultValue: '') as String? ?? '',
       );
       await box.put(_settingsKey, legacy.toJson());
       return Result.success(legacy);
@@ -251,6 +254,11 @@ class SettingsRepository {
         firstFocusVisit: update.firstFocusVisit,
         dailyReminderEnabled: update.dailyReminderEnabled,
         ocrMode: update.ocrMode,
+        // Persist the per-task routing (#1072) as JSON text on the settings
+        // record so a configured model survives a restart.
+        taskModelConfigJson: update.taskModelConfig != null
+            ? jsonEncode(update.taskModelConfig!.toJson())
+            : null,
       );
 
       await box.put(_settingsKey, updated.toJson());

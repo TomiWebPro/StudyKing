@@ -23,6 +23,13 @@ class VisionInterpretationService {
   VisionInterpretationService({required OcrExtractor ocrExtractor})
       : _ocrExtractor = ocrExtractor;
 
+  /// Closes the underlying [OcrExtractor]'s HTTP client when this service
+  /// owns it (see `OcrExtractor.dispose`). Providers register this via
+  /// `ref.onDispose` so a rebuild never leaks the previous client (#1070).
+  void dispose() {
+    _ocrExtractor.dispose();
+  }
+
   Future<Result<String>> interpretImage(Uint8List image) async {
     if (image.isEmpty) {
       return Result.failure('Image is empty');

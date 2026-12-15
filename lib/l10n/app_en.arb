@@ -9130,5 +9130,45 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "perTaskModels": "Per-Task Models",
+  "@perTaskModels": {
+    "description": "Title for the per-task model override settings tile and dialog"
+  },
+  "perTaskModelsDescription": "Override the model used for individual AI tasks. Leave a field empty to use the selected AI model.",
+  "@perTaskModelsDescription": {
+    "description": "Subtitle and dialog description for per-task model overrides"
+  },
+  "taskModelTutor": "Tutor model",
+  "@taskModelTutor": {
+    "description": "Label for the tutor task model override field"
+  },
+  "taskModelMentor": "Mentor model",
+  "@taskModelMentor": {
+    "description": "Label for the mentor task model override field"
+  },
+  "taskModelClassification": "Classification model",
+  "@taskModelClassification": {
+    "description": "Label for the classification task model override field"
+  },
+  "taskModelGeneration": "Generation model",
+  "@taskModelGeneration": {
+    "description": "Label for the generation task model override field"
+  },
+  "taskModelSummarization": "Summarization model",
+  "@taskModelSummarization": {
+    "description": "Label for the summarization task model override field"
+  },
+  "taskModelEvaluation": "Evaluation model",
+  "@taskModelEvaluation": {
+    "description": "Label for the evaluation task model override field"
+  },
+  "taskModelTranscription": "Transcription model",
+  "@taskModelTranscription": {
+    "description": "Label for the transcription task model override field"
+  },
+  "useLocalModelForBackground": "Use local model for background tasks",
+  "@useLocalModelForBackground": {
+    "description": "Toggle for routing background tasks to a local model"
   }
 }

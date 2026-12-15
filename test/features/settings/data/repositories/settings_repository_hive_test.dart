@@ -1,5 +1,8 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart'
+    show TaskModelConfig;
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -413,6 +416,26 @@ void main() {
         final settings = (await repository.getSettings()).data!;
         expect(settings.ocrMode, equals('fast'));
         expect(settings.ocrModeEnum.name, equals('fast'));
+      });
+
+      test('persists per-task model config across reads (#1072)', () async {
+        const config = TaskModelConfig(
+          mentorModelId: 'mentor-special',
+          classificationModelId: 'cheap-classifier',
+          useLocalForBackground: true,
+        );
+        final updateResult = await repository.updateSettings(
+          const SettingsUpdate(taskModelConfig: config),
+        );
+        expect(updateResult.isSuccess, isTrue);
+
+        // Re-reading from the box (the restart path) restores the config.
+        final settings = (await repository.getSettings()).data!;
+        final restored = TaskModelConfig.fromJson(
+          jsonDecode(settings.taskModelConfigJson) as Map<String, dynamic>,
+        );
+        expect(restored, config);
+        expect(restored.mentorModelId, 'mentor-special');
       });
 
       test('updates only specified fields, preserves others', () async {

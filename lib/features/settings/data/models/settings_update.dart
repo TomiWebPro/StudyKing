@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/services/llm/model_router.dart'
+    show TaskModelConfig;
 
 class SettingsUpdate {
   final String? apiKey;
@@ -32,6 +34,10 @@ class SettingsUpdate {
   final String? backupModel;
   final String? ocrMode;
 
+  /// Per-task model overrides (#1072); `null` leaves the persisted
+  /// configuration unchanged.
+  final TaskModelConfig? taskModelConfig;
+
   const SettingsUpdate({
     this.apiKey,
     this.apiBaseUrl,
@@ -63,6 +69,7 @@ class SettingsUpdate {
     this.backupBaseUrl,
     this.backupModel,
     this.ocrMode,
+    this.taskModelConfig,
   });
 
   SettingsUpdate copyWith({
@@ -96,6 +103,7 @@ class SettingsUpdate {
     String? backupBaseUrl,
     String? backupModel,
     String? ocrMode,
+    TaskModelConfig? taskModelConfig,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -128,6 +136,7 @@ class SettingsUpdate {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
+      taskModelConfig: taskModelConfig ?? this.taskModelConfig,
     );
   }
 
@@ -163,6 +172,7 @@ class SettingsUpdate {
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
+    if (taskModelConfig != null) map['taskModelConfig'] = taskModelConfig!.toJson();
     return map;
   }
 }

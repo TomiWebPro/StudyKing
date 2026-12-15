@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
@@ -23,6 +24,14 @@ final handwritingRecognitionServiceProvider =
   return HandwritingRecognitionService();
 });
 
+/// Creates the [http.Client] owned by each [OcrExtractor] built by
+/// [visionInterpretationServiceProvider]. Overridable in tests with counting
+/// fakes so a rebuild/container disposal can be verified to close the
+/// previous client (#1070), mirroring `llmHttpClientFactoryProvider`.
+final ocrHttpClientFactoryProvider = Provider<http.Client Function()>(
+  (ref) => () => http.Client(),
+);
+
 final visionInterpretationServiceProvider =
     Provider<VisionInterpretationService>((ref) {
   final llmService = ref.watch(llmServiceProvider);
@@ -34,12 +43,20 @@ final visionInterpretationServiceProvider =
   final modelId = router.resolveMultimodal(
     preferredModelId: router.resolve(LlmTaskType.transcription),
   );
+  final httpClientFactory = ref.watch(ocrHttpClientFactoryProvider);
   final ocrExtractor = OcrExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
+    httpClient: httpClientFactory(),
+    // This provider created the client via the factory, so it owns it:
+    // disposing the service must close it instead of leaking a client on
+    // every API-key/model/locale rebuild (#1070).
+    ownsHttpClient: true,
   );
-  return VisionInterpretationService(ocrExtractor: ocrExtractor);
+  final service = VisionInterpretationService(ocrExtractor: ocrExtractor);
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final studentIdProvider = FutureProvider<String>((ref) async {

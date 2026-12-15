@@ -11462,6 +11462,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Title for the per-task model override settings tile and dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Per-Task Models'**
+  String get perTaskModels;
+
+  /// Subtitle and dialog description for per-task model overrides
+  ///
+  /// In en, this message translates to:
+  /// **'Override the model used for individual AI tasks. Leave a field empty to use the selected AI model.'**
+  String get perTaskModelsDescription;
+
+  /// Label for the tutor task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Tutor model'**
+  String get taskModelTutor;
+
+  /// Label for the mentor task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor model'**
+  String get taskModelMentor;
+
+  /// Label for the classification task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Classification model'**
+  String get taskModelClassification;
+
+  /// Label for the generation task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Generation model'**
+  String get taskModelGeneration;
+
+  /// Label for the summarization task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Summarization model'**
+  String get taskModelSummarization;
+
+  /// Label for the evaluation task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Evaluation model'**
+  String get taskModelEvaluation;
+
+  /// Label for the transcription task model override field
+  ///
+  /// In en, this message translates to:
+  /// **'Transcription model'**
+  String get taskModelTranscription;
+
+  /// Toggle for routing background tasks to a local model
+  ///
+  /// In en, this message translates to:
+  /// **'Use local model for background tasks'**
+  String get useLocalModelForBackground;
 }
 
 class _AppLocalizationsDelegate

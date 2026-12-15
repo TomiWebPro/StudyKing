@@ -7111,4 +7111,36 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get perTaskModels => 'Modelos por tarea';
+
+  @override
+  String get perTaskModelsDescription =>
+      'Anule el modelo usado para tareas de IA individuales. Deje un campo vacío para usar el modelo de IA seleccionado.';
+
+  @override
+  String get taskModelTutor => 'Modelo del tutor';
+
+  @override
+  String get taskModelMentor => 'Modelo del mentor';
+
+  @override
+  String get taskModelClassification => 'Modelo de clasificación';
+
+  @override
+  String get taskModelGeneration => 'Modelo de generación';
+
+  @override
+  String get taskModelSummarization => 'Modelo de resumen';
+
+  @override
+  String get taskModelEvaluation => 'Modelo de evaluación';
+
+  @override
+  String get taskModelTranscription => 'Modelo de transcripción';
+
+  @override
+  String get useLocalModelForBackground =>
+      'Usar modelo local para tareas en segundo plano';
 }

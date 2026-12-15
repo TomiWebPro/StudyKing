@@ -1,15 +1,17 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show selectedModelProvider;
+    show localeProvider, selectedModelProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider, taskModelConfigProvider;
 import 'package:studyking/core/providers/service_providers.dart'
-    show visionInterpretationServiceProvider;
+    show ocrHttpClientFactoryProvider, visionInterpretationServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart'
     show TaskModelConfig;
@@ -49,6 +51,24 @@ class _FakeLlmService extends LlmService {
   }
 }
 
+/// Hand-written fake: counts [close] calls so provider-lifecycle tests can
+/// prove the previous OCR client is closed on rebuild/disposal (#1070).
+class _CountingHttpClient extends http.BaseClient {
+  int closeCount = 0;
+  bool get closed => closeCount > 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(const Stream.empty(), 200);
+  }
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
+}
+
 void main() {
   group('visionInterpretationServiceProvider', () {
     test('routes images to the configured multimodal model as a data URL',
@@ -79,6 +99,54 @@ void main() {
       expect(llm.lastModelId, 'vision-ocr');
       expect(llm.lastImageDataUrl, startsWith('data:image/png;base64,'));
       expect(llm.lastImageDataUrl, contains(base64Encode(pngBytes)));
+    });
+
+    test('closes the OCR http client when rebuilt and when disposed (#1070)',
+        () async {
+      final created = <_CountingHttpClient>[];
+      final container = ProviderContainer(overrides: [
+        llmServiceProvider.overrideWithValue(_FakeLlmService('y = 2x')),
+        selectedModelProvider.overrideWith((ref) => 'text-only-model'),
+        ocrHttpClientFactoryProvider.overrideWith(
+          (ref) => () {
+            final client = _CountingHttpClient();
+            created.add(client);
+            return client;
+          },
+        ),
+      ]);
+
+      final subscription = container.listen<VisionInterpretationService>(
+        visionInterpretationServiceProvider,
+        (_, __) {},
+      );
+      addTearDown(subscription.close);
+
+      final firstService = container.read(visionInterpretationServiceProvider);
+      expect(created, hasLength(1));
+      expect(created.single.closed, isFalse);
+
+      // The provider watches localeProvider, so a locale change rebuilds
+      // it; the previous service (and its client) must be disposed.
+      final otherLocale =
+          container.read(localeProvider).languageCode == 'es'
+              ? const Locale('en')
+              : const Locale('es');
+      container.read(localeProvider.notifier).state = otherLocale;
+
+      final secondService = container.read(visionInterpretationServiceProvider);
+      expect(identical(firstService, secondService), isFalse);
+      expect(created, hasLength(2));
+      expect(created[0].closed, isTrue,
+          reason: 'previous OCR client must be closed on rebuild');
+      expect(created[0].closeCount, 1);
+      expect(created[1].closed, isFalse,
+          reason: 'current OCR client must stay open');
+
+      container.dispose();
+      expect(created[1].closed, isTrue,
+          reason: 'current OCR client must be closed on container dispose');
+      expect(created[1].closeCount, 1);
     });
 
     test('reports failure when the vision model returns empty text', () async {

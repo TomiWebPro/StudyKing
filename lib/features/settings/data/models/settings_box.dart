@@ -111,6 +111,12 @@ class SettingsBox {
   @HiveField(32)
   late String ocrMode;
 
+  /// JSON-encoded per-task model configuration (`TaskModelConfig.toJson()`),
+  /// empty when never configured. Stored as JSON text so the Hive schema
+  /// needs no adapter for the router type (#1072).
+  @HiveField(33)
+  late String taskModelConfigJson;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -145,6 +151,7 @@ class SettingsBox {
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
+    this.taskModelConfigJson = '',
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -191,6 +198,7 @@ class SettingsBox {
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
+      'taskModelConfigJson': taskModelConfigJson,
     };
   }
 
@@ -269,6 +277,9 @@ class SettingsBox {
       ocrMode: json['ocrMode'] is String
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
+      taskModelConfigJson: json['taskModelConfigJson'] is String
+          ? json['taskModelConfigJson'] as String
+          : '',
     );
   }
 
@@ -306,6 +317,7 @@ class SettingsBox {
     String? backupModel,
     bool? weeklyDigestEnabled,
     String? ocrMode,
+    String? taskModelConfigJson,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -341,6 +353,7 @@ class SettingsBox {
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
+      taskModelConfigJson: taskModelConfigJson ?? this.taskModelConfigJson,
     );
   }
 

@@ -61,6 +61,26 @@ void main() {
       expect(restored.planAdjustmentNotificationsEnabled, settings.planAdjustmentNotificationsEnabled);
     });
 
+    test('round-trips taskModelConfigJson (#1072)', () {
+      const configJson =
+          '{"mentorModelId":"mentor-special","tutorModelId":"tutor-x"}';
+      final settings = SettingsBox(taskModelConfigJson: configJson);
+
+      expect(settings.toJson()['taskModelConfigJson'], configJson);
+      final restored = SettingsBox.fromJson(settings.toJson());
+      expect(restored.taskModelConfigJson, configJson);
+
+      // copyWith preserves it by default and can replace it.
+      expect(settings.copyWith().taskModelConfigJson, configJson);
+      expect(
+        settings.copyWith(taskModelConfigJson: '').taskModelConfigJson,
+        isEmpty,
+      );
+      // Missing key (legacy persisted settings) defaults to empty.
+      expect(SettingsBox.fromJson({}).taskModelConfigJson, isEmpty);
+      expect(SettingsBox().taskModelConfigJson, isEmpty);
+    });
+
     test('serializes and deserializes notification preference fields', () {
       final settings = SettingsBox(
         revisionRemindersEnabled: false,

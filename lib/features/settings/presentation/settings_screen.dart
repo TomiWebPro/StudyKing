@@ -67,7 +67,8 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, backupApiKeyProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, backupApiKeyProvider, backupModelProvider, taskModelConfigProvider, taskModelConfigFromSettingsJson;
+import 'package:studyking/core/services/llm/model_router.dart' show TaskModelConfig;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -94,6 +95,50 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SettingsScreen');
   final TextEditingController _modelSearchController = TextEditingController();
+  bool _analyticsRefreshScheduled = false;
+  bool _analyticsRefreshInFlight = false;
+  bool _analyticsFailureSurfaced = false;
+
+  /// Schedules a post-frame refresh of the study-analytics counters from
+  /// the real session aggregates (#991). Called from [build] so returning
+  /// to this (keep-alive) screen after completing a session re-syncs the
+  /// tiles; the controller skips the write when values are unchanged, so
+  /// the resulting rebuild does not loop. Failures are surfaced with a
+  /// snackbar instead of silently rendering stale 0 values.
+  void _scheduleAnalyticsRefresh(AppLocalizations l10n) {
+    if (_analyticsRefreshScheduled || _analyticsRefreshInFlight) return;
+    _analyticsRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _analyticsRefreshScheduled = false;
+      if (_analyticsRefreshInFlight || !mounted) return;
+      _analyticsRefreshInFlight = true;
+      try {
+        final result =
+            await ref.read(settingsProvider.notifier).refreshStats();
+        if (result.isSuccess) {
+          _analyticsFailureSurfaced = false;
+        } else if (mounted && !_analyticsFailureSurfaced) {
+          _analyticsFailureSurfaced = true;
+          _logger.w(
+            'Failed to refresh study-analytics counters: ${result.error}',
+          );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)),
+          );
+        }
+      } catch (e) {
+        _logger.w('Failed to refresh study-analytics counters', e);
+        if (mounted && !_analyticsFailureSurfaced) {
+          _analyticsFailureSurfaced = true;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)),
+          );
+        }
+      } finally {
+        _analyticsRefreshInFlight = false;
+      }
+    });
+  }
 
   @override
   bool get wantKeepAlive => true;
@@ -163,6 +208,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final apiKey = ref.watch(apiKeyProvider);
       final llmProvider = ref.watch(llmProviderProvider);
       final apiBaseUrl = ref.watch(apiBaseUrlProvider);
+      _scheduleAnalyticsRefresh(l10n);
       return _buildSettingsBody(context, l10n, settings, apiKey.reveal(), llmProvider, apiBaseUrl);
     } catch (e) {
       _logger.w('Failed to build settings screen', e);
@@ -242,6 +288,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   Icons.key, () => Navigator.pushNamed(context, AppRoutes.apiConfig)),
               _tile(l10n.aiModel, _getAiModelLabel(settings.selectedModel), Icons.chat,
                   () => _showAiModelSelection(settings.selectedModel, apiKey, llmProvider, apiBaseUrl)),
+              _tile(l10n.perTaskModels, l10n.perTaskModelsDescription, Icons.tune,
+                  () => _showTaskModelDialog()),
               _tile(l10n.requestTimeout, l10n.secondsValue(settings.requestTimeoutSeconds),
                   Icons.bolt, () => _showTimeoutDialog(settings.requestTimeoutSeconds)),
               _buildHealthTile(l10n, settings),
@@ -692,6 +740,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ref.read(selectedModelProvider.notifier).state = modelId;
         },
       ),
+    );
+  }
+
+  /// Edits the per-task model overrides (#1072). Empty fields fall back to
+  /// the globally selected model in `ModelRouter`. The dialog widget owns
+  /// its text controllers and disposes them with its State, so they are
+  /// never disposed while the exit animation still uses them.
+  void _showTaskModelDialog() {
+    final current = taskModelConfigFromSettingsJson(
+      ref.read(settingsProvider).taskModelConfigJson,
+    );
+    showDialog<void>(
+      context: context,
+      builder: (_) => _PerTaskModelsDialog(initialConfig: current),
     );
   }
 
@@ -1979,6 +2041,156 @@ void _showAboutDialog(BuildContext context) async {
 }
 
 Future<PackageInfo> getPackageInfo() => PackageInfo.fromPlatform();
+
+/// Per-task model override dialog (#1072). Owns its [TextEditingController]s
+/// and disposes them with its State. Saving persists through
+/// `SettingsController.updateTaskModelConfig` and, only on success, syncs
+/// `taskModelConfigProvider` so the router picks the values up immediately;
+/// empty fields fall back to the globally selected model in `ModelRouter`.
+class _PerTaskModelsDialog extends ConsumerStatefulWidget {
+  final TaskModelConfig initialConfig;
+
+  const _PerTaskModelsDialog({required this.initialConfig});
+
+  @override
+  ConsumerState<_PerTaskModelsDialog> createState() =>
+      _PerTaskModelsDialogState();
+}
+
+class _PerTaskModelsDialogState extends ConsumerState<_PerTaskModelsDialog> {
+  static final Logger _logger = const Logger('PerTaskModelsDialog');
+
+  late final TextEditingController _tutorController;
+  late final TextEditingController _mentorController;
+  late final TextEditingController _classificationController;
+  late final TextEditingController _generationController;
+  late final TextEditingController _summarizationController;
+  late final TextEditingController _evaluationController;
+  late final TextEditingController _transcriptionController;
+  late bool _useLocalForBackground;
+
+  @override
+  void initState() {
+    super.initState();
+    final current = widget.initialConfig;
+    _tutorController = TextEditingController(text: current.tutorModelId);
+    _mentorController = TextEditingController(text: current.mentorModelId);
+    _classificationController =
+        TextEditingController(text: current.classificationModelId);
+    _generationController =
+        TextEditingController(text: current.generationModelId);
+    _summarizationController =
+        TextEditingController(text: current.summarizationModelId);
+    _evaluationController =
+        TextEditingController(text: current.evaluationModelId);
+    _transcriptionController =
+        TextEditingController(text: current.transcriptionModelId);
+    _useLocalForBackground = current.useLocalForBackground;
+  }
+
+  @override
+  void dispose() {
+    _tutorController.dispose();
+    _mentorController.dispose();
+    _classificationController.dispose();
+    _generationController.dispose();
+    _summarizationController.dispose();
+    _evaluationController.dispose();
+    _transcriptionController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final l10n = AppLocalizations.of(context)!;
+    final config = TaskModelConfig(
+      tutorModelId: _tutorController.text.trim(),
+      mentorModelId: _mentorController.text.trim(),
+      classificationModelId: _classificationController.text.trim(),
+      generationModelId: _generationController.text.trim(),
+      summarizationModelId: _summarizationController.text.trim(),
+      evaluationModelId: _evaluationController.text.trim(),
+      transcriptionModelId: _transcriptionController.text.trim(),
+      useLocalForBackground: _useLocalForBackground,
+    );
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final result =
+        await ref.read(settingsProvider.notifier).updateTaskModelConfig(config);
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to save per-task model configuration: ${result.error}',
+      );
+      messenger.showSnackBar(SnackBar(content: Text(l10n.somethingWentWrong)));
+      return;
+    }
+    ref.read(taskModelConfigProvider.notifier).state = config;
+    navigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(l10n.perTaskModels),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.perTaskModelsDescription),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _tutorController,
+              decoration: InputDecoration(labelText: l10n.taskModelTutor),
+            ),
+            TextField(
+              controller: _mentorController,
+              decoration: InputDecoration(labelText: l10n.taskModelMentor),
+            ),
+            TextField(
+              controller: _classificationController,
+              decoration:
+                  InputDecoration(labelText: l10n.taskModelClassification),
+            ),
+            TextField(
+              controller: _generationController,
+              decoration: InputDecoration(labelText: l10n.taskModelGeneration),
+            ),
+            TextField(
+              controller: _summarizationController,
+              decoration:
+                  InputDecoration(labelText: l10n.taskModelSummarization),
+            ),
+            TextField(
+              controller: _evaluationController,
+              decoration: InputDecoration(labelText: l10n.taskModelEvaluation),
+            ),
+            TextField(
+              controller: _transcriptionController,
+              decoration:
+                  InputDecoration(labelText: l10n.taskModelTranscription),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.useLocalModelForBackground),
+              value: _useLocalForBackground,
+              onChanged: (value) =>
+                  setState(() => _useLocalForBackground = value),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(onPressed: _save, child: Text(l10n.save)),
+      ],
+    );
+  }
+}
 
 class _AiModelLoadingSheet extends StatefulWidget {
   final String apiKey;

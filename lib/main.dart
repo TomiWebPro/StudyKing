@@ -467,6 +467,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
         ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
+        // Restore per-task model routing persisted in Settings (#1072) so
+        // ModelRouter honors the configured overrides after a restart.
+        ref.read(taskModelConfigProvider.notifier).state =
+            taskModelConfigFromSettingsJson(settings.taskModelConfigJson);
         final providerName = settings.llmProviderName;
         if (providerName.isNotEmpty) {
           ref.read(llmProviderProvider.notifier).state = LlmProvider.values
