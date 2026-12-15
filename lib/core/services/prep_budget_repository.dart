@@ -34,6 +34,12 @@ class PrepBudgetRepository {
 
   Box<dynamic>? _box;
 
+  /// Attaches an already-open settings [box] (mirrors `Repository.attachBox`).
+  /// Used by tests to inject a fake/throwing box without touching Hive.
+  void attachBox(Box<dynamic> box) {
+    _box = box;
+  }
+
   /// Opens the settings box if it is not already open. Safe to call repeatedly.
   Future<Result<void>> init() async {
     if (_box != null && _box!.isOpen) return Result.success(null);
@@ -68,20 +74,65 @@ class PrepBudgetRepository {
       final enabled = box.get(_enabledKey, defaultValue: true) as bool? ?? true;
       final stored = box.get(_capsKey);
       final caps = <PrepCategory, int>{};
-      for (final category in PrepCategory.values) {
-        final storedCap = stored is Map
-            ? (stored[category.taskTypeKey] is num
-                ? (stored[category.taskTypeKey] as num).toInt()
-                : (PrepBudget.defaults.caps[category] ?? 0))
-            : (PrepBudget.defaults.caps[category] ?? 0);
-        caps[category] = storedCap;
+      if (stored == null) {
+        // Absent key: first run, defaults are legitimate (#1805).
+        caps.addAll(PrepBudget.defaults.caps);
+      } else if (stored is Map) {
+        // Validate every persisted entry: a malformed caps value must fail
+        // the load, never silently fall back to permissive defaults.
+        for (final entry in stored.entries) {
+          if (entry.key is! String || entry.value is! num) {
+            _logger.w(
+              'Malformed prep budget cap entry: ${entry.key} = ${entry.value}',
+            );
+            return Result.failure(
+              'Failed to load prep budget: malformed cap entry '
+              '${entry.key} = ${entry.value}',
+            );
+          }
+        }
+        for (final category in PrepCategory.values) {
+          final storedCap = stored[category.taskTypeKey];
+          // Missing categories fall back to defaults; present-but-malformed
+          // entries were rejected above.
+          caps[category] = storedCap is num
+              ? storedCap.toInt()
+              : (PrepBudget.defaults.caps[category] ?? 0);
+        }
+      } else {
+        _logger.w(
+          'Malformed prepBudgetCaps: expected Map, got ${stored.runtimeType}',
+        );
+        return Result.failure(
+          'Failed to load prep budget: prepBudgetCaps is not a Map',
+        );
       }
       final quietStart = box.get(_quietStartKey) as int?;
       final quietEnd = box.get(_quietEndKey) as int?;
       final disabledList = box.get(_disabledSubjectsKey);
-      final disabledSubjects = disabledList is List
-          ? disabledList.whereType<String>().toSet()
-          : <String>{};
+      final Set<String> disabledSubjects;
+      if (disabledList == null) {
+        disabledSubjects = <String>{};
+      } else if (disabledList is List) {
+        if (disabledList.any((entry) => entry is! String)) {
+          _logger.w(
+            'Malformed prepBudgetDisabledSubjects: non-String entries in '
+            '$disabledList',
+          );
+          return Result.failure(
+            'Failed to load prep budget: malformed disabled-subject entries',
+          );
+        }
+        disabledSubjects = disabledList.cast<String>().toSet();
+      } else {
+        _logger.w(
+          'Malformed prepBudgetDisabledSubjects: expected List, got '
+          '${disabledList.runtimeType}',
+        );
+        return Result.failure(
+          'Failed to load prep budget: prepBudgetDisabledSubjects is not a List',
+        );
+      }
       final window = PrepBudgetWindow.fromName(box.get(_windowKey) as String?);
       return Result.success(PrepBudget(
         enabled: enabled,
@@ -97,38 +148,69 @@ class PrepBudgetRepository {
     }
   }
 
+  static const _allKeys = [
+    _enabledKey,
+    _capsKey,
+    _quietStartKey,
+    _quietEndKey,
+    _disabledSubjectsKey,
+    _windowKey,
+  ];
+
   /// Persists the given [budget]. Returns a failure if the settings box is not
   /// available, so callers can decide whether to surface an error.
+  ///
+  /// All keys are applied as a single `putAll` batch (plus one `deleteAll`
+  /// for removed quiet-hours keys). The previously persisted values are
+  /// snapshotted first and restored if any write fails, so a failed save
+  /// never leaves a half-applied budget behind (#1806).
   Future<Result<void>> save(PrepBudget budget) async {
     final box = _box;
     if (box == null || !box.isOpen) {
       return Result.failure('PrepBudgetRepository: settings box not open');
     }
+    final previous = <String, dynamic>{
+      for (final key in _allKeys)
+        if (box.containsKey(key)) key: box.get(key),
+    };
     try {
       final caps = <String, int>{
         for (final category in PrepCategory.values)
           category.taskTypeKey: budget.caps[category] ?? 0,
       };
-      await box.put(_enabledKey, budget.enabled);
-      await box.put(_capsKey, caps);
-      if (budget.quietHoursStart != null) {
-        await box.put(_quietStartKey, budget.quietHoursStart!);
-      } else {
-        await box.delete(_quietStartKey);
+      final values = <String, dynamic>{
+        _enabledKey: budget.enabled,
+        _capsKey: caps,
+        _disabledSubjectsKey: budget.disabledSubjects.toList(),
+        _windowKey: budget.window.name,
+        if (budget.quietHoursStart != null)
+          _quietStartKey: budget.quietHoursStart,
+        if (budget.quietHoursEnd != null) _quietEndKey: budget.quietHoursEnd,
+      };
+      await box.putAll(values);
+      final removedKeys =
+          _allKeys.where((key) => !values.containsKey(key)).toList();
+      if (removedKeys.isNotEmpty) {
+        await box.deleteAll(removedKeys);
       }
-      if (budget.quietHoursEnd != null) {
-        await box.put(_quietEndKey, budget.quietHoursEnd!);
-      } else {
-        await box.delete(_quietEndKey);
-      }
-      await box.put(
-        _disabledSubjectsKey,
-        budget.disabledSubjects.toList(),
-      );
-      await box.put(_windowKey, budget.window.name);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist prep budget', e);
+      try {
+        if (previous.isNotEmpty) {
+          await box.putAll(previous);
+        }
+        final addedKeys =
+            _allKeys.where((key) => !previous.containsKey(key)).toList();
+        if (addedKeys.isNotEmpty) {
+          await box.deleteAll(addedKeys);
+        }
+      } catch (rollbackError) {
+        _logger.w(
+          'Failed to roll back prep budget after failed save',
+          rollbackError,
+        );
+      }
       return Result.failure('Failed to persist prep budget: $e');
     }
   }

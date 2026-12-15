@@ -39,6 +39,64 @@ class _ThrowingRestoreTarget implements RestoreTarget {
 
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+
+  @override
+  Future<void> flush() => inner.flush();
+}
+
+/// Wraps a real [RestoreTarget], counts flushes, and optionally throws on
+/// its first write only (so the rollback write that follows can succeed).
+class _CountingRestoreTarget implements RestoreTarget {
+  _CountingRestoreTarget(this.inner, {this.failFirstWrite = false});
+
+  final RestoreTarget inner;
+  final bool failFirstWrite;
+  int flushCount = 0;
+  int _writeAttempts = 0;
+
+  @override
+  bool accepts(Object? value) => inner.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) async {
+    if (failFirstWrite && _writeAttempts++ == 0) {
+      throw StateError('injected first-write failure');
+    }
+    _writeAttempts++;
+    return inner.writeAll(records);
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+
+  @override
+  Future<void> flush() async {
+    flushCount++;
+    return inner.flush();
+  }
+}
+
+class _CountingRestoreService extends DataBackupService {
+  _CountingRestoreService({this.failBox});
+
+  final String? failBox;
+  final Map<String, _CountingRestoreTarget> targets = {};
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final wrapper = _CountingRestoreTarget(
+      super.openRestoreTarget(name),
+      failFirstWrite: name == failBox,
+    );
+    targets[name] = wrapper;
+    return wrapper;
+  }
 }
 
 class _FailingRestoreService extends DataBackupService {
@@ -447,6 +505,68 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(sessions.toMap(), {'keep': 'original-session'});
         expect(attempts.toMap(), {'keep': 'original-attempt'});
+      });
+
+      // Issue #1804: success must be reported only after every touched box
+      // is flushed.
+      test('applyRestore flushes every touched box before success', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        await sessions.put('keep', 'original-session');
+        await planContext.put('keep', 'original-plan');
+
+        final counting = _CountingRestoreService();
+        final result = await counting.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'keep', '_backupValue': 'restored-session'},
+          ],
+          HiveBoxNames.planContext: [
+            {'_backupKey': 'keep', '_backupValue': 'restored-plan'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isSuccess, isTrue);
+        expect(counting.targets[HiveBoxNames.sessions]!.flushCount, 1);
+        expect(counting.targets[HiveBoxNames.planContext]!.flushCount, 1);
+        expect(sessions.get('keep'), 'restored-session');
+        expect(planContext.get('keep'), 'restored-plan');
+      });
+
+      // Issue #1804: rollback must also flush the restored snapshots.
+      test('rollback flushes restored snapshots after a write failure', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        await sessions.put('keep', 'original-session');
+        await planContext.put('keep', 'original-plan');
+
+        final counting = _CountingRestoreService(
+          failBox: HiveBoxNames.planContext,
+        );
+        final result = await counting.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'keep', '_backupValue': 'new-session'},
+            {'_backupKey': 'added', '_backupValue': 'added-session'},
+          ],
+          HiveBoxNames.planContext: [
+            {'_backupKey': 'keep', '_backupValue': 'new-plan'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isFailure, isTrue);
+        expect(sessions.toMap(), {'keep': 'original-session'});
+        expect(planContext.toMap(), {'keep': 'original-plan'});
+        expect(
+          counting.targets[HiveBoxNames.sessions]!.flushCount,
+          greaterThanOrEqualTo(1),
+        );
+        expect(
+          counting.targets[HiveBoxNames.planContext]!.flushCount,
+          greaterThanOrEqualTo(1),
+        );
       });
 
       test('round trips the plan_context box with its student key', () async {

@@ -278,6 +278,12 @@ class DataBackupService {
           if (stale.isNotEmpty) await write.target.deleteKeys(stale);
         }
       }
+      // Flush every touched box before reporting success: Hive's putAll /
+      // deleteAll only stage frames in the open file, flush() fsyncs
+      // (#1804).
+      for (final write in writes) {
+        await write.target.flush();
+      }
     } catch (e) {
       for (final snapshot in snapshots) {
         try {
@@ -307,6 +313,8 @@ class DataBackupService {
         .toList();
     if (added.isNotEmpty) await target.deleteKeys(added);
     if (before.isNotEmpty) await target.writeAll(before);
+    // Flush the restored snapshot so the rollback is durable too (#1804).
+    await target.flush();
   }
 
   Future<Result<void>> clearStudyData() async {
@@ -639,6 +647,10 @@ abstract interface class RestoreTarget {
   Map<dynamic, dynamic> readAll();
   Future<void> writeAll(Map<dynamic, dynamic> records);
   Future<void> deleteKeys(Iterable<dynamic> keys);
+
+  /// Flushes staged writes to disk. Restore must await this for every
+  /// touched box before reporting success (#1804).
+  Future<void> flush();
 }
 
 class _HiveRestoreTarget implements RestoreTarget {
@@ -663,6 +675,9 @@ class _HiveRestoreTarget implements RestoreTarget {
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) =>
       _box.box.deleteAll(keys.toList());
+
+  @override
+  Future<void> flush() => _box.box.flush();
 }
 
 class _RestoreWrite {

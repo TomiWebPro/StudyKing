@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -217,6 +218,11 @@ class FakePrepBudgetRepository implements PrepBudgetRepository {
   bool shouldFail = false;
   int saveCallCount = 0;
   PrepBudget? lastSaved;
+
+  @override
+  void attachBox(Box<dynamic> box) {
+    // Fake repository keeps its budget in memory; no box needed.
+  }
 
   @override
   Future<Result<void>> init() async {

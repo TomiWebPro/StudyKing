@@ -219,6 +219,14 @@ void main() {
       expect(insights['preferredBlockType'], 'quiz');
     });
 
+    // Issue #1807: a genuinely empty box is a successful hasData:false,
+    // distinct from a failed read.
+    test('getLearningInsights yields hasData false success for empty box', () async {
+      final result = await service.getLearningInsights('new-student');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!['hasData'], isFalse);
+    });
+
     test('getAllPreferences returns stored preferences', () async {
       await service.recordBlockTypeEngagement(
         studentId: 'stu1',
@@ -236,6 +244,15 @@ void main() {
       final service = LearningMethodAnalyticsService();
       final result = await service.getPreference('stu1');
       expect(result.isFailure, isTrue);
+    });
+
+    // Issue #1807: a failed preference read must not render as empty
+    // insights with a success Result.
+    test('getLearningInsights before init returns failure, not empty insights', () async {
+      final service = LearningMethodAnalyticsService();
+      final result = await service.getLearningInsights('stu1');
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
   });
 }

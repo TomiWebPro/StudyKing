@@ -4,8 +4,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class LearningMethodAnalyticsService {
+  static final Logger _logger = const Logger('LearningMethodAnalyticsService');
 
   Box<LearningPreference>? _box;
 
@@ -157,21 +159,32 @@ class LearningMethodAnalyticsService {
   }
 
   Future<Result<Map<String, dynamic>>> getLearningInsights(String studentId) async {
-    return Result.capture(() async {
-      final pref = (await getPreference(studentId)).data ?? LearningPreference.empty(studentId);
+    // A failed preference read must surface as a failure, not as empty
+    // insights: `getPreference` already returns an empty preference for a
+    // genuinely absent record, so substituting one here would mask a real
+    // box failure as "no learning data" (#1807).
+    final prefResult = await getPreference(studentId);
+    if (prefResult.isFailure) {
+      _logger.w(
+        'Failed to load learning preference for insights: ${prefResult.error}',
+      );
+      return Result.failure(
+        prefResult.error ?? 'Failed to load learning preference',
+      );
+    }
+    final pref = prefResult.data ?? LearningPreference.empty(studentId);
 
-      final insights = <String, dynamic>{
-        'preferredBlockType': pref.preferredBlockType,
-        'optimalSessionMinutes': pref.optimalSessionDurationMinutes,
-        'prefersVisual': pref.prefersVisualExplanations,
-        'prefersStepByStep': pref.prefersStepByStep,
-        'srEffectiveness': pref.spacedRepetitionEffectiveness,
-        'methodScores': pref.methodEffectivenessScores,
-        'hasData': pref.methodEffectivenessScores.isNotEmpty,
-      };
+    final insights = <String, dynamic>{
+      'preferredBlockType': pref.preferredBlockType,
+      'optimalSessionMinutes': pref.optimalSessionDurationMinutes,
+      'prefersVisual': pref.prefersVisualExplanations,
+      'prefersStepByStep': pref.prefersStepByStep,
+      'srEffectiveness': pref.spacedRepetitionEffectiveness,
+      'methodScores': pref.methodEffectivenessScores,
+      'hasData': pref.methodEffectivenessScores.isNotEmpty,
+    };
 
-      return insights;
-    }, context: 'getLearningInsights');
+    return Result.success(insights);
   }
 
   Future<Result<List<LearningPreference>>> getAllPreferences() async {
