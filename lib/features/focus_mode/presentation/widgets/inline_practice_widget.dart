@@ -14,7 +14,7 @@ import 'package:studyking/features/practice/presentation/widgets/confidence_sele
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class InlinePracticeWidget extends ConsumerStatefulWidget {
@@ -79,7 +79,13 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   Future<void> _loadQuestions() async {
     try {
-      final studentId = ref.read(studentIdValueProvider);
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       final focusPracticeService = ref.read(focusPracticeServiceProvider);
       final subjectIds = widget.subjectId != null && widget.subjectId!.isNotEmpty
           ? [widget.subjectId!]
@@ -160,7 +166,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   Future<void> _nextQuestion() async {
     try {
       final question = _questions[_currentIndex];
-      final studentId = ref.read(studentIdValueProvider);
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
       await _masteryRecorder.recordAttempt(
         questionId: question.id,
         studentId: studentId,
@@ -187,6 +196,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _currentAnswer = null;
       _isSubmitted = false;
       _isCorrect = false;
+      _selectedConfidence = 3;
     });
   }
 
@@ -296,6 +306,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           ),
           const SizedBox(height: 12),
           ConfidenceSelector(
+            key: ValueKey('confidence_q$_currentIndex'),
             value: _selectedConfidence,
             onChanged: (v) => setState(() => _selectedConfidence = v),
           ),

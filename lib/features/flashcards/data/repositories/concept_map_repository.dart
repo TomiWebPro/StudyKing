@@ -14,7 +14,7 @@ class ConceptMapRepository extends Repository<ConceptMap> {
       await openBox(HiveBoxNames.conceptMaps);
       return Result.success(null);
     } catch (e) {
-      _logger.w('Failed to initialize concept maps box', e);
+      _logger.w('Failed to initialize ${HiveBoxNames.conceptMaps} box', e);
       return Result.failure(e.toString());
     }
   }
