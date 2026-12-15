@@ -227,6 +227,80 @@ void main() {
     });
 
     test(
+      'a UI-confirmed token mismatched to edited arguments is discarded',
+      () async {
+        planner.scheduleResult = true;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final proposedTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: proposedTime),
+        );
+        final token = proposal['confirmationToken'] as String;
+        expect(tool.confirmProposal(token), isTrue);
+
+        // Student confirmed, but the model edited the time: the mismatch
+        // branch must refuse and discard the token (no booking).
+        final mismatched = await tool.execute(
+          request(
+            scheduledTime: proposedTime.add(const Duration(hours: 1)),
+            confirmationToken: token,
+          ),
+        );
+
+        expect(mismatched['success'], isFalse);
+        expect(mismatched['requiresConfirmation'], isTrue);
+        expect(planner.scheduleLessonCallCount, 0);
+
+        // The discarded token cannot be reused even with the original
+        // arguments, and is no longer confirmable.
+        final retry = await tool.execute(
+          request(
+            scheduledTime: proposedTime,
+            confirmationToken: token,
+          ),
+        );
+        expect(retry['success'], isFalse);
+        expect(planner.scheduleLessonCallCount, 0);
+        expect(tool.confirmProposal(token), isFalse);
+      },
+    );
+
+    test('oldest pending proposal is evicted beyond the pending cap',
+        () async {
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+      final base = DateTime(2026, 1, 1, 9);
+
+      // _maxPendingProposals is 32; the 33rd proposal evicts the oldest.
+      String? firstToken;
+      String? lastToken;
+      for (var i = 0; i < 33; i++) {
+        final proposal = await tool.execute(
+          request(
+            scheduledTime: base.add(Duration(minutes: i)),
+          ),
+        );
+        final token = proposal['confirmationToken'] as String;
+        firstToken ??= token;
+        lastToken = token;
+      }
+
+      expect(
+        tool.confirmProposal(firstToken!),
+        isFalse,
+        reason: 'evicted proposals can no longer be confirmed',
+      );
+      expect(tool.confirmProposal(lastToken!), isTrue);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test(
       'reports failure when the confirmed scheduling does not succeed',
       () async {
         planner.scheduleResult = false;
