@@ -819,11 +819,13 @@ class TutorService {
     try {
       final existingResult = await _database.sessionRepository.get(_scheduledSessionId!);
       if (existingResult.isSuccess && existingResult.data != null) {
+        final hadReminder = existingResult.data!.reminderScheduled;
         final completedSession = existingResult.data!.copyWith(
           status: SessionStatus.completed,
           completed: true,
           endTime: session.endTime ?? _clock.now(),
           tutorSessionId: session.id,
+          reminderScheduled: false,
         );
         final completedSaveResult = await _database.sessionRepository
             .save(completedSession.id, completedSession);
@@ -832,6 +834,25 @@ class TutorService {
             'Failed to mark scheduled session ${completedSession.id} completed',
             completedSaveResult.error,
           );
+        } else if (hadReminder) {
+          // #1575: the lesson is over, so its armed OS reminder must not
+          // fire later. The completed state (with the flag cleared) is
+          // already persisted; disarm the alarm through the planner.
+          final planner = _plannerService;
+          if (planner != null) {
+            final cancelResult =
+                await planner.cancelLessonReminderFor(completedSession.id);
+            if (cancelResult.isFailure) {
+              _logger.w(
+                'Failed to cancel lesson reminder for completed session ${completedSession.id}',
+                cancelResult.error,
+              );
+            }
+          } else {
+            _logger.w(
+              'No PlannerService wired to cancel the lesson reminder for completed session ${completedSession.id}',
+            );
+          }
         }
       }
     } catch (e) {

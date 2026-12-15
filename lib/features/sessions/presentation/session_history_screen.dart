@@ -15,6 +15,8 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
@@ -25,7 +27,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class SessionHistoryScreen extends StatefulWidget {
   final SessionRepository? sessionRepository;
 
-  const SessionHistoryScreen({super.key, this.sessionRepository});
+  /// Used to disarm a deleted lesson's OS reminder (#1575). When null, a
+  /// [PlannerService] backed by this screen's session repository and a
+  /// fresh [NotificationService] is created at delete time.
+  final PlannerService? plannerService;
+
+  const SessionHistoryScreen({
+    super.key,
+    this.sessionRepository,
+    this.plannerService,
+  });
 
   @override
   State<SessionHistoryScreen> createState() => _SessionHistoryScreenState();
@@ -34,6 +45,12 @@ class SessionHistoryScreen extends StatefulWidget {
 class _SessionHistoryScreenState extends State<SessionHistoryScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SessionHistoryScreen');
   late SessionRepository _sessionRepository;
+  PlannerService get _plannerService =>
+      widget.plannerService ??
+      PlannerService(
+        sessionRepo: _sessionRepository,
+        notificationService: NotificationService(),
+      );
   List<Session> _allSessions = [];
   List<Session> _filteredSessions = [];
   DateTime? _selectedDate;
@@ -351,6 +368,19 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           }
           return false;
         }
+        // #1575: the record is gone, so its armed OS reminder must go
+        // too — otherwise it fires for a deleted lesson. The undo path
+        // below restores the session with the flag reset to match.
+        if (session.reminderScheduled) {
+          final cancelResult =
+              await _plannerService.cancelLessonReminderFor(session.id);
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'Failed to cancel lesson reminder for deleted session ${session.id}',
+              cancelResult.error,
+            );
+          }
+        }
         if (mounted) {
           setState(() {
             _allSessions.remove(session);
@@ -363,8 +393,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 label: l10n.undo,
                 onPressed: () async {
                   try {
-                    final saveResult =
-                        await _sessionRepository.save(session.id, session);
+                    // #1575: the delete already disarmed the OS reminder,
+                    // so undo must not restore reminderScheduled: true.
+                    final saveResult = await _sessionRepository.save(
+                      session.id,
+                      session.copyWith(reminderScheduled: false),
+                    );
                     if (saveResult.isFailure) {
                       _logger.w(
                           'Failed to restore session on undo', saveResult.error);

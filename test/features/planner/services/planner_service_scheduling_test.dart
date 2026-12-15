@@ -8,6 +8,7 @@ import 'package:studyking/features/planner/services/personal_learning_plan_servi
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
 
@@ -1155,6 +1156,229 @@ void main() {
       expect(result.data, isTrue);
       // No crash, no reminder scheduled.
       expect(notifService.scheduled, isEmpty);
+    });
+  });
+
+  group('#1242 running focus/practice sessions are not lessons', () {
+    Session seededSession({
+      required String id,
+      required SessionType type,
+      required DateTime startTime,
+    }) =>
+        Session(
+          id: id,
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-$id',
+          type: type,
+          startTime: startTime,
+          plannedDurationMinutes: 30,
+          completed: false,
+          tutorMetadata:
+              type == SessionType.tutoring ? const TutorMetadata(topicTitle: 'Booked') : null,
+        );
+
+    PlannerService serviceWith(FakeSessionRepository repo) =>
+        createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: repo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          tutorSessionRepository: FakeTutorSessionRepository(),
+        );
+
+    test('getScheduledLessons excludes a running focus session but keeps a booked tutoring lesson', () async {
+      final now = DateTime.now();
+      final repo = FakeSessionRepository();
+      await repo.save(
+        'focus-running',
+        seededSession(id: 'focus-running', type: SessionType.focus, startTime: now.add(const Duration(hours: 1))),
+      );
+      await repo.save(
+        'tutoring-future',
+        seededSession(id: 'tutoring-future', type: SessionType.tutoring, startTime: now.add(const Duration(hours: 2))),
+      );
+
+      final lessons = (await serviceWith(repo).getScheduledLessons()).data!;
+      expect(lessons.map((s) => s.id), ['tutoring-future']);
+    });
+
+    test('getMissedLessons excludes old focus/practice sessions but keeps a booked tutoring lesson', () async {
+      final now = DateTime.now();
+      final repo = FakeSessionRepository();
+      await repo.save(
+        'practice-old',
+        seededSession(id: 'practice-old', type: SessionType.practice, startTime: now.subtract(const Duration(hours: 5))),
+      );
+      await repo.save(
+        'focus-old',
+        seededSession(id: 'focus-old', type: SessionType.focus, startTime: now.subtract(const Duration(hours: 4))),
+      );
+      await repo.save(
+        'tutoring-old',
+        seededSession(id: 'tutoring-old', type: SessionType.tutoring, startTime: now.subtract(const Duration(hours: 3))),
+      );
+
+      final missed = (await serviceWith(repo).getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), ['tutoring-old']);
+    });
+  });
+
+  group('#1256/#1575 cancel persist-before-alarm and reminder teardown', () {
+    late RecordingNotificationService notifService;
+    late FakeSessionRepository repo;
+    late PlannerService svc;
+
+    setUp(() {
+      notifService = RecordingNotificationService();
+      repo = FakeSessionRepository();
+      svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: notifService,
+        tutorSessionRepository: FakeTutorSessionRepository(),
+      );
+    });
+
+    Future<Session> seedBookedLesson() async {
+      final booked = Session(
+        id: 'booked-1',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-1',
+        type: SessionType.tutoring,
+        startTime: DateTime.now().add(const Duration(days: 1)),
+        plannedDurationMinutes: 45,
+        completed: false,
+        reminderScheduled: true,
+        tutorMetadata: const TutorMetadata(topicTitle: 'Kinematics'),
+      );
+      await repo.save(booked.id, booked);
+      return booked;
+    }
+
+    test('cancelLesson: a failed save leaves the OS alarm armed (#1256)', () async {
+      final booked = await seedBookedLesson();
+      repo.returnFailureOnSave = true;
+
+      final result = await svc.cancelLesson(booked.id);
+
+      expect(result.isFailure, isTrue);
+      expect(notifService.cancelled, isEmpty,
+          reason: 'alarm must stay armed when the cancellation was not persisted');
+      final stored = (await repo.get(booked.id)).data!;
+      expect(stored.completed, isFalse);
+      expect(stored.reminderScheduled, isTrue);
+    });
+
+    test('cancelLesson: a successful save removes the lesson and the alarm (#1256)', () async {
+      final booked = await seedBookedLesson();
+
+      final result = await svc.cancelLesson(booked.id);
+
+      expect(result.data, isTrue);
+      expect(notifService.cancelled, [booked.id]);
+      final stored = (await repo.get(booked.id)).data!;
+      expect(stored.completed, isTrue);
+      expect(stored.reminderScheduled, isFalse);
+    });
+
+    test('cancelLessonReminderFor cancels the alarm and clears the flag (#1575)', () async {
+      final booked = await seedBookedLesson();
+
+      final result = await svc.cancelLessonReminderFor(booked.id);
+
+      expect(result.isSuccess, isTrue);
+      expect(notifService.cancelled, [booked.id]);
+      final stored = (await repo.get(booked.id)).data!;
+      expect(stored.reminderScheduled, isFalse);
+      expect(stored.completed, isFalse,
+          reason: 'teardown clears only the reminder flag, not the lesson');
+    });
+
+    test('cancelLessonReminderFor still disarms the alarm for a deleted session (#1575)', () async {
+      final result = await svc.cancelLessonReminderFor('deleted-session');
+
+      expect(result.isSuccess, isTrue);
+      expect(notifService.cancelled, ['deleted-session']);
+    });
+  });
+
+  group('#1257 hasSchedulingConflict sees in-progress tutor lessons', () {
+    TutorSession tutorSession({
+      required String id,
+      required SessionStatus status,
+      required DateTime startTime,
+      int plannedDurationMinutes = 60,
+    }) =>
+        TutorSession(
+          id: id,
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          status: status,
+          startTime: startTime,
+          plannedDurationMinutes: plannedDurationMinutes,
+        );
+
+    PlannerService serviceWithTutor(FakeTutorSessionRepository tutorRepo) =>
+        createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: FakeSessionRepository(),
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          tutorSessionRepository: tutorRepo,
+        );
+
+    test('booking during an in-progress ad-hoc tutor lesson is a conflict', () async {
+      final now = DateTime.now();
+      final tutorRepo = FakeTutorSessionRepository()
+        ..seed(tutorSession(id: 'adhoc-1', status: SessionStatus.inProgress, startTime: now));
+
+      final conflict = await serviceWithTutor(tutorRepo).hasSchedulingConflict(
+        startTime: now.add(const Duration(minutes: 30)),
+        durationMinutes: 30,
+      );
+
+      expect(conflict.data, isTrue);
+    });
+
+    test('a completed tutor lesson does not block booking', () async {
+      final now = DateTime.now();
+      final tutorRepo = FakeTutorSessionRepository()
+        ..seed(tutorSession(id: 'adhoc-done', status: SessionStatus.completed, startTime: now));
+
+      final conflict = await serviceWithTutor(tutorRepo).hasSchedulingConflict(
+        startTime: now.add(const Duration(minutes: 30)),
+        durationMinutes: 30,
+      );
+
+      expect(conflict.data, isFalse);
+    });
+
+    test('an in-progress tutor lesson at a different time does not block booking', () async {
+      final now = DateTime.now();
+      final tutorRepo = FakeTutorSessionRepository()
+        ..seed(tutorSession(id: 'adhoc-later', status: SessionStatus.inProgress, startTime: now.add(const Duration(hours: 3))));
+
+      final conflict = await serviceWithTutor(tutorRepo).hasSchedulingConflict(
+        startTime: now,
+        durationMinutes: 30,
+      );
+
+      expect(conflict.data, isFalse);
     });
   });
 }

@@ -23,6 +23,8 @@ import 'package:studyking/features/planner/services/personal_learning_plan_servi
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 
@@ -416,6 +418,32 @@ class FakePlanContextRepository extends PlanContextRepository {
   }
 }
 
+/// Hand-written fake [TutorSessionRepository] serving seeded in-memory
+/// tutor sessions so scheduling-conflict tests can prove an in-progress
+/// ad-hoc tutor lesson blocks a booking (#1257) without Hive I/O.
+class FakeTutorSessionRepository extends TutorSessionRepository {
+  final List<TutorSession> sessions = [];
+  bool throwOnGetAll = false;
+
+  void seed(TutorSession session) => sessions.add(session);
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<TutorSession>>> getAllSessions() async {
+    if (throwOnGetAll) throw Exception('get tutor sessions error');
+    return Result.success(List<TutorSession>.from(sessions));
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions() async {
+    return Result.success(
+      sessions.where((s) => s.status == SessionStatus.inProgress).toList(),
+    );
+  }
+}
+
 PlannerService createPlannerService({
   PlanRepository? planRepo,
   MasteryGraphService? masteryService,
@@ -432,6 +460,7 @@ PlannerService createPlannerService({
   LessonAgentService? lessonAgentService,
   IdleExecutor? idleExecutor,
   NotificationService? notificationService,
+  TutorSessionRepository? tutorSessionRepository,
   String? fixedStudentId,
   Clock? clock,
   int Function()? dailyCapMinutesProvider,
@@ -454,6 +483,7 @@ PlannerService createPlannerService({
     fixedStudentId: fixedStudentId ?? 'test-student',
     clock: clock,
     notificationService: notificationService,
+    tutorSessionRepository: tutorSessionRepository,
     dailyCapMinutesProvider: dailyCapMinutesProvider,
   );
 }

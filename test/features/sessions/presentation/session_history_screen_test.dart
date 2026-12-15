@@ -22,6 +22,7 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/sessions/presentation/session_history_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
@@ -89,12 +90,34 @@ class _FakeSessionRepository extends SessionRepository {
   }
 }
 
-Widget _buildTestApp(_FakeSessionRepository repository, {TestNavigatorObserver? navigatorObserver}) {
+/// Records [PlannerService.cancelLessonReminderFor] calls so delete tests
+/// can prove a deleted lesson's OS reminder was disarmed (#1575) without
+/// touching the platform notification channel.
+class _RecordingPlannerService extends PlannerService {
+  final List<String> reminderCancelledFor = [];
+
+  _RecordingPlannerService() : super(fixedStudentId: 'u1');
+
+  @override
+  Future<Result<void>> cancelLessonReminderFor(String sessionId) async {
+    reminderCancelledFor.add(sessionId);
+    return Result.success(null);
+  }
+}
+
+Widget _buildTestApp(
+  _FakeSessionRepository repository, {
+  TestNavigatorObserver? navigatorObserver,
+  PlannerService? plannerService,
+}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-    home: SessionHistoryScreen(sessionRepository: repository),
+    home: SessionHistoryScreen(
+      sessionRepository: repository,
+      plannerService: plannerService,
+    ),
   );
 }
 
@@ -678,6 +701,38 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('s1')), findsOneWidget);
+    });
+
+    testWidgets('deleting a lesson with an armed reminder disarms it; undo restores with the flag reset (#1575)', (tester) async {
+      final now = DateTime.now();
+      final planner = _RecordingPlannerService();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.tutoring,
+          reminderScheduled: true,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo, plannerService: planner));
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.byKey(const Key('s1')), const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(planner.reminderCancelledFor, ['s1']);
+      expect(repo.sessions, isEmpty);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('s1')), findsOneWidget);
+      expect(repo.sessions.single.reminderScheduled, isFalse,
+          reason: 'undo must not restore a live reminderScheduled '
+              'flag for an alarm that was already disarmed on delete');
     });
 
     testWidgets('undo restore failure is logged and reported (#760)', (tester) async {

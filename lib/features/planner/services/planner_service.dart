@@ -17,6 +17,7 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -87,6 +88,11 @@ class PlannerService {
   final String _localeName;
   final NotificationService? _notificationService;
 
+  /// Tutor sessions persisted outside the planner sessions box, consulted
+  /// by [hasSchedulingConflict] so an in-progress ad-hoc tutor lesson
+  /// blocks a new booking at the same time (#1257).
+  final TutorSessionRepository _tutorSessionRepository;
+
   /// Daily study-cap source (minutes; 0 = disabled). Injectable so tests can
   /// exercise cap enforcement without opening the settings Hive box; in
   /// production it reads the student's configured cap via [SettingsService].
@@ -125,8 +131,11 @@ class PlannerService {
     AppLocalizations? l10n,
     Clock? clock,
     NotificationService? notificationService,
+    TutorSessionRepository? tutorSessionRepository,
     int Function()? dailyCapMinutesProvider,
   })  : _localeName = localeName,
+        _tutorSessionRepository =
+            tutorSessionRepository ?? TutorSessionRepository(),
         _dailyCapMinutesProvider =
             dailyCapMinutesProvider ?? SettingsService.getDailyCapMinutes,
         _notificationService = notificationService,
@@ -938,7 +947,23 @@ class PlannerService {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
-      final cancelled = result.data!.copyWith(completed: true);
+      final cancelled = result.data!.copyWith(
+        completed: true,
+        reminderScheduled: false,
+      );
+      // Persist the cancellation first (#1256): if the save fails the
+      // lesson is still scheduled, so its OS alarm must stay armed.
+      final saveResult = await sessionRepo.save(cancelled.id, cancelled);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist cancellation for session ${cancelled.id}; '
+          'leaving its OS lesson reminder armed',
+          saveResult.error,
+        );
+        return Result.failure(
+          saveResult.error ?? 'Failed to save cancelled lesson ${cancelled.id}',
+        );
+      }
       final ns = _notificationService;
       if (ns != null) {
         final cancelResult = await ns.cancelLessonReminder(cancelled.id);
@@ -946,10 +971,62 @@ class PlannerService {
           _logger.w('Failed to cancel OS lesson reminder for session ${cancelled.id}', cancelResult.error);
         }
       }
-      final saveResult = await sessionRepo.save(cancelled.id, cancelled);
-      return Result.success(saveResult.isSuccess);
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to cancel lesson', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Disarms the OS lesson reminder for [sessionId] and clears its
+  /// persisted `reminderScheduled` flag (#1575).
+  ///
+  /// Callers invoke this after the lesson itself has reached a terminal
+  /// state (completed via `TutorService._updateScheduledSession`, or
+  /// deleted from session history): a session already persisted with
+  /// `reminderScheduled: false` only needs the alarm cancelled, and a
+  /// session that no longer exists (deleted) needs no flag write. The
+  /// flag is cleared before the alarm is cancelled so a failed flag
+  /// write leaves the alarm armed rather than orphaned in the opposite
+  /// direction; a failed alarm cancel is returned as a failure.
+  Future<Result<void>> cancelLessonReminderFor(String sessionId) async {
+    try {
+      await sessionRepo.init();
+      final existingResult = await sessionRepo.get(sessionId);
+      if (existingResult.isFailure) {
+        _logger.w(
+          'Failed to load session $sessionId while clearing its lesson reminder',
+          existingResult.error,
+        );
+        return Result.failure(existingResult.error);
+      }
+      final existing = existingResult.data;
+      if (existing != null && existing.reminderScheduled) {
+        final cleared = existing.copyWith(reminderScheduled: false);
+        final saveResult = await sessionRepo.save(cleared.id, cleared);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to clear reminderScheduled for session $sessionId; '
+            'leaving its OS lesson reminder armed',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error);
+        }
+      }
+      final ns = _notificationService;
+      if (ns != null) {
+        final cancelResult = await ns.cancelLessonReminder(sessionId);
+        if (cancelResult.isFailure) {
+          _logger.w(
+            'Failed to cancel OS lesson reminder for session $sessionId',
+            cancelResult.error,
+          );
+          return Result.failure(cancelResult.error);
+        }
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to cancel lesson reminder for session $sessionId', e);
       return Result.failure(e.toString());
     }
   }
@@ -1031,6 +1108,9 @@ class PlannerService {
       final now = DateTime.now();
       final lessons = result.data!
           .where((s) =>
+              // #1242: only booked tutoring lessons belong here. Focus and
+              // practice sessions share this repository but are not lessons.
+              s.type == SessionType.tutoring &&
               !s.completed &&
               s.endTime == null &&
               !s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
@@ -1051,6 +1131,9 @@ class PlannerService {
       final now = DateTime.now();
       final lessons = result.data!
           .where((s) =>
+              // #1242: only booked tutoring lessons can be missed. Focus
+              // and practice sessions share this repository but are not lessons.
+              s.type == SessionType.tutoring &&
               !s.completed &&
               s.endTime == null &&
               s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
@@ -1204,6 +1287,38 @@ class PlannerService {
         if (startTime.isBefore(sessionEnd) && proposedEnd.isAfter(session.startTime)) {
           return Result.success(true);
         }
+      }
+      // #1257: an ad-hoc tutor lesson that was never booked through the
+      // planner lives only in the tutor-sessions box. An in-progress one
+      // (live, in its navigate-away grace period, or left by a crash)
+      // still occupies its interval and must block a new booking.
+      try {
+        await _tutorSessionRepository.init();
+        final tutorResult = await _tutorSessionRepository.getAllSessions();
+        if (tutorResult.isFailure) {
+          _logger.w(
+            'Failed to load tutor sessions while checking scheduling conflict',
+            tutorResult.error,
+          );
+        } else {
+          for (final tutorSession in tutorResult.data ?? []) {
+            if (tutorSession.status != SessionStatus.inProgress) continue;
+            if (tutorSession.id == excludeSessionId) continue;
+            final tutorEnd = tutorSession.endTime ??
+                tutorSession.startTime.add(
+                  Duration(minutes: tutorSession.plannedDurationMinutes),
+                );
+            if (startTime.isBefore(tutorEnd) &&
+                proposedEnd.isAfter(tutorSession.startTime)) {
+              return Result.success(true);
+            }
+          }
+        }
+      } catch (e) {
+        _logger.w(
+          'Failed to load tutor sessions while checking scheduling conflict',
+          e,
+        );
       }
       return Result.success(false);
     } catch (e) {

@@ -377,6 +377,7 @@ class FakeLearningMethodAnalyticsService
 /// [ConversationManager] (teaching-syllabus-context solidification).
 class FakePlannerService extends PlannerService {
   PersonalLearningPlan? plan;
+  final List<String> reminderCancelledFor = [];
 
   FakePlannerService([this.plan])
       : super(
@@ -387,6 +388,12 @@ class FakePlannerService extends PlannerService {
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.success(plan);
+
+  @override
+  Future<Result<void>> cancelLessonReminderFor(String sessionId) async {
+    reminderCancelledFor.add(sessionId);
+    return Result.success(null);
+  }
 }
 
 class FixedClock extends Clock {
@@ -1492,7 +1499,10 @@ void main() {
         );
       }
 
-      TutorService serviceWithFakeRepo(FakeLessonRepository fakeLessonRepo) {
+      TutorService serviceWithFakeRepo(
+        FakeLessonRepository fakeLessonRepo, {
+        PlannerService? plannerService,
+      }) {
         return TutorService(
           database: database,
           llmService: llmService,
@@ -1503,6 +1513,7 @@ void main() {
           conversationRepository: conversationRepo,
           lessonRepository: fakeLessonRepo,
           planOrchestrator: FakePlanAdherenceOrchestrator(),
+          plannerService: plannerService,
         );
       }
 
@@ -1673,6 +1684,53 @@ void main() {
       test('does nothing when no active lesson', () async {
         await tutorService.endLesson();
         expect(tutorService.currentManager, isNull);
+      });
+
+      test('endLesson disarms the booked lesson reminder and clears its flag (#1575)', () async {
+        final planner = FakePlannerService();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          plannerService: planner,
+        );
+        await fakeSessionRepo.save(
+          'scheduled-reminder-1',
+          Session(
+            id: 'scheduled-reminder-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().subtract(const Duration(hours: 1)),
+            completed: false,
+            lessonReady: false,
+            lessonIds: [],
+            reminderScheduled: true,
+            tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+          ),
+        );
+
+        await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          scheduledSessionId: 'scheduled-reminder-1',
+          localeName: 'en',
+        );
+        await service.endLesson();
+
+        expect(planner.reminderCancelledFor, ['scheduled-reminder-1']);
+        final stored = (await fakeSessionRepo.get('scheduled-reminder-1')).data!;
+        expect(stored.completed, isTrue);
+        expect(stored.reminderScheduled, isFalse);
       });
 
       test('saves messages to conversation repository', () async {
