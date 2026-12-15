@@ -21,7 +21,10 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
       type: MessageType.values[fields[3] as int],
       content: fields[4] as String,
       metadataJson: fields[5] as String?,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(fields[6] as int),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(
+        fields[6] as int,
+        isUtc: fields[13] as bool? ?? false,
+      ),
       tokenCount: fields[7] as int? ?? 0,
       isStreaming: fields[8] as bool? ?? false,
       toolCallId: fields[9] as String?,
@@ -33,7 +36,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
 
   @override
   void write(BinaryWriter writer, ConversationMessage obj) {
-    writer.writeByte(13);
+    writer.writeByte(14);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -60,5 +63,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
     writer.write(obj.toolArguments);
     writer.writeByte(12);
     writer.write(obj.toolResult);
+    writer.writeByte(13);
+    writer.write(obj.timestamp.isUtc);
   }
 }

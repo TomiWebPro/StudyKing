@@ -90,6 +90,63 @@ void main() {
       expect(restored.status, SessionStatus.completed);
     });
 
+    test('write/read preserves isUtc for UTC timestamps', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final start = DateTime.utc(2025, 6, 15, 10, 30, 0);
+      final end = DateTime.utc(2025, 6, 15, 11, 45, 0);
+      final created = DateTime.utc(2025, 6, 15, 9, 0, 0);
+      final source = Session(
+        id: 'utc-1',
+        studentId: 'student-1',
+        startTime: start,
+        endTime: end,
+        createdAt: created,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime, start);
+      expect(restored.startTime.isUtc, isTrue);
+      expect(restored.endTime, end);
+      expect(restored.endTime!.isUtc, isTrue);
+      expect(restored.createdAt, created);
+      expect(restored.createdAt.isUtc, isTrue);
+      // Backup JSON for a UTC value carries the zone suffix, so a
+      // restore in another timezone keeps the same instant.
+      final jsonRestored = Session.fromJson(restored.toJson());
+      expect(jsonRestored.startTime, start);
+      expect(jsonRestored.startTime.isUtc, isTrue);
+    });
+
+    test('write/read preserves local timestamps as non-UTC', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final start = DateTime(2025, 6, 15, 10, 30, 0);
+      final source = Session(
+        id: 'local-1',
+        studentId: 'student-1',
+        startTime: start,
+        createdAt: start,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime, start);
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.createdAt.isUtc, isFalse);
+    });
+
     test('write/read with minimal fields (null optionals, defaults)', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)

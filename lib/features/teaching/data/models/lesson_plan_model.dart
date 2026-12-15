@@ -21,9 +21,12 @@ class LessonSection {
   };
 
   factory LessonSection.fromJson(Map<String, dynamic> json) {
+    // LLM JSON may encode integral durations as doubles (10.0); coerce
+    // via num instead of an int cast that would discard the whole plan.
+    final durationRaw = json['duration'] ?? json['durationMinutes'];
     return LessonSection(
       title: json['title'] as String? ?? '',
-      durationMinutes: json['duration'] as int? ?? 10,
+      durationMinutes: durationRaw is num ? durationRaw.toInt() : 10,
       type: LessonSectionType.values.firstWhere(
         (t) => t.name == json['type'],
         orElse: () => LessonSectionType.explanation,
@@ -61,7 +64,9 @@ class LessonPlan {
         goals: List<String>.from(data['goals']),
         sections: sections,
         checkpoints: List<String>.from(data['checkpoints'] ?? []),
-        estimatedDifficulty: data['estimatedDifficulty'] as int? ?? 3,
+        estimatedDifficulty: data['estimatedDifficulty'] is num
+            ? (data['estimatedDifficulty'] as num).toInt()
+            : 3,
       );
     } catch (e) {
       _logger.w('Failed to parse lesson plan JSON', e);

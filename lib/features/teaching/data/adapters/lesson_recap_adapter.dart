@@ -36,7 +36,10 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       confidenceRating: fields[14] as int? ?? 0,
       participationMessages: fields[15] as int? ?? 0,
       generatedAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(fields[16] as int)
+          ? DateTime.fromMillisecondsSinceEpoch(
+              fields[16] as int,
+              isUtc: fields[18] as bool? ?? false,
+            )
           : DateTime.now(),
       providerName: fields[17] as String?,
     );
@@ -45,7 +48,7 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
   @override
   void write(BinaryWriter writer, LessonRecapModel obj) {
     writer
-      ..writeByte(18)
+      ..writeByte(19)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -81,6 +84,8 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       ..writeByte(16)
       ..write(obj.generatedAt.millisecondsSinceEpoch)
       ..writeByte(17)
-      ..write(obj.providerName);
+      ..write(obj.providerName)
+      ..writeByte(18)
+      ..write(obj.generatedAt.isUtc);
   }
 }

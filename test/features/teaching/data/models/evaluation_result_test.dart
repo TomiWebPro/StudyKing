@@ -265,5 +265,59 @@ void main() {
       });
       expect(result.correctAnswer, isNull);
     });
+
+    test('fromJson drops non-string options instead of deferring a cast error', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.9,
+        'explanation': 'Great.',
+        'options': ['Alpha', 42, null, true, 'Beta'],
+      });
+      // Iterating must not throw a later TypeError.
+      expect(result.options, ['Alpha', 'Beta']);
+      expect(result.options!.join(','), 'Alpha,Beta');
+    });
+
+    test('fromJson yields null conceptBreakdown for a List-shaped value', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.7,
+        'explanation': 'OK',
+        'conceptBreakdown': [0.5, 0.9],
+      });
+      expect(result.conceptBreakdown, isNull);
+      expect(result.score, 0.7);
+    });
+
+    test('fromJson yields null conceptBreakdown for string scores', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.7,
+        'explanation': 'OK',
+        'conceptBreakdown': {'A': 'high', 'B': 'low'},
+      });
+      expect(result.conceptBreakdown, isNull);
+    });
+
+    test('fromJson keeps valid conceptBreakdown entries and drops malformed ones', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.7,
+        'explanation': 'OK',
+        'conceptBreakdown': {'A': 0.5, 'B': 'high', 3: 0.2},
+      });
+      expect(result.conceptBreakdown, {'A': 0.5});
+    });
+
+    test('fromJson does not throw on malformed scalar fields', () {
+      final result = EvaluationResult.fromJson({
+        'score': 'high',
+        'explanation': 42,
+        'partialCredit': 'half',
+        'correctAnswer': 42,
+        'type': 42,
+      });
+      expect(result.score, 0.5);
+      expect(result.explanation, '');
+      expect(result.partialCredit, isNull);
+      expect(result.correctAnswer, isNull);
+      expect(result.exerciseType, isNull);
+    });
   });
 }

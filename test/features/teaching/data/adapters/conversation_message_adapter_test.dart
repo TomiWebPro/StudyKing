@@ -60,6 +60,33 @@ void main() {
       expect(restored.toolResult, '{"result": "ok"}');
     });
 
+    test('write/read preserves isUtc for a UTC timestamp', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(ConversationMessageAdapter());
+      final adapter = ConversationMessageAdapter();
+      final utc = DateTime.utc(2025, 1, 15, 10, 30, 0);
+      final source = ConversationMessage(
+        id: 'msg-utc',
+        sessionId: 'session-1',
+        role: MessageRole.tutor,
+        type: MessageType.text,
+        content: 'utc',
+        timestamp: utc,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.timestamp, utc);
+      expect(restored.timestamp.isUtc, isTrue);
+      // Backup JSON keeps the zone suffix for UTC values.
+      final jsonRestored = ConversationMessage.fromJson(restored.toJson());
+      expect(jsonRestored.timestamp, utc);
+      expect(jsonRestored.timestamp.isUtc, isTrue);
+    });
+
     test('write/read round-trip with minimal fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(ConversationMessageAdapter());

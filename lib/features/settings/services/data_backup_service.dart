@@ -221,7 +221,12 @@ class DataBackupService {
   }) {
     final (:previousId, :currentId) = remap;
     if (previousId == currentId) return storedKey;
-    if (boxName == HiveBoxNames.planContext) return currentId;
+    if (boxName == HiveBoxNames.planContext) {
+      // Only the backup student's own record remaps to the current id;
+      // records stored under other student ids keep their distinct keys
+      // instead of collapsing onto currentId.
+      return storedKey == previousId ? currentId : storedKey;
+    }
     if (boxName == HiveBoxNames.agentMemory && storedKey is String) {
       return _remapAgentMemoryKey(storedKey, previousId, currentId);
     }

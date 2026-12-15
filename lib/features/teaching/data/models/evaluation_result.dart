@@ -1,4 +1,8 @@
+import 'package:studyking/core/utils/logger.dart';
+
 class EvaluationResult {
+  static final Logger _logger = const Logger('EvaluationResult');
+
   final double score;
   final String explanation;
   final double? partialCredit;
@@ -31,23 +35,56 @@ class EvaluationResult {
     final optionsRaw = json['options'];
     List<String>? parsedOptions;
     if (optionsRaw is List) {
-      parsedOptions = optionsRaw.cast<String>();
+      // Validate element-wise: cast<String>() is lazy, so a non-string
+      // element would only throw later, outside the caller's try/catch.
+      parsedOptions = optionsRaw.whereType<String>().toList();
     }
 
+    Map<String, double>? parsedBreakdown;
+    final breakdownRaw = json['conceptBreakdown'];
+    if (breakdownRaw != null) {
+      if (breakdownRaw is Map) {
+        final valid = <String, double>{};
+        var dropped = 0;
+        for (final entry in breakdownRaw.entries) {
+          final key = entry.key;
+          final value = entry.value;
+          if (key is String && value is num) {
+            valid[key] = value.toDouble();
+          } else {
+            dropped++;
+          }
+        }
+        if (dropped > 0) {
+          _logger.w(
+            'Dropped $dropped malformed conceptBreakdown entries',
+          );
+        }
+        parsedBreakdown = valid.isEmpty ? null : valid;
+      } else {
+        _logger.w(
+          'Malformed conceptBreakdown shape: ${breakdownRaw.runtimeType}',
+        );
+      }
+    }
+
+    final scoreRaw = json['score'];
+    final partialRaw = json['partialCredit'];
+    final explanationRaw = json['explanation'];
+    final correctAnswerRaw = json['correctAnswer'];
+    final typeRaw = json['type'];
+    final exerciseTypeRaw = json['exerciseType'];
+
     return EvaluationResult(
-      score: (json['score'] as num?)?.toDouble() ?? 0.5,
-      explanation: json['explanation'] as String? ?? '',
-      partialCredit: (json['partialCredit'] as num?)?.toDouble(),
-      conceptBreakdown: json['conceptBreakdown'] != null
-          ? Map<String, double>.from(
-              (json['conceptBreakdown'] as Map).map(
-                (k, v) => MapEntry(k as String, (v as num).toDouble()),
-              ),
-            )
-          : null,
-      correctAnswer: json['correctAnswer'] as String?,
+      score: scoreRaw is num ? scoreRaw.toDouble() : 0.5,
+      explanation: explanationRaw is String ? explanationRaw : '',
+      partialCredit: partialRaw is num ? partialRaw.toDouble() : null,
+      conceptBreakdown: parsedBreakdown,
+      correctAnswer: correctAnswerRaw is String ? correctAnswerRaw : null,
       options: parsedOptions,
-      exerciseType: (json['type'] as String?) ?? (json['exerciseType'] as String?),
+      exerciseType: typeRaw is String
+          ? typeRaw
+          : (exerciseTypeRaw is String ? exerciseTypeRaw : null),
     );
   }
 }

@@ -18,9 +18,15 @@ class SessionAdapter extends TypeAdapter<Session> {
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
       type: SessionType.values[fields[4] as int],
-      startTime: DateTime.fromMillisecondsSinceEpoch(fields[5] as int),
+      startTime: DateTime.fromMillisecondsSinceEpoch(
+        fields[5] as int,
+        isUtc: fields[22] as bool? ?? false,
+      ),
       endTime: fields[6] != null
-          ? DateTime.fromMillisecondsSinceEpoch(fields[6] as int)
+          ? DateTime.fromMillisecondsSinceEpoch(
+              fields[6] as int,
+              isUtc: fields[23] as bool? ?? false,
+            )
           : null,
       plannedDurationMinutes: fields[7] as int?,
       actualDurationMs: fields[8] as int? ?? 0,
@@ -38,7 +44,10 @@ class SessionAdapter extends TypeAdapter<Session> {
           ? List<String>.from(fields[15] as List)
           : const [],
       createdAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(fields[16] as int)
+          ? DateTime.fromMillisecondsSinceEpoch(
+              fields[16] as int,
+              isUtc: fields[24] as bool? ?? false,
+            )
           : DateTime.now(),
       tutorMetadata: fields[17] != null
           ? _readTutorMetadata(fields[17] as Map)
@@ -87,7 +96,7 @@ class SessionAdapter extends TypeAdapter<Session> {
 
   @override
   void write(BinaryWriter writer, Session obj) {
-    writer.writeByte(22);
+    writer.writeByte(25);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -134,5 +143,11 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.write(obj.status.index);
     writer.writeByte(21);
     writer.write(obj.reminderScheduled);
+    writer.writeByte(22);
+    writer.write(obj.startTime.isUtc);
+    writer.writeByte(23);
+    writer.write(obj.endTime?.isUtc ?? false);
+    writer.writeByte(24);
+    writer.write(obj.createdAt.isUtc);
   }
 }
