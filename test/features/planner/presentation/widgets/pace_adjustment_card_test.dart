@@ -89,7 +89,7 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-PersonalLearningPlan _singleSubjectPlan() {
+PersonalLearningPlan _singleSubjectPlan({double targetMinutesPerDay = 180.0}) {
   return PersonalLearningPlan(
     studentId: 'student-1',
     planId: 'plan-1',
@@ -114,7 +114,7 @@ PersonalLearningPlan _singleSubjectPlan() {
       focusAreas: [],
     ),
     recommendations: [],
-    targetMinutesPerDay: 180.0,
+    targetMinutesPerDay: targetMinutesPerDay,
     targetQuestionsPerDay: 15,
     metadata: {
       'syllabus_goals': [
@@ -129,7 +129,7 @@ PersonalLearningPlan _singleSubjectPlan() {
   );
 }
 
-PersonalLearningPlan _twoSubjectPlan() {
+PersonalLearningPlan _twoSubjectPlan({int mathHours = 2, int physicsHours = 1}) {
   return PersonalLearningPlan(
     studentId: 'student-1',
     planId: 'plan-1',
@@ -162,13 +162,13 @@ PersonalLearningPlan _twoSubjectPlan() {
           'subjectId': 'math',
           'subjectTitle': 'Math',
           'targetDays': 30,
-          'targetHoursPerDay': 2,
+          'targetHoursPerDay': mathHours,
         },
         {
           'subjectId': 'physics',
           'subjectTitle': 'Physics',
           'targetDays': 30,
-          'targetHoursPerDay': 1,
+          'targetHoursPerDay': physicsHours,
         },
       ],
     },
@@ -410,6 +410,66 @@ void main() {
       // Math 2h + Physics 1h = 3h = 180 min (the sum), not 90 min (average).
       expect(fake.adjustPaceTargets, [180.0]);
       expect(fake.updatedGoalSubjectIds, isEmpty);
+    });
+
+    testWidgets('stored goals of 0h and 10h render clamped without '
+        'asserting, and Save persists only clamped hours', (tester) async {
+      final fake = _FakePlannerService(
+        plan: _twoSubjectPlan(mathHours: 10, physicsHours: 0),
+      );
+      await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), fake));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(2));
+      final values = sliders
+          .evaluate()
+          .map((e) => (e.widget as Slider).value)
+          .toList();
+      expect(values, [8.0, 1.0]);
+      expect(find.text('8h/day'), findsOneWidget);
+      expect(find.text('1h/day'), findsOneWidget);
+
+      // Dragging stays inside the validated range.
+      await tester.drag(sliders.at(0), const Offset(150, 0));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final hours in fake.updatedGoalHours) {
+        expect(hours, inInclusiveRange(1.0, 8.0));
+      }
+
+      // Save clamps each stored goal: (8 + 1) h = 540 min, never
+      // the (10 + 0) h = 600 min stored shape.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(fake.adjustPaceTargets, [540.0]);
+    });
+
+    testWidgets('single-subject slider snaps an off-grid persisted pace '
+        'onto its divisions', (tester) async {
+      // 100 min/day = 1.667 h/day, off the 0.5 h division grid.
+      final fake = _FakePlannerService(
+        plan: _singleSubjectPlan(targetMinutesPerDay: 100.0),
+      );
+      await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), fake));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, 1.5);
+      expect(slider.value, greaterThanOrEqualTo(slider.min));
+      expect(slider.value, lessThanOrEqualTo(slider.max));
     });
 
     testWidgets('single-subject slider keeps the dragged value after a '
