@@ -132,7 +132,9 @@ class Question extends HiveObject {
 
   factory Question.fromJson(Map<String, dynamic> json) {
     final typeIndex = json['type'];
-    final type = typeIndex != null && typeIndex is int
+    final type = typeIndex is int &&
+            typeIndex >= 0 &&
+            typeIndex < QuestionType.values.length
         ? QuestionType.values[typeIndex]
         : QuestionType.singleChoice;
     
