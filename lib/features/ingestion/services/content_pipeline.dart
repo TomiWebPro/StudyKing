@@ -27,7 +27,29 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 
 typedef QuestionValidator = bool Function(Map<String, dynamic> questionData);
-typedef ProcessingProgressCallback = void Function(ProcessingStatus status, String stageDescription);
+typedef ProcessingProgressCallback =
+    void Function(ProcessingStatus status, String stageDescription);
+
+/// Per-run failure accounting for one [ContentPipeline] invocation
+/// (#1638, #1636). A fresh instance is created for every run and threaded
+/// through the stages, so overlapping runs on the shared singleton pipeline
+/// never reset or read each other's counts. Direct (single-chunk) LLM
+/// failures increment [failedChunkCount] here exactly like chunked-path
+/// failures reported via the processor's `onChunkFailed` callback, so the
+/// completion gate consults one honest per-run counter instead of reading
+/// shared processor state.
+class _PipelineRunState {
+  /// Chunk-level LLM failures from ChunkedContentProcessor plus direct
+  /// single-call LLM failures (classification, summary, syllabus parse,
+  /// question generation).
+  int failedChunkCount = 0;
+
+  /// Generated questions whose repository create failed during this run
+  /// (#826). Surfaced on the source instead of silently dropping them.
+  int failedQuestionSaveCount = 0;
+
+  bool cancelled = false;
+}
 
 class ContentPipeline {
   final LlmService _llmService;
@@ -73,23 +95,34 @@ class ContentPipeline {
         _slideDeckGenerator = slideDeckGenerator,
         _flashcardGenerator = flashcardGenerator,
         _documentExtractor =
-            documentExtractor ?? DocumentExtractor(llmService: llmService, modelId: transcriptionModelId, localeName: localeName, asrEngine: asrEngine),
+           documentExtractor ??
+           DocumentExtractor(
+             llmService: llmService,
+             modelId: transcriptionModelId,
+             localeName: localeName,
+             asrEngine: asrEngine,
+           ),
         _webScraper = webScraper ?? WebScraper(),
-        _chunkedProcessor = chunkedProcessor ??
-            ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
+       _chunkedProcessor =
+           chunkedProcessor ??
+           ChunkedContentProcessor(
+             llmService: llmService,
+             localeName: localeName,
+             feature: feature,
+           ),
         _subjectRepository = subjectRepository ?? SubjectRepository(),
         _localeName = localeName,
         _feature = feature;
 
-  bool _cancelled = false;
-
-  /// Generated questions whose repository create failed during the current
-  /// run (#826). Reset at the start of each question-generation stage and
-  /// surfaced on the source instead of silently dropping the questions.
-  int _failedQuestionSaveCount = 0;
+  /// Runs currently in flight on this (singleton) pipeline (#1638), so
+  /// [cancel] can mark every active run's per-run state. Failure counters
+  /// themselves live on each [_PipelineRunState], never here.
+  final Set<_PipelineRunState> _activeRuns = {};
 
   void cancel() {
-    _cancelled = true;
+    for (final run in _activeRuns) {
+      run.cancelled = true;
+    }
     _chunkedProcessor.cancel();
   }
 
@@ -106,11 +139,21 @@ class ContentPipeline {
   }) async {
     try {
       final contentHash = _computeContentHash(content);
-      final duplicate = await _findDuplicateByHash(contentHash);
-      if (duplicate != null) {
-        return Result.failure(
-          'DUPLICATE:${duplicate.id}:${duplicate.title}',
+      final duplicateResult = await _findDuplicateByHash(contentHash);
+      if (duplicateResult.isFailure) {
+        // A failed read must not be treated as "no existing data" (#1639):
+        // abort instead of silently creating a duplicate source.
+        _logger.w(
+          'Failed to check for duplicate sources',
+          duplicateResult.error,
         );
+        return Result.failure(
+          'Failed to check for duplicate sources: ${duplicateResult.error}',
+        );
+      }
+      final duplicate = duplicateResult.data;
+      if (duplicate != null) {
+        return Result.failure('DUPLICATE:${duplicate.id}:${duplicate.title}');
       }
       final source = Source(
         id: IdGenerator.generate('src'),
@@ -146,17 +189,26 @@ class ContentPipeline {
     return sha256.convert(bytes).toString();
   }
 
-  Future<Source?> _findDuplicateByHash(String hash) async {
+  /// Looks up a stored source with [hash]. A failed read is reported as a
+  /// failure rather than "no duplicate" (#1639), so duplicate-sensitive
+  /// creation aborts instead of silently creating a duplicate.
+  Future<Result<Source?>> _findDuplicateByHash(String hash) async {
     try {
       final allResult = await _sourceRepository.getAll();
-      final all = allResult.data ?? [];
-      for (final s in all) {
-        if (s.contentHash == hash) return s;
+      if (allResult.isFailure) {
+        _logger.w('Failed to check duplicates', allResult.error);
+        return Result.failure(
+          allResult.error ?? 'Failed to load sources for duplicate check',
+        );
       }
+      for (final s in allResult.data ?? []) {
+        if (s.contentHash == hash) return Result.success(s);
+      }
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to check duplicates', e);
+      return Result.failure(e.toString());
     }
-    return null;
   }
 
   String userFriendlyError(dynamic error) {
@@ -206,20 +258,111 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+  }) {
+    // Per-run state (#1638): every invocation gets fresh failure counters
+    // and a fresh cancel flag, registered so cancel() can reach it while
+    // (and only while) the run is in flight.
+    final run = _PipelineRunState();
+    _activeRuns.add(run);
+    return _processFullPipelineBody(
+      run,
+      title: title,
+      content: content,
+      type: type,
+      studentId: studentId,
+      classificationModelId: classificationModelId,
+      summarizationModelId: summarizationModelId,
+      generationModelId: generationModelId,
+      subjectId: subjectId,
+      topicId: topicId,
+      syllabusId: syllabusId,
+      sourceUrl: sourceUrl,
+      language: language,
+      possibleTopics: possibleTopics,
+      generateQuestions: generateQuestions,
+      generateLessons: generateLessons,
+      generateSlideDecks: generateSlideDecks,
+      generateFlashcards: generateFlashcards,
+      validator: validator,
+      allowedQuestionTypes: allowedQuestionTypes,
+      onProgress: onProgress,
+      existingSourceId: existingSourceId,
+      oldQuestionIds: oldQuestionIds,
+    ).whenComplete(() => _activeRuns.remove(run));
+  }
+
+  Future<Result<Source>> _processFullPipelineBody(
+    _PipelineRunState run, {
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionValidator? validator,
+    List<String> allowedQuestionTypes = _defaultAllowedTypes,
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
   }) async {
-    _cancelled = false;
+    // The shared processor's cancel flag is reset for this run (see the
+    // reset() call before classification); per-run cancel state lives on
+    // [run], so this never touches another in-flight run's accounting.
     final sourceId = existingSourceId ?? IdGenerator.generate('src');
     Source source;
     try {
       final contentHash = _computeContentHash(content);
+      Source? existing;
       if (existingSourceId == null) {
-        final duplicate = await _findDuplicateByHash(contentHash);
-        if (duplicate != null && duplicate.id != sourceId) {
+        final duplicateResult = await _findDuplicateByHash(contentHash);
+        if (duplicateResult.isFailure) {
+          // A failed read must not be treated as "no existing data"
+          // (#1639): abort instead of silently creating a duplicate.
+          _logger.w(
+            'Failed to check for duplicate sources',
+            duplicateResult.error,
+          );
           return Result.failure(
-            'DUPLICATE:${duplicate.id}:${duplicate.title}',
+            'Failed to check for duplicate sources: ${duplicateResult.error}',
+          );
+        }
+        final duplicate = duplicateResult.data;
+        if (duplicate != null && duplicate.id != sourceId) {
+          return Result.failure('DUPLICATE:${duplicate.id}:${duplicate.title}');
+        }
+      } else {
+        // Reprocess (#1311): load the existing record and stage results
+        // onto it via copyWith, preserving createdAt, contentHash and the
+        // generated-* links unless a stage deliberately replaces them.
+        final existingResult = await _sourceRepository.get(existingSourceId);
+        if (existingResult.isSuccess) {
+          existing = existingResult.data;
+          if (existing == null) {
+            _logger.w(
+              'No existing source $existingSourceId found for reprocess; '
+              'starting from a fresh record',
+            );
+      }
+        } else {
+          _logger.w(
+            'Failed to load existing source $existingSourceId for '
+            'reprocess preservation; starting from a fresh record',
+            existingResult.error,
           );
         }
       }
+      if (existing == null) {
       source = Source(
         id: sourceId,
         title: title,
@@ -235,14 +378,34 @@ class ContentPipeline {
         createdAt: DateTime.now(),
         contentHash: contentHash,
       );
+      } else {
+        // Preserve identity/metadata of the existing record (#1311).
+        // contentHash is kept when the content being reprocessed is the
+        // record's own content/extracted text (the reprocessSource path);
+        // genuinely new content gets a freshly computed hash.
+        final preserveHash =
+            existing.contentHash.isNotEmpty &&
+            (content == existing.content || content == existing.extractedText);
+        source = existing.copyWith(
+          title: title,
+          type: type,
+          content: content,
+          subjectId: subjectId.isNotEmpty ? subjectId : existing.subjectId,
+          topicId: topicId.isNotEmpty ? topicId : existing.topicId,
+          syllabusId: syllabusId.isNotEmpty ? syllabusId : existing.syllabusId,
+          sourceUrl: sourceUrl.isNotEmpty ? sourceUrl : existing.sourceUrl,
+          studentId: studentId.isNotEmpty ? studentId : existing.studentId,
+          language: language.isNotEmpty ? language : existing.language,
+          processingStatus: ProcessingStatus.pending.name,
+          contentHash: preserveHash ? existing.contentHash : contentHash,
+          errorMessage: '',
+        );
+      }
       final persistResult = existingSourceId != null
           ? await _sourceRepository.save(sourceId, source)
           : await _sourceRepository.create(source);
       if (persistResult.isFailure) {
-        _logger.w(
-          'Failed to persist source ${source.id}',
-          persistResult.error,
-        );
+        _logger.w('Failed to persist source ${source.id}', persistResult.error);
         return Result.failure(persistResult.error);
       }
       _logger.d('Source created: ${source.id}');
@@ -257,8 +420,11 @@ class ContentPipeline {
     Source updated = source;
 
     try {
-      if (_cancelled) return Result.failure('Pipeline cancelled');
-      onProgress?.call(ProcessingStatus.extracting, _l10n.pipelineStageExtracting);
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
+      onProgress?.call(
+        ProcessingStatus.extracting,
+        _l10n.pipelineStageExtracting,
+      );
       updated = _updateStatus(updated, ProcessingStatus.extracting);
       final extractionResult = await _documentExtractor.extractText(
         rawContent: content,
@@ -332,13 +498,22 @@ class ContentPipeline {
       if (extractionSave.isFailure) {
         return Result.failure(extractionSave.error);
       }
-      _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
+      _logger.d(
+        'Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}',
+      );
 
+      // Resets the shared processor's cancel flag for this run. Failure
+      // counts are per-run ([run]) and are not affected by this call, so
+      // an overlapping run starting here cannot wipe this run's counts
+      // (#1638).
       _chunkedProcessor.reset();
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
       if (possibleTopics.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
+        onProgress?.call(
+          ProcessingStatus.classifying,
+          _l10n.pipelineStageClassifyingTopic,
+        );
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
         String matchedTopicId;
@@ -349,21 +524,38 @@ class ContentPipeline {
             possibleTopics: possibleTopics,
             modelId: classificationModelId,
             subjectId: subjectId,
+            onChunkFailed: () => run.failedChunkCount++,
           );
           matchedTopicId = await _resolveClassifiedTopic(
             classificationResult.topicId,
             possibleTopics,
             subjectId,
           );
-          matchedTopicConfidence = classificationResult.confidence.toStringAsFixed(2);
-          _logger.d('Chunked classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)}');
+          matchedTopicConfidence = classificationResult.confidence
+              .toStringAsFixed(2);
+          _logger.d(
+            'Chunked classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)}',
+          );
         } else {
-          matchedTopicId = await _classifyTopic(
+          final classifyResult = await _classifyTopic(
             textToClassify,
             possibleTopics,
             classificationModelId,
             subjectId,
           );
+          if (classifyResult.isFailure) {
+            // Direct single-call failure counts into this run's counter
+            // (#1636) so the completion gate can refuse to complete a
+            // source that produced nothing.
+            run.failedChunkCount++;
+            _logger.w(
+              'Stage 2 failed: topic classification failed for source '
+              '$sourceId: ${classifyResult.error}',
+            );
+            matchedTopicId = '';
+          } else {
+            matchedTopicId = classifyResult.data ?? '';
+          }
           matchedTopicConfidence = '';
         }
 
@@ -376,43 +568,94 @@ class ContentPipeline {
           if (topicSave.isFailure) {
             return Result.failure(topicSave.error);
           }
-        }
         _logger.d('Stage 2 complete: topic classified');
+        } else {
+          _logger.w('Stage 2 produced no topic for source $sourceId');
+        }
       } else if (subjectId.isNotEmpty && type == SourceType.syllabus) {
-        onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
+        onProgress?.call(
+          ProcessingStatus.classifying,
+          _l10n.pipelineStageExtractingSyllabusTopics,
+        );
         updated = _updateStatus(updated, ProcessingStatus.classifying);
-        final extractedTopicIds = await _extractTopicsFromSyllabus(
+        final extractedResult = await _extractTopicsFromSyllabus(
           textToClassify,
           subjectId,
           classificationModelId,
         );
-        if (extractedTopicIds.isNotEmpty) {
+        if (extractedResult.isFailure) {
+          // Surface syllabus parse / existing-topic load failures (#1636,
+          // #1639) instead of silently treating them as "no topics":
+          // count the failure for the completion gate and record it on
+          // the source.
+          run.failedChunkCount++;
+          _logger.w(
+            'Stage 2 alternative failed: syllabus topic extraction failed '
+            'for source $sourceId: ${extractedResult.error}',
+          );
+          updated = _withExtractionMeta(
+            updated.copyWith(
+              errorMessage:
+                  'Syllabus topic extraction failed: ${extractedResult.error}',
+            ),
+            'syllabusTopicExtractionFailed',
+            true,
+          );
+          final syllabusFailureSave = await _saveSource(updated);
+          if (syllabusFailureSave.isFailure) {
+            return Result.failure(syllabusFailureSave.error);
+          }
+        } else if ((extractedResult.data ?? []).isNotEmpty) {
+          final extractedTopicIds = extractedResult.data!;
           updated = updated.copyWith(topicId: extractedTopicIds.first);
           final syllabusSave = await _saveSource(updated);
           if (syllabusSave.isFailure) {
             return Result.failure(syllabusSave.error);
           }
-          _logger.d('Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus');
+          _logger.d(
+            'Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus',
+          );
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
-      onProgress?.call(ProcessingStatus.summarizing, _l10n.pipelineStageSummarizing);
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
+      onProgress?.call(
+        ProcessingStatus.summarizing,
+        _l10n.pipelineStageSummarizing,
+      );
       updated = _updateStatus(updated, ProcessingStatus.summarizing);
 
       String summary = '';
       if (chunks.length > 1) {
-        final summaryResult = await _chunkedProcessor.generateConsolidatedSummary(
+        final summaryResult = await _chunkedProcessor
+            .generateConsolidatedSummary(
           chunks: chunks,
           modelId: summarizationModelId,
+              onChunkFailed: () => run.failedChunkCount++,
         );
         if (summaryResult.isFailure) {
-          _logger.w('Failed to generate consolidated summary: ${summaryResult.error}');
+          _logger.w(
+            'Failed to generate consolidated summary: ${summaryResult.error}',
+          );
         } else {
           summary = summaryResult.data ?? '';
         }
       } else {
-        summary = await _generateSummary(textToClassify, summarizationModelId);
+        final singleSummaryResult = await _generateSummary(
+          textToClassify,
+          summarizationModelId,
+        );
+        if (singleSummaryResult.isFailure) {
+          // Direct single-call failure counts into this run's counter
+          // (#1636) so the completion gate sees it.
+          run.failedChunkCount++;
+          _logger.w(
+            'Stage 3 failed: summary generation failed for source '
+            '$sourceId: ${singleSummaryResult.error}',
+          );
+        } else {
+          summary = singleSummaryResult.data ?? '';
+        }
       }
 
       if (summary.isNotEmpty) {
@@ -421,18 +664,23 @@ class ContentPipeline {
         if (summarySave.isFailure) {
           return Result.failure(summarySave.error);
         }
-      }
       _logger.d('Stage 3 complete: summary generated');
+      } else {
+        _logger.w('Stage 3 produced no summary for source $sourceId');
+      }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
       if (generateQuestions) {
-        onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
+        onProgress?.call(
+          ProcessingStatus.generatingQuestions,
+          _l10n.pipelineStageGeneratingQuestions,
+        );
         updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
-        _failedQuestionSaveCount = 0;
 
         List<String> questionIds;
         if (chunks.length > 1) {
           questionIds = await _generateQuestionsChunked(
+            run: run,
             chunks: chunks,
             subjectId: subjectId,
             topicId: updated.topicId,
@@ -450,6 +698,7 @@ class ContentPipeline {
             sourceId,
             studentId,
             generationModelId,
+            run: run,
             validator: validator,
             allowedTypes: allowedQuestionTypes,
           );
@@ -457,8 +706,8 @@ class ContentPipeline {
 
         // Surface failed question persists (#826): a discarded create
         // Result must never let the source complete as if every generated
-        // question reached the bank.
-        final failedQuestionSaves = _failedQuestionSaveCount;
+        // question reached the bank. The count is this run's own (#1638).
+        final failedQuestionSaves = run.failedQuestionSaveCount;
         if (failedQuestionSaves > 0) {
           _logger.w(
             '$failedQuestionSaves generated question(s) failed to persist '
@@ -548,8 +797,11 @@ class ContentPipeline {
           'Stage 4 complete: ${questionIds.length} questions generated',
         );
 
-        if (_cancelled) return Result.failure('Pipeline cancelled');
-        onProgress?.call(ProcessingStatus.validating, _l10n.pipelineStageValidatingQuestions);
+        if (run.cancelled) return Result.failure('Pipeline cancelled');
+        onProgress?.call(
+          ProcessingStatus.validating,
+          _l10n.pipelineStageValidatingQuestions,
+        );
         updated = _updateStatus(updated, ProcessingStatus.validating);
         final validationResults = _validateGeneratedQuestions(
           updated,
@@ -561,16 +813,27 @@ class ContentPipeline {
         updated = _updateStatus(updated, ProcessingStatus.completed);
 
         if (updated.topicId.isEmpty && questionIds.isNotEmpty) {
-          _logger.w('Questions generated with empty topicId for source ${updated.id}');
+          _logger.w(
+            'Questions generated with empty topicId for source ${updated.id}',
+          );
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (generateLessons && _lessonAgentService != null && updated.topicId.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
-        final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
+      if (generateLessons &&
+          _lessonAgentService != null &&
+          updated.topicId.isNotEmpty) {
+        onProgress?.call(
+          ProcessingStatus.generatingQuestions,
+          _l10n.pipelineStageGeneratingLesson,
+        );
+        final textForLesson = updated.extractedText.isNotEmpty
+            ? updated.extractedText
+            : content;
         final lesson = await _lessonAgentService.generateLessonFromSource(
-          subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
+          subjectId: updated.subjectId.isNotEmpty
+              ? updated.subjectId
+              : subjectId,
           topicId: updated.topicId,
           topicTitle: title,
           sourceContent: textForLesson,
@@ -600,12 +863,21 @@ class ContentPipeline {
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (generateSlideDecks && _slideDeckGenerator != null && updated.topicId.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingSlideDeck);
-        final textForSlideDeck = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
+      if (generateSlideDecks &&
+          _slideDeckGenerator != null &&
+          updated.topicId.isNotEmpty) {
+        onProgress?.call(
+          ProcessingStatus.generatingQuestions,
+          _l10n.pipelineStageGeneratingSlideDeck,
+        );
+        final textForSlideDeck = updated.extractedText.isNotEmpty
+            ? updated.extractedText
+            : content;
         final slideDeckResult = await _slideDeckGenerator.generateSlideDeck(
-          subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
+          subjectId: updated.subjectId.isNotEmpty
+              ? updated.subjectId
+              : subjectId,
           topicId: updated.topicId,
           topicTitle: title,
           sourceContent: textForSlideDeck,
@@ -621,16 +893,25 @@ class ContentPipeline {
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (generateFlashcards && _flashcardGenerator != null && updated.topicId.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
+      if (generateFlashcards &&
+          _flashcardGenerator != null &&
+          updated.topicId.isNotEmpty) {
+        onProgress?.call(
+          ProcessingStatus.generatingFlashcards,
+          _l10n.pipelineStageGeneratingFlashcards,
+        );
         updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
-        final textForFlashcards = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+        final textForFlashcards = updated.extractedText.isNotEmpty
+            ? updated.extractedText
+            : content;
         final flashcardResult = await _flashcardGenerator.generateFlashcards(
           content: textForFlashcards,
           sourceId: sourceId,
           topicId: updated.topicId,
-          subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
+          subjectId: updated.subjectId.isNotEmpty
+              ? updated.subjectId
+              : subjectId,
           modelId: generationModelId,
           localeName: _localeName,
         );
@@ -642,22 +923,33 @@ class ContentPipeline {
             return Result.failure(flashcardsSave.error);
           }
         }
-        _logger.d('Stage 7 complete: ${flashcardResult.data?.length ?? 0} flashcards generated from source');
+        _logger.d(
+          'Stage 7 complete: ${flashcardResult.data?.length ?? 0} flashcards generated from source',
+        );
       }
 
-      // Surface chunk-level LLM failures regardless of which optional
-      // stages were requested (#681). Previously this ran only inside the
+      // Surface LLM failures regardless of which optional stages were
+      // requested (#681). Previously this ran only inside the
       // generateQuestions branch, so with generateQuestions: false a
       // failing LLM still completed with no topic, summary or error.
-      // Partial failures keep the failure count in extractionMeta and
-      // complete; when nothing was produced at all, refuse to complete.
-      final failedChunks = _chunkedProcessor.failedChunkCount;
+      // The count is this run's own (#1638) and includes direct
+      // single-call failures (#1636), not just chunked-processor
+      // failures, so the no-output gate fires on the single-chunk path
+      // too. Partial failures keep the failure count in extractionMeta
+      // and complete; when nothing was produced at all, refuse to
+      // complete.
+      final failedChunks = run.failedChunkCount;
       if (failedChunks > 0) {
-        final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
+        final currentMeta =
+            jsonDecode(
+                  updated.extractionMeta.isNotEmpty
             ? updated.extractionMeta
-            : '{}') as Map<String, dynamic>;
+                      : '{}',
+                )
+                as Map<String, dynamic>;
         currentMeta['failedChunkCount'] = failedChunks;
-        final nothingProduced = updated.topicId.isEmpty &&
+        final nothingProduced =
+            updated.topicId.isEmpty &&
             updated.summary.isEmpty &&
             updated.generatedQuestionIds.isEmpty;
         if (nothingProduced) {
@@ -690,7 +982,7 @@ class ContentPipeline {
         );
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (run.cancelled) return Result.failure('Pipeline cancelled');
       onProgress?.call(ProcessingStatus.completed, _l10n.pipelineStageComplete);
       updated = _updateStatus(updated, ProcessingStatus.completed);
       final completionSave = await _saveSource(updated);
@@ -900,8 +1192,19 @@ class ContentPipeline {
   ) async {
     try {
       final topicsResult = await _topicRepository.getAll();
-      final topicMatch =
-          _bestMatchingTopic(topicTitle, topicsResult.data ?? []);
+      if (topicsResult.isFailure) {
+        // A failed read is not "no existing topics" (#1639): do not
+        // auto-create a possibly-duplicate topic on a guess.
+        _logger.w(
+          'Failed to load topics while resolving "$topicTitle"',
+          topicsResult.error,
+        );
+        return '';
+      }
+      final topicMatch = _bestMatchingTopic(
+        topicTitle,
+        topicsResult.data ?? [],
+      );
       if (topicMatch != null) return topicMatch.id;
 
       if (subjectId.isNotEmpty) {
@@ -962,6 +1265,7 @@ class ContentPipeline {
   }
 
   Future<List<String>> _generateQuestionsChunked({
+    required _PipelineRunState run,
     required List<SourceChunk> chunks,
     required String subjectId,
     required String topicId,
@@ -977,6 +1281,7 @@ class ContentPipeline {
           chunks: chunks,
           modelId: generationModelId,
           questionParser: QuestionParser(),
+        onChunkFailed: () => run.failedChunkCount++,
         );
 
       final seenTexts = <String>{};
@@ -1035,7 +1340,7 @@ class ContentPipeline {
         if (result.isSuccess) {
           questionIds.add(qId);
         } else {
-          _failedQuestionSaveCount++;
+          run.failedQuestionSaveCount++;
           _logger.w(
             'Failed to persist generated question $qId for source $sourceId',
             result.error,
@@ -1051,6 +1356,7 @@ class ContentPipeline {
         sourceId,
         studentId,
         generationModelId,
+        run: run,
         validator: validator,
         allowedTypes: allowedTypes,
       );
@@ -1058,16 +1364,24 @@ class ContentPipeline {
     return questionIds;
   }
 
-  Future<String> _classifyTopic(
+  /// Single-chunk topic classification. LLM failures are returned as
+  /// [Result.failure] (#1636) instead of an empty string indistinguishable
+  /// from "no topic matched", so the caller can count them in the run's
+  /// failure accounting and the completion gate can refuse to complete a
+  /// source that produced nothing.
+  Future<Result<String>> _classifyTopic(
     String content,
     List<String> possibleTopics,
     String classificationModelId,
     String subjectId,
   ) async {
-    if (possibleTopics.isEmpty) return '';
+    if (possibleTopics.isEmpty) return Result.success('');
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), content);
+      final prompt = l10n.classifyUserPrompt(
+        possibleTopics.join(', '),
+        content,
+      );
 
       final result = await _llmService.chat(
         message: prompt,
@@ -1076,42 +1390,60 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return '';
+      if (result.isFailure) {
+        _logger.w('Classification failed', result.error);
+        return Result.failure(result.error ?? 'Classification failed');
+      }
       final response = result.data!;
 
       final cleaned = response.trim();
       final topicTitle = _bestMatchingTitle(cleaned, possibleTopics);
-      if (topicTitle == null) return '';
+      if (topicTitle == null) return Result.success('');
 
-      return await _findOrCreateTopicId(
+      final topicId = await _findOrCreateTopicId(
         topicTitle,
         subjectId,
         'Auto-created from syllabus upload',
       );
+      return Result.success(topicId);
     } catch (e) {
       _logger.w('Classification failed', e);
-      return '';
+      return Result.failure(e.toString());
     }
   }
 
-  Future<List<String>> _extractTopicsFromSyllabus(
+  /// Extracts (and creates/links) topics from syllabus [content].
+  ///
+  /// LLM parse failures and existing-topic load failures are returned as
+  /// [Result.failure] (#1636, #1639) instead of an empty list
+  /// indistinguishable from "this syllabus has no topics": a failed
+  /// existing-topic read aborts creation entirely rather than recreating
+  /// every topic under the subject.
+  Future<Result<List<String>>> _extractTopicsFromSyllabus(
     String content,
     String subjectId,
     String classificationModelId,
   ) async {
     try {
-      final prompt = 'Extract a list of topic names from the following syllabus content. '
+      final prompt =
+          'Extract a list of topic names from the following syllabus content. '
           'Return ONLY a JSON array of strings, one per topic. No explanation, no extra text.'
           '\n\nContent:\n$content';
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: classificationModelId,
-        systemPrompt: 'You are a syllabus parser. Extract topic names as a JSON array of strings.',
+        systemPrompt:
+            'You are a syllabus parser. Extract topic names as a JSON array of strings.',
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return [];
+      if (result.isFailure) {
+        _logger.w('Syllabus topic extraction LLM call failed', result.error);
+        return Result.failure(
+          result.error ?? 'Syllabus topic extraction failed',
+        );
+      }
 
       final response = result.data!.trim();
       final cleaned = response
@@ -1123,20 +1455,32 @@ class ContentPipeline {
       try {
         final decoded = jsonDecode(cleaned);
         if (decoded is List) {
-          topicNames = decoded.whereType<String>().map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+          topicNames = decoded
+              .whereType<String>()
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
         } else {
-          return [];
+          _logger.w('Syllabus topic extraction returned a non-list response');
+          return Result.failure(
+            'Syllabus topic extraction returned a non-list response',
+          );
         }
       } catch (e) {
-        _logger.w('Failed to decode LLM topic list JSON, falling back to split parsing', e);
+        _logger.w(
+          'Failed to decode LLM topic list JSON, falling back to split parsing',
+          e,
+        );
         topicNames = cleaned
             .split(RegExp(r'[\n,]+'))
             .map((s) => s.trim())
-            .where((s) => s.isNotEmpty && !s.startsWith('[') && !s.startsWith(']'))
+            .where(
+              (s) => s.isNotEmpty && !s.startsWith('[') && !s.startsWith(']'),
+            )
             .toList();
       }
 
-      if (topicNames.isEmpty) return [];
+      if (topicNames.isEmpty) return Result.success([]);
 
       // Dedupe within the extracted list first so the same syllabus name
       // stated twice does not create two topics (#340).
@@ -1150,9 +1494,15 @@ class ContentPipeline {
       await _topicRepository.init();
       final existingResult = await _topicRepository.getAll();
       if (existingResult.isFailure) {
+        // Do not equate a failed read with "no existing topics" (#1639):
+        // abort creation instead of recreating every syllabus topic.
         _logger.w(
           'Failed to load existing topics for syllabus dedupe',
           existingResult.error,
+        );
+        return Result.failure(
+          existingResult.error ??
+              'Failed to load existing topics for syllabus dedupe',
         );
       }
       final existingTopics = existingResult.data ?? <Topic>[];
@@ -1211,17 +1561,22 @@ class ContentPipeline {
           continue;
         }
         createdIds.add(topic.id);
-        _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
+        _logger.i(
+          'Auto-created syllabus topic "$name" under subject $subjectId',
+        );
       }
 
-      return createdIds;
+      return Result.success(createdIds);
     } catch (e) {
       _logger.w('Failed to extract topics from syllabus', e);
-      return [];
+      return Result.failure(e.toString());
     }
   }
 
-  Future<String> _generateSummary(
+  /// Single-chunk summary generation. LLM failures are returned as
+  /// [Result.failure] (#1636) instead of an empty string, so the caller
+  /// can count them in the run's failure accounting.
+  Future<Result<String>> _generateSummary(
     String content,
     String summarizationModelId,
   ) async {
@@ -1236,13 +1591,16 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return '';
+      if (result.isFailure) {
+        _logger.w('Summary generation failed', result.error);
+        return Result.failure(result.error ?? 'Summary generation failed');
+      }
       final response = result.data!;
 
-      return response.trim();
+      return Result.success(response.trim());
     } catch (e) {
       _logger.w('Summary generation failed', e);
-      return '';
+      return Result.failure(e.toString());
     }
   }
 
@@ -1273,6 +1631,7 @@ class ContentPipeline {
     String sourceId,
     String studentId,
     String generationModelId, {
+    required _PipelineRunState run,
     QuestionValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
@@ -1288,14 +1647,26 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return [];
+      if (result.isFailure) {
+        // Direct single-call failure counts into this run's counter
+        // (#1636) so the completion gate sees it even though the
+        // chunked processor was never involved.
+        run.failedChunkCount++;
+        _logger.w(
+          'Question generation failed for source $sourceId',
+          result.error,
+        );
+        return [];
+      }
       final response = result.data!;
 
       final parsed = _parseQuestionResponse(response);
       // Single-chunk path: this chunk represents the whole source, so apply the
       // per-chunk cap to prevent a dense page from flooding the bank in one
       // call. Excess is logged for follow-up prep.
-      final clamped = parsed.take(ChunkedContentProcessor.maxQuestionsPerChunk).toList();
+      final clamped = parsed
+          .take(ChunkedContentProcessor.maxQuestionsPerChunk)
+          .toList();
       if (parsed.length > ChunkedContentProcessor.maxQuestionsPerChunk) {
         _logger.i(
           'Clamping ${parsed.length} generated questions to per-chunk cap of '
@@ -1346,7 +1717,7 @@ class ContentPipeline {
         if (result.isSuccess) {
           questionIds.add(qId);
         } else {
-          _failedQuestionSaveCount++;
+          run.failedQuestionSaveCount++;
           _logger.w(
             'Failed to persist generated question $qId for source $sourceId',
             result.error,
@@ -1354,6 +1725,7 @@ class ContentPipeline {
         }
       }
     } catch (e) {
+      run.failedChunkCount++;
       _logger.w('Question generation failed', e);
     }
     return questionIds;

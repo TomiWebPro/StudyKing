@@ -207,6 +207,7 @@ class FakeChunkedContentProcessor extends ChunkedContentProcessor {
     required List<String> possibleTopics,
     required String modelId,
     required String subjectId,
+    void Function()? onChunkFailed,
   }) async {
     classifyCalled = true;
     return classificationResult;
@@ -217,6 +218,7 @@ class FakeChunkedContentProcessor extends ChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     String? existingTopicTitle,
+    void Function()? onChunkFailed,
   }) async {
     summarizeCalled = true;
     return Result.success('fake summary');
@@ -255,6 +257,7 @@ class RecordingChunkedProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     String? existingTopicTitle,
+    void Function()? onChunkFailed,
   }) async {
     seenChunks = chunks;
     return Result.success('fake summary');
@@ -262,23 +265,25 @@ class RecordingChunkedProcessor extends FakeChunkedContentProcessor {
 }
 
 /// Variant of [FakeChunkedContentProcessor] that reports a non-zero
-/// [failedChunkCount] after [generateQuestionsFromChunks] runs, so the
-/// pipeline's partial-failure surfacing can be exercised.
+/// failure count after [generateQuestionsFromChunks] runs (via the
+/// per-run `onChunkFailed` callback, #1638), so the pipeline's
+/// partial-failure surfacing can be exercised.
 class PartialFailureChunkedProcessor extends FakeChunkedContentProcessor {
   final int failureCount;
 
-  PartialFailureChunkedProcessor(
-    super.classificationResult,
-    this.failureCount,
-  );
+  PartialFailureChunkedProcessor(super.classificationResult, this.failureCount);
 
   @override
   Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    void Function()? onChunkFailed,
   }) async {
     failedChunkCount = failureCount;
+    for (var i = 0; i < failureCount; i++) {
+      onChunkFailed?.call();
+    }
     return [];
   }
 }
@@ -298,8 +303,12 @@ class FailingLlmChunkedProcessor extends FakeChunkedContentProcessor {
     required List<String> possibleTopics,
     required String modelId,
     required String subjectId,
+    void Function()? onChunkFailed,
   }) async {
     failedChunkCount += chunks.length;
+    for (final _ in chunks) {
+      onChunkFailed?.call();
+    }
     return ClassificationResult(topicId: '', confidence: 0);
   }
 
@@ -308,9 +317,13 @@ class FailingLlmChunkedProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     String? existingTopicTitle,
+    void Function()? onChunkFailed,
   }) async {
     if (summarySucceeds) return Result.success('fake summary');
     failedChunkCount += chunks.length;
+    for (final _ in chunks) {
+      onChunkFailed?.call();
+    }
     return Result.failure('simulated LLM failure');
   }
 }
@@ -327,8 +340,36 @@ class ThrowingSummaryChunkedProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     String? existingTopicTitle,
+    void Function()? onChunkFailed,
   }) async {
     throw StateError('simulated late-stage summary failure');
+  }
+}
+
+/// Chunked processor for the overlapping-runs test (#1638): the
+/// consolidated summary fails (per chunk, via `onChunkFailed`) only for
+/// the `fail-model` summarization model and succeeds otherwise, after a
+/// short delay so both runs are genuinely in flight at the same time.
+class OverlappingRunsChunkedProcessor extends FakeChunkedContentProcessor {
+  OverlappingRunsChunkedProcessor()
+    : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<Result<String>> generateConsolidatedSummary({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    String? existingTopicTitle,
+    void Function()? onChunkFailed,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    if (modelId == 'fail-model') {
+      failedChunkCount += chunks.length;
+      for (final _ in chunks) {
+        onChunkFailed?.call();
+      }
+      return Result.failure('simulated LLM failure');
+    }
+    return Result.success('fake summary');
   }
 }
 
@@ -355,7 +396,12 @@ class FakeSourceRepository extends SourceRepository {
   Future<Result<List<Source>>> getAll() async =>
       Result.success(_store.values.toList());
 
+  @override
+  Future<Result<Source?>> get(String key) async => Result.success(_store[key]);
+
   Source? getStored(String id) => _store[id];
+
+  bool get isEmpty => _store.isEmpty;
 }
 
 class FailingCreateSourceRepository extends FakeSourceRepository {
@@ -368,6 +414,69 @@ class FailingSaveSourceRepository extends FakeSourceRepository {
   @override
   Future<Result<void>> save(String key, Source item) async =>
       Result.failure('simulated save failure');
+}
+
+/// SourceRepository whose getAll always fails, to verify a failed
+/// duplicate-check read aborts creation instead of creating duplicates
+/// (#1639).
+class FailingGetAllSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.failure('simulated getAll failure');
+}
+
+/// LlmService whose every chat call fails, to drive a single-chunk run
+/// where all direct LLM stages fail (#1636).
+class FailingLlmService extends LlmService {
+  FailingLlmService()
+    : super(
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ),
+      );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.failure('simulated LLM failure');
+  }
+}
+
+/// LlmService that fails only the syllabus topic-extraction prompt and
+/// succeeds otherwise, so a syllabus parse failure can be observed on an
+/// otherwise-successful run (#1636).
+class FailingSyllabusLlmService extends FakeLlmService {
+  FailingSyllabusLlmService() : super('summary text');
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    if (message.contains('Extract a list of topic names')) {
+      return Result.failure('simulated syllabus parse failure');
+    }
+    return Result.success('summary text');
+  }
 }
 
 /// Fails only the final "completed"-status save so the completion gate can be
@@ -410,8 +519,16 @@ class StoringTopicRepository extends FakeTopicRepository {
   }
 
   @override
+  Future<Result<List<Topic>>> getAll() async => Result.success(List.of(stored));
+}
+
+/// StoringTopicRepository whose existing-topic load always fails, to
+/// verify syllabus extraction aborts creation instead of recreating
+/// every topic (#1639).
+class FailingGetAllTopicRepository extends StoringTopicRepository {
+  @override
   Future<Result<List<Topic>>> getAll() async =>
-      Result.success(List.of(stored));
+      Result.failure('simulated topic getAll failure');
 }
 
 /// SubjectRepository whose topic links always fail, to verify the pipeline
@@ -552,6 +669,7 @@ class ChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    void Function()? onChunkFailed,
   }) async {
     return [
       for (var i = 0; i < 2; i++)
@@ -2679,18 +2797,386 @@ void main() {
       // No LLM stages should have run.
       expect(chunked.classifyCalled, isFalse);
       expect(chunked.summarizeCalled, isFalse);
+      },
+    );
+  });
+
+  // --- per-run failure counters (issue #1638) ---
+  // Overlapping runs on the shared singleton pipeline must keep
+  // independent failure counts: a failing run ends failed even while a
+  // succeeding run is in flight, and the succeeding run must not inherit
+  // the failing run's failure marker.
+  group('ContentPipeline overlapping runs (#1638)', () {
+    test('two overlapping runs keep independent failure counts', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: [
+              SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+              SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+            ],
+          ),
+        ),
+        chunked: OverlappingRunsChunkedProcessor(),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      // Start both runs before awaiting either so they overlap in flight.
+      final failingRun = pipeline.processFullPipeline(
+        title: 'Failing',
+        content: 'failing run content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'fail-model',
+        generationModelId: 'm',
+      );
+      final succeedingRun = pipeline.processFullPipeline(
+        title: 'Succeeding',
+        content: 'succeeding run content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'ok-model',
+        generationModelId: 'm',
+      );
+      final results = await Future.wait([failingRun, succeedingRun]);
+      final failingResult = results[0];
+      final succeedingResult = results[1];
+
+      // The failing run produced nothing (no topic stage, summary failed,
+      // no questions requested) and must end failed on its own counts.
+      expect(failingResult.isFailure, isTrue);
+      expect(failingResult.error, contains('chunk(s) failed'));
+      final failingId = (await sourceRepo.getAll()).data!
+          .firstWhere((s) => s.title == 'Failing')
+          .id;
+      final storedFailing = sourceRepo.getStored(failingId)!;
+      expect(storedFailing.processingStatus, ProcessingStatus.failed.name);
+      final failingMeta = jsonDecode(storedFailing.extractionMeta);
+      expect(failingMeta['failedChunkCount'], 2);
+
+      // The succeeding run must not inherit the failing run's counts.
+      expect(succeedingResult.isSuccess, isTrue);
+      final storedOk = sourceRepo.getStored(succeedingResult.data!.id)!;
+      expect(storedOk.processingStatus, ProcessingStatus.completed.name);
+      expect(storedOk.summary, 'fake summary');
+      expect(storedOk.errorMessage, isEmpty);
+      final okMeta = jsonDecode(storedOk.extractionMeta);
+      expect(okMeta['failedChunkCount'], isNull);
     });
+  });
+
+  // --- direct single-call failures (issue #1636) ---
+  // A single-chunk source never touches the chunked processor, so direct
+  // LLM failures must still trip the no-output gate.
+  group('ContentPipeline direct single-call failures (#1636)', () {
+    ContentPipeline failingPipeline(FakeSourceRepository sourceRepo) {
+      return ContentPipeline(
+        llmService: FailingLlmService(),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+          ),
+        ),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+    }
+
+    test('single-chunk run where every LLM call fails ends failed', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = failingPipeline(sourceRepo);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('chunk(s) failed'));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.topicId, isEmpty);
+      expect(stored.summary, isEmpty);
+      expect(stored.generatedQuestionIds, isEmpty);
+      expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+
+    test('syllabus parse failure surfaces an error instead of a silent '
+        'empty topic list', () async {
+      final sourceRepo = FakeSourceRepository();
+      final topicRepo = StoringTopicRepository();
+      final pipeline = ContentPipeline(
+        llmService: FailingSyllabusLlmService(),
+        sourceRepository: sourceRepo,
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'syllabus text',
+            extractionMethod: 'pdf_text_direct',
+          ),
+        ),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      // The summary stage still succeeds, so the run completes — but the
+      // syllabus failure must be surfaced on the source, not swallowed.
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, isEmpty);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.topicId, isEmpty);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['syllabusTopicExtractionFailed'], isTrue);
+      expect(stored.errorMessage, contains('chunk(s) failed'));
+    });
+  });
+
+  // --- reprocess preserves generated ids/metadata (issue #1311) ---
+  group('ContentPipeline reprocess preservation (#1311)', () {
+    test('reprocessing without question generation keeps '
+        'generatedQuestionIds and createdAt', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text here',
+            extractionMethod: 'pdf_text_direct',
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+      final createdAt = DateTime(2023, 5, 4, 3, 2, 1);
+      final existing = Source(
+        id: 'src-keep',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        generatedQuestionIds: ['q-old-1'],
+        generatedFlashcardIds: ['f-old-1'],
+        generatedStudyGuideId: 'sg-1',
+        generatedConceptMapId: 'cm-1',
+        topicId: 'topic-9',
+        topicConfidence: '0.75',
+        createdAt: createdAt,
+        contentHash: 'orig-hash',
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        // generateQuestions defaults to false, as in _classifyNow.
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored('src-keep')!;
+      expect(stored.createdAt, createdAt);
+      expect(stored.contentHash, 'orig-hash');
+      expect(stored.generatedQuestionIds, ['q-old-1']);
+      expect(stored.generatedFlashcardIds, ['f-old-1']);
+      expect(stored.generatedStudyGuideId, 'sg-1');
+      expect(stored.generatedConceptMapId, 'cm-1');
+      expect(stored.topicId, 'topic-9');
+      expect(stored.topicConfidence, '0.75');
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+    });
+  });
+
+  // --- dedupe on read failure (issue #1639) ---
+  group('ContentPipeline dedupe on read failure (#1639)', () {
+    test('failing getAll aborts processUpload instead of creating a '
+        'duplicate', () async {
+      final sourceRepo = FailingGetAllSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: 't', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'T',
+        content: 'hello world content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('duplicate'));
+      expect(sourceRepo.isEmpty, isTrue);
+    });
+
+    test('failing getAll aborts processFullPipeline instead of creating a '
+        'duplicate', () async {
+      final sourceRepo = FailingGetAllSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: 't', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'hello world content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('duplicate'));
+      expect(sourceRepo.isEmpty, isTrue);
+    });
+
+    test(
+      'failing existing-topic load aborts syllabus topic creation',
+      () async {
+        final sourceRepo = FakeSourceRepository();
+        final topicRepo = FailingGetAllTopicRepository();
+        final pipeline = ContentPipeline(
+          llmService: FakeLlmService('["Algebra"]'),
+          sourceRepository: sourceRepo,
+          topicRepository: topicRepo,
+          questionRepository: FakeQuestionRepository(),
+          documentExtractor: FakeDocumentExtractor(
+            ExtractionResult(
+              text: 'syllabus text',
+              extractionMethod: 'pdf_text_direct',
+            ),
+          ),
+          webScraper: FakeWebScraper(
+            Result.success(
+              ScrapedPage(content: '', metadata: const PageMetadata()),
+            ),
+          ),
+          chunkedProcessor: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          transcriptionModelId: 'm',
+          localeName: 'en',
+        );
+
+        final result = await pipeline.processFullPipeline(
+          title: 'Syllabus T',
+          content: 'some syllabus content',
+          type: SourceType.syllabus,
+          studentId: 's1',
+          subjectId: 'sub1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+        );
+
+        expect(result.isSuccess, isTrue);
+        // No topic may be created when the existing list cannot be loaded.
+        expect(topicRepo.stored, isEmpty);
+        final stored = sourceRepo.getStored(result.data!.id)!;
+        expect(stored.topicId, isEmpty);
+        final meta = jsonDecode(stored.extractionMeta);
+        expect(meta['syllabusTopicExtractionFailed'], isTrue);
+      },
+    );
   });
 }
 
 /// Builds a JSON array of [n] minimal, valid question objects for cap tests.
 String _questionBankJson(int n) {
-  final items = List.generate(n, (i) => jsonEncode({
+  final items = List.generate(
+    n,
+    (i) => jsonEncode({
         'text': 'Question $i',
         'type': 'singleChoice',
         'correctAnswer': 'a',
         'options': ['a', 'b'],
         'explanation': 'explanation $i',
-      }));
+    }),
+  );
   return '[${items.join(',')}]';
 }

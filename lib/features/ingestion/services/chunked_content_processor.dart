@@ -37,6 +37,12 @@ class ChunkedContentProcessor {
 
   /// Number of chunks that failed all retry attempts during the current
   /// processing run. Reset by [reset].
+  ///
+  /// Pipeline-level accounting must NOT read this field: the processor may
+  /// be shared by overlapping pipeline runs (#1638). Callers that need
+  /// per-run counts pass an `onChunkFailed` callback to the processing
+  /// methods instead; this field is kept for direct/unit use and is
+  /// incremented alongside the callback.
   int failedChunkCount = 0;
 
   ChunkedContentProcessor({
@@ -189,9 +195,12 @@ class ChunkedContentProcessor {
     required List<String> possibleTopics,
     required String modelId,
     required String subjectId,
+    void Function()? onChunkFailed,
   }) async {
     if (chunks.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
-    if (possibleTopics.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
+    if (possibleTopics.isEmpty) {
+      return ClassificationResult(topicId: '', confidence: 0);
+    }
 
     final votes = <String, int>{};
     final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -202,12 +211,15 @@ class ChunkedContentProcessor {
       final batch = chunks.sublist(i, batchEnd);
 
       final results = await Future.wait(
-        batch.map((chunk) => _classifyChunk(
+        batch.map(
+          (chunk) => _classifyChunk(
           chunk: chunk,
           possibleTopics: possibleTopics,
           modelId: modelId,
           l10n: l10n,
-        )),
+            onChunkFailed: onChunkFailed,
+          ),
+        ),
       );
 
       for (final result in results) {
@@ -240,9 +252,13 @@ class ChunkedContentProcessor {
     required List<String> possibleTopics,
     required String modelId,
     required AppLocalizations l10n,
+    void Function()? onChunkFailed,
   }) async {
     try {
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), chunk.text);
+      final prompt = l10n.classifyUserPrompt(
+        possibleTopics.join(', '),
+        chunk.text,
+      );
       final result = await _chatWithRetry(
         message: prompt,
         modelId: modelId,
@@ -255,12 +271,14 @@ class ChunkedContentProcessor {
           result.error,
         );
         failedChunkCount++;
+        onChunkFailed?.call();
         return '';
       }
       return result.data!.trim();
     } catch (e) {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
+      onChunkFailed?.call();
       return '';
     }
   }
@@ -269,14 +287,21 @@ class ChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     String? existingTopicTitle,
+    void Function()? onChunkFailed,
   }) async {
     try {
       if (chunks.isEmpty) return Result.success('');
 
       if (chunks.length == 1) {
-        final single = await _summarizeChunk(chunks.first, modelId);
+        final single = await _summarizeChunk(
+          chunks.first,
+          modelId,
+          onChunkFailed,
+        );
         if (single.isEmpty) {
-          _logger.w('Failed to summarize single chunk ${chunks.first.chunkIndex}');
+          _logger.w(
+            'Failed to summarize single chunk ${chunks.first.chunkIndex}',
+          );
           return Result.failure('Failed to summarize chunk');
         }
         return Result.success(single);
@@ -291,7 +316,7 @@ class ChunkedContentProcessor {
         final batch = chunks.sublist(i, batchEnd);
 
         final results = await Future.wait(
-          batch.map((chunk) => _summarizeChunk(chunk, modelId)),
+          batch.map((chunk) => _summarizeChunk(chunk, modelId, onChunkFailed)),
         );
 
         chunkSummaries.addAll(results.where((s) => s.isNotEmpty));
@@ -302,16 +327,22 @@ class ChunkedContentProcessor {
       }
 
       if (chunkSummaries.isEmpty) {
-        _logger.w('Failed to generate consolidated summary: no chunk summaries produced');
+        _logger.w(
+          'Failed to generate consolidated summary: no chunk summaries produced',
+        );
         return Result.failure('No chunk summaries produced');
       }
 
-      if (chunkSummaries.length == 1) return Result.success(chunkSummaries.first);
+      if (chunkSummaries.length == 1) {
+        return Result.success(chunkSummaries.first);
+      }
 
       final consolidatedPrompt = l10n.summarizeUserPrompt(
-        chunkSummaries.asMap().entries.map((e) =>
-          'Section ${e.key + 1}:\n${e.value}'
-        ).join('\n\n'),
+        chunkSummaries
+            .asMap()
+            .entries
+            .map((e) => 'Section ${e.key + 1}:\n${e.value}')
+            .join('\n\n'),
       );
 
       try {
@@ -324,11 +355,17 @@ class ChunkedContentProcessor {
         );
         if (result.isFailure) {
           _logger.w('Summary consolidation failed: ${result.error}');
-          return Result.failure(result.error ?? 'Failed to consolidate summary');
+          failedChunkCount++;
+          onChunkFailed?.call();
+          return Result.failure(
+            result.error ?? 'Failed to consolidate summary',
+          );
         }
         return Result.success(result.data!.trim());
       } catch (e, stack) {
         _logger.w('Summary consolidation failed', e, stack);
+        failedChunkCount++;
+        onChunkFailed?.call();
         return Result.failure(e.toString());
       }
     } catch (e, stack) {
@@ -337,7 +374,11 @@ class ChunkedContentProcessor {
     }
   }
 
-  Future<String> _summarizeChunk(SourceChunk chunk, String modelId) async {
+  Future<String> _summarizeChunk(
+    SourceChunk chunk,
+    String modelId,
+    void Function()? onChunkFailed,
+  ) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.summarizeUserPrompt(chunk.text);
@@ -353,12 +394,14 @@ class ChunkedContentProcessor {
           result.error,
         );
         failedChunkCount++;
+        onChunkFailed?.call();
         return '';
       }
       return result.data!.trim();
     } catch (e) {
       _logger.w('Chunk summarization failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
+      onChunkFailed?.call();
       return '';
     }
   }
@@ -367,6 +410,7 @@ class ChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    void Function()? onChunkFailed,
   }) async {
     final allResults = <ChunkQuestionResult>[];
 
@@ -376,11 +420,14 @@ class ChunkedContentProcessor {
       final batch = chunks.sublist(i, batchEnd);
 
       final results = await Future.wait(
-        batch.map((chunk) => _generateQuestionsForChunk(
+        batch.map(
+          (chunk) => _generateQuestionsForChunk(
           chunk: chunk,
           modelId: modelId,
           questionParser: questionParser,
-        )),
+            onChunkFailed: onChunkFailed,
+          ),
+        ),
       );
 
       for (final result in results) {
@@ -414,6 +461,7 @@ class ChunkedContentProcessor {
     required SourceChunk chunk,
     required String modelId,
     required QuestionParser questionParser,
+    void Function()? onChunkFailed,
   }) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -430,6 +478,7 @@ class ChunkedContentProcessor {
           result.error,
         );
         failedChunkCount++;
+        onChunkFailed?.call();
         return [];
       }
       final response = result.data!;
@@ -445,13 +494,21 @@ class ChunkedContentProcessor {
           'for follow-up prep',
         );
       }
-      return clamped.map((qData) => ChunkQuestionResult(
+      return clamped
+          .map(
+            (qData) => ChunkQuestionResult(
         questionData: qData,
         chunkIndex: chunk.chunkIndex,
-      )).toList();
+            ),
+          )
+          .toList();
     } catch (e) {
-      _logger.w('Chunk question generation failed for chunk ${chunk.chunkIndex}', e);
+      _logger.w(
+        'Chunk question generation failed for chunk ${chunk.chunkIndex}',
+        e,
+      );
       failedChunkCount++;
+      onChunkFailed?.call();
       return [];
     }
   }
