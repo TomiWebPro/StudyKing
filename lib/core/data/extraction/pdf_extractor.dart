@@ -213,8 +213,20 @@ class _PdfParser {
   /// through a `/ToUnicode` CMap (#817); reset per page by `_collectPages`.
   bool _hasUnmappedCidText = false;
 
+  // Hardening caps (#1294/#1631/#1632): bound the work and memory a crafted
+  // PDF can force during indexing / page-tree traversal.
+  static const int _maxObjects = 100000;
+  static const int _maxObjectBodyLength = 32 * 1024 * 1024;
+  static const int _maxObjectStreamDecodedLength = 64 * 1024 * 1024;
+  static const int _maxPages = 100000;
+  static const int _maxExtractedTextLength = 100 * 1024 * 1024;
+
+  int _totalExtractedTextLength = 0;
+  bool _pageCapLogged = false;
+
   _ParsedPdf parse() {
     _indexObjects();
+    _indexObjectStreams();
     final root = _findRoot();
     if (root == null) {
       throw const PdfParseException(
@@ -239,7 +251,7 @@ class _PdfParser {
 
     final pageTexts = <PdfPageText>[];
     final pageImages = <PdfPageImage>[];
-    _collectPages(pagesNode, pageTexts, pageImages, 0, null);
+    _collectPages(pagesNode, pageTexts, pageImages, 0, null, <int>{pagesNum});
 
     final buffer = StringBuffer();
     for (var i = 0; i < pageTexts.length; i++) {
@@ -258,13 +270,170 @@ class _PdfParser {
 
   void _indexObjects() {
     final re = RegExp(r'(\d+)\s+(\d+)\s+obj');
+    // Forward cursor (#1632): `endobj` is only searched from the end of
+    // the previous object, so a file full of `N 0 obj` markers with no
+    // `endobj` costs one scan to EOF (then indexing stops) instead of
+    // one EOF scan per marker, and no overlapping substrings are kept.
+    var cursor = 0;
+    var indexed = 0;
     for (final m in re.allMatches(_src)) {
-      final num = int.parse(m.group(1)!);
+      if (m.start < cursor) continue;
+      if (indexed >= _maxObjects) {
+        PdfExtractor._logger.w(
+          'Object count cap ($_maxObjects) reached while indexing; '
+          'stopping object indexing',
+        );
+        break;
+      }
+      final num = int.tryParse(m.group(1)!);
+      if (num == null) {
+        PdfExtractor._logger.w(
+          'Skipping object marker with unparseable object number at '
+          'offset ${m.start}',
+        );
+        continue;
+      }
       final start = m.end;
       final end = _src.indexOf('endobj', start);
-      if (end == -1) continue;
-      final body = _src.substring(start, end);
-      _objects[num] = _PdfObject(num, body);
+      if (end == -1) {
+        PdfExtractor._logger.w(
+          'Object $num has no terminating endobj; '
+          'stopping object indexing',
+        );
+        break;
+      }
+      cursor = end + 'endobj'.length;
+      final bodyLength = end - start;
+      if (bodyLength > _maxObjectBodyLength) {
+        PdfExtractor._logger.w(
+          'Skipping oversized object $num ($bodyLength bytes exceeds '
+          'the $_maxObjectBodyLength byte cap)',
+        );
+        continue;
+      }
+      _objects[num] = _PdfObject(num, _src.substring(start, end));
+      indexed++;
+    }
+  }
+
+  /// Expands `/Type /ObjStm` object streams (#1294): decodes each stream,
+  /// reads `/N` + `/First`, and registers every contained object body in
+  /// [_objects] so a catalog/pages/page living only inside a compressed
+  /// object stream can be resolved like a top-level object. Contained
+  /// objects are never streams themselves (PDF spec), so a plain
+  /// [_PdfObject] over the sliced body is sufficient. Top-level objects
+  /// win on duplicate numbers.
+  void _indexObjectStreams() {
+    for (final obj in _objects.values.toList()) {
+      if (!_hasType(obj.dict, 'ObjStm')) continue;
+      final streamBytes = obj.streamBytes;
+      if (streamBytes == null) {
+        PdfExtractor._logger.w(
+          'Object stream ${obj.num} has no stream data; skipping it',
+        );
+        continue;
+      }
+      final decodedBytes = _decodeStreamBytes(streamBytes, obj.dict);
+      if (decodedBytes == null) {
+        PdfExtractor._logger.w(
+          'Could not decode object stream ${obj.num}; skipping it',
+        );
+        continue;
+      }
+      if (decodedBytes.length > _maxObjectStreamDecodedLength) {
+        PdfExtractor._logger.w(
+          'Skipping object stream ${obj.num}: decoded size '
+          '${decodedBytes.length} exceeds the '
+          '$_maxObjectStreamDecodedLength byte cap',
+        );
+        continue;
+      }
+      final parsed = _parseDict(obj.dict);
+      final n = _intValue(parsed['/N']) ?? _getInt(obj.dict, '/N');
+      final first = _intValue(parsed['/First']) ?? _getInt(obj.dict, '/First');
+      if (n == null ||
+          first == null ||
+          n < 0 ||
+          first < 0 ||
+          first > decodedBytes.length) {
+        PdfExtractor._logger.w(
+          'Object stream ${obj.num} has invalid /N or /First '
+          '(N=$n, First=$first); skipping it',
+        );
+        continue;
+      }
+      final decoded = String.fromCharCodes(decodedBytes);
+      final headerTokens = decoded
+          .substring(0, first)
+          .split(RegExp(r'\s+'))
+          .where((token) => token.isNotEmpty)
+          .toList();
+      if (headerTokens.length < n * 2) {
+        PdfExtractor._logger.w(
+          'Object stream ${obj.num} header has ${headerTokens.length} '
+          'integers but /N $n requires ${n * 2}; skipping it',
+        );
+        continue;
+      }
+      for (var i = 0; i < n; i++) {
+        if (_objects.length >= _maxObjects) {
+          PdfExtractor._logger.w(
+            'Object count cap ($_maxObjects) reached while expanding '
+            'object streams; stopping expansion',
+          );
+          return;
+        }
+        final containedNum = int.tryParse(headerTokens[i * 2]);
+        final offset = int.tryParse(headerTokens[i * 2 + 1]);
+        if (containedNum == null || offset == null || offset < 0) {
+          PdfExtractor._logger.w(
+            'Object stream ${obj.num} entry $i has an invalid header '
+            'pair; skipping that entry',
+          );
+          continue;
+        }
+        final start = first + offset;
+        if (start > decoded.length) {
+          PdfExtractor._logger.w(
+            'Object stream ${obj.num} entry for object $containedNum '
+            'points past the decoded stream; skipping that entry',
+          );
+          continue;
+        }
+        final int end;
+        if (i + 1 < n) {
+          final nextOffset = int.tryParse(headerTokens[(i + 1) * 2 + 1]);
+          if (nextOffset == null || nextOffset < offset) {
+            PdfExtractor._logger.w(
+              'Object stream ${obj.num} entry for object $containedNum '
+              'has an invalid following offset; skipping that entry',
+            );
+            continue;
+          }
+          end = first + nextOffset;
+        } else {
+          end = decoded.length;
+        }
+        if (end < start || end > decoded.length) {
+          PdfExtractor._logger.w(
+            'Object stream ${obj.num} entry for object $containedNum '
+            'has an out-of-range body slice; skipping that entry',
+          );
+          continue;
+        }
+        if (end - start > _maxObjectBodyLength) {
+          PdfExtractor._logger.w(
+            'Skipping oversized object $containedNum from object '
+            'stream ${obj.num} (${end - start} bytes exceeds the '
+            '$_maxObjectBodyLength byte cap)',
+          );
+          continue;
+        }
+        _objects.putIfAbsent(
+          containedNum,
+          () => _PdfObject(containedNum, decoded.substring(start, end)),
+        );
+      }
     }
   }
 
@@ -277,6 +446,14 @@ class _PdfParser {
       final rootRef = _refIn(slice, '/Root');
       if (rootRef != null) return rootRef;
     }
+    // No classic trailer: read /Root from an xref-stream dictionary
+    // (`/Type /XRef ... /Root N 0 R`) (#1294).
+    for (final obj in _objects.values) {
+      if (_hasType(obj.dict, 'XRef')) {
+        final rootRef = _refIn(obj.dict, '/Root');
+        if (rootRef != null) return rootRef;
+      }
+    }
     // Fallback: scan for an object that declares itself the catalog.
     for (final obj in _objects.values) {
       if (_hasType(obj.dict, 'Catalog')) {
@@ -287,33 +464,114 @@ class _PdfParser {
     return null;
   }
 
+  /// True once the page/text accumulation caps (#1631) are reached.
+  /// Logs only on the first transition to the capped state.
+  bool _pageCapReached(List<PdfPageText> out) {
+    if (out.length < _maxPages &&
+        _totalExtractedTextLength < _maxExtractedTextLength) {
+      return false;
+    }
+    if (!_pageCapLogged) {
+      _pageCapLogged = true;
+      PdfExtractor._logger.w(
+        'Page/text accumulation cap reached ($_maxPages pages / '
+        '$_maxExtractedTextLength chars) while collecting pages; '
+        'stopping page collection',
+      );
+    }
+    return true;
+  }
+
+  /// Resolves a `/Kids` value to kid object numbers (#1522). A legal
+  /// indirect array (`/Kids 10 0 R`) parses as an [int] reference, so it
+  /// is resolved through [_objects] (following a short chain of further
+  /// references) instead of being silently dropped.
+  List<int> _resolveKids(dynamic kidsRaw) {
+    if (kidsRaw is List) return kidsRaw.whereType<int>().toList();
+    if (kidsRaw is int) {
+      final seen = <int>{};
+      var ref = kidsRaw;
+      while (seen.add(ref)) {
+        final obj = _objects[ref];
+        if (obj == null) {
+          PdfExtractor._logger.w(
+            'Indirect /Kids object $ref is missing; '
+            'skipping that page subtree',
+          );
+          return const <int>[];
+        }
+        final parsed = _parseTopLevelValue(obj.dict);
+        if (parsed is List) return parsed.whereType<int>().toList();
+        if (parsed is int) {
+          ref = parsed;
+          continue;
+        }
+        PdfExtractor._logger.w(
+          'Indirect /Kids object $ref is neither an array nor a '
+          'reference to one; skipping that page subtree',
+        );
+        return const <int>[];
+      }
+      PdfExtractor._logger.w(
+        'Cyclic indirect /Kids reference at object $ref; '
+        'skipping that page subtree',
+      );
+      return const <int>[];
+    }
+    if (kidsRaw != null) {
+      PdfExtractor._logger.w(
+        'Page tree /Kids value has an unsupported type; '
+        'skipping that page subtree',
+      );
+    }
+    return const <int>[];
+  }
+
   void _collectPages(
     Map<String, dynamic> pagesNode,
     List<PdfPageText> out,
     List<PdfPageImage> imagesOut,
     int depth,
     dynamic inheritedResources,
+    Set<int> visitedPages,
   ) {
     if (depth > 64) {
       // Guard against malformed cyclic page trees.
       throw const PdfParseException('Page tree too deep (possible cycle)');
     }
+    if (_pageCapReached(out)) return;
     // /Resources is inheritable: a /Pages node (or the page itself) may
     // supply it for descendants. Page-level entries win on conflicts.
     final currentInherited = _mergeResources(
       inheritedResources,
       pagesNode['/Resources'],
     );
-    final kidsRaw = pagesNode['/Kids'];
-    final kids = kidsRaw is List
-        ? kidsRaw.whereType<int>().toList()
-        : const <int>[];
+    final kids = _resolveKids(pagesNode['/Kids']);
     if (kids.isEmpty) return;
 
     for (final kidNum in kids) {
+      if (_pageCapReached(out)) return;
       final kidObj = _objects[kidNum];
-      if (kidObj == null) continue;
-      if (_hasType(kidObj.dict, 'Page')) {
+      if (kidObj == null) {
+        PdfExtractor._logger.w(
+          'Page tree references missing object $kidNum; skipping it',
+        );
+        continue;
+      }
+      final isPage = _hasType(kidObj.dict, 'Page');
+      final isPages = !isPage && _hasType(kidObj.dict, 'Pages');
+      if (!isPage && !isPages) continue;
+      // Global visited set (#1631): a repeated /Pages (or /Page) reference
+      // is traversed once only, so a duplicated subtree cannot explode
+      // exponentially (2^depth) the way stack-scoped guards would allow.
+      if (!visitedPages.add(kidNum)) {
+        PdfExtractor._logger.w(
+          'Skipping repeated page-tree object $kidNum; '
+          'it was already visited',
+        );
+        continue;
+      }
+      if (isPage) {
         final pageNumber = out.length + 1;
         final pageDict = _parseDict(kidObj.dict);
         final effectiveResources = _mergeResources(
@@ -322,6 +580,7 @@ class _PdfParser {
         );
         _hasUnmappedCidText = false;
         final text = _extractPageText(kidObj, effectiveResources);
+        _totalExtractedTextLength += text.length;
         out.add(
           PdfPageText(
             pageNumber: pageNumber,
@@ -331,9 +590,16 @@ class _PdfParser {
           ),
         );
         imagesOut.addAll(_extractPageImages(effectiveResources, pageNumber));
-      } else if (_hasType(kidObj.dict, 'Pages')) {
+      } else {
         final childNode = _parseDict(kidObj.dict);
-        _collectPages(childNode, out, imagesOut, depth + 1, currentInherited);
+        _collectPages(
+          childNode,
+          out,
+          imagesOut,
+          depth + 1,
+          currentInherited,
+          visitedPages,
+        );
       }
     }
   }
@@ -1491,7 +1757,9 @@ class _PdfParser {
     if (type == 'Pages') {
       return RegExp(r'/Type\s*/Pages(?![\w])').hasMatch(dict);
     }
-    return RegExp(r'/Type\s*/$type(?![\w])').hasMatch(dict);
+    // NOTE: non-raw string so `$type` interpolates (a raw string would
+    // search for the literal `$type` and never match, #1294).
+    return RegExp('/Type\\s*/${RegExp.escape(type)}(?![\\w])').hasMatch(dict);
   }
 
   // --- Stream filter decoding (ordered chains) ---
