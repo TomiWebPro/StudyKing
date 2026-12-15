@@ -100,14 +100,23 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
     ));
   }
 
+  // Adherence records are written per finished session, so a day can
+  // hold several records: aggregate to one mean score per calendar day
+  // (as in adherence_providers.dart) before deciding completion, so a
+  // single good record cannot mask several bad ones on the same day.
+  final scoresByDay = <DateTime, double>{};
+  final recordsByDay = <DateTime, List<double>>{};
+  for (final r in adherenceRecords) {
+    recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
+  }
+  for (final entry in recordsByDay.entries) {
+    scoresByDay[entry.key] =
+        entry.value.fold<double>(0, (sum, s) => sum + s) / entry.value.length;
+  }
   final completedDays = plan.dailyPlans.where((d) {
     if (d.isRestDay) return true;
-    for (final r in adherenceRecords) {
-      final rDay = r.date.dateOnly;
-      final dDay = d.date.dateOnly;
-      if (rDay == dDay && r.adherenceScore >= 0.5) return true;
-    }
-    return false;
+    final dayScore = scoresByDay[d.date.dateOnly];
+    return dayScore != null && dayScore >= 0.5;
   }).length;
 
   final totalPlanDays = plan.dailyPlans.length;

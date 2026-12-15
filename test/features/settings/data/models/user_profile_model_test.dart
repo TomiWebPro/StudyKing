@@ -12,7 +12,7 @@ void main() {
       expect(profile.studentId, isNull);
       expect(profile.avatarIcon, isNull);
       expect(profile.notificationsEnabled, isTrue);
-      expect(profile.language, 'en');
+      expect(profile.language, '');
       expect(profile.accessibilityPrefs, isNull);
     });
 
@@ -72,7 +72,7 @@ void main() {
         final json = profile.toJson();
 
         expect(json['notificationsEnabled'], isTrue);
-        expect(json['language'], 'en');
+        expect(json['language'], '');
         expect(json['accessibilityPrefs'], isNull);
       });
     });
@@ -116,7 +116,7 @@ void main() {
         expect(profile.studentId, isNull);
         expect(profile.avatarIcon, isNull);
         expect(profile.notificationsEnabled, isTrue);
-        expect(profile.language, 'en');
+        expect(profile.language, '');
         expect(profile.accessibilityPrefs, isNull);
       });
 
@@ -134,7 +134,7 @@ void main() {
         expect(profile.id, '');
         expect(profile.name, '');
         expect(profile.notificationsEnabled, isTrue);
-        expect(profile.language, 'en');
+        expect(profile.language, '');
         expect(profile.accessibilityPrefs, isNull);
       });
 
@@ -146,7 +146,7 @@ void main() {
         expect(profile.name, '');
         expect(profile.studentId, isNull);
         expect(profile.notificationsEnabled, isTrue);
-        expect(profile.language, 'en');
+        expect(profile.language, '');
         expect(profile.accessibilityPrefs, isNull);
       });
     });
@@ -216,7 +216,7 @@ void main() {
         final json = original.toJson();
         final restored = UserProfile.fromJson(json);
         expect(restored.notificationsEnabled, isTrue);
-        expect(restored.language, 'en');
+        expect(restored.language, '');
         expect(restored.accessibilityPrefs, isNull);
         expect(restored.studentId, isNull);
       });

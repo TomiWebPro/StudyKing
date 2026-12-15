@@ -455,7 +455,7 @@ class FakeFocusSessionRepository extends FocusSessionRepository {
   Future<Result<List<FocusSession>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<FocusSession?>> getLatest() async => Result.success(null);
+  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
 }
 
 /// Fake LearningMethodAnalyticsService that returns empty insights,

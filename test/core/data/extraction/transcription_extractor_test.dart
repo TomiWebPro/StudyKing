@@ -133,13 +133,15 @@ void main() {
         extractor.dispose();
       });
 
-      test('returns empty for file:// path without LLM', () async {
+      test('returns file_no_llm for file:// path without LLM, before touching file', () async {
+        // No LLM short-circuits before any file read/exists check, so even
+        // a nonexistent path reports file_no_llm (not file_not_found).
         final result = await extractor.transcribeAudio(
           rawContent: 'file:///path/to/audio.mp3',
           sourceUrl: null,
         );
         expect(result.text, '');
-        expect(result.extractionMethod, 'file_not_found');
+        expect(result.extractionMethod, 'file_no_llm');
       });
 
       test('returns empty for http URL without LLM', () async {
@@ -336,6 +338,30 @@ void main() {
         }
       });
 
+      test('returns file_no_llm (not file_read_error) for unreadable file without LLM', () async {
+        // #698: with no LLM/ASR the recording must not be read at all.
+        // A chmod-000 file would fail to read (file_read_error) if the
+        // read were still attempted; the early return yields file_no_llm.
+        final dir = Directory.systemTemp.createTempSync('audio_unreadable_test_');
+        final file = File('${dir.path}/unreadable.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+        await Process.run('chmod', ['000', file.path]);
+        addTearDown(() async {
+          await Process.run('chmod', ['600', file.path]);
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+
+        final extractor = TranscriptionExtractor(modelId: 'test-model', localeName: 'en');
+        addTearDown(extractor.dispose);
+
+        final result = await extractor.transcribeAudio(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+        expect(result.text, '');
+        expect(result.extractionMethod, 'file_no_llm');
+      });
+
       test('transcribes existing file via LLM', () async {
         final dir = Directory.systemTemp.createTempSync('audio_llm_test_');
         try {
@@ -405,13 +431,13 @@ void main() {
         expect(result.extractionMethod, 'video_url_no_llm');
       });
 
-      test('returns empty for file path without LLM', () async {
+      test('returns file_no_llm for file path without LLM', () async {
         final result = await extractor.transcribeVideo(
           rawContent: 'file:///path/to/video.mp4',
           sourceUrl: null,
         );
         expect(result.text, '');
-        expect(result.extractionMethod, 'file_not_found');
+        expect(result.extractionMethod, 'file_no_llm');
       });
 
       test('returns empty for raw content without LLM', () async {
@@ -969,7 +995,7 @@ void main() {
         );
 
         expect(result.text, '');
-        expect(result.extractionMethod, 'file_not_found');
+        expect(result.extractionMethod, 'file_no_llm');
         extractor.dispose();
       });
     });
