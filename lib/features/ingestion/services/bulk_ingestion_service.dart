@@ -608,7 +608,13 @@ class BulkIngestionService extends ChangeNotifier {
     // no-op when no box is open (e.g. tests). The jobs themselves are NOT
     // cleared - they persist for the next init().
     _persistJobs();
-    _idleExecutor.dispose();
+    // NOTE (#840): `_idleExecutor` is the shared executor owned by
+    // `idleExecutorProvider`, which creates and disposes it. This service
+    // is rebuilt whenever the pipeline it watches is rebuilt (e.g. on a
+    // locale change), so disposing the executor here would stop idle
+    // monitoring and clear its listeners while the provider — and every
+    // other prep owner sharing the queue — stays alive. Only the owner
+    // disposes it.
     super.dispose();
   }
 }
