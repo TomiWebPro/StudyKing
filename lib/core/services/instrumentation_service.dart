@@ -12,22 +12,31 @@ import '../data/hive_box_names.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 class MasteryImprovementTracker {
+  static final Logger _logger = const Logger('MasteryImprovementTracker');
+
   final Map<String, MasteryState> _previousStates = {};
   List<MasteryImprovementMetric> _metrics = [];
   late Box _box;
   bool _initialized = false;
 
+  /// Optional box override for tests (e.g. a box whose writes throw);
+  /// production uses the Hive box opened in [init].
+  MasteryImprovementTracker({Box<dynamic>? box}) : _injectedBox = box;
+  final Box<dynamic>? _injectedBox;
+
   Future<void> init() async {
     if (_initialized) return;
-    _box = await HiveInitializer.box<MasteryImprovementMetric>(HiveBoxNames.masteryImprovementMetrics);
+    _box = _injectedBox ??
+        await HiveInitializer.box<MasteryImprovementMetric>(
+            HiveBoxNames.masteryImprovementMetrics);
     _metrics = _box.values.cast<MasteryImprovementMetric>().toList();
     _initialized = true;
   }
 
-  void trackImprovement({
+  Future<Result<void>> trackImprovement({
     required MasteryState currentState,
     required String studentId,
-  }) {
+  }) async {
     final key = '${studentId}_${currentState.topicId}';
     final previousState = _previousStates[key];
 
@@ -44,11 +53,21 @@ class MasteryImprovementTracker {
         previousLevel: previousState.masteryLevel,
         currentLevel: currentState.masteryLevel,
       );
-      _metrics.add(metric);
-      _box.add(metric);
+      try {
+        await _box.add(metric);
+        _metrics.add(metric);
+      } catch (e, st) {
+        _logger.w(
+            'Failed to persist mastery improvement metric for $studentId/${currentState.topicId}',
+            e,
+            st);
+        _previousStates[key] = currentState;
+        return Result.failure(e.toString());
+      }
     }
 
     _previousStates[key] = currentState;
+    return Result.success(null);
   }
 
   List<MasteryImprovementMetric> getImprovements(String studentId) {
@@ -87,9 +106,10 @@ class InstrumentationService {
   InstrumentationService({
     MasteryGraphRepository? repository,
     PlanAdherenceRepository? adherenceRepository,
+    MasteryImprovementTracker? improvementTracker,
   })  : _repository = repository ?? MasteryGraphRepository(),
         _adherenceRepository = adherenceRepository,
-        _improvementTracker = MasteryImprovementTracker();
+        _improvementTracker = improvementTracker ?? MasteryImprovementTracker();
 
   Future<void> init() async {
     await _repository.init();
@@ -143,10 +163,16 @@ class InstrumentationService {
       return Result.failure(result.error);
     }
 
-    _improvementTracker.trackImprovement(
+    final trackResult = await _improvementTracker.trackImprovement(
       currentState: result.data!,
       studentId: studentId,
     );
+    if (trackResult.isFailure) {
+      _logger.w(
+          'trackMasteryImprovement failed to persist metric for $studentId/$topicId',
+          trackResult.error);
+      return Result.failure(trackResult.error);
+    }
 
     return Result.success(null);
   }

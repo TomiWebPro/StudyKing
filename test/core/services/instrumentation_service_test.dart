@@ -82,6 +82,37 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<void>> updateTopicDependency(TopicDependency dependency) async => Result.success(null);
 }
 
+class _ThrowingBox implements Box<dynamic> {
+  @override
+  Iterable<dynamic> get values => const [];
+
+  @override
+  Future<int> add(dynamic value) async {
+    throw HiveError('box write failed');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ChangingAccuracyRepository extends FakeMasteryGraphRepository {
+  int _calls = 0;
+
+  @override
+  Future<Result<MasteryState>> getMasteryState(String studentId, String topicId,
+      {String? subjectId}) async {
+    _calls++;
+    final accuracy = _calls == 1 ? 0.5 : 0.8;
+    final state =
+        MasteryState.initial(studentId: studentId, topicId: topicId).copyWith(
+      accuracy: accuracy,
+      readinessScore: accuracy,
+      masteryLevel: MasteryLevel.proficient,
+    );
+    return Result.success(state);
+  }
+}
+
 class _ThrowingSnapshotRepository extends FakeMasteryGraphRepository {
   @override
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async {
@@ -333,19 +364,19 @@ void main() {
       test('tracks improvement with changed accuracy', () async {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         state = state.copyWith(accuracy: 0.7);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         final improvements = tracker.getImprovements('student1');
         expect(improvements.length, equals(1));
       });
 
-      test('does not track when accuracy unchanged', () {
+      test('does not track when accuracy unchanged', () async {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         final improvements = tracker.getImprovements('student1');
         expect(improvements, isEmpty);
@@ -354,21 +385,50 @@ void main() {
       test('tracks multiple topics', () async {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.7);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         var state2 = MasteryState.initial(studentId: 'student1', topicId: 'topic2');
         state2 = state2.copyWith(accuracy: 0.4);
-        tracker.trackImprovement(currentState: state2, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state2, studentId: 'student1');
 
         state2 = state2.copyWith(accuracy: 0.6);
-        tracker.trackImprovement(currentState: state2, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state2, studentId: 'student1');
 
         final improvements = tracker.getImprovements('student1');
         expect(improvements.length, equals(2));
+      });
+
+      test('returns failure and keeps no metric when box write throws', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        final throwingTracker = MasteryImprovementTracker(box: _ThrowingBox());
+        await throwingTracker.init();
+
+        var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
+        state = state.copyWith(accuracy: 0.5);
+        final first = await throwingTracker.trackImprovement(
+            currentState: state, studentId: 'student1');
+        expect(first.isSuccess, isTrue);
+
+        state = state.copyWith(accuracy: 0.7);
+        final second = await throwingTracker.trackImprovement(
+            currentState: state, studentId: 'student1');
+
+        expect(second.isFailure, isTrue);
+        expect(second.error, contains('box write failed'));
+        expect(throwingTracker.getImprovements('student1'), isEmpty);
+        expect(
+          _capturedLogs.any((l) =>
+              l.contains('[W]') &&
+              l.contains('MasteryImprovementTracker') &&
+              l.contains('Failed to persist')),
+          isTrue,
+        );
       });
     });
 
@@ -376,11 +436,11 @@ void main() {
       test('returns all improvements for student', () async {
         var state1 = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state1 = state1.copyWith(accuracy: 0.5);
-        tracker.trackImprovement(currentState: state1, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state1, studentId: 'student1');
 
         var state2 = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state2 = state2.copyWith(accuracy: 0.7);
-        tracker.trackImprovement(currentState: state2, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state2, studentId: 'student1');
 
         final improvements = tracker.getImprovements('student1');
         expect(improvements, isNotEmpty);
@@ -396,13 +456,13 @@ void main() {
       test('returns recent improvements within days', () async {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         state = state.copyWith(accuracy: 0.7);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         state = state.copyWith(accuracy: 0.9);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         final improvements = tracker.getRecentImprovements('student1', days: 7);
         expect(improvements.length, equals(2));
@@ -414,22 +474,22 @@ void main() {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
         state = state.copyWith(masteryLevel: MasteryLevel.novice);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.7);
         state = state.copyWith(masteryLevel: MasteryLevel.browsing);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         final count = tracker.getLevelUpCount('student1');
         expect(count, equals(1));
       });
 
-      test('returns 0 when no level ups', () {
+      test('returns 0 when no level ups', () async {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
         state = state.copyWith(masteryLevel: MasteryLevel.novice);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         final count = tracker.getLevelUpCount('student1');
         expect(count, equals(0));
@@ -440,11 +500,11 @@ void main() {
       test('calculates average improvement', () async {
         var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.5);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
         state = state.copyWith(accuracy: 0.7);
-        tracker.trackImprovement(currentState: state, studentId: 'student1');
+        await tracker.trackImprovement(currentState: state, studentId: 'student1');
 
         final avg = tracker.getAverageImprovement('student1');
         expect(avg, greaterThan(0.0));
@@ -469,7 +529,7 @@ void main() {
       await tracker.init();
       var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
       state = state.copyWith(accuracy: 0.5);
-      tracker.trackImprovement(currentState: state, studentId: 'student1');
+      await tracker.trackImprovement(currentState: state, studentId: 'student1');
       final previous = tracker.getPreviousState('student1', 'topic1');
       expect(previous, isNotNull);
       expect(previous!.accuracy, 0.5);
@@ -504,6 +564,30 @@ void main() {
 
       final result = await svc.trackMasteryImprovement('student1', 'topic1');
       expect(result.isSuccess, isTrue);
+    });
+
+    test('propagates tracker write failure and keeps no metric', () async {
+      _installLogCapture();
+      addTearDown(_uninstallLogCapture);
+
+      final svc = InstrumentationService(
+        repository: _ChangingAccuracyRepository(),
+        improvementTracker: MasteryImprovementTracker(box: _ThrowingBox()),
+      );
+      await svc.init();
+
+      final first = await svc.trackMasteryImprovement('student1', 'topic1');
+      expect(first.isSuccess, isTrue);
+
+      final second = await svc.trackMasteryImprovement('student1', 'topic1');
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('box write failed'));
+      expect(svc.getImprovementHistory('student1').data, isEmpty);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') && l.contains('trackMasteryImprovement')),
+        isTrue,
+      );
     });
   });
 
