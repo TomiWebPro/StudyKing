@@ -458,7 +458,7 @@ class MentorContextBuilder {
       final todaySessions = recentResult.data!;
       if (todaySessions.isNotEmpty) {
         buffer.writeln('$bullet${l10n.mentorContextSessionsToday(todaySessions.length)}');
-        final lateNight = todaySessions.where((s) => s.startTime.hour >= lateNightHour).toList();
+        final lateNight = todaySessions.where((s) => isLateNight(s.startTime)).toList();
         if (lateNight.isNotEmpty) {
           buffer.writeln('$bullet${l10n.mentorContextLateNightWarning(lateNight.length)}');
         }

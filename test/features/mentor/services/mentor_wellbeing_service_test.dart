@@ -8,6 +8,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
@@ -50,7 +51,38 @@ class _DateAwareSessionRepo extends _FakeSessionRepo {
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(date.year, date.month, date.day);
     if (day == today) return Result.success(_todaySessions);
-    if (day == today.subtract(const Duration(days: 1))) {
+    if (day == DateTime(today.year, today.month, today.day - 1)) {
+      return Result.success(yesterdaySessions);
+    }
+    return Result.success([]);
+  }
+}
+
+/// Hand-written fake [Clock] pinned to a fixed instant (DST tests).
+class _FixedClock implements Clock {
+  final DateTime _now;
+  const _FixedClock(this._now);
+
+  @override
+  DateTime now() => _now;
+}
+
+/// Date-aware repo pinned to a fixed "today"; records every requested
+/// calendar date so tests can assert which day was queried (#1588).
+class _FixedDateSessionRepo extends _FakeSessionRepo {
+  final DateTime fixedNow;
+  List<Session> yesterdaySessions = [];
+  final List<DateTime> requestedDates = [];
+
+  _FixedDateSessionRepo(this.fixedNow);
+
+  @override
+  Future<Result<List<Session>>> getByDate(DateTime date) async {
+    final day = DateTime(date.year, date.month, date.day);
+    requestedDates.add(day);
+    final today = DateTime(fixedNow.year, fixedNow.month, fixedNow.day);
+    if (day == today) return Result.success(_todaySessions);
+    if (day == DateTime(today.year, today.month, today.day - 1)) {
       return Result.success(yesterdaySessions);
     }
     return Result.success([]);
@@ -107,6 +139,7 @@ MentorWellbeingService _createService({
   MasteryGraphService? masteryService,
   String localeName = 'en',
   String studentId = 'test-student',
+  Clock? clock,
 }) {
   return MentorWellbeingService(
     sessionRepository: sessionRepository ?? _FakeSessionRepo(),
@@ -114,6 +147,7 @@ MentorWellbeingService _createService({
     masteryService: masteryService ?? _FakeMasteryGraphService(),
     localeName: localeName,
     studentId: studentId,
+    clock: clock,
   );
 }
 
@@ -213,6 +247,99 @@ void main() {
         );
 
         final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.data, isNotEmpty);
+        expect(nudgeRepo.createdNudges, hasLength(1));
+        expect(
+          nudgeRepo.createdNudges.first.message,
+          contains('1 late-night study session'),
+        );
+      });
+
+      test('creates late-night nudge for a 00:30 post-midnight session (#1596)',
+          () async {
+        final now = DateTime.now();
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([
+          completedLateSession(
+            'late-0030',
+            DateTime(now.year, now.month, now.day, 0, 30),
+          ),
+        ]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          result.data!.where((m) => m.contains('late-night')),
+          isNotEmpty,
+        );
+        expect(nudgeRepo.createdNudges, hasLength(1));
+        expect(
+          nudgeRepo.createdNudges.first.message,
+          contains('1 late-night study session'),
+        );
+      });
+
+      test('does not warn for a 21:30 session (#1596)', () async {
+        final now = DateTime.now();
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([
+          completedLateSession(
+            'evening-2130',
+            DateTime(now.year, now.month, now.day, 21, 30),
+          ),
+        ]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          result.data!.where((m) => m.contains('late-night')),
+          isEmpty,
+        );
+        expect(nudgeRepo.createdNudges, isEmpty);
+      });
+
+      test('fixed clock after spring-forward queries the calendar yesterday (#1588)',
+          () async {
+        // 2026-03-30 00:30 is the morning after the Europe/Madrid
+        // spring-forward (2026-03-29 is a 23-hour day). 24h subtraction
+        // from this instant lands on 2026-03-28 in that timezone, so the
+        // check must use calendar-day arithmetic to ask for 2026-03-29.
+        final fixedNow = DateTime(2026, 3, 30, 0, 30);
+        final sessionRepo = _FixedDateSessionRepo(fixedNow);
+        sessionRepo.setTodaySessions([]);
+        sessionRepo.yesterdaySessions = [
+          completedLateSession(
+            'dst-late',
+            DateTime(2026, 3, 29, 23, 0),
+          ),
+        ];
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+          clock: _FixedClock(fixedNow),
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          sessionRepo.requestedDates,
+          contains(DateTime(2026, 3, 29)),
+        );
+        expect(
+          sessionRepo.requestedDates,
+          isNot(contains(DateTime(2026, 3, 28))),
+        );
         expect(result.data, isNotEmpty);
         expect(nudgeRepo.createdNudges, hasLength(1));
         expect(
@@ -380,6 +507,55 @@ void main() {
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
         expect(result.data!.first, contains('48 hours'));
+        });
+
+        test('practice-only session yesterday suppresses inactivity nudge (#1245)',
+            () async {
+          final oldCompleted = completedSession(
+            'old',
+            DateTime.now().subtract(const Duration(days: 20)),
+          );
+          final practiceYesterday = Session(
+            id: 'practice-yesterday',
+            studentId: 'test-student',
+            startTime: DateTime.now().subtract(const Duration(hours: 20)),
+            completed: false,
+            actualDurationMs: 1800000,
+          );
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setAllSessions([oldCompleted, practiceYesterday]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
+        });
+
+        test('future session does not suppress inactivity nudge (#1245)',
+            () async {
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setAllSessions([
+            completedSession('s1', oldDate),
+            completedSession(
+              'future',
+              DateTime.now().add(const Duration(days: 1)),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.data, isNotEmpty);
+          expect(result.data!.first, contains('48 hours'));
         });
 
         test('creates 7-day inactivity nudge', () async {

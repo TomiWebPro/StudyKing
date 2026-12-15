@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -19,6 +21,7 @@ class MentorWellbeingService {
   final MasteryGraphService _masteryService;
   final String _localeName;
   final String _studentId;
+  final Clock _clock;
 
   MentorWellbeingService({
     required SessionRepository sessionRepository,
@@ -26,11 +29,13 @@ class MentorWellbeingService {
     required MasteryGraphService masteryService,
     required String localeName,
     required String studentId,
+    Clock? clock,
   })  : _sessionRepository = sessionRepository,
         _nudgeRepo = nudgeRepo,
         _masteryService = masteryService,
         _localeName = localeName,
-        _studentId = studentId;
+        _studentId = studentId,
+        _clock = clock ?? SystemClock();
 
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
     return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
@@ -48,18 +53,21 @@ class MentorWellbeingService {
     final todayNudges = todayNudgesResult.data ?? 0;
     if (todayNudges >= _maxNudgesPerDay) return messages;
 
-    await _checkOverwork(todayMinutes, dailyCap, messages);
-    await _checkLateNight(messages);
-    await _checkRevisionNeeded(messages);
-    await _checkStreak(messages);
+    // Capture `now` once per check so every sub-check agrees on the
+    // current instant (and tests can pin it via the injected Clock).
+    final now = _clock.now();
+    await _checkOverwork(todayMinutes, dailyCap, messages, now);
+    await _checkLateNight(messages, now);
+    await _checkRevisionNeeded(messages, now);
+    await _checkStreak(messages, now);
     return messages;
   }
 
-  Future<void> _checkOverwork(int todayMinutes, int dailyCap, List<String> messages) async {
+  Future<void> _checkOverwork(int todayMinutes, int dailyCap, List<String> messages, DateTime now) async {
     if (dailyCap <= 0 || todayMinutes <= dailyCap) return;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeOverworkMinutes(todayMinutes, dailyCap);
     final createResult = await _nudgeRepo.create(EngagementNudgeModel(
-      id: 'overwork_${DateTime.now().millisecondsSinceEpoch}_$_studentId',
+      id: 'overwork_${now.millisecondsSinceEpoch}_$_studentId',
       studentId: _studentId,
       nudgeType: NudgeType.overwork.name,
       message: msg,
@@ -72,8 +80,7 @@ class MentorWellbeingService {
     messages.add(msg);
   }
 
-  Future<void> _checkLateNight(List<String> messages) async {
-    final now = DateTime.now();
+  Future<void> _checkLateNight(List<String> messages, DateTime now) async {
     final todayResult = await _sessionRepository.getByDate(now);
     if (!todayResult.isSuccess) return;
     // Last night's late sessions belong to yesterday's calendar date, so
@@ -83,8 +90,11 @@ class MentorWellbeingService {
     // morning after. Dedupe by id so a date-agnostic repository (or a
     // session exactly on the day bound) is never counted twice.
     var sessions = todayResult.data!;
+    // Calendar-day arithmetic, not 24 elapsed hours: on a DST
+    // spring-forward day `now.subtract(Duration(days: 1))` lands on the
+    // previous-previous local date, so last night would be missed.
     final yesterdayResult = await _sessionRepository.getByDate(
-      now.subtract(const Duration(days: 1)),
+      addCalendarDays(now, -1),
     );
     if (yesterdayResult.isSuccess) {
       sessions = [...sessions, ...yesterdayResult.data!];
@@ -97,7 +107,7 @@ class MentorWellbeingService {
     // `SessionRepository.getConsecutiveStudyDays`.
     final lateNight = sessions
         .where((s) =>
-            s.startTime.hour >= lateNightHour &&
+            isLateNight(s.startTime) &&
             (s.completed ||
                 s.status == SessionStatus.completed ||
                 s.actualDurationMs > 0) &&
@@ -106,7 +116,7 @@ class MentorWellbeingService {
     if (lateNight.isEmpty) return;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);
     final createResult = await _nudgeRepo.create(EngagementNudgeModel(
-      id: 'wellbeing_${DateTime.now().millisecondsSinceEpoch}_$_studentId',
+      id: 'wellbeing_${now.millisecondsSinceEpoch}_$_studentId',
       studentId: _studentId,
       nudgeType: NudgeType.overwork.name,
       message: msg,
@@ -119,14 +129,14 @@ class MentorWellbeingService {
     messages.add(msg);
   }
 
-  Future<void> _checkRevisionNeeded(List<String> messages) async {
+  Future<void> _checkRevisionNeeded(List<String> messages, DateTime now) async {
     final weakResult = await _masteryService.getAtRiskQuestions(_studentId);
     if (!weakResult.isSuccess || weakResult.data!.isEmpty) return;
     final atRiskCount = weakResult.data!.length;
     if (atRiskCount < 3) return;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeRevisionNeeded(atRiskCount);
     final createResult = await _nudgeRepo.create(EngagementNudgeModel(
-      id: 'revision_${DateTime.now().millisecondsSinceEpoch}_$_studentId',
+      id: 'revision_${now.millisecondsSinceEpoch}_$_studentId',
       studentId: _studentId,
       nudgeType: NudgeType.revision.name,
       message: msg,
@@ -139,12 +149,12 @@ class MentorWellbeingService {
     messages.add(msg);
   }
 
-  Future<void> _checkStreak(List<String> messages) async {
+  Future<void> _checkStreak(List<String> messages, DateTime now) async {
     final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
     if (consecutiveDays >= 7) {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       final createResult = await _nudgeRepo.create(EngagementNudgeModel(
-        id: 'streak_${DateTime.now().millisecondsSinceEpoch}_$_studentId',
+        id: 'streak_${now.millisecondsSinceEpoch}_$_studentId',
         studentId: _studentId,
         nudgeType: NudgeType.planAdjustment.name,
         message: msg,
@@ -160,14 +170,21 @@ class MentorWellbeingService {
     if (consecutiveDays > 0) return;
     final allResult = await _sessionRepository.getAll();
     if (!allResult.isSuccess) return;
-    final lastStudy = allResult.data!.where((s) => s.completed).fold<DateTime?>(
+    // Same 'studied' predicate as getConsecutiveStudyDays: practice-only
+    // sessions (actualDurationMs > 0, completed == false) count as study,
+    // and sessions starting in the future are ignored.
+    final lastStudy = allResult.data!
+        .where((s) =>
+            (s.completed || s.actualDurationMs > 0) &&
+            !s.startTime.isAfter(now))
+        .fold<DateTime?>(
       null, (prev, s) {
         if (prev == null || s.startTime.isAfter(prev)) return s.startTime;
         return prev;
       });
-    if (lastStudy == null || DateTime.now().difference(lastStudy).inHours < 48) return;
+    if (lastStudy == null || now.difference(lastStudy).inHours < 48) return;
     final l10nCtx = lookupAppLocalizations(Locale(_localeName));
-    final hoursSince = DateTime.now().difference(lastStudy).inHours;
+    final hoursSince = now.difference(lastStudy).inHours;
     final daysSince = hoursSince ~/ 24;
     String msg;
     String nudgeType;
@@ -190,7 +207,7 @@ class MentorWellbeingService {
       severity = NudgeSeverity.medium.name;
     }
     final createResult = await _nudgeRepo.create(EngagementNudgeModel(
-      id: 'inactive_${DateTime.now().millisecondsSinceEpoch}_$_studentId',
+      id: 'inactive_${now.millisecondsSinceEpoch}_$_studentId',
       studentId: _studentId,
       nudgeType: nudgeType,
       message: msg,

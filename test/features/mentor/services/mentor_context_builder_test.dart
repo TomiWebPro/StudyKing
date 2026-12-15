@@ -1775,6 +1775,34 @@ void main() {
         expect(result.data, contains('after 10 PM'));
       });
 
+      test('warns about a 00:30 post-midnight session (#1596)', () async {
+        final sessionRepo = _FakeSessionRepo();
+        final now = DateTime.now();
+        sessionRepo.setTodaySessions([
+          Session(id: 's1', studentId: 'test-student',
+            startTime: DateTime(now.year, now.month, now.day, 0, 30)),
+        ]);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('after 10 PM'));
+      });
+
+      test('does not warn for a 21:30 session (#1596)', () async {
+        final sessionRepo = _FakeSessionRepo();
+        final now = DateTime.now();
+        sessionRepo.setTodaySessions([
+          Session(id: 's1', studentId: 'test-student',
+            startTime: DateTime(now.year, now.month, now.day, 21, 30)),
+        ]);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('late-night study detected')));
+      });
+
       test('does not warn for daytime sessions', () async {
         final sessionRepo = _FakeSessionRepo();
         final now = DateTime.now();

@@ -113,4 +113,26 @@ void main() {
       expect(score1, isNot(equals(score2)));
     });
   });
+
+  group('isLateNight (#1596)', () {
+    DateTime at(int hour, [int minute = 0]) =>
+        DateTime(2026, 1, 15, hour, minute);
+
+    test('post-midnight starts are late-night', () {
+      expect(isLateNight(at(0, 30)), isTrue);
+      expect(isLateNight(at(0)), isTrue);
+      expect(isLateNight(at(5, 59)), isTrue);
+    });
+
+    test('evening window from 22:00 is late-night', () {
+      expect(isLateNight(at(22)), isTrue);
+      expect(isLateNight(at(23, 30)), isTrue);
+    });
+
+    test('daytime and 21:30 are not late-night', () {
+      expect(isLateNight(at(21, 30)), isFalse);
+      expect(isLateNight(at(6)), isFalse);
+      expect(isLateNight(at(14)), isFalse);
+    });
+  });
 }

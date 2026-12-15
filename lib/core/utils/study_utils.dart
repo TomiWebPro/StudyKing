@@ -17,6 +17,13 @@ const double defaultMinutesPerDay = 30.0;
 const int defaultMaxQuestionsPerTopic = 10;
 const int defaultSessionDurationMinutes = 30;
 const int lateNightHour = 22;
+const int lateNightEndHour = 6;
+
+/// Whether [time] falls in the late-night window: 22:00–05:59.
+/// Sessions starting after midnight (00:00–05:59) are late-night too.
+bool isLateNight(DateTime time) =>
+    time.hour >= lateNightHour || time.hour < lateNightEndHour;
+
 const int msPerSecond = 1000;
 const int msPerMinute = 60000;
 
