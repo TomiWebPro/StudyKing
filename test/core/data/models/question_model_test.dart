@@ -737,6 +737,51 @@ void main() {
         expect(copy.srDataJson, '{"repetitions": 5}');
       });
 
+      test('clearExplanation sets explanation to null (#872)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          explanation: 'Old explanation',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(clearExplanation: true);
+        expect(copy.explanation, isNull);
+      });
+
+      test('preserves explanation when clearExplanation is false (#872)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          explanation: 'Old explanation',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(text: 'New text');
+        expect(copy.explanation, 'Old explanation');
+      });
+
+      test('clearMarkscheme sets markscheme to null (#1004)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          markscheme: sampleMarkscheme,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(clearMarkscheme: true);
+        expect(copy.markscheme, isNull);
+      });
+
       test('updates srDataJson from null', () {
         final question = Question(
           id: 'q-1',

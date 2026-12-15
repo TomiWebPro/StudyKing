@@ -10029,6 +10029,12 @@ abstract class AppLocalizations {
   /// **'Save Only'**
   String get saveOnly;
 
+  /// Checkbox label to save and reopen the create dialog for another question
+  ///
+  /// In en, this message translates to:
+  /// **'Save and add another'**
+  String get saveAndAddAnother;
+
   /// Button label to proceed despite a warning
   ///
   /// In en, this message translates to:

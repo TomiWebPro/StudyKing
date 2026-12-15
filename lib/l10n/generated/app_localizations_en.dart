@@ -6152,6 +6152,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get saveOnly => 'Save Only';
 
   @override
+  String get saveAndAddAnother => 'Save and add another';
+
+  @override
   String get proceedAnyway => 'Proceed Anyway';
 
   @override

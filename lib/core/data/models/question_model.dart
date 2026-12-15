@@ -210,6 +210,8 @@ class Question extends HiveObject {
     String? srDataJson,
     String? variantGroupId,
     bool clearSrData = false,
+    bool clearExplanation = false,
+    bool clearMarkscheme = false,
     ValidationStatus? validationStatus,
   }) {
     return Question(
@@ -223,11 +225,11 @@ class Question extends HiveObject {
       sourceIds: sourceIds ?? this.sourceIds,
       options: options ?? this.options,
       allowedAnswerTypes: allowedAnswerTypes ?? this.allowedAnswerTypes,
-      markscheme: markscheme ?? this.markscheme,
+      markscheme: clearMarkscheme ? null : (markscheme ?? this.markscheme),
       model: model ?? this.model,
       topic: topic ?? this.topic,
       tags: tags ?? this.tags,
-      explanation: explanation ?? this.explanation,
+      explanation: clearExplanation ? null : (explanation ?? this.explanation),
       difficultyText: difficultyText ?? this.difficultyText,
       nextReview: nextReview ?? this.nextReview,
       variantGroupId: variantGroupId ?? this.variantGroupId,

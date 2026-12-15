@@ -6217,6 +6217,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get saveOnly => 'Solo guardar';
 
   @override
+  String get saveAndAddAnother => 'Guardar y agregar otro';
+
+  @override
   String get proceedAnyway => 'Continuar de todos modos';
 
   @override
