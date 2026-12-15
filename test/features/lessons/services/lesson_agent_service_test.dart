@@ -370,6 +370,40 @@ void main() {
         expect(lessonResult.isFailure, isTrue);
         expect(lesson, isNull);
       });
+
+      test('returns failure when LLM produces no blocks for source',
+          () async {
+        fakeLlm.setResult(Result.success('[]'));
+
+        final lessonResult = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Empty Source',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(lessonResult.isFailure, isTrue);
+        expect(lessonResult.error,
+            contains('Lesson generation produced no blocks'));
+        expect(lessonResult.data, isNull);
+      });
+
+      test('returns failure when LLM chat throws for source', () async {
+        fakeLlm.setFailNext();
+
+        final lessonResult = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Throwing Source',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(lessonResult.isFailure, isTrue);
+        expect(lessonResult.error, contains('LLM API error'));
+        expect(lessonResult.data, isNull);
+      });
     });
 
     group('validationStatus', () {

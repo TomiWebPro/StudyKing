@@ -168,6 +168,44 @@ void main() {
         final result = await svc.resetOnboarding();
         expect(result.isFailure, isTrue);
       });
+
+      test(
+          'isOnboardingNeeded falls back to true when only the '
+          'dont-show-again read fails', () async {
+        final svc = OnboardingService(
+          storage: _SelectiveFailOnboardingStorage(
+            failGetKeys: {OnboardingService.dontShowAgainKey},
+          ),
+        );
+        final result = await svc.isOnboardingNeeded();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isTrue);
+      });
+
+      test('markDontShowAgain returns failure when its write fails',
+          () async {
+        final svc = OnboardingService(
+          storage: _SelectiveFailOnboardingStorage(
+            failSetKeys: {OnboardingService.dontShowAgainKey},
+          ),
+        );
+        final result = await svc.markDontShowAgain();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
+      });
+
+      test(
+          'resetOnboarding returns failure when the second write fails '
+          'after the first succeeds', () async {
+        final svc = OnboardingService(
+          storage: _SelectiveFailOnboardingStorage(
+            failSetKeys: {OnboardingService.dontShowAgainKey},
+          ),
+        );
+        final result = await svc.resetOnboarding();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
+      });
     });
   });
 }
@@ -182,6 +220,33 @@ class _FailingOnboardingStorage implements OnboardingStorage {
   @override
   Future<Result<void>> setBool(String key, bool value) async {
     return Result.failure('write failed');
+  }
+}
+
+class _SelectiveFailOnboardingStorage implements OnboardingStorage {
+  final Set<String> failGetKeys;
+  final Set<String> failSetKeys;
+
+  _SelectiveFailOnboardingStorage({
+    this.failGetKeys = const {},
+    this.failSetKeys = const {},
+  });
+
+  @override
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
+    if (failGetKeys.contains(key)) {
+      return Result.failure('read failed: $key');
+    }
+    return Result.success(defaultValue);
+  }
+
+  @override
+  Future<Result<void>> setBool(String key, bool value) async {
+    if (failSetKeys.contains(key)) {
+      return Result.failure('write failed: $key');
+    }
+    return Result.success(null);
   }
 }
 

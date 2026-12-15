@@ -515,6 +515,28 @@ void main() {
       );
       expect(result.isFailure, isTrue);
     });
+
+    test('returns failure when store returns Result.failure', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.success('Summary text'),
+      );
+      final failingLtm = LongTermMemory(
+        store: _ResultFailingSummaryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final result = await failingLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's-fail-store',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hi'},
+          {'role': 'assistant', 'content': 'Hello'},
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('store rejected'));
+    });
   });
 }
 
@@ -607,4 +629,12 @@ class _ThrowingSummaryStore extends AgentMemoryStore {
   @override
   Future<Result<void>> clearStudentMemory(String studentId) async =>
       Result.success(null);
+}
+
+class _ResultFailingSummaryStore extends _ThrowingSummaryStore {
+  @override
+  Future<Result<void>> storeSessionSummary(
+      String studentId, String sessionId, String summary) async {
+    return Result.failure('store rejected');
+  }
 }

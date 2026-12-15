@@ -9,6 +9,7 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -129,6 +130,35 @@ DocumentExtractor buildExtractorWithTranscription(
     ),
     pdfExtractor: FakePdfExtractor(),
     transcriptionExtractor: ConfigurableTranscriptionExtractor(transcriptionResult),
+  );
+}
+
+class _FakeTranscriptionPipeline extends TranscriptionPipeline {
+  final Result<TranscriptionResult> outcome;
+
+  _FakeTranscriptionPipeline(this.outcome)
+      : super(extractor: FakeTranscriptionExtractor());
+
+  @override
+  Future<Result<TranscriptionResult>> transcribe({
+    required String rawContent,
+    String? sourceUrl,
+  }) async =>
+      outcome;
+}
+
+DocumentExtractor buildExtractorWithPipeline(
+  Result<TranscriptionResult> outcome,
+) {
+  return DocumentExtractor(
+    modelId: 'm',
+    localeName: 'en',
+    ocrExtractor: FakeOcrExtractor(
+      const OcrExtractionResult(text: '', extractionMethod: 'x'),
+    ),
+    pdfExtractor: FakePdfExtractor(),
+    transcriptionExtractor: FakeTranscriptionExtractor(),
+    transcriptionPipeline: _FakeTranscriptionPipeline(outcome),
   );
 }
 
@@ -808,6 +838,86 @@ void main() {
       expect(result.isError, isFalse);
       expect(result.text, 'Real transcript content from the video');
       expect(result.extractionMethod, 'transcribed_llm');
+    });
+
+    test('video uses injected transcription pipeline success', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.success(
+          const TranscriptionResult(
+            text: 'Pipeline video transcript',
+            extractionMethod: 'chunked_asr',
+          ),
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/clip.mp4',
+        sourceType: SourceType.video,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse);
+      expect(result.text, 'Pipeline video transcript');
+      expect(result.extractionMethod, 'chunked_asr');
+    });
+
+    test('video surfaces transcription pipeline failure', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.failure('pipeline exploded'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/clip.mp4',
+        sourceType: SourceType.video,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'video_transcription_failed');
+      expect(result.errorMessage, contains('pipeline exploded'));
+    });
+
+    test('audio uses injected transcription pipeline success', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.success(
+          const TranscriptionResult(
+            text: 'Pipeline audio transcript',
+            extractionMethod: 'chunked_asr',
+          ),
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse);
+      expect(result.text, 'Pipeline audio transcript');
+      expect(result.extractionMethod, 'chunked_asr');
+    });
+
+    test('audio surfaces transcription pipeline failure', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.failure('pipeline exploded'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'audio_transcription_failed');
+      expect(result.errorMessage, contains('pipeline exploded'));
     });
   });
 

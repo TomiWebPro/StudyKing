@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 
 void main() {
@@ -99,6 +104,53 @@ void main() {
         expect((await storage.getBool('a')).data, isFalse);
         expect((await storage.getBool('b')).data, isFalse);
       });
+    });
+  });
+
+  group('HiveOnboardingStorage', () {
+    late Directory tempDir;
+    late HiveOnboardingStorage hiveStorage;
+
+    setUpAll(() async {
+      tempDir = await Directory.systemTemp.createTemp('sk_onboarding_hive_');
+      Hive.init(tempDir.path);
+      await HiveInitializer.initialize();
+    });
+
+    tearDownAll(() async {
+      await Hive.close();
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    setUp(() {
+      hiveStorage = HiveOnboardingStorage();
+    });
+
+    test('setBool then getBool round-trips through the settings box',
+        () async {
+      final setResult = await hiveStorage.setBool('hive_flag', true);
+      expect(setResult.isSuccess, isTrue);
+      final getResult = await hiveStorage.getBool('hive_flag');
+      expect(getResult.isSuccess, isTrue);
+      expect(getResult.data, isTrue);
+    });
+
+    test('getBool returns defaultValue for a missing key', () async {
+      final result =
+          await hiveStorage.getBool('hive_missing', defaultValue: true);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+    });
+
+    test('getBool returns defaultValue for a non-boolean stored value',
+        () async {
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put('hive_corrupt', 'not_a_bool');
+      final result = await hiveStorage.getBool('hive_corrupt');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isFalse);
     });
   });
 }
