@@ -407,6 +407,70 @@ void main() {
         expect(result['error'], contains('missing'));
       });
 
+      // #1046: a source owned by another student must be
+      // indistinguishable from a missing source — same shape/value
+      // modulo the probed id, and no title/chunk content leaks.
+      test('denies another student\'s source exactly like a missing one',
+          () async {
+        sourceRepo.add(_source(
+          'other-1',
+          'Other Student Textbook',
+          chunks: _chunksJson([
+            ..._chunkJson(0, 1, 3, 'Secret other-student content'),
+          ]),
+          studentId: 'other-student',
+        ));
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+
+        final foreign = await tool.execute({'sourceId': 'other-1'});
+        final missing = await tool.execute({'sourceId': 'missing-1'});
+
+        expect(foreign, {'error': 'Source not found: other-1'});
+        expect(missing, {'error': 'Source not found: missing-1'});
+        expect(foreign.keys, missing.keys);
+        expect(foreign.containsKey('success'), isFalse);
+        expect(foreign.containsKey('title'), isFalse);
+        expect(foreign.containsKey('chunks'), isFalse);
+        expect(foreign.toString(), isNot(contains('Secret')));
+        expect(foreign.toString(), isNot(contains('Other Student')));
+      });
+
+      test('still reads the current student\'s source by id', () async {
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'sourceId': 's1'});
+
+        expect(result['success'], isTrue);
+        expect(result['title'], 'Math Textbook');
+      });
+
+      test('denies a source with no owner when a student is current',
+          () async {
+        sourceRepo.add(_source('legacy-1', 'Legacy', studentId: ''));
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'sourceId': 'legacy-1'});
+
+        expect(result, {'error': 'Source not found: legacy-1'});
+      });
+
+      test('denies any source when no student can be resolved', () async {
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: FakeStudentIdService(''),
+        );
+        final result = await tool.execute({'sourceId': 's1'});
+
+        expect(result, {'error': 'Source not found: s1'});
+      });
+
       test('parses pageCount from extractionMeta', () async {
         final tool = ReadSourceContentTool(
           sourceRepo: sourceRepo,

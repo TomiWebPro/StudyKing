@@ -106,6 +106,31 @@ class _FakeLlmService extends LlmService {
   }
 }
 
+/// Mimics Hive `put(key, item)` semantics: storing under an existing id
+/// overwrites the previous value, so id collisions lose items.
+class _HiveLikePendingActionRepository extends PendingActionRepository {
+  final Map<String, PendingActionModel> storage = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(PendingActionModel action) async {
+    storage[action.id] = action;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<PendingActionModel>>> getPending(
+      String studentId) async {
+    return Result.success(
+      storage.values
+          .where((a) => a.studentId == studentId && a.status == 'pending')
+          .toList(),
+    );
+  }
+}
+
 class _FakePendingActionRepository extends PendingActionRepository {
   final List<PendingActionModel> _actions = [];
 
@@ -214,6 +239,30 @@ void main() {
       final items = await ltm.getPendingActionItems('student1');
       expect(items.isSuccess, isTrue);
       expect(items.data, isEmpty);
+    });
+
+    test('back-to-back action items in the same millisecond both persist (#1042)',
+        () async {
+      final hiveLikeRepo = _HiveLikePendingActionRepository();
+      final hiveLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: hiveLikeRepo,
+      );
+      // Rapid burst: these run within the same millisecond window where
+      // the old `ltm_<ms>_<studentId>` id collided and Hive `put`
+      // overwrote earlier items.
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'One');
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'Two');
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'Three');
+
+      expect(hiveLikeRepo.storage.keys.toSet(), hasLength(3),
+          reason: 'every action item must get a unique id');
+      for (final id in hiveLikeRepo.storage.keys) {
+        expect(id, startsWith('ltm_'));
+        expect(id, contains('_student1_'));
+      }
+      final items = await hiveLtm.getPendingActionItems('student1');
+      expect(items.data, hasLength(3));
     });
 
     test('getPendingActionItems only returns pending items', () async {

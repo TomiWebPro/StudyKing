@@ -9,6 +9,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -39,6 +40,11 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   List<Subject> _subjects = [];
   bool _isLoading = true;
   bool _loadFailed = false;
+
+  /// Questions deleted together with a source, keyed by source id, so the
+  /// Undo snackbar can recreate them instead of restoring a source that
+  /// still references a destroyed question bank.
+  final Map<String, List<Question>> _deletedQuestionsBySourceId = {};
 
   String _subjectFilter = '';
   Set<String> _typeFilters = {};
@@ -239,28 +245,29 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     if (confirmed != true || !mounted) return false;
 
     try {
+      // Snapshot the questions before deleting anything so Undo can
+      // recreate them. A failed snapshot leaves that question untouched
+      // (skipped below) rather than deleting it unrecoverably.
+      final questionsToDelete = <Question>[];
       if (alsoDeleteQuestions) {
-        var failedQuestionDeletes = 0;
         for (final qId in source.generatedQuestionIds) {
-          final deleteResult = await _questionRepo.delete(qId);
-          if (deleteResult.isFailure) {
-            failedQuestionDeletes++;
-            _logger.w('Failed to delete question $qId', deleteResult.error);
+          try {
+            final getResult = await _questionRepo.get(qId);
+            if (getResult.isFailure) {
+              _logger.w('Failed to load question $qId before delete',
+                  getResult.error);
+              continue;
+            }
+            final question = getResult.data;
+            if (question != null) questionsToDelete.add(question);
+          } catch (e) {
+            _logger.w('Failed to load question $qId before delete', e);
           }
-        }
-        if (failedQuestionDeletes > 0 && mounted) {
-          // Repository.delete reports write failures as Result.failure (it
-          // does not throw), so the checked result — not an exception —
-          // is the realistic failure path.
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.somethingWentWrong),
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-          );
         }
       }
 
+      // Delete the source FIRST: if this fails the row stays and its
+      // questions must not already be destroyed.
       final result = await _sourceRepo.delete(source.id);
       if (result.isFailure) {
         _logger.w('Failed to delete source ${source.id}: ${result.error}');
@@ -273,6 +280,41 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
           );
         }
         return false;
+      }
+
+      if (alsoDeleteQuestions) {
+        var failedQuestionDeletes = 0;
+        final deletedQuestions = <Question>[];
+        for (final question in questionsToDelete) {
+          try {
+            final deleteResult = await _questionRepo.delete(question.id);
+            if (deleteResult.isFailure) {
+              failedQuestionDeletes++;
+              _logger.w('Failed to delete question ${question.id}',
+                  deleteResult.error);
+            } else {
+              deletedQuestions.add(question);
+            }
+          } catch (e) {
+            failedQuestionDeletes++;
+            _logger.w('Failed to delete question ${question.id}', e);
+          }
+        }
+        // Only questions actually destroyed are stashed for Undo.
+        if (deletedQuestions.isNotEmpty) {
+          _deletedQuestionsBySourceId[source.id] = deletedQuestions;
+        }
+        if (failedQuestionDeletes > 0 && mounted) {
+          // Repository.delete reports write failures as Result.failure (it
+          // does not throw), so the checked result — not an exception —
+          // is the realistic failure path.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
       }
       return true;
     } catch (e) {
@@ -303,9 +345,55 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         action: SnackBarAction(
           label: l10n.undo,
           onPressed: () async {
-            final recreateResult = await _sourceRepo.create(source);
+            final deletedQuestions =
+                _deletedQuestionsBySourceId[source.id] ?? const <Question>[];
+            // Recreate the questions first so a restored source never
+            // references a destroyed bank. Only ids actually restored
+            // stay referenced if some recreates fail.
+            final restoredIds = <String>{};
+            var restoreFailed = false;
+            for (final question in deletedQuestions) {
+              try {
+                final recreateQuestion =
+                    await _questionRepo.create(question);
+                if (recreateQuestion.isFailure) {
+                  restoreFailed = true;
+                  _logger.w('Failed to restore deleted question '
+                      '${question.id}', recreateQuestion.error);
+                } else {
+                  restoredIds.add(question.id);
+                }
+              } catch (e) {
+                restoreFailed = true;
+                _logger.w('Failed to restore deleted question '
+                    '${question.id}', e);
+              }
+            }
+            final sourceToRestore = restoreFailed
+                ? source.copyWith(
+                    generatedQuestionIds: source.generatedQuestionIds
+                        .where(restoredIds.contains)
+                        .toList(),
+                  )
+                : source;
+            final recreateResult = await _sourceRepo.create(sourceToRestore);
             if (recreateResult.isFailure) {
               _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
+              // Best effort: do not leave restored questions orphaned
+              // behind a source that could not be restored.
+              for (final question in deletedQuestions) {
+                if (!restoredIds.contains(question.id)) continue;
+                try {
+                  final cleanup = await _questionRepo.delete(question.id);
+                  if (cleanup.isFailure) {
+                    _logger.w('Failed to clean up question ${question.id} '
+                        'after source restore failure', cleanup.error);
+                  }
+                } catch (e) {
+                  _logger.w('Failed to clean up question ${question.id} '
+                      'after source restore failure', e);
+                }
+              }
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.somethingWentWrong)),
@@ -313,9 +401,10 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
               }
               return;
             }
+            _deletedQuestionsBySourceId.remove(source.id);
             if (mounted) {
               setState(() {
-                _sources.add(source);
+                _sources.add(sourceToRestore);
               });
             }
           },

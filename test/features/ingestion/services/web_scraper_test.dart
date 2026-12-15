@@ -94,6 +94,90 @@ void main() {
       expect(result.isFailure, isTrue);
       scraper.dispose();
     });
+
+    test('rejects a binary application/pdf response instead of caching it',
+        () async {
+      var requestCount = 0;
+      final client = MockClient((_) async {
+        requestCount++;
+        return http.Response.bytes(
+          List<int>.from('%PDF-1.4 binary payload bytes here'.codeUnits),
+          200,
+          headers: {'content-type': 'application/pdf'},
+        );
+      });
+      final cache = InMemoryScrapeCache();
+      final scraper = WebScraper(httpClient: client, cache: cache);
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/doc.pdf');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Unsupported content type'));
+      expect(result.error, contains('application/pdf'));
+      expect(await cache.get('https://example.com/doc.pdf'), isNull);
+
+      // Not cached: a second fetch hits the network again.
+      final second =
+          await scraper.fetchPageContent('https://example.com/doc.pdf');
+      expect(second.isFailure, isTrue);
+      expect(requestCount, equals(2));
+    });
+
+    test('rejects other binary content types', () async {
+      for (final contentType in [
+        'image/png',
+        'application/json',
+        'application/zip',
+        'audio/mpeg',
+      ]) {
+        final client = MockClient((_) async => http.Response.bytes(
+              List<int>.filled(64, 7),
+              200,
+              headers: {'content-type': contentType},
+            ));
+        final scraper = WebScraper(httpClient: client);
+        addTearDown(scraper.dispose);
+        final result =
+            await scraper.fetchPageContent('https://example.com/resource');
+        expect(result.isFailure, isTrue, reason: contentType);
+        expect(result.error, contains('Unsupported content type'),
+            reason: contentType);
+      }
+    });
+
+    test('returns text/plain content verbatim without tag stripping',
+        () async {
+      const plain = 'Plain notes <not-a-tag> stay intact here.\nSecond line.';
+      final client = MockClient((_) async => http.Response(
+            plain,
+            200,
+            headers: {'content-type': 'text/plain; charset=utf-8'},
+          ));
+      final scraper = WebScraper(httpClient: client);
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/notes.txt');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, equals(plain));
+      expect(result.data!.metadata.isEmpty, isTrue);
+    });
+
+    test('accepts XML content types', () async {
+      final client = MockClient((_) async => http.Response(
+            '<feed><title>Example feed title with enough readable text</title></feed>',
+            200,
+            headers: {'content-type': 'application/atom+xml; charset=utf-8'},
+          ));
+      final scraper = WebScraper(httpClient: client);
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/feed');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('Example feed title'));
+    });
   });
 
   group('web scraper cache', () {

@@ -97,7 +97,13 @@ class _FakeMeter implements LlmUsageMeter {
   Map<String, int> getTotalTokensPerTaskType() => _spend;
 
   @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) => _spend;
+
+  @override
   Map<String, double> getTotalCostPerTaskType() => const {};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) => const {};
 
   @override
   int getTotalTokens() => _spend.values.fold(0, (a, b) => a + b);
@@ -128,7 +134,8 @@ class _FakeMeter implements LlmUsageMeter {
       required int outputTokens,
       bool success = true,
       String? taskType,
-      String? sessionId}) =>
+      String? sessionId,
+      DateTime? timestamp}) =>
       throw UnimplementedError();
 
   @override
