@@ -90,6 +90,11 @@ class EmbeddingService {
             'Embedding API Error: unrecognized response shape',
           );
         }
+        if (embedding.isEmpty) {
+          return Result.failure(
+            'Embedding API Error: empty embedding vector',
+          );
+        }
         return Result.success(embedding);
       }
       return Result.failure('Embedding API Error: ${response.statusCode}');
