@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -248,8 +249,8 @@ void main() {
         expect(first.error, isNull);
         final file = File(first.data!);
         final firstBytes = await file.readAsBytes();
-        expect((await service.restoreData(file.path)).error,
-            DataBackupService.passwordRequired);
+        expect((await service.restoreData(file.path)).failure?.code,
+            DataFailureCode.backupPasswordRequired);
         final restored = await service.restoreData(
           file.path,
           encryptionPassword: password,
@@ -272,7 +273,7 @@ void main() {
           file.path,
           encryptionPassword: password,
         );
-        expect(corrupt.error, DataBackupService.decryptionFailed);
+        expect(corrupt.failure?.code, DataFailureCode.backupDecryptionFailed);
       });
 
       test('does not silently write a plaintext password-protected backup', () async {

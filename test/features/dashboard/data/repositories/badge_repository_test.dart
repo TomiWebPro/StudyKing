@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/data_failure.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/badge_service.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
 
@@ -120,6 +124,7 @@ class _BadgeModelAdapter extends TypeAdapter<BadgeModel> {
     if (reader.readBool()) {
       criteria = Map<String, dynamic>.from(jsonDecode(reader.readString()) as Map);
     }
+    final definitionId = reader.readString();
     return BadgeModel(
       id: id,
       studentId: studentId,
@@ -129,6 +134,7 @@ class _BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       category: category,
       unlockedAt: unlockedAt,
       criteria: criteria,
+      definitionId: definitionId,
     );
   }
 
@@ -145,7 +151,18 @@ class _BadgeModelAdapter extends TypeAdapter<BadgeModel> {
     if (obj.criteria != null) {
       writer.writeString(jsonEncode(obj.criteria));
     }
+    writer.writeString(obj.definitionId);
   }
+}
+
+class _NoopNotificationService extends NotificationService {
+  @override
+  Future<Result<void>> showBadgeUnlocked({
+    required int id,
+    required String badgeName,
+    required String badgeDescription,
+  }) async =>
+      Result.success(null);
 }
 
 BadgeModel createTestBadge({
@@ -425,6 +442,28 @@ void main() {
       expect(notHas.data, isFalse);
     });
 
+    test('hasBadge matches a badge unlocked through checkAndUnlockBadges '
+        'by definition id, not by the opaque storage key', () async {
+      final service = BadgeService(
+        repository: repository,
+        getStats: (_) async => Result.success({'totalAttempts': 1}),
+        notificationService: _NoopNotificationService(),
+      );
+
+      final unlocked = await service.checkAndUnlockBadges('s1');
+
+      expect(unlocked.isSuccess, isTrue);
+      expect(unlocked.data!.map((b) => b.definitionId), contains('first_attempt'));
+      expect(
+        unlocked.data!.every((b) => b.id != 'first_attempt'),
+        isTrue,
+        reason: 'the storage key must stay opaque, not the definition id',
+      );
+      expect((await repository.hasBadge('s1', 'first_attempt')).data, isTrue);
+      expect((await service.hasBadge('s1', 'first_attempt')).data, isTrue);
+      expect((await repository.hasBadge('s1', 'century')).data, isFalse);
+    });
+
     test('getBadgeCount works after init', () async {
       await repository.create(createTestBadge(id: 'c1', studentId: 's1'));
       await repository.create(createTestBadge(id: 'c2', studentId: 's1'));
@@ -473,8 +512,8 @@ void main() {
       final badge = createTestBadge();
       final result = await repository.create(badge);
       expect(result.isFailure, isTrue);
-      expect(result.error, isNotNull);
-      expect(result.error, contains('Failed to put'));
+      expect(result.failure, isNotNull);
+      expect(result.failure?.code, DataFailureCode.storagePut);
     });
 
     test('get with throwing box returns failure', () async {

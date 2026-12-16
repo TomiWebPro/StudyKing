@@ -7150,4 +7150,46 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get dataFailureStorage =>
+      'El almacenamiento local no está disponible. Reinicie la aplicación.';
+
+  @override
+  String get dataFailureInvalidData =>
+      'Los datos guardados no son válidos o no se pudieron leer.';
+
+  @override
+  String get dataFailureFileUnreadable => 'No se pudo leer el archivo.';
+
+  @override
+  String get dataFailureInvalidFile =>
+      'El formato del archivo no es compatible.';
+
+  @override
+  String get dataFailureNoText => 'No se pudo extraer texto.';
+
+  @override
+  String get dataFailureServiceUnavailable =>
+      'Un servicio necesario no está disponible. Inténtelo de nuevo.';
+
+  @override
+  String get dataFailureServiceFailed =>
+      'La operación falló. Inténtelo de nuevo.';
+
+  @override
+  String dataFailureNudgeCap(int cap) {
+    return 'Se alcanzó el límite diario de $cap recordatorios.';
+  }
+
+  @override
+  String get dataFailureBackupInvalid =>
+      'El archivo de copia de seguridad no es válido.';
+
+  @override
+  String get dataFailureBackupFailed =>
+      'No se pudo restaurar la copia de seguridad.';
+
+  @override
+  String get dataFailureUnknown => 'Algo salió mal.';
 }

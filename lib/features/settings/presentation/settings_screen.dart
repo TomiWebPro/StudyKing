@@ -26,6 +26,8 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/errors/data_failure.dart';
+import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -82,6 +84,17 @@ import 'package:studyking/features/flashcards/data/models/study_guide_model.dart
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+
+/// Prefers the structured data-layer failure (localized here, at the UI
+/// boundary) over the legacy English error string.
+String _failureText(
+  AppLocalizations l10n,
+  String? error,
+  DataFailure? failure,
+) {
+  if (failure != null) return dataFailureMessage(failure, l10n);
+  return error ?? l10n.somethingWentWrong;
+}
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -1432,7 +1445,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
       final backupService = ref.read(dataBackupServiceProvider);
       var result = await backupService.restoreData(filePath);
-      if (result.error == DataBackupService.passwordRequired) {
+      if (result.failure?.code == DataFailureCode.backupPasswordRequired) {
         if (!mounted) return;
         var password = '';
         final enteredPassword = await showDialog<String>(
@@ -1467,7 +1480,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (result.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.invalidBackupFileWithError(result.error!))),
+            SnackBar(
+              content: Text(l10n.invalidBackupFileWithError(
+                _failureText(l10n, result.error, result.failure),
+              )),
+            ),
           );
         }
         return;
@@ -1592,7 +1609,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (restore.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.importFailedWithError(restore.error!)),
+            content: Text(l10n.importFailedWithError(
+              _failureText(l10n, restore.error, restore.failure),
+            )),
           ));
         }
         return;

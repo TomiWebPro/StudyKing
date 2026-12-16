@@ -11516,6 +11516,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Data-layer failure: a Hive/local storage operation failed
+  ///
+  /// In en, this message translates to:
+  /// **'Local storage is unavailable. Please restart the app.'**
+  String get dataFailureStorage;
+
+  /// Data-layer failure: stored data could not be parsed
+  ///
+  /// In en, this message translates to:
+  /// **'The saved data is invalid or could not be read.'**
+  String get dataFailureInvalidData;
+
+  /// Data-layer failure: a file could not be read
+  ///
+  /// In en, this message translates to:
+  /// **'The file could not be read.'**
+  String get dataFailureFileUnreadable;
+
+  /// Data-layer failure: the document is invalid or unsupported
+  ///
+  /// In en, this message translates to:
+  /// **'The file format is not supported.'**
+  String get dataFailureInvalidFile;
+
+  /// Data-layer failure: extraction produced no text
+  ///
+  /// In en, this message translates to:
+  /// **'No text could be extracted.'**
+  String get dataFailureNoText;
+
+  /// Data-layer failure: an LLM/OCR engine is not configured or unavailable
+  ///
+  /// In en, this message translates to:
+  /// **'A required service is unavailable. Try again.'**
+  String get dataFailureServiceUnavailable;
+
+  /// Data-layer failure: an LLM/OCR engine failed
+  ///
+  /// In en, this message translates to:
+  /// **'The operation failed. Try again.'**
+  String get dataFailureServiceFailed;
+
+  /// Data-layer failure: the per-student daily nudge cap was reached
+  ///
+  /// In en, this message translates to:
+  /// **'Daily limit of {cap} nudges reached.'**
+  String dataFailureNudgeCap(int cap);
+
+  /// Data-layer failure: the backup payload is malformed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file is invalid.'**
+  String get dataFailureBackupInvalid;
+
+  /// Data-layer failure: applying a restore failed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup could not be restored.'**
+  String get dataFailureBackupFailed;
+
+  /// Data-layer failure: unexpected exception
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong.'**
+  String get dataFailureUnknown;
 }
 
 class _AppLocalizationsDelegate

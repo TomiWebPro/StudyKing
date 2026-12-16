@@ -29,6 +29,15 @@ class BadgeModel extends HiveObject {
   @HiveField(7)
   final Map<String, dynamic>? criteria;
 
+  /// The badge definition this row unlocked (`first_attempt`, ...).
+  ///
+  /// [id] is an opaque storage key: queries match on this typed field and
+  /// never compose or parse the key. Rows written before this field existed
+  /// only carry the legacy composite id, so the constructor backfills the
+  /// definition id from it once (see [definitionIdFrom]).
+  @HiveField(8)
+  final String definitionId;
+
   BadgeModel({
     required this.id,
     required this.studentId,
@@ -38,10 +47,24 @@ class BadgeModel extends HiveObject {
     this.category = 'general',
     DateTime? unlockedAt,
     this.criteria,
-  }) : unlockedAt = unlockedAt ?? DateTime.now();
+    String? definitionId,
+  })  : definitionId = definitionId ?? definitionIdFrom(id, studentId),
+        unlockedAt = unlockedAt ?? DateTime.now();
+
+  /// Recovers the definition id from a pre-migration composite storage key
+  /// (`'<definitionId>_<studentId>'`). Only the adapter/constructor use this;
+  /// no query may.
+  static String definitionIdFrom(String id, String studentId) {
+    final suffix = '_$studentId';
+    if (studentId.isNotEmpty && id.endsWith(suffix) && id.length > suffix.length) {
+      return id.substring(0, id.length - suffix.length);
+    }
+    return id;
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'definitionId': definitionId,
         'studentId': studentId,
         'name': name,
         'description': description,
@@ -53,6 +76,7 @@ class BadgeModel extends HiveObject {
 
   factory BadgeModel.fromJson(Map<String, dynamic> json) => BadgeModel(
     id: json['id'] as String,
+    definitionId: json['definitionId'] as String?,
     studentId: json['studentId'] as String,
     name: json['name'] as String,
     description: json['description'] as String,

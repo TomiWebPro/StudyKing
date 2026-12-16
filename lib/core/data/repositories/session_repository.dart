@@ -2,6 +2,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -119,7 +120,7 @@ class SessionRepository extends Repository<Session> {
   /// duration is scaled into the day-overlap so paused time stays excluded.
   Future<Result<int>> getTodayDurationMs() async {
     final allResult = await getAll();
-    if (allResult.isFailure) return Result.failure(allResult.error);
+    if (allResult.isFailure) return Result.propagate(allResult);
     final now = _clock.now();
     final dayStart = now.dateOnly;
     final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
@@ -241,7 +242,10 @@ class SessionRepository extends Repository<Session> {
       return Result.success(false);
     } catch (e) {
       _logger.w('Error checking time conflict', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -251,19 +255,22 @@ class SessionRepository extends Repository<Session> {
       return Result.success(all.where((s) => s.status == SessionStatus.planned).toList());
     } catch (e) {
       _logger.w('Error getting scheduled lessons', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
   Future<Result<int>> getTodaySessionCount() async {
     final todayResult = await getByDate(_clock.now());
-    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    if (todayResult.isFailure) return Result.propagate(todayResult);
     return Result.success(todayResult.data!.length);
   }
 
   Future<Result<int>> getTodayCompletedSessionCount() async {
     final todayResult = await getByDate(_clock.now());
-    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    if (todayResult.isFailure) return Result.propagate(todayResult);
     return Result.success(todayResult.data!.where((s) => s.completed).length);
   }
 
@@ -294,7 +301,7 @@ class SessionRepository extends Repository<Session> {
       {required SessionType? type}) async {
     final now = _clock.now();
     final sessionsResult = await getByDate(now);
-    if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
+    if (sessionsResult.isFailure) return Result.propagate(sessionsResult);
     final sessions = type == null
         ? sessionsResult.data!
         : sessionsResult.data!.where((s) => s.type == type).toList();
@@ -314,7 +321,7 @@ class SessionRepository extends Repository<Session> {
 
   Future<Result<Map<String, dynamic>>> getSubjectStats(String subjectId) async {
     final sessionsResult = await getBySubject(subjectId);
-    if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
+    if (sessionsResult.isFailure) return Result.propagate(sessionsResult);
     final sessions = sessionsResult.data!;
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     final totalQuestions = sessions.fold<int>(0, (sum, s) => sum + s.questionsAnswered);

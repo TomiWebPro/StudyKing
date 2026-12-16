@@ -65,6 +65,8 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
     show TutorSession;
 
 import '../../../core/data/hive_box_names.dart';
+import '../../../core/data/storage_key.dart';
+import '../../../core/errors/data_failure.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 
@@ -74,8 +76,6 @@ class DataBackupService {
   static const _saltLength = 16;
   static const _nonceLength = 12;
   static const _tagLength = 16;
-  static const passwordRequired = 'Backup_password_required';
-  static const decryptionFailed = 'Decryption_failed';
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -183,7 +183,10 @@ class DataBackupService {
       for (final entry in data.entries) {
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
-          return Result.failure('Unsupported backup box: ${entry.key}');
+          return Result.dataFailure(DataFailure(
+            DataFailureCode.unsupportedBackupBox,
+            params: {'box': entry.key},
+          ));
         }
         final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
@@ -197,9 +200,9 @@ class DataBackupService {
             record['questionId'],
           )) {
             (HiveBoxNames.masteryStates, String student, String topic, _) =>
-              '${student}_$topic',
+              buildStorageKey([student, topic]),
             (HiveBoxNames.questionMasteryStates, String student, _, String question) =>
-              '${student}_$question',
+              buildStorageKey([student, question]),
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
             (HiveBoxNames.studentAvailability, String student, _, _) =>
               student,
@@ -217,21 +220,33 @@ class DataBackupService {
             // Old backups did not retain the storage key for these records.
             // There is no reliable way to restore them to their original place.
             if (merge) continue;
-            return Result.failure('Missing backup key in ${entry.key}');
+            return Result.dataFailure(DataFailure(
+              DataFailureCode.missingBackupKey,
+              params: {'box': entry.key},
+            ));
           }
           if ((key is String && key.length > 255) ||
               (key is int && (key < 0 || key > 0xffffffff))) {
-            return Result.failure('Invalid backup key in ${entry.key}');
+            return Result.dataFailure(DataFailure(
+              DataFailureCode.invalidBackupKey,
+              params: {'box': entry.key},
+            ));
           }
           if (merge && target.containsKey(key)) continue;
           if (records.containsKey(key)) {
-            return Result.failure('Duplicate backup key in ${entry.key}');
+            return Result.dataFailure(DataFailure(
+              DataFailureCode.duplicateBackupKey,
+              params: {'box': entry.key},
+            ));
           }
           final value = record.containsKey('_backupValue')
               ? _decodeBackupValue(record)
               : deserialize(entry.key, record);
           if (!target.accepts(value)) {
-            return Result.failure('Invalid backup record in ${entry.key}');
+            return Result.dataFailure(DataFailure(
+              DataFailureCode.invalidBackupRecord,
+              params: {'box': entry.key},
+            ));
           }
           records[key] = value;
         }
@@ -241,7 +256,10 @@ class DataBackupService {
       return Result.success(null);
     } catch (e, stackTrace) {
       _logger.w('Could not apply backup', e, stackTrace);
-      return Result.failure('Could not apply backup: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.backupRestoreFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -439,7 +457,9 @@ class DataBackupService {
     String? encryptionPassword,
   }) async {
     if (kIsWeb) {
-      return Result.failure('Backup/restore is not supported on web');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.backupNotSupportedOnWeb,
+      ));
     }
     final password = encryptionPassword;
     final encrypted = password != null && password.isNotEmpty;
@@ -585,12 +605,17 @@ class DataBackupService {
     String? encryptionPassword,
   }) async {
     if (kIsWeb) {
-      return Result.failure('Backup/restore is not supported on web');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.backupNotSupportedOnWeb,
+      ));
     }
     try {
       final file = File(filePath);
       if (!await file.exists()) {
-        return Result.failure('Backup_not_found: $filePath');
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.backupFileNotFound,
+          params: {'path': filePath},
+        ));
       }
 
       late Map<String, dynamic> data;
@@ -601,13 +626,17 @@ class DataBackupService {
         if (_isEncryptedV3(bytes) || !isGzip) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
-            return Result.failure(passwordRequired);
+            return Result.dataFailure(DataFailure(
+              DataFailureCode.backupPasswordRequired,
+            ));
           }
           try {
             bytes = await compute(_decryptData, (bytes, password));
           } catch (e, stackTrace) {
             _logger.w('Failed to decrypt backup data', e, stackTrace);
-            return Result.failure(decryptionFailed);
+            return Result.dataFailure(DataFailure(
+              DataFailureCode.backupDecryptionFailed,
+            ));
           }
         }
 
@@ -622,7 +651,9 @@ class DataBackupService {
       if (!const [1, 2, 3].contains(data['version']) ||
           data['exportedAt'] is! String ||
           data['boxes'] is! Map<String, dynamic>) {
-        return Result.failure('Invalid_backup_format');
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.invalidBackupFormat,
+        ));
       }
 
       final boxes = data['boxes'] as Map<String, dynamic>;
@@ -639,7 +670,10 @@ class DataBackupService {
       return Result.success(result);
     } catch (e) {
       _logger.w('Failed to restore backup', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.backupRestoreFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 

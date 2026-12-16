@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -110,7 +111,10 @@ class PdfExtractor {
       return await extractFromBytes(bytes);
     } catch (e, st) {
       _logger.w('Failed to read PDF file: $filePath', e, st);
-      return Result.failure('Failed to read PDF file: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.fileReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -127,7 +131,10 @@ class PdfExtractor {
       );
       if (!header.startsWith('%PDF')) {
         _logger.w('Input is not a PDF document (missing %PDF header)');
-        return Result.failure('extraction_failed: not a PDF document');
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.invalidDocument,
+          params: {'reason': 'not_pdf'},
+        ));
       }
 
       final parser = _PdfParser(bytes);
@@ -139,17 +146,18 @@ class PdfExtractor {
             'PDF contained CID/Type0 text without a usable /ToUnicode '
             'mapping; refusing to report undecoded garbage as text',
           );
-          return Result.failure(
-            'no_text_found: CID/Type0 text has no /ToUnicode mapping '
-            'and cannot be decoded; OCR not available',
-          );
+          return Result.dataFailure(DataFailure(
+            DataFailureCode.noTextFound,
+            params: {'reason': 'cid_without_unicode'},
+          ));
         }
         _logger.w(
           'No extractable text found in PDF (likely scanned/image-only)',
         );
-        return Result.failure(
-          'no_text_found: no extractable text; OCR not available',
-        );
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.noTextFound,
+          params: {'reason': 'no_extractable_text'},
+        ));
       }
 
       if (parsed.hasUnmappedCidText) {
@@ -171,7 +179,10 @@ class PdfExtractor {
       );
     } catch (e, st) {
       _logger.w('PDF text extraction failed', e, st);
-      return Result.failure('extraction_failed: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.invalidDocument,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }

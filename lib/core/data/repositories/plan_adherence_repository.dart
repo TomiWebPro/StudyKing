@@ -1,6 +1,7 @@
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -78,8 +79,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'records for $studentId',
           metricsResult.error,
         );
-        return Result.failure(
-            metricsResult.error ?? 'Failed to read adherence records');
+        return Result.propagate(metricsResult);
       }
       final metrics = metricsResult.data ?? [];
       if (metrics.isEmpty) return Result.success(0);
@@ -120,7 +120,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -151,7 +154,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     } catch (e) {
       _logger.w(
           'Failed to delete plan adherence records for $studentId', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }

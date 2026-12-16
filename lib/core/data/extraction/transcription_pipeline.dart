@@ -8,6 +8,7 @@ import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 
 /// Outcome of `TranscriptionPipeline._downloadToTempFile`.
 ///
@@ -74,6 +75,10 @@ class TranscriptionPipeline {
   /// stream, mirroring `WebScraper`'s use of [Timeouts.apiCall].
   final Duration downloadTimeout;
 
+  /// Locale used to render user-visible sizes (decimal separator), so a
+  /// Spanish user reads `25,0MB`, not `25.0MB`.
+  final String localeName;
+
   TranscriptionPipeline({
     required TranscriptionExtractor extractor,
     AsrEngine? asrEngine,
@@ -82,6 +87,7 @@ class TranscriptionPipeline {
     int? maxFileSizeBytes,
     int? maxDownloadBytes,
     Duration? downloadTimeout,
+    this.localeName = 'en',
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
@@ -259,8 +265,12 @@ class TranscriptionPipeline {
     return '${m}m';
   }
 
-  String _mb(int bytes) =>
-      '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
+  String _mb(int bytes) => '${formatDecimal(
+        bytes / (1024 * 1024),
+        localeName,
+        minFractionDigits: 1,
+        maxFractionDigits: 1,
+      )}MB';
 
   Future<TranscriptionResult> _transcribeFileChunked(
     String filePath,

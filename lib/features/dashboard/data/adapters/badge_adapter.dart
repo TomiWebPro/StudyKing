@@ -20,13 +20,14 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       category: fields[5] as String? ?? 'general',
       unlockedAt: fields[6] as DateTime?,
       criteria: (fields[7] as Map?)?.map((k, v) => MapEntry(k as String, v)),
+      definitionId: fields[8] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, BadgeModel obj) {
     writer
-      ..writeByte(8)
+      ..writeByte(9)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -42,7 +43,9 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       ..writeByte(6)
       ..write(obj.unlockedAt)
       ..writeByte(7)
-      ..write(obj.criteria);
+      ..write(obj.criteria)
+      ..writeByte(8)
+      ..write(obj.definitionId);
   }
 
   @override

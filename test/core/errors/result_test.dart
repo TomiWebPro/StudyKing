@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 
 void main() {
@@ -117,13 +118,13 @@ void main() {
       final result = await Result.capture<int>(() async => throw Exception('fail'));
       expect(result.isFailure, isTrue);
       expect(result.data, isNull);
-      expect(result.error, contains('fail'));
+      expect(result.failure?.technicalDetail, contains('fail'));
     });
 
     test('returns failure when async block throws non-Exception', () async {
       final result = await Result.capture<int>(() async => throw 42);
       expect(result.isFailure, isTrue);
-      expect(result.error, equals('42'));
+      expect(result.failure?.technicalDetail, equals('42'));
     });
 
     test('capture with context string does not change return value', () async {
@@ -157,13 +158,13 @@ void main() {
       final result = Result.captureSync<int>(() => throw Exception('sync fail'));
       expect(result.isFailure, isTrue);
       expect(result.data, isNull);
-      expect(result.error, contains('sync fail'));
+      expect(result.failure?.technicalDetail, contains('sync fail'));
     });
 
     test('returns failure when sync block throws non-Exception', () {
       final result = Result.captureSync<int>(() => throw 'string error');
       expect(result.isFailure, isTrue);
-      expect(result.error, equals('string error'));
+      expect(result.failure?.technicalDetail, equals('string error'));
     });
 
     test('captureSync with context string does not change return value', () {
@@ -182,6 +183,47 @@ void main() {
       final result = Result.captureSync(() => {'key': 'value'});
       expect(result.isSuccess, isTrue);
       expect(result.data, equals({'key': 'value'}));
+    });
+  });
+
+  group('Result<T> - structured data failures', () {
+    const failure = DataFailure(
+      DataFailureCode.storagePut,
+      params: {'box': 'badges'},
+      technicalDetail: 'HiveError: disk full',
+    );
+
+    test('Result.dataFailure is a failure carrying the code', () {
+      final result = Result<void>.dataFailure(failure);
+      expect(result.isFailure, isTrue);
+      expect(result.isSuccess, isFalse);
+      expect(result.failure, failure);
+      expect(result.error, isNull);
+      expect(result.errorMessage, 'storagePut');
+    });
+
+    test('propagate keeps a structured failure structured', () {
+      final source = Result<int>.dataFailure(failure);
+      final propagated = Result.propagate<String>(source);
+      expect(propagated.failure, failure);
+      expect(propagated, isA<DataFailureResult<String>>());
+    });
+
+    test('propagate keeps a legacy string failure', () {
+      final propagated = Result.propagate<void>(Result<int>.failure('legacy'));
+      expect(propagated.failure, isNull);
+      expect(propagated.error, 'legacy');
+    });
+
+    test('map keeps a structured failure structured', () {
+      final mapped = Result<int>.dataFailure(failure).map((v) => '$v');
+      expect(mapped.failure, failure);
+    });
+
+    test('fold receives the code name for a structured failure', () {
+      final folded = Result<int>.dataFailure(failure)
+          .fold((data) => 'ok', (error) => error);
+      expect(folded, 'storagePut');
     });
   });
 }

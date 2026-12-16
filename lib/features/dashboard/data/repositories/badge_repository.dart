@@ -35,7 +35,9 @@ class BadgeRepository extends Repository<BadgeModel> {
   Future<Result<bool>> hasBadge(String studentId, String badgeId) async {
     try {
       final byStudent = filterBy((b) => b.studentId, studentId);
-      return Result.success(byStudent.any((b) => b.id == badgeId));
+      // [badgeId] is a definition id; the persisted [BadgeModel.id] is an
+      // opaque storage key and must never be compared against it.
+      return Result.success(byStudent.any((b) => b.definitionId == badgeId));
     } catch (e) {
       _logger.w('Failed to hasBadge for $studentId badge $badgeId: $e', e);
       return Result.failure('Failed to hasBadge: $e');

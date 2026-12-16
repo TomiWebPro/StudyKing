@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -42,13 +43,19 @@ class LlmOcrEngine implements OcrEngine {
   @override
   Future<Result<OcrEngineResult>> recognize(OcrImageInput input) async {
     if (_llmService == null) {
-      return Result.failure('no_llm_service');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.llmUnavailable,
+        params: {'reason': 'no_llm_service'},
+      ));
     }
     if (_modelId.isEmpty) {
       const errorMsg =
           'No vision-capable model configured. Please select a model in Settings.';
       _logger.w(errorMsg);
-      return Result.failure(errorMsg);
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.llmUnavailable,
+        params: {'reason': 'no_vision_model'},
+      ));
     }
 
     try {
@@ -80,7 +87,7 @@ class LlmOcrEngine implements OcrEngine {
             );
 
       if (result.isFailure) {
-        return Result.failure(result.error ?? 'llm_ocr_failed');
+        return Result.propagate(result);
       }
 
       final response = result.data;
@@ -106,7 +113,10 @@ class LlmOcrEngine implements OcrEngine {
       );
     } catch (e) {
       _logger.w('LLM OCR failed: $e');
-      return Result.failure('llm_ocr_error: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.llmFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 

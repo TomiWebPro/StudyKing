@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 
 /// Builds a minimal, valid (uncompressed) PDF document with the given page
@@ -288,14 +289,14 @@ void main() {
         final bytes = _buildPdfWithoutText();
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.failure?.code, DataFailureCode.noTextFound);
       });
 
       test('reports extraction_failed for non-PDF bytes', () async {
         final bytes = Uint8List.fromList('just some plain text'.codeUnits);
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('extraction_failed'));
+        expect(result.failure?.code, DataFailureCode.invalidDocument);
       });
     });
 
@@ -420,7 +421,7 @@ void main() {
           ),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.failure?.code, DataFailureCode.noTextFound);
       });
 
       test('image with a filter array is decoded, never raw bytes', () async {
@@ -514,7 +515,7 @@ void main() {
           _buildPdfWithIndirectContentsArray(cyclic: true),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.failure?.code, DataFailureCode.noTextFound);
       });
 
       test('missing /Contents object terminates with no_text_found', () async {
@@ -522,7 +523,7 @@ void main() {
           _buildPdfWithMissingContents(),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.failure?.code, DataFailureCode.noTextFound);
       });
     });
 
@@ -546,7 +547,7 @@ void main() {
             _buildPdfWithCidText(withToUnicode: false),
           );
           expect(result.isFailure, isTrue);
-          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+          expect(result.failure?.code, DataFailureCode.noTextFound);
         },
       );
 

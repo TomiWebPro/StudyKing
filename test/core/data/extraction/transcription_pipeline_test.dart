@@ -826,6 +826,37 @@ void main() {
       pipeline.dispose();
     });
 
+    test('renders the user-visible size limit with the caller\'s locale', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_locale_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      // ~600 KB, above the 512 KiB ceiling below.
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1500));
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'es',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: NoopAsrEngine(),
+        maxFileSizeBytes: 512 * 1024,
+        localeName: 'es',
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(result.extractionMethod, 'asr_file_too_large');
+      // 512 KiB = 0,5 MB with the Spanish decimal separator.
+      expect(result.errorMessage, contains('0,5MB'));
+      expect(result.errorMessage, isNot(contains('0.5MB')));
+      pipeline.dispose();
+    });
+
     test('detects content type from URL extension', () async {
       final asrEngine = _FakeAsrEngine(
         available: true,

@@ -1,6 +1,8 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/data/storage_key.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -20,10 +22,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
     String? subjectId,
   }) async {
     try {
-      final key = '${studentId}_$topicId';
+      final key = buildStorageKey([studentId, topicId]);
       final stateResult = await get(key);
       if (stateResult.isFailure) {
-        return Result.failure(stateResult.error);
+        return Result.propagate(stateResult);
       }
       final state = stateResult.data;
       if (state != null) {
@@ -36,23 +38,29 @@ class MasteryStateRepository extends Repository<MasteryState> {
       );
       final saved = await save(key, newState);
       if (saved.isFailure) {
-        return Result.failure(saved.error);
+        return Result.propagate(saved);
       }
       return Result.success(newState);
     } catch (e) {
       _logger.w('Error getting mastery state', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
   Future<Result<void>> updateMasteryState(MasteryState state) async {
     try {
-      final key = '${state.studentId}_${state.topicId}';
+      final key = buildStorageKey([state.studentId, state.topicId]);
       final saved = await save(key, state);
       return saved;
     } catch (e) {
       _logger.w('Error updating mastery state', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -63,7 +71,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting all mastery states', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -77,7 +88,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting topics needing review', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -94,7 +108,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting weak topics', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -102,7 +119,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
       String studentId) async {
     try {
       final statesResult = await getAllMasteryStates(studentId);
-      if (statesResult.isFailure) return Result.failure(statesResult.error);
+      if (statesResult.isFailure) return Result.propagate(statesResult);
 
       final topicStates = statesResult.data!;
       final avgAccuracy = topicStates.isEmpty
@@ -139,7 +156,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
       });
     } catch (e) {
       _logger.w('Error getting mastery snapshot', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }

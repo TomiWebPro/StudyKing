@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/database_migration.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/storage_key.dart';
 
 void main() {
   group('DatabaseMigration', () {
@@ -42,6 +45,26 @@ void main() {
 
       final box = Hive.box<int>('db_version');
       expect(box.get('version'), DatabaseMigration.currentVersionNum);
+    });
+
+    test('re-keys legacy mastery rows from their typed fields', () async {
+      await HiveInitializer.initialize();
+      final mastery = Hive.box<MasteryState>(HiveBoxNames.masteryStates);
+      const legacyKey = 'stu1_topic1';
+      await mastery.put(
+        legacyKey,
+        MasteryState.initial(studentId: 'stu1', topicId: 'topic1'),
+      );
+      // Simulate an install that predates the length-prefixed keys.
+      await Hive.box<int>(HiveBoxNames.dbVersion).put('version', 2);
+
+      await DatabaseMigration.runMigrations();
+
+      final migratedKey = buildStorageKey(['stu1', 'topic1']);
+      expect(mastery.get(legacyKey), isNull);
+      expect(mastery.get(migratedKey), isNotNull);
+      expect(mastery.get(migratedKey)!.topicId, 'topic1');
+      expect(mastery.get(migratedKey)!.studentId, 'stu1');
     });
 
     test('validateSchema checks the initialized schema', () async {

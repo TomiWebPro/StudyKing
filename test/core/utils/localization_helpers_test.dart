@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 void main() {
   late AppLocalizationsEn l10n;
@@ -54,6 +56,49 @@ void main() {
       expect(planFocusLabel(isEmpty: true, weakRatio: 0.0, l10n: l10n), equals(l10n.planGeneralReview));
       expect(planFocusLabel(isEmpty: false, weakRatio: 0.8, l10n: l10n), equals(l10n.planFocusWeakAreas));
       expect(planFocusLabel(isEmpty: false, weakRatio: 0.3, l10n: l10n), equals(l10n.planPracticeAndReview));
+    });
+  });
+
+  group('dataFailureMessage', () {
+    test('localizes storage failures', () {
+      expect(
+        dataFailureMessage(
+          const DataFailure(DataFailureCode.storagePut),
+          l10n,
+        ),
+        equals(l10n.dataFailureStorage),
+      );
+    });
+
+    test('localizes the nudge cap with its parameter', () {
+      expect(
+        dataFailureMessage(
+          const DataFailure(
+            DataFailureCode.nudgeDailyCapReached,
+            params: {'cap': 3},
+          ),
+          l10n,
+        ),
+        contains('3'),
+      );
+    });
+
+    test('localizes into Spanish', () {
+      final es = AppLocalizationsEs();
+      expect(
+        dataFailureMessage(
+          const DataFailure(DataFailureCode.backupDecryptionFailed),
+          es,
+        ),
+        equals(es.dataFailureBackupInvalid),
+      );
+      expect(
+        dataFailureMessage(
+          const DataFailure(DataFailureCode.unknown),
+          es,
+        ),
+        equals(es.dataFailureUnknown),
+      );
     });
   });
 }

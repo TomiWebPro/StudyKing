@@ -1,3 +1,4 @@
+import '../errors/data_failure.dart';
 import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -42,19 +43,19 @@ class DatabaseService {
       final topicResult = await topicRepository.init();
       if (topicResult.isFailure) {
         _logger.w('TopicRepository.init failed', topicResult.error);
-        return Result.failure(topicResult.error);
+        return Result.propagate(topicResult);
       }
       await questionRepository.init();
       final attemptResult = await attemptRepository.init();
       if (attemptResult.isFailure) {
         _logger.w('AttemptRepository.init failed', attemptResult.error);
-        return Result.failure(attemptResult.error);
+        return Result.propagate(attemptResult);
       }
       await lessonRepository.init();
       final sessionResult = await sessionRepository.init();
       if (sessionResult.isFailure) {
         _logger.w('SessionRepository.init failed', sessionResult.error);
-        return Result.failure(sessionResult.error);
+        return Result.propagate(sessionResult);
       }
       await subjectRepository.init();
       await conversationRepository.init();
@@ -63,7 +64,10 @@ class DatabaseService {
       return Result.success(null);
     } catch (e, st) {
       _logger.w('DatabaseService.init failed', e, st);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageInit,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }
