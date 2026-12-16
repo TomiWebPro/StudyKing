@@ -3,6 +3,7 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 class GetLessonHistoryTool extends AgentTool {
@@ -119,10 +120,18 @@ class GetLessonHistoryTool extends AgentTool {
 
     final sessionsResult = await _tutorSessionRepository.getStudentSessions(studentId);
     final allSessions = sessionsResult.data ?? [];
-    final sessionMap = <String, dynamic>{};
+    // Keep the newest session per lesson: a retaken lesson must report
+    // its latest attempt, not whichever session the loop visited last.
+    // Pick by max startTime explicitly so this does not depend on the
+    // repository's sort order (#962).
+    final sessionMap = <String, TutorSession>{};
     for (final session in allSessions) {
-      if (session.lessonId != null) {
-        sessionMap[session.lessonId!] = session;
+      final lessonId = session.lessonId;
+      if (lessonId == null) continue;
+      final existing = sessionMap[lessonId];
+      if (existing == null ||
+          session.startTime.isAfter(existing.startTime)) {
+        sessionMap[lessonId] = session;
       }
     }
 

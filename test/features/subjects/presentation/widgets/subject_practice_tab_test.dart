@@ -45,7 +45,7 @@ void main() {
       expect(find.byIcon(Icons.play_arrow), findsAtLeast(1));
     });
 
-    testWidgets('shows Practice Mode outlined button', (tester) async {
+    testWidgets('shows Spaced Repetition outlined button', (tester) async {
       await tester.pumpWidget(
         _buildTestApp(
           SubjectPracticeTab(
@@ -58,6 +58,27 @@ void main() {
 
       expect(find.byType(OutlinedButton), findsOneWidget);
       expect(find.byIcon(Icons.repeat), findsOneWidget);
+      // #952: the spaced-repetition action must be labelled
+      // "Spaced Repetition", not a second "Practice Mode". The only
+      // "Practice Mode" text left is the page title.
+      expect(find.text('Spaced Repetition'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(OutlinedButton),
+          matching: find.text('Spaced Repetition'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Practice Mode'), findsOneWidget);
+      final semantics = tester.widget<Semantics>(
+        find
+            .ancestor(
+              of: find.byType(OutlinedButton),
+              matching: find.byType(Semantics),
+            )
+            .first,
+      );
+      expect(semantics.properties.label, 'Spaced Repetition');
     });
 
     testWidgets('has semantics labels on buttons', (tester) async {
