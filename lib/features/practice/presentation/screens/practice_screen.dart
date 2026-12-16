@@ -840,6 +840,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               AppRoutes.practiceSession,
               arguments: PracticeSessionArgs(
                 subjectId: sourceSubjectId,
+                sourceId: sourceId,
                 questionCount: sourceQuestions.length,
               ),
             ).then((r) => _onSessionResult(r as PracticeSessionResult?));

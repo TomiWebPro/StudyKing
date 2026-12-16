@@ -15,7 +15,7 @@ import 'package:studyking/features/questions/services/question_variant_service.d
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
@@ -2204,6 +2204,7 @@ Widget sessionAppWithRepo({
       mistakeReviewServiceProvider.overrideWithValue(FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(FakeQuestionVariantService()),
       voiceServiceProvider.overrideWithValue(FakeVoiceService()),
+      planOrchestratorProvider.overrideWithValue(FakePlanAdherenceOrchestrator()),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
       spacedRepetitionServiceProvider.overrideWithValue(srService ?? FakeSpacedRepetitionService()),
@@ -2255,6 +2256,7 @@ Widget _orderedSessionApp({
       mistakeReviewServiceProvider.overrideWithValue(FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(FakeQuestionVariantService()),
       voiceServiceProvider.overrideWithValue(FakeVoiceService()),
+      planOrchestratorProvider.overrideWithValue(FakePlanAdherenceOrchestrator()),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       spacedRepetitionServiceProvider.overrideWithValue(FakeSpacedRepetitionService()),

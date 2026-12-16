@@ -187,6 +187,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       if (widget.args.topicId != null && widget.args.topicId!.isNotEmpty) {
         filteredQuestions = filteredQuestions.where((q) => q.topicId == widget.args.topicId).toList();
       }
+      if (widget.args.sourceId != null && widget.args.sourceId!.isNotEmpty) {
+        filteredQuestions =
+            filteredQuestions.where((q) => q.sourceIds.contains(widget.args.sourceId)).toList();
+      }
       if (filteredQuestions.isEmpty) {
         if (!mounted) return;
         setState(() => _questions = []);
@@ -224,18 +228,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
 
   Future<void> _loadOrderedQuestions() async {
     try {
-      final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
-        if (!mounted) return;
-        setState(() => _questions = []);
-        _showNoQuestionsDialog();
-        return;
-      }
-      final questionMap = {for (final q in result.data!) q.id: q};
-      final ordered = widget.args.orderedQuestionIds!
-          .map((id) => questionMap[id])
-          .whereType<Question>()
-          .toList();
+      // orderedQuestionIds is authoritative and may span subjects, so load
+      // each id directly instead of re-fetching a single-subject pool.
+      final results = await Future.wait(
+        widget.args.orderedQuestionIds!.map(_questionRepo.get),
+      );
+      final ordered = results.map((r) => r.data).nonNulls.toList();
       if (ordered.isEmpty) {
         if (!mounted) return;
         setState(() => _questions = []);
@@ -584,7 +582,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     if (_isSavingSession) return false;
     _isSavingSession = true;
     final saveResult = await _sessionService.autoSaveSession(
-      questionsAnswered: _questions.length,
+      questionsAnswered: _answerRecords.length,
       correctAnswers: _correctAnswers,
     );
     if (!mounted) return false;
@@ -619,7 +617,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       if (!mounted) return;
       final breakdown = _computeTopicBreakdown();
       Navigator.pop(context, PracticeSessionResult(
-        questionsAnswered: _questions.length,
+        questionsAnswered: _answerRecords.length,
         correctAnswers: _correctAnswers,
         topicBreakdown: breakdown,
       ));
@@ -809,15 +807,20 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
-    final elapsedMinutes = DateTime.now()
+    final elapsedMinutes = _clock.now()
         .difference(_sessionService.sessionStartTime)
         .inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
-    await planOrchestrator.recordActivity(
+    final result = await planOrchestrator.recordActivity(
       studentId: _studentIdService.getStudentId().data ?? '',
       actualQuestions: _questions.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );
+    if (result.isFailure) {
+      // Reset the guard so the next completion tap retries the write.
+      _hasRecordedAdherence = false;
+      _logger.w('Failed to record adherence activity', result.error);
+    }
   }
 
   Future<void> _finalizeSession() async {
@@ -830,7 +833,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       // A failed save can be retried with the next completion tap.
       return;
     }
-    _recordAdherence();
+    await _recordAdherence();
     if (mounted) {
       setState(() => _isSessionComplete = true);
     }
@@ -1001,7 +1004,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         onPopInvokedWithResult: (didPop, _) {
           if (didPop || !mounted) return;
           Navigator.pop(context, PracticeSessionResult(
-            questionsAnswered: _questions.length,
+            questionsAnswered: _answerRecords.length,
             correctAnswers: _correctAnswers,
             topicBreakdown: _computeTopicBreakdown(),
           ));

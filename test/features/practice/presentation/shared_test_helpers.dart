@@ -64,6 +64,19 @@ class FakeQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Success-by-default orchestrator so the session screen's awaited
+/// adherence write (#2779) completes in tests instead of hitting Hive.
+class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async =>
+      Result.success(null);
+}
+
 class FakeSessionRepository extends SessionRepository {
   final List<Session> sessions = [];
 
@@ -304,8 +317,9 @@ Widget sessionApp({
         variantService ?? FakeQuestionVariantService(),
       ),
       voiceServiceProvider.overrideWithValue(voiceService ?? FakeVoiceService()),
-      if (planOrchestrator != null)
-        planOrchestratorProvider.overrideWithValue(planOrchestrator),
+      planOrchestratorProvider.overrideWithValue(
+        planOrchestrator ?? FakePlanAdherenceOrchestrator(),
+      ),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
       if (clock != null) practiceClockProvider.overrideWithValue(clock),
