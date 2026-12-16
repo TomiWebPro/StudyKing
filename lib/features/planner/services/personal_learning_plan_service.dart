@@ -397,8 +397,12 @@ class PersonalLearningPlanService {
       }
       // If the course is longer than the seed topics, cycle through them.
     } else {
+      // Placeholder ids are derived from the topic index, not the day:
+      // the titles cycle, so a repeated title must keep one id or
+      // mastery/questions/progress keyed by topicId never accumulate.
       for (var i = 1; i <= defaultTopicCount; i++) {
         topicNames.add('$courseName - Topic $i');
+        topicIds.add('generated_${i}_$studentId');
       }
     }
 
@@ -421,9 +425,9 @@ class PersonalLearningPlanService {
       }
 
       final topicIndex = (day - 1) % topicNames.length;
-      final topicId = useRealTopics
-          ? realTopics[topicIndex].id
-          : (useSeedTopics ? topicIds[topicIndex] : 'generated_${day}_$studentId');
+      // Every branch pre-fills topicIds in the same order as topicNames,
+      // so a cycled topic keeps its id across repetitions.
+      final topicId = topicIds[topicIndex];
       final effectiveSubjectId = resolvedSubjectId ?? '';
       final topicReason = useSeedTopics
           ? 'Seed curriculum topic for $courseName'
