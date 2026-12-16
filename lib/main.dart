@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -170,28 +170,45 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
-Future<void> _runAutoBackupCheck() async {
+/// Runs one auto-backup check: when the configured interval has elapsed
+/// since the last recorded backup, exports all study data to the persistent
+/// directory and records the backup date/path.
+///
+/// A missing or unreadable `lastAutoBackupDate` counts as "never backed up",
+/// so it is due immediately. Previously an empty date returned early and
+/// auto-backup never ran for users who enabled the interval without first
+/// exporting manually (#2526). A failed export leaves the date untouched so
+/// the next check retries.
+///
+/// [settingsBox] and [backupService] are injectable for tests.
+@visibleForTesting
+Future<void> runAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+}) async {
   try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
-    final box = Hive.box(HiveBoxNames.settings);
+    var box = settingsBox;
+    if (box == null) {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+      box = Hive.box(HiveBoxNames.settings);
+    }
     final intervalDays =
         box.get('autoBackupIntervalDays', defaultValue: 0) as int;
     if (intervalDays <= 0) return;
     final lastBackupStr =
         box.get('lastAutoBackupDate', defaultValue: '') as String;
-    if (lastBackupStr.isEmpty) return;
     final lastBackup = DateTime.tryParse(lastBackupStr);
-    if (lastBackup == null) return;
-    final nextBackup = lastBackup.add(Duration(days: intervalDays));
+    final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
+        .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
-      final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
+      final service = backupService ?? DataBackupService();
+      final boxData = service.collectAllBoxData();
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');
       } else {
-        final result = await backupService.exportAllData(
+        final result = await service.exportAllData(
           boxData: boxData,
           outputDir: 'persistent',
         );
@@ -199,6 +216,8 @@ Future<void> _runAutoBackupCheck() async {
           box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
           box.put('lastAutoBackupPath', result.data);
           _mainLogger.i('Auto-backup completed: ${result.data}');
+        } else {
+          _mainLogger.w('Auto-backup export failed: ${result.error}');
         }
       }
     }
@@ -206,6 +225,8 @@ Future<void> _runAutoBackupCheck() async {
     _mainLogger.w('Auto-backup check failed', e);
   }
 }
+
+Future<void> _runAutoBackupCheck() => runAutoBackupCheck();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -708,6 +729,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ],
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
+      // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
+      // hold on the startup path too: the splash/error screens render
+      // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: MediaQuery.textScalerOf(context).clamp(
+            minScaleFactor: 1.0,
+            maxScaleFactor: 2.0,
+          ),
+        ),
+        child: child!,
+      ),
       home: home,
     );
   }
