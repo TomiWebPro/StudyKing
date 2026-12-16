@@ -193,13 +193,52 @@ void main() {
       });
     });
 
+    group('dailyCapMinutes parsing (#1758)', () {
+      test('double 60.0 parses to 60 instead of disabling the cap', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('dailyCapMinutes', 60.0);
+        expect(SettingsService.getDailyCapMinutes(), 60);
+        await box.deleteFromDisk();
+      });
+
+      test("unreadable 'abc' falls back to conservative cap and logs", () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('dailyCapMinutes', 'abc');
+        final cap = SettingsService.getDailyCapMinutes();
+        expect(cap, SettingsService.conservativeDailyCapMinutes);
+        expect(cap, greaterThan(0), reason: 'must not read as no-limit');
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('getDailyCapMinutes') && l.contains('unreadable dailyCapMinutes')),
+          isTrue,
+        );
+        await box.deleteFromDisk();
+      });
+
+      test("numeric string '90' parses to 90", () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('dailyCapMinutes', '90');
+        expect(SettingsService.getDailyCapMinutes(), 90);
+        await box.deleteFromDisk();
+      });
+
+      test('absent key still means no limit (0)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('dailyCapMinutes');
+        expect(SettingsService.getDailyCapMinutes(), 0);
+        await box.deleteFromDisk();
+      });
+    });
+
     group('failure logging and graceful defaults', () {
       test('logs and defaults when stored values fail to cast', () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
 
         final cases = <(String, int Function(), int, String)>[
-          ('dailyCapMinutes', SettingsService.getDailyCapMinutes, 0, 'getDailyCapMinutes'),
+          // #1758: unreadable cap falls back to conservative non-zero cap.
+          ('dailyCapMinutes', SettingsService.getDailyCapMinutes, SettingsService.conservativeDailyCapMinutes, 'getDailyCapMinutes'),
           ('mentorCheckinFrequencyDays', SettingsService.getMentorCheckinFrequency, 1, 'getMentorCheckinFrequency'),
           ('defaultScheduleDuration', SettingsService.getScheduleDurationMinutes, 30, 'getScheduleDurationMinutes'),
           ('defaultTeachingDuration', SettingsService.getTeachingDurationMinutes, 45, 'getTeachingDurationMinutes'),

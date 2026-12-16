@@ -25,17 +25,6 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 
-/// Calendar-day difference `a - b` in whole days. Both
-/// arguments are local calendar midnights; the computation
-/// is done on UTC-normalized dates so a DST transition (a
-/// 23h or 25h calendar day) cannot widen the day window
-/// the way elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
-}
-
 class PlanGenerationConfig {
   final int planDurationDays;
   final int targetQuestionsPerDay;
@@ -630,6 +619,11 @@ class PersonalLearningPlanService {
     try {
       await _adherenceRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w('Failed to load plan for adherence record for $studentId',
+            planResult.error);
+        return Result.failure(planResult.error);
+      }
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
 
@@ -649,6 +643,15 @@ class PersonalLearningPlanService {
       // under-reports multi-session days and can trigger redistribution
       // while the day is still on track.
       final existingResult = await _adherenceRepository.getByStudent(studentId);
+      // A failed read is not "no records today": the earlier sessions'
+      // actuals are unknown, so the day row cannot be computed safely.
+      // Return failure before writing or redistributing on partial data.
+      if (existingResult.isFailure) {
+        _logger.w(
+            'Failed to read adherence records for $studentId',
+            existingResult.error);
+        return Result.failure(existingResult.error);
+      }
       final existingToday = (existingResult.data ?? [])
           .where((r) => r.date.dateOnly == today.dateOnly)
           .toList()
@@ -707,15 +710,69 @@ class PersonalLearningPlanService {
         }
       }
 
-      // The redistribution decision uses the day aggregate, not the
-      // just-finished session, so on-track days never redistribute.
-      if (adherenceScore < 0.3 && plannedMinutes > 0) {
-        final missedMinutes = plannedMinutes - totalActualMinutes;
-        if (missedMinutes > 0) {
-          final result = await redistributeMissedWorkload(studentId, missedMinutes, plan);
-          if (result.isFailure) {
-            _logger.w('Failed to redistribute missed workload: ${result.error}');
+      // A day still in progress must never trigger redistribution: an
+      // early session looks like a missed day (e.g. 25 of 60 minutes
+      // with no questions yet scores 0.6*0 + 0.4*(25/60) < 0.3), but
+      // the student may finish the day later, and nothing would undo
+      // the inflation of future targets. Redistribution is therefore
+      // deferred to finalized days only (strictly before today): the
+      // first session recorded on a later day picks up the missed
+      // minutes of every finalized low-adherence day that has not
+      // been redistributed yet (i.e. on/after the last redistribution
+      // date, which the previous redistribution stamped with the day
+      // it ran -- finalized days before it were already handled, and
+      // the day it ran became finalized the day after).
+      final todayStart = today.dateOnly;
+      final lastRedistributionRaw =
+          plan.metadata?['lastRedistributionDate']?.toString();
+      final lastRedistributionDate = lastRedistributionRaw == null
+          ? null
+          : DateTime.tryParse(lastRedistributionRaw)?.dateOnly;
+      final finalizedByDate = <DateTime, List<PlanAdherenceModel>>{};
+      for (final record in existingResult.data ?? const <PlanAdherenceModel>[]) {
+        final recordDate = record.date.dateOnly;
+        if (!recordDate.isBefore(todayStart)) continue;
+        if (lastRedistributionDate != null &&
+            recordDate.isBefore(lastRedistributionDate)) {
+          continue;
+        }
+        finalizedByDate.putIfAbsent(recordDate, () => []).add(record);
+      }
+      var finalizedMissedMinutes = 0;
+      for (final dayRecords in finalizedByDate.values) {
+        // Legacy same-day duplicates each carry the whole-day planned
+        // target, so planned is the max and actuals sum, mirroring the
+        // today aggregation above.
+        var dayPlannedMinutes = 0;
+        var dayPlannedQuestions = 0;
+        var dayActualMinutes = 0;
+        var dayActualQuestions = 0;
+        for (final record in dayRecords) {
+          if (record.plannedMinutes > dayPlannedMinutes) {
+            dayPlannedMinutes = record.plannedMinutes;
           }
+          if (record.plannedQuestions > dayPlannedQuestions) {
+            dayPlannedQuestions = record.plannedQuestions;
+          }
+          dayActualMinutes += record.actualMinutes;
+          dayActualQuestions += record.actualQuestions;
+        }
+        final dayScore = calculateAdherenceScore(
+          plannedQuestions: dayPlannedQuestions,
+          actualQuestions: dayActualQuestions,
+          plannedMinutes: dayPlannedMinutes,
+          actualMinutes: dayActualMinutes,
+        );
+        final missed = dayPlannedMinutes - dayActualMinutes;
+        if (dayScore < 0.3 && missed > 0) {
+          finalizedMissedMinutes += missed;
+        }
+      }
+      if (finalizedMissedMinutes > 0) {
+        final result = await redistributeMissedWorkload(
+            studentId, finalizedMissedMinutes, plan);
+        if (result.isFailure) {
+          _logger.w('Failed to redistribute missed workload: ${result.error}');
         }
       }
 
@@ -782,6 +839,12 @@ class PersonalLearningPlanService {
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w(
+            'Failed to load plan for redistribution for $studentId',
+            planResult.error);
+        return Result.failure(planResult.error);
+      }
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
       return await redistributeMissedWorkload(studentId, missedMinutes, plan, strategy: strategy);
@@ -823,49 +886,104 @@ class PersonalLearningPlanService {
         return Result.success(null);
       }
 
-      int redistributeDays;
+      // The window is always capped to the remaining non-rest days:
+      // 'all' means every remaining day (not every day in the plan,
+      // past days included), and an explicit 'days:N' never reaches
+      // past the days that are left. A longer absence may widen the
+      // window beyond the requested days, but never narrow it below
+      // the requested count -- being away a single day must not aim
+      // the whole missed load at one day -- and never past the
+      // remaining days.
+      int requestedDays;
       if (strategy == 'all') {
-        redistributeDays = plan.dailyPlans.length;
+        requestedDays = remainingDays;
       } else if (strategy.startsWith('days:')) {
         final parsed = int.tryParse(strategy.split(':').last);
-        redistributeDays = (parsed ?? 3).clamp(1, plan.dailyPlans.length);
+        requestedDays = (parsed ?? 3).clamp(1, remainingDays);
       } else {
-        redistributeDays = 3;
+        requestedDays = 3.clamp(1, remainingDays);
       }
 
       final daysSinceLastActivity =
           (_studentIdService ?? StudentIdService.shared).getDaysSinceLastActivity();
-      if (daysSinceLastActivity > 0) {
-        redistributeDays = daysSinceLastActivity.clamp(1, remainingDays);
-      }
+      final absenceDays = daysSinceLastActivity.clamp(0, remainingDays);
+      final redistributeDays =
+          (requestedDays > absenceDays ? requestedDays : absenceDays)
+              .clamp(1, remainingDays);
 
-      final baseExtraPerDay = (missedMinutes / redistributeDays).ceil();
+      // Receiving days: the first [redistributeDays] remaining
+      // non-rest days, in plan order. Each day can only absorb up to
+      // half of its own target (min 15), so the cap must be derived
+      // per day -- taking it from the first future day
+      // under-redistributes the workload.
+      final windowIndexes = <int>[
+        for (var i = 0; i < plan.dailyPlans.length; i++)
+          if (plan.dailyPlans[i].date.dateOnly.isAfter(todayStart) &&
+              !plan.dailyPlans[i].isRestDay)
+            i,
+      ].take(redistributeDays).toList();
 
-      final updatedPlans = plan.dailyPlans.map((day) {
-        final dDay = day.date.dateOnly;
-        if (dDay.isAfter(todayStart) &&
-            _calendarDayDiff(dDay, todayStart) <= redistributeDays &&
-            !day.isRestDay) {
-          // Each day can only absorb up to half of its own target,
-          // so the ceiling must be derived per day — taking it from
-          // the first future day under-redistributes the workload.
-          final maxExtraForDay =
-              (day.targetMinutes * 0.5).ceil().clamp(15, 9999);
-          final extraForDay = baseExtraPerDay.clamp(0, maxExtraForDay);
-          return day.copyWith(
-            targetMinutes: day.targetMinutes + extraForDay,
-          );
+      final caps = windowIndexes
+          .map((i) =>
+              (plan.dailyPlans[i].targetMinutes * 0.5).ceil().clamp(15, 9999))
+          .toList();
+      final totalCapacity = caps.fold<int>(0, (sum, cap) => sum + cap);
+      // Distribute exactly: floor per receiving day plus the
+      // remainder to the first days, respecting each day's cap, and
+      // stop when the budget is exhausted. Minutes a capped day
+      // cannot take spill to later receiving days with spare
+      // capacity, so the added total is the missed minutes or the
+      // window's remaining capacity, whichever is smaller -- never
+      // the ceil-per-day overshoot (10 missed over 3 days is
+      // 4+3+3, not 4+4+4).
+      final budget = missedMinutes <= 0
+          ? 0
+          : (missedMinutes < totalCapacity ? missedMinutes : totalCapacity);
+      final extras = <int>[];
+      if (windowIndexes.isNotEmpty) {
+        final baseExtra = budget ~/ windowIndexes.length;
+        final remainder = budget % windowIndexes.length;
+        for (var j = 0; j < windowIndexes.length; j++) {
+          final ideal = baseExtra + (j < remainder ? 1 : 0);
+          extras.add(ideal < caps[j] ? ideal : caps[j]);
         }
-        return day;
-      }).toList();
+        var leftover = budget - extras.fold<int>(0, (sum, e) => sum + e);
+        for (var j = 0; j < extras.length && leftover > 0; j++) {
+          final spare = caps[j] - extras[j];
+          if (spare <= 0) continue;
+          final add = spare < leftover ? spare : leftover;
+          extras[j] += add;
+          leftover -= add;
+        }
+      }
+      final extraByIndex = <int, int>{
+        for (var j = 0; j < windowIndexes.length; j++)
+          windowIndexes[j]: extras[j],
+      };
+
+      final updatedPlans = [
+        for (var i = 0; i < plan.dailyPlans.length; i++)
+          if ((extraByIndex[i] ?? 0) > 0)
+            plan.dailyPlans[i].copyWith(
+              targetMinutes:
+                  plan.dailyPlans[i].targetMinutes + extraByIndex[i]!,
+            )
+          else
+            plan.dailyPlans[i],
+      ];
 
       final updatedMetadata = Map<String, dynamic>.from(metadata)
         ..['lastRedistributionDate'] = todayStart.toIso8601String();
       final updated = plan.copyWith(
         dailyPlans: updatedPlans,
+        summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
         metadata: updatedMetadata,
       );
-      await _planRepository.savePlan(updated);
+      final saveResult = await _planRepository.savePlan(updated);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save redistributed plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save redistributed plan', e);
@@ -877,6 +995,11 @@ class PersonalLearningPlanService {
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w('Failed to load plan for extension for $studentId',
+            planResult.error);
+        return Result.failure(planResult.error);
+      }
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
 
@@ -903,12 +1026,18 @@ class PersonalLearningPlanService {
         ));
       }
 
+      final extendedPlans = [...plan.dailyPlans, ...newPlans];
       final updated = plan.copyWith(
-        dailyPlans: [...plan.dailyPlans, ...newPlans],
+        dailyPlans: extendedPlans,
+        summary: _summaryWithTotalsFrom(plan.summary, extendedPlans),
         planDurationDays: plan.planDurationDays + extraDays,
       );
 
-      await _planRepository.savePlan(updated);
+      final saveResult = await _planRepository.savePlan(updated);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save extended plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save extended plan', e);
@@ -1164,6 +1293,30 @@ class PersonalLearningPlanService {
     }
     final weakCount = topics.where((t) => t.reviewUrgency > 0.6).length;
     return '$prefix${planFocusLabel(isEmpty: false, weakRatio: weakCount / topics.length, l10n: l10n)}';
+  }
+
+  /// Recomputes the stored summary totals from [dailyPlans] after a
+  /// mutation that changes day targets (extend, redistribute), keeping
+  /// the invariant `summary.totalMinutes/totalQuestions == fold over
+  /// dailyPlans` that summary cards and pace calculation rely on.
+  /// Topic counts, coverage, focus areas and the workload distribution
+  /// describe the plan's content, which those mutations do not change,
+  /// so they are preserved from [current].
+  PlanSummary _summaryWithTotalsFrom(
+    PlanSummary current,
+    List<DailyPlan> dailyPlans,
+  ) {
+    return PlanSummary(
+      totalQuestions:
+          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+      totalMinutes:
+          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      newTopics: current.newTopics,
+      reviewTopics: current.reviewTopics,
+      estimatedCoverage: current.estimatedCoverage,
+      focusAreas: current.focusAreas,
+      workloadDistribution: current.workloadDistribution,
+    );
   }
 
   PlanSummary _generateSummary(

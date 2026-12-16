@@ -474,6 +474,36 @@ void main() {
         expect(chunks[0].heading, '');
       });
     });
+
+    group('parseWithFallback', () {
+      test('falls back to a single chunk from extractedText when chunks empty (#2026)', () {
+        final chunks = SourceChunk.parseWithFallback('', 'abc legacy material');
+
+        expect(chunks.length, 1);
+        expect(chunks[0].chunkIndex, 0);
+        expect(chunks[0].text, 'abc legacy material');
+      });
+
+      test('falls back when chunks JSON is malformed but fallback text present', () {
+        final chunks = SourceChunk.parseWithFallback('not valid json', 'abc');
+
+        expect(chunks.length, 1);
+        expect(chunks[0].text, 'abc');
+      });
+
+      test('real chunks win over the fallback text', () {
+        const json = '[{"chunkIndex":0,"text":"chunk text"}]';
+        final chunks = SourceChunk.parseWithFallback(json, 'extracted text');
+
+        expect(chunks.length, 1);
+        expect(chunks[0].text, 'chunk text');
+      });
+
+      test('returns empty when both chunks and fallback are empty', () {
+        expect(SourceChunk.parseWithFallback('', ''), isEmpty);
+        expect(SourceChunk.parseWithFallback('not valid json', ''), isEmpty);
+      });
+    });
   });
 
   group('SourceChunkSearchMatch', () {

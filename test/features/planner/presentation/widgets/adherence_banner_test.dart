@@ -145,6 +145,13 @@ void main() {
 
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
+      // Confirm the destructive-action dialog (#970-#973) before the
+      // redistribute is dispatched with the missed minutes.
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'Redistribute'),
+      ));
+      await tester.pumpAndSettle();
 
       // The banner gates redistribution behind a confirmation dialog
       // (showConfirmationDialog, confirmLabel 'Redistribute'); confirm
@@ -169,6 +176,13 @@ void main() {
       );
 
       await tester.tap(find.text('Redistribute'));
+      await tester.pumpAndSettle();
+      // Confirm the destructive-action dialog (#970-#973) before the
+      // redistribute is dispatched with the missed minutes.
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'Redistribute'),
+      ));
       await tester.pumpAndSettle();
 
       // Confirm the redistribution confirmation dialog (see above).

@@ -6,14 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -28,14 +26,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
-class _FakeSessionRepository extends SessionRepository {
-  @override
-  Future<Result<void>> save(String key, Session item) async => Result.success(null);
-
-  @override
-  Future<Result<List<Session>>> getAll() async => Result.success([]);
-}
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -156,7 +146,6 @@ Widget _buildTestApp(
         FocusPracticeService(
           srService: srService,
           masteryGraphService: mgService,
-          sessionRepository: _FakeSessionRepository(),
           questionRepository: fakeQRepo,
         ),
       ),
@@ -175,13 +164,15 @@ Question typedQuestion({
   String correctAnswer = 'Paris',
   String explanation = 'Paris is the capital of France.',
   DateTime? nextReview,
+  String topicId = 'top-1',
+  String text = 'What is the capital of France?',
 }) {
   return Question(
     id: id,
-    text: 'What is the capital of France?',
+    text: text,
     type: QuestionType.typedAnswer,
     subjectId: 'sub-1',
-    topicId: 'top-1',
+    topicId: topicId,
     markscheme: Markscheme(
       correctAnswer: correctAnswer,
       explanation: explanation,
@@ -571,6 +562,70 @@ void main() {
         find.byType(LinearProgressIndicator),
       );
       expect(progress.value, closeTo(1 / 10, 0.01));
+    });
+
+    // #2671: topic-scoped practice must return up to questionCount
+    // questions from that topic, not the intersection of a truncated
+    // subject-wide sample with the topic.
+    testWidgets('topic-scoped practice is not truncated before topic filtering (#2671)', (tester) async {
+      final questions = <Question>[
+        for (var i = 0; i < 8; i++)
+          typedQuestion(id: 'other$i', topicId: 'top-other', text: 'Other question $i'),
+        typedQuestion(id: 'target1', topicId: 'top-target', text: 'Target question A'),
+        typedQuestion(id: 'target2', topicId: 'top-target', text: 'Target question B'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          topicId: 'top-target',
+          questionCount: 2,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // Both questions of the set come from the target topic (progress
+      // denominator is 2) and the visible question is a target one.
+      expect(find.textContaining('Target question'), findsOneWidget);
+      expect(find.textContaining('Other question'), findsNothing);
+      final progress = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progress.value, closeTo(1 / 2, 0.01));
+    });
+
+    // #2700: a double tap on Close must invoke onComplete exactly once.
+    testWidgets('double tap on Close calls onComplete only once (#2700)', (tester) async {
+      var completeCalls = 0;
+      final questions = [typedQuestion(id: 'q1')];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: (correct, total, accuracies) => completeCalls++,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      final closeFinder = find.widgetWithText(FilledButton, 'Close');
+      expect(closeFinder, findsOneWidget);
+      await tester.tap(closeFinder);
+      await tester.pump();
+      expect(completeCalls, 1);
+      // Button is disabled while completion is in flight.
+      expect(tester.widget<FilledButton>(closeFinder).onPressed, isNull);
+
+      await tester.tap(closeFinder);
+      await tester.pump();
+      expect(completeCalls, 1);
     });
   });
 }
