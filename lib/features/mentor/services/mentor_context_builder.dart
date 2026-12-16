@@ -18,6 +18,7 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/planner/services/redistribution_window.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -70,6 +71,11 @@ class MentorContextBuilder {
   /// implicit resolution in [_buildSyllabusContext] (Vision Next-Term §3.1).
   final SyllabusFocusService? _focusService;
 
+  /// Reads the student's last-activity date for absence-aware context lines.
+  /// Defaults to the app-wide singleton; injectable so tests can control the
+  /// absence length without opening Hive.
+  final StudentIdService _studentIdService;
+
   /// Read-only access to the persisted end-of-lesson recaps ("how the class
   /// went"). When present, [buildContextPrompt] injects a bounded block of the
   /// most recent recaps so the mentor can follow up on assigned homework and
@@ -115,6 +121,7 @@ class MentorContextBuilder {
     ReadinessScorer? readinessScorer,
     AgentMemoryStore? agentMemoryStore,
     LessonRecapRepository? lessonRecapRepository,
+    StudentIdService? studentIdService,
   })  : _progressTracker = progressTracker,
         _masteryService = masteryService,
         _plannerService = plannerService,
@@ -128,7 +135,8 @@ class MentorContextBuilder {
         _readinessScorer = readinessScorer,
         _systemMonitor = systemMonitor,
         _agentMemoryStore = agentMemoryStore,
-        _lessonRecapRepository = lessonRecapRepository;
+        _lessonRecapRepository = lessonRecapRepository,
+        _studentIdService = studentIdService ?? StudentIdService.shared;
 
   /// Upper bound on the number of per-topic readiness lines injected into the
   /// mentor context (keeps the prompt bounded).
@@ -160,7 +168,18 @@ class MentorContextBuilder {
   Future<Result<String>> buildContextPrompt({String? userMessage}) async {
     try {
       final statsResult = await _progressTracker.getOverallStats(_plannerService.studentId);
-    final stats = statsResult.data ?? <String, dynamic>{};
+    if (statsResult.isFailure) {
+      // A failed stats read must be visible in the logs and must never be
+      // interpolated into the prompt as raw map values (#2838): missing keys
+      // would otherwise reach the LLM as the literal text "null".
+      _logger.w(
+        'Failed to load overall stats for mentor context',
+        statsResult.error,
+      );
+    }
+    final stats = statsResult.data ?? const <String, dynamic>{};
+    final accuracy = _numStat(stats, 'accuracy');
+    final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
     final weakTopics = (await _loadWeakTopics()).data ?? [];
     final plan = (await _loadPlan()).data;
     final roadmaps = (await _loadRoadmaps()).data ?? [];
@@ -171,7 +190,7 @@ class MentorContextBuilder {
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
     final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
-    final daysSinceLastActivity = StudentIdService.shared.getDaysSinceLastActivity();
+    final daysSinceLastActivity = _studentIdService.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
 
@@ -183,12 +202,16 @@ class MentorContextBuilder {
 
     final buffer = StringBuffer();
     buffer.writeln(l10n.mentorContextHeader);
-    buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(stats['totalAttempts'] as int? ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(stats['correctAttempts'] as int? ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextAccuracy('${stats['accuracy']}')}');
-    buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(stats['topicsStudied'] as int? ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(stats['weeklyActivity'] as int? ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime('${stats['totalStudyTimeHours']}')}');
+    buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(_intStat(stats, 'totalAttempts') ?? 0)}');
+    buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(_intStat(stats, 'correctAttempts') ?? 0)}');
+    if (accuracy != null) {
+      buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+    }
+    buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(_intStat(stats, 'topicsStudied') ?? 0)}');
+    buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(_intStat(stats, 'weeklyActivity') ?? 0)}');
+    if (totalStudyTimeHours != null) {
+      buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+    }
 
     if (sources != null) {
       if (sources.isEmpty) {
@@ -272,16 +295,35 @@ class MentorContextBuilder {
     }
 
     if (plan != null && daysSinceLastActivity >= 3) {
-      final metadata = plan.metadata ?? {};
-      final lastRedistribution = metadata['lastRedistributionDate'] as String?;
-      if (lastRedistribution != null) {
+      // Presence and size come from the shared planner predicate: a
+      // redistribution stamped outside the current absence is stale, and the
+      // catch-up minutes are the actual dailyPlans deltas -- never
+      // targetMinutesPerDay arithmetic (#2837).
+      final extraMinutes =
+          RedistributionWindow.appliedExtraMinutesForCurrentAbsence(
+        plan,
+        today: DateTime.now(),
+        absenceDays: daysSinceLastActivity,
+      );
+      if (extraMinutes != null) {
         buffer.writeln('$bullet Redistribution was applied for the absence.');
-        final remainingDays = plan.dailyPlans.where((d) =>
-          d.date.dateOnly.isAfter(DateTime.now().dateOnly) && !d.isRestDay
-        ).length;
-        final extraPerDay = (plan.targetMinutesPerDay * 0.5).ceil();
-        if (remainingDays > 0) {
-          buffer.writeln('$bullet Extra minutes per day: ${extraPerDay.toInt()} min over $remainingDays remaining days');
+        if (extraMinutes > 0) {
+          final window = RedistributionWindow.compute(
+            plan,
+            today: DateTime.now(),
+            strategy: 'days:3',
+            absenceDays: daysSinceLastActivity,
+          );
+          final formatted = formatDecimal(
+            extraMinutes.toDouble(),
+            _localeName,
+            minFractionDigits: 0,
+            maxFractionDigits: 0,
+          );
+          buffer.writeln(
+            '$bullet Catch-up minutes added to the plan: $formatted min over '
+            '${window.dayIndexes.length} remaining day(s)',
+          );
         }
       }
     }
@@ -458,7 +500,14 @@ class MentorContextBuilder {
       final todaySessions = recentResult.data!;
       if (todaySessions.isNotEmpty) {
         buffer.writeln('$bullet${l10n.mentorContextSessionsToday(todaySessions.length)}');
-        final lateNight = todaySessions.where((s) => s.startTime.hour >= lateNightHour).toList();
+        // Count only sessions that actually happened (canonical predicate):
+        // a lesson merely booked for tonight or cancelled must not be
+        // reported as late-night study before it takes place (#2839).
+        final lateNight = todaySessions
+            .where((s) =>
+                s.startTime.hour >= lateNightHour &&
+                SessionRepository.sessionActuallyHappened(s))
+            .toList();
         if (lateNight.isNotEmpty) {
           buffer.writeln('$bullet${l10n.mentorContextLateNightWarning(lateNight.length)}');
         }
@@ -724,6 +773,20 @@ class MentorContextBuilder {
     }
     return 0;
   }
+
+  /// Typed stat read: accepts a real number or a numeric string, and returns
+  /// null for a missing/`null`/non-numeric value. Callers decide whether to
+  /// omit the line or use a default, so an untyped map value can never leak
+  /// into the prompt as the literal text "null" (#2838).
+  static num? _numStat(Map<String, dynamic> stats, String key) {
+    final value = stats[key];
+    if (value is num) return value;
+    if (value is String) return num.tryParse(value.trim());
+    return null;
+  }
+
+  static int? _intStat(Map<String, dynamic> stats, String key) =>
+      _numStat(stats, key)?.toInt();
 
   Future<int> _getTodayStudyMinutes() async {
     final result = await _sessionRepository.getTodayDurationMs();

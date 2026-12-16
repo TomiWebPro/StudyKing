@@ -12,11 +12,13 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -162,6 +164,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
     'dailyActivity': 2,
     'topicsStudied': 3,
   };
+  bool _failStats = false;
 
   _FakeProgressTracker()
       : super(
@@ -170,9 +173,11 @@ class _FakeProgressTracker extends StudyProgressTracker {
         );
 
   void setStats(Map<String, dynamic> stats) => _stats = stats;
+  void setStatsFailure(bool value) => _failStats = value;
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (_failStats) return Result.failure('simulated stats read failure');
     if (_stats.containsKey('throw')) throw Exception('Simulated error');
     return Result.success(_stats);
   }
@@ -239,6 +244,17 @@ class _FakeLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Hand-written fake [StudentIdService] for controlling the absence length
+/// read by the mentor context builder without opening Hive.
+class _FakeStudentIdService extends StudentIdService {
+  int _daysSinceLastActivity = -1;
+
+  void setDaysSinceLastActivity(int days) => _daysSinceLastActivity = days;
+
+  @override
+  int getDaysSinceLastActivity() => _daysSinceLastActivity;
+}
+
 /// Hand-written fake [LearningMethodAnalyticsService] returning fixed insights
 /// so the mentor learning-method context block can be asserted without Hive.
 class _FakeLearningMethodAnalyticsService
@@ -276,6 +292,7 @@ MentorContextBuilder _createBuilder({
   AgentMemoryStore? agentMemoryStore,
   LessonRecapRepository? lessonRecapRepository,
   LearningMethodAnalyticsService? learningAnalyticsService,
+  StudentIdService? studentIdService,
 }) {
   return MentorContextBuilder(
     progressTracker: progressTracker ?? _FakeProgressTracker(),
@@ -292,6 +309,7 @@ MentorContextBuilder _createBuilder({
     agentMemoryStore: agentMemoryStore,
     lessonRecapRepository: lessonRecapRepository,
     learningAnalyticsService: learningAnalyticsService,
+    studentIdService: studentIdService,
   );
 }
 
@@ -329,6 +347,41 @@ void main() {
         expect(result.data, contains('Topics studied: 3'));
         expect(result.data, contains('Weekly activity: 5'));
         expect(result.data, contains('Total study time: 2.5'));
+      });
+
+      test('a failing stats read never injects "null" into the prompt '
+          '(#2838)', () async {
+        final tracker = _FakeProgressTracker()..setStatsFailure(true);
+        final builder = _createBuilder(progressTracker: tracker);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('null')));
+        // Accuracy and study time are omitted when the read failed...
+        expect(result.data, isNot(contains('Accuracy:')));
+        expect(result.data, isNot(contains('Total study time:')));
+        // ...while count lines degrade to explicit zero defaults.
+        expect(result.data, contains('Total attempts: 0'));
+        expect(result.data, contains('Weekly activity: 0'));
+      });
+
+      test('non-numeric stat values are omitted, never interpolated raw '
+          '(#2838)', () async {
+        final tracker = _FakeProgressTracker()
+          ..setStats({
+            'totalAttempts': 4,
+            'accuracy': null,
+            'totalStudyTimeHours': 'not-a-number',
+          });
+        final builder = _createBuilder(progressTracker: tracker);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('null')));
+        expect(result.data, isNot(contains('not-a-number')));
+        expect(result.data, contains('Total attempts: 4'));
       });
 
       test('includes learning method insights when analytics has data',
@@ -1761,18 +1814,55 @@ void main() {
     });
 
     group('late-night sessions', () {
-      test('warns about late-night sessions', () async {
+      test('warns about completed late-night sessions', () async {
         final sessionRepo = _FakeSessionRepo();
         final now = DateTime.now();
         sessionRepo.setTodaySessions([
           Session(id: 's1', studentId: 'test-student',
-            startTime: DateTime(now.year, now.month, now.day, 23, 0)),
+            startTime: DateTime(now.year, now.month, now.day, 23, 0),
+            actualDurationMs: 3600000,
+            completed: true,
+            status: SessionStatus.completed),
         ]);
 
         final builder = _createBuilder(sessionRepository: sessionRepo);
         final result = await builder.buildContextPrompt();
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('after 10 PM'));
+      });
+
+      test('does not warn for a lesson merely booked for later tonight '
+          '(#2839)', () async {
+        final sessionRepo = _FakeSessionRepo();
+        final now = DateTime.now();
+        // 22:30 tonight, still planned: nothing has happened yet, so the
+        // prompt must not tell the LLM the student studied late.
+        sessionRepo.setTodaySessions([
+          Session(id: 's1', studentId: 'test-student',
+            startTime: DateTime(now.year, now.month, now.day, 22, 30),
+            plannedDurationMinutes: 60,
+            status: SessionStatus.planned),
+        ]);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('after 10 PM')));
+      });
+
+      test('does not warn for a cancelled late-night lesson', () async {
+        final sessionRepo = _FakeSessionRepo();
+        final now = DateTime.now();
+        sessionRepo.setTodaySessions([
+          Session(id: 's1', studentId: 'test-student',
+            startTime: DateTime(now.year, now.month, now.day, 23, 0),
+            status: SessionStatus.cancelled),
+        ]);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('after 10 PM')));
       });
 
       test('does not warn for daytime sessions', () async {
@@ -1873,6 +1963,101 @@ void main() {
         expect(result.data, isNot(contains('Plan adherence: 1.0%')));
         expect(result.data,
             isNot(contains('Low adherence for 4 consecutive days')));
+      });
+    });
+
+    group('redistribution context', () {
+      DailyPlan tomorrow({
+        required DateTime date,
+        int targetMinutes = 65,
+      }) =>
+          DailyPlan(
+            date: date,
+            dayNumber: 2,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 10,
+            targetMinutes: targetMinutes,
+          );
+
+      PersonalLearningPlan planWithRedistribution({
+        required String lastRedistributionDate,
+        required Map<String, dynamic> baseTargets,
+        required DateTime receivingDay,
+      }) =>
+          PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime.now(),
+            dailyPlans: [
+              tomorrow(date: receivingDay),
+              tomorrow(date: receivingDay.add(const Duration(days: 1)), targetMinutes: 40),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 20,
+              totalMinutes: 100,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.4,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+            targetMinutesPerDay: 120,
+            metadata: {
+              'lastRedistributionDate': lastRedistributionDate,
+              'lastRedistributionBaseTargets': baseTargets,
+            },
+          );
+
+      test('reports actual dailyPlans deltas for a fresh redistribution',
+          () async {
+        final now = DateTime.now();
+        final receivingDay = now.add(const Duration(days: 1)).dateOnly;
+        final planner = _FakePlannerService()
+          ..setPlan(planWithRedistribution(
+            lastRedistributionDate: now.toIso8601String(),
+            baseTargets: {receivingDay.toIso8601String(): 60},
+            receivingDay: receivingDay,
+          ));
+        final studentIdService = _FakeStudentIdService()
+          ..setDaysSinceLastActivity(4);
+
+        final builder = _createBuilder(
+          plannerService: planner,
+          studentIdService: studentIdService,
+        );
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Redistribution was applied for the absence.'));
+        // 65 (current target) - 60 (baseline) = 5 actual catch-up minutes --
+        // not targetMinutesPerDay * 0.5 = 60.
+        expect(result.data, contains('Catch-up minutes added to the plan: 5 min'));
+      });
+
+      test('a stale lastRedistributionDate with a new gap prints no claim '
+          '(#2837)', () async {
+        final now = DateTime.now();
+        final receivingDay = now.add(const Duration(days: 1)).dateOnly;
+        final planner = _FakePlannerService()
+          ..setPlan(planWithRedistribution(
+            lastRedistributionDate:
+                now.subtract(const Duration(days: 30)).toIso8601String(),
+            baseTargets: {receivingDay.toIso8601String(): 60},
+            receivingDay: receivingDay,
+          ));
+        final studentIdService = _FakeStudentIdService()
+          ..setDaysSinceLastActivity(3);
+
+        final builder = _createBuilder(
+          plannerService: planner,
+          studentIdService: studentIdService,
+        );
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('Redistribution was applied')));
+        expect(result.data, isNot(contains('Catch-up minutes')));
       });
     });
 

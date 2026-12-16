@@ -48,6 +48,29 @@ class MentorLessonCandidate {
   };
 }
 
+/// One topic the LLM may resolve a schedule request against.
+///
+/// The candidate list (ids, titles, subjects) is put in the tool description
+/// so the model picks a concrete [topicId] instead of the app re-guessing a
+/// topic from free text afterwards (#2836).
+class MentorTopicCandidate {
+  final String topicId;
+  final String subjectId;
+  final String title;
+
+  const MentorTopicCandidate({
+    required this.topicId,
+    required this.subjectId,
+    required this.title,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'topicId': topicId,
+    'subjectId': subjectId,
+    'title': title,
+  };
+}
+
 /// Structured result of mentor planning-intent resolution.
 ///
 /// This is the tool-call-shaped decision described in AGENTS.md ("No Regex /
@@ -62,8 +85,10 @@ class MentorPlanningIntentDecision {
   /// candidate session ids the resolver was given.
   final String? lessonId;
 
-  /// Topic for a schedule request, as stated by the student.
-  final String? topicTitle;
+  /// Resolved topic for a schedule request. Non-null only when the model named
+  /// a [MentorTopicCandidate] the resolver was given; never derived from free
+  /// text by the app.
+  final MentorTopicCandidate? topic;
 
   /// Requested lesson length in minutes (1–480), or null when unspecified.
   final int? durationMinutes;
@@ -74,20 +99,27 @@ class MentorPlanningIntentDecision {
   /// Plan goal, as stated by the student.
   final String? goal;
 
+  /// For [MentorPlanningIntent.ambiguous]: the action that seemed intended,
+  /// when the model could tell. Lets the caller open the topic picker for a
+  /// scheduling ambiguity while keeping the lesson clarification for a
+  /// reschedule ambiguity.
+  final MentorPlanningIntent? ambiguousAction;
+
   const MentorPlanningIntentDecision(
     this.intent, {
     this.lessonId,
-    this.topicTitle,
+    this.topic,
     this.durationMinutes,
     this.days,
     this.goal,
+    this.ambiguousAction,
   });
 
   const MentorPlanningIntentDecision.noMatch()
     : this(MentorPlanningIntent.noMatch);
 
-  const MentorPlanningIntentDecision.ambiguous()
-    : this(MentorPlanningIntent.ambiguous);
+  const MentorPlanningIntentDecision.ambiguous([MentorPlanningIntent? ambiguousAction])
+    : this(MentorPlanningIntent.ambiguous, ambiguousAction: ambiguousAction);
 }
 
 /// Resolves whether a mentor-chat message requests a planning action.
@@ -98,6 +130,7 @@ abstract class MentorPlanningIntentResolver {
   Future<Result<MentorPlanningIntentDecision>> resolve({
     required String message,
     required List<MentorLessonCandidate> candidates,
+    List<MentorTopicCandidate> topicCandidates,
   });
 }
 
@@ -128,23 +161,28 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
   static const String toolDescription =
       'resolve_mentor_planning_intent: Decide whether the student\'s latest '
       'message explicitly requests a planning action, and return ONLY a JSON '
-      'object with keys: "intent", "lessonId", "topicTitle", '
-      '"durationMinutes", "days", "goal".\n'
+      'object with keys: "intent", "lessonId", "topicId", "durationMinutes", '
+      '"days", "goal", "action".\n'
       '\n'
       'Allowed intent values:\n'
       '- "schedule": the student explicitly asks to book/schedule a NEW '
-      'lesson. Fill "topicTitle" with the topic they named and '
-      '"durationMinutes" when they state a length.\n'
+      'lesson. "topicId" MUST be exactly one of the schedule topic candidate '
+      'topicIds listed in the user message; "durationMinutes" when they state '
+      'a length. If the student names no topic, or names one that is not in '
+      'the candidate list, return "ambiguous" with "action":"schedule" '
+      'instead of guessing.\n'
       '- "reschedule": the student explicitly asks to MOVE an existing '
       'lesson to a different time. "lessonId" MUST be exactly one of the '
       'candidate sessionIds listed in the user message. If you cannot tell '
-      'which candidate they mean, return "ambiguous" instead of guessing.\n'
+      'which candidate they mean, return "ambiguous" with '
+      '"action":"reschedule" instead of guessing.\n'
       '- "plan": the student explicitly asks to create a study plan or '
       'roadmap. Fill "days" and "goal" (the subject/goal they named) when '
       'stated.\n'
       '- "no_match": no planning action is requested. This is the default.\n'
       '- "ambiguous": a planning action seems intended but the target '
-      'lesson/topic cannot be resolved from the candidates.\n'
+      'lesson/topic cannot be resolved from the candidates. Set "action" to '
+      '"schedule" or "reschedule" when you can tell which one was meant.\n'
       '\n'
       'Do NOT return schedule/reschedule/plan for:\n'
       '- Mere mentions: talking ABOUT scheduling, plans, or lessons without '
@@ -160,15 +198,18 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
       'a plan → "plan", even though "solicitar" contains "citar".\n'
       '\n'
       'Examples:\n'
-      '- "Schedule a calculus lesson for 30 minutes" → '
-      '{"intent":"schedule","topicTitle":"calculus","durationMinutes":30}\n'
+      '- "Schedule a calculus lesson for 30 minutes" (calculus is a topic '
+      'candidate) → '
+      '{"intent":"schedule","topicId":"<calculus topicId>","durationMinutes":30}\n'
+      '- "Schedule a lesson" (no topic named) → '
+      '{"intent":"ambiguous","action":"schedule"}\n'
       '- "Can you remove the lesson tomorrow?" → {"intent":"no_match"}\n'
       '- "Quiero solicitar un plan de estudio" → {"intent":"plan"}\n'
       '- "No se te ocurra mover mi lección" → {"intent":"no_match"}\n'
       '- "Please move my calculus lesson to Thursday" (calculus is a '
       'candidate) → {"intent":"reschedule","lessonId":"<calculus sessionId>"}\n'
       '- "Muéveme la clase" (cannot tell which candidate) → '
-      '{"intent":"ambiguous"}';
+      '{"intent":"ambiguous","action":"reschedule"}';
 
   static const String _systemPrompt =
       'You are an intent classifier for a study mentor chat. $toolDescription\n'
@@ -178,6 +219,7 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
   Future<Result<MentorPlanningIntentDecision>> resolve({
     required String message,
     required List<MentorLessonCandidate> candidates,
+    List<MentorTopicCandidate> topicCandidates = const [],
   }) async {
     final config = _llmService.config;
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
@@ -192,8 +234,14 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
     final candidatesJson = jsonEncode(
       candidates.map((c) => c.toJson()).toList(),
     );
+    final topicsJson = jsonEncode(
+      topicCandidates.map((t) => t.toJson()).toList(),
+    );
     final prompt =
         'Scheduled lesson candidates (JSON): $candidatesJson\n'
+        '\n'
+        'Schedule topic candidates (JSON, pick topicId only from here): '
+        '$topicsJson\n'
         '\n'
         'Student message:\n'
         '"""\n$message\n"""';
@@ -209,7 +257,7 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
       return Result.failure(result.error);
     }
 
-    return _parseDecision(result.data ?? '', candidates);
+    return _parseDecision(result.data ?? '', candidates, topicCandidates);
   }
 
   /// Parses and validates the model's structured decision. This is
@@ -218,6 +266,7 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
   Result<MentorPlanningIntentDecision> _parseDecision(
     String raw,
     List<MentorLessonCandidate> candidates,
+    List<MentorTopicCandidate> topicCandidates,
   ) {
     final text = _stripCodeFences(raw);
     Object? decoded;
@@ -237,18 +286,38 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
       case 'no_match' || 'nomatch' || 'none':
         return Result.success(const MentorPlanningIntentDecision.noMatch());
       case 'ambiguous':
-        return Result.success(const MentorPlanningIntentDecision.ambiguous());
+        return Result.success(
+          MentorPlanningIntentDecision.ambiguous(
+            _actionArg(decoded),
+          ),
+        );
       case 'schedule':
-        final topicTitle = _stringArg(decoded, 'topicTitle');
-        if (topicTitle == null) {
-          // A schedule request without a resolvable topic is ambiguous —
-          // never invent a topic or fall back to a default.
-          return Result.success(const MentorPlanningIntentDecision.ambiguous());
+        final topicId = _stringArg(decoded, 'topicId');
+        final topic = topicId == null
+            ? null
+            : topicCandidates.where((t) => t.topicId == topicId).firstOrNull;
+        if (topic == null) {
+          // The model named no topic or one that is not a candidate:
+          // ambiguous schedule. Never invent a topic or fall back to a
+          // default; the UI asks the student with a picker instead. The
+          // stated duration is kept so the picker can preselect it.
+          return Result.success(
+            MentorPlanningIntentDecision(
+              MentorPlanningIntent.ambiguous,
+              ambiguousAction: MentorPlanningIntent.schedule,
+              durationMinutes: _boundedIntArg(
+                decoded,
+                'durationMinutes',
+                min: 1,
+                max: 480,
+              ),
+            ),
+          );
         }
         return Result.success(
           MentorPlanningIntentDecision(
             MentorPlanningIntent.schedule,
-            topicTitle: topicTitle,
+            topic: topic,
             durationMinutes: _boundedIntArg(
               decoded,
               'durationMinutes',
@@ -306,6 +375,19 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
   static String? _stringArg(Map<String, dynamic> args, String key) {
     final value = args[key]?.toString().trim();
     return (value == null || value.isEmpty) ? null : value;
+  }
+
+  /// Which planning action an `ambiguous` answer was about, when the model
+  /// said so. Unknown/absent actions stay null (generic clarification).
+  static MentorPlanningIntent? _actionArg(Map<String, dynamic> args) {
+    switch (args['action']?.toString().normalized) {
+      case 'schedule':
+        return MentorPlanningIntent.schedule;
+      case 'reschedule':
+        return MentorPlanningIntent.reschedule;
+      default:
+        return null;
+    }
   }
 
   /// Parses an integer argument (LLMs emit numbers as strings despite the

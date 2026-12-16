@@ -134,7 +134,12 @@ class SessionRepository extends Repository<Session> {
   /// lesson (or one cancelled before it began) that must not count as
   /// study time. A recorded positive duration always proves the session
   /// happened, whatever its status bookkeeping says.
-  static bool _sessionActuallyHappened(Session s) {
+  ///
+  /// This is the canonical "session happened" predicate for the whole app:
+  /// study-time folds, late-night/wellbeing checks and mentor prompt context
+  /// must all use it instead of re-deriving their own filter, so a booked or
+  /// cancelled lesson is never counted as studied anywhere (#2839).
+  static bool sessionActuallyHappened(Session s) {
     return s.completed ||
         s.status == SessionStatus.completed ||
         s.status == SessionStatus.inProgress ||
@@ -151,7 +156,7 @@ class SessionRepository extends Repository<Session> {
     DateTime dayEnd,
     DateTime now,
   ) {
-    if (!_sessionActuallyHappened(s)) return 0;
+    if (!sessionActuallyHappened(s)) return 0;
     final start = s.startTime;
     final end = s.endTime;
     if (end != null) {

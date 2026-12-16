@@ -6980,6 +6980,24 @@ abstract class AppLocalizations {
   /// **'I was unable to schedule the lesson. Please try again or check your planner.'**
   String get mentorScheduleFail;
 
+  /// Message when scheduling a lesson fails with an actionable reason from the planner
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t schedule the lesson: {reason}'**
+  String mentorScheduleFailWithReason(String reason);
+
+  /// Message when a lesson booking is refused because of the daily study cap
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t book the lesson: it would exceed your {cap}-minute daily study cap ({planned} minutes are already planned for that day). Try a shorter lesson or another day.'**
+  String mentorScheduleCapExceeded(int cap, int planned);
+
+  /// No description provided for @mentorSchedulePickTopic.
+  ///
+  /// In en, this message translates to:
+  /// **'Topic for this lesson'**
+  String get mentorSchedulePickTopic;
+
   /// Message when a confirmed lesson's topic cannot be resolved to an existing topic
   ///
   /// In en, this message translates to:
