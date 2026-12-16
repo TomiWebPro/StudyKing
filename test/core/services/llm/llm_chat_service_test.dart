@@ -206,6 +206,54 @@ void main() {
       expect(client.callCount, 0);
     });
 
+    test('chat with unsupported locale returns failure instead of throwing',
+        () async {
+      // Belt-and-braces (#1921): the locale boundary sanitises persisted
+      // values, but a direct caller can still pass an unknown tag. chat()
+      // must convert the lookupAppLocalizations throw into a Result failure.
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: '',
+      );
+      final client = _FakeHttpClient();
+      final service = LlmService(config: config, httpClient: client);
+
+      final result = await service.chat(
+        message: 'Hello',
+        modelId: 'llama3',
+        localeName: 'zz',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('zz'));
+      expect(client.callCount, 0);
+    });
+
+    test('chat with a boundary-resolved region variant locale succeeds',
+        () async {
+      // es-MX resolves to es at the locale boundary, so the value handed to
+      // chat() is a supported language code and the call goes through.
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: '',
+      );
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'message': {'content': 'Hola'},
+      };
+      final service = LlmService(config: config, httpClient: client);
+
+      final result = await service.chat(
+        message: 'Hola',
+        modelId: 'llama3',
+        localeName: 'es',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 'Hola');
+      expect(client.callCount, 1);
+    });
+
     test('chatStream with empty API key returns empty stream', () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,

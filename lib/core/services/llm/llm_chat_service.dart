@@ -797,8 +797,22 @@ class LlmService {
       );
     }
 
-    final effectiveSystemPrompt =
-        systemPrompt ?? defaultSystemPromptForLocale(localeName);
+    // Belt-and-braces: the locale boundary (localeProvider /
+    // resolveInitialLanguageCode) only hands out supported language codes,
+    // but a direct caller can still pass an unknown tag and
+    // lookupAppLocalizations would throw. Surface that as a Result failure
+    // instead of letting it escape chat().
+    final String effectiveSystemPrompt;
+    if (systemPrompt != null) {
+      effectiveSystemPrompt = systemPrompt;
+    } else {
+      try {
+        effectiveSystemPrompt = defaultSystemPromptForLocale(localeName);
+      } catch (e) {
+        _logger.w('Unsupported locale "$localeName" for system prompt', e);
+        return Result.failure('Unsupported locale: $localeName');
+      }
+    }
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
 
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);

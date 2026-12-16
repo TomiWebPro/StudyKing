@@ -46,6 +46,9 @@ class _ControlledSettingsRepository extends SettingsRepository {
 void main() {
   group('shared_providers', () {
     group('localeProvider', () {
+      setUp(() => setInitialLanguageCode(''));
+      tearDown(() => setInitialLanguageCode(''));
+
       test('falls back to en locale when no language code is set', () {
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
@@ -53,13 +56,30 @@ void main() {
         expect(locale, const Locale('en'));
       });
 
-      test('respects initial language code when set', () {
-        setInitialLanguageCode('fr');
-        addTearDown(() => setInitialLanguageCode(''));
+      test('respects a supported initial language code', () {
+        setInitialLanguageCode('es');
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
         final locale = container.read(localeProvider);
-        expect(locale, const Locale('fr'));
+        expect(locale, const Locale('es'));
+      });
+
+      test(
+          'persisted unsupported language resolves to a supported locale (#1921)',
+          () {
+        // main.dart feeds localeProvider from the persisted profile language.
+        setInitialLanguageCode('fr');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('en'));
+      });
+
+      test('persisted region variant resolves to its base language (#1921)',
+          () {
+        setInitialLanguageCode('es-MX');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('es'));
       });
     });
 
