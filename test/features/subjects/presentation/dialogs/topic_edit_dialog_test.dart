@@ -76,7 +76,8 @@ void main() {
       expect(find.text('New Syllabus'), findsOneWidget);
     });
 
-    testWidgets('save button is disabled when title is empty', (tester) async {
+    testWidgets('save with empty title shows the required message and keeps '
+        'the dialog open', (tester) async {
       await tester.pumpWidget(buildTestApp(
         TopicEditDialog(
           title: 'Add Topic',
@@ -93,6 +94,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TopicEditDialog), findsOneWidget);
+      // The localized validator message is visible instead of the tap
+      // being silently ignored (#2599).
+      expect(find.text('Required field'), findsOneWidget);
     });
 
     testWidgets('save returns Topic via Navigator.pop', (tester) async {
@@ -533,6 +537,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TopicEditDialog), findsOneWidget);
+      expect(find.text('Required field'), findsOneWidget);
     });
 
     testWidgets('selecting root topic in dropdown sets null parentId on save',

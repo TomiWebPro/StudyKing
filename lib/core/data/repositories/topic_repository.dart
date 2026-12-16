@@ -38,23 +38,40 @@ class TopicRepository extends Repository<Topic> {
   }
 
   Future<Result<List<Topic>>> getRootTopics() async {
-    return Result.capture(() async {
-      final getAllResult = await getAll();
-      final all = getAllResult.data ?? [];
-      return all.where((t) => t.parentId == null).toList();
-    }, context: 'getRootTopics');
+    final getAllResult = await getAll();
+    if (getAllResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for root lookup (read failure, not an empty list)',
+        getAllResult.error,
+      );
+      return Result.failure(getAllResult.error);
+    }
+    final all = getAllResult.data ?? [];
+    return Result.success(all.where((t) => t.parentId == null).toList());
   }
 
   Future<Result<void>> addParent(Topic topic, String parentId) async {
-    return Result.capture(() async {
-      final getResult = await get(parentId);
-      final parent = getResult.data;
-      if (parent != null) {
-        final updated =
-            topic.copyWith(parentId: parentId, subjectId: parent.subjectId);
-        await create(updated);
-      }
-    }, context: 'addParent');
+    final getResult = await get(parentId);
+    if (getResult.isFailure) {
+      _logger.w(
+        'Failed to load parent topic $parentId (read failure, not a missing parent)',
+        getResult.error,
+      );
+      return Result.failure(getResult.error);
+    }
+    final parent = getResult.data;
+    if (parent == null) return Result.success(null);
+    final updated =
+        topic.copyWith(parentId: parentId, subjectId: parent.subjectId);
+    final created = await create(updated);
+    if (created.isFailure) {
+      _logger.w(
+        'Failed to save topic ${updated.id} under parent $parentId',
+        created.error,
+      );
+      return Result.failure(created.error);
+    }
+    return Result.success(null);
   }
 
   Future<Result<Map<String, List<String>>>> getDependencyGraph(

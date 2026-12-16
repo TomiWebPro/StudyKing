@@ -76,6 +76,52 @@ void main() {
       expect(roots.map((t) => t.title), chemistry.topics.map((t) => t.title));
     });
 
+    test('creates grandchildren and links each parent to its direct children',
+        () async {
+      final repo = _FakeTopicRepository();
+      const entry = CurriculumSeedEntry(
+        curriculumName: 'Nested',
+        topics: [
+          SeedTopic(
+            title: 'Root',
+            subtopics: [
+              SeedTopic(
+                title: 'Child',
+                subtopics: [SeedTopic(title: 'Grandchild')],
+              ),
+            ],
+          ),
+        ],
+      );
+
+      final result =
+          await createSeedTopics(repo, 'subject-nested', entry);
+
+      expect(result.isSuccess, isTrue);
+      final ids = result.data!;
+      expect(ids, hasLength(3));
+      expect(repo.storage, hasLength(3));
+
+      final root = repo.storage.values.singleWhere((t) => t.title == 'Root');
+      final child = repo.storage.values.singleWhere((t) => t.title == 'Child');
+      final grandchild =
+          repo.storage.values.singleWhere((t) => t.title == 'Grandchild');
+
+      // All three levels are persisted with the correct parent chain.
+      expect(root.parentId, isNull);
+      expect(child.parentId, root.id);
+      expect(grandchild.parentId, child.id);
+
+      // Each parent links only its direct child; the grandchild is
+      // reachable through the child instead of being flattened.
+      expect(root.childTopicIds, [child.id]);
+      expect(child.childTopicIds, [grandchild.id]);
+      expect(grandchild.childTopicIds, isEmpty);
+
+      // Depth-first creation order from the root.
+      expect(ids, [root.id, child.id, grandchild.id]);
+    });
+
     test('gives concurrently seeded subjects unique IDs (same-millisecond creation)', () async {
       final repo = _FakeTopicRepository();
       final entry = findSeedEntry('IB Physics')!;
