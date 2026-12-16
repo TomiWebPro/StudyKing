@@ -779,6 +779,71 @@ void main() {
             reason: 'the cyclic parent (its own descendant) must be '
                 'sanitized instead of being saved back');
       });
+
+      testWidgets(
+          'childTopicIds-only links are walked for the edited topic and existing topics',
+          (tester) async {
+        // The edited topic and an existing topic both carry hierarchy links
+        // ONLY in `childTopicIds` (not mirrored in `parentId`), so the BFS
+        // must follow both link directions to see the descendants.
+        final edited = Topic(
+          id: 'a',
+          subjectId: 'sub-1',
+          title: 'RootA',
+          description: '',
+          syllabusText: '',
+          childTopicIds: const ['e'],
+        );
+        final linkedChild = Topic(
+          id: 'e',
+          subjectId: 'sub-1',
+          title: 'LinkedE',
+          description: '',
+          syllabusText: '',
+          parentId: 'a',
+          childTopicIds: const ['f'],
+        );
+        final grandchild = Topic(
+          id: 'f',
+          subjectId: 'sub-1',
+          title: 'LinkedF',
+          description: '',
+          syllabusText: '',
+        );
+        final otherRoot = Topic(
+          id: 'z',
+          subjectId: 'sub-1',
+          title: 'OtherRoot',
+          description: '',
+          syllabusText: '',
+        );
+        final topics = [edited, linkedChild, grandchild, otherRoot];
+
+        await tester.pumpWidget(buildTestApp(
+          TopicEditDialog(
+            title: 'Edit Topic',
+            topic: edited,
+            existingTopics: topics,
+            existingDependencies: const [],
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>).first,
+        );
+        final offeredIds = dropdown.items!.map((item) => item.value).toSet();
+        expect(offeredIds, contains('z'),
+            reason: 'an unrelated root must remain selectable');
+        expect(offeredIds, isNot(contains('e')),
+            reason: 'a child linked only via the edited topic childTopicIds '
+                'must not be offered');
+        expect(offeredIds, isNot(contains('f')),
+            reason: 'a grandchild linked only via another topic childTopicIds '
+                'must not be offered');
+      });
     });
   });
 }

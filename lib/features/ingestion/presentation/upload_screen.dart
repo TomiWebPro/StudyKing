@@ -601,12 +601,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 // Mapping each status straight to its enum index made the
                 // progress bar and "Stage X of Y" text go backwards after
                 // validation; progress must never decrease within an upload.
-                final candidateIndex = stageOrder
-                    .indexOf(status.name)
-                    .clamp(0, stageOrder.length - 1);
-                if (candidateIndex > _processingStageIndex) {
-                  _processingStageIndex = candidateIndex;
-                }
+                final candidateIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                if (candidateIndex > _processingStageIndex) _processingStageIndex = candidateIndex;
                 _processingTotalStages = stageOrder.length;
               });
             }
