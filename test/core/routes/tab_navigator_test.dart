@@ -216,14 +216,24 @@ void main() {
 
     testWidgets('initial route settings have name "/"', (tester) async {
       final key = GlobalKey<NavigatorState>();
+      final observer = TestNavigatorObserver();
       await tester.pumpWidget(
         _buildTestApp(
           navigatorKey: key,
+          observer: observer,
           rootScreen: const Scaffold(body: Text('Root')),
         ),
       );
+      await tester.pump();
 
       expect(find.text('Root'), findsOneWidget);
+      // The Navigator itself is configured with initialRoute '/'.
+      expect(key.currentState!.widget.initialRoute, '/');
+      // And the route actually pushed for that initial route carries
+      // RouteSettings(name: '/') — this fails if the initial route is
+      // pushed under any other (or no) name.
+      expect(observer.pushedRoutes, isNotEmpty);
+      expect(observer.pushedRoutes.first.settings.name, '/');
     });
 
     testWidgets('sets navigator key correctly', (tester) async {
