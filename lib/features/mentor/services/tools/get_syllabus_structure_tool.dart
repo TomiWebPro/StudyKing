@@ -57,7 +57,12 @@ class GetSyllabusStructureTool extends AgentTool {
           'includeProgress': {
             'type': 'boolean',
             'default': true,
-            'description': 'Whether to include mastery and progress data.',
+            'description':
+                'Whether to include mastery and progress data. '
+                'Readiness (isReady/blockedBy) is always evaluated against '
+                'completed topics when prerequisites are requested, even '
+                'when includeProgress is false; progress fields themselves '
+                'are still omitted in that case.',
           },
         },
         'required': [],
@@ -152,7 +157,11 @@ class GetSyllabusStructureTool extends AgentTool {
 
     Result<List<MasteryState>>? masteryResult;
     Map<String, MasteryState> masteryMap = {};
-    if (includeProgress) {
+    // Readiness needs completed-topic data whenever prerequisites are
+    // requested; gating this load on includeProgress alone would mark
+    // every dependent topic blocked even when its prerequisites are
+    // already mastered. Progress fields stay gated in _buildTopicEntry.
+    if (includeProgress || includePrerequisites) {
       masteryResult = await _masteryService.getAllTopicMastery(studentId);
       final allMastery = masteryResult.data ?? [];
       masteryMap = {
@@ -271,7 +280,9 @@ class GetSyllabusStructureTool extends AgentTool {
     }
 
     final completedTopicIds = <String>[];
-    if (includeProgress) {
+    // Same readiness-load rule as _getSubjectTopicTree: prerequisite
+    // readiness must be evaluated even when progress display is off.
+    if (includeProgress || includePrerequisites) {
       final allMasteryResult =
           await _masteryService.getAllTopicMastery(studentId);
       final allMastery = allMasteryResult.data ?? [];

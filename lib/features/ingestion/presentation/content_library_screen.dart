@@ -65,6 +65,27 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     super.dispose();
   }
 
+  /// Awaits the pushed route and reloads on return so deletes, uploads and
+  /// reprocessing done in the pushed screen are reflected instead of the
+  /// stale rows loaded once in [initState] (#2339). A failed reload keeps
+  /// [_load]'s existing behaviour: it logs and surfaces the error-retry
+  /// state rather than masquerading as an empty library.
+  Future<void> _openSourceDetail(String sourceId) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.sourceDetail,
+      arguments: sourceId,
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
+  Future<void> _openUpload() async {
+    await Navigator.pushNamed(context, AppRoutes.upload);
+    if (!mounted) return;
+    await _load();
+  }
+
   Future<void> _load() async {
     setState(() {
       _isLoading = true;
@@ -462,7 +483,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                   ElevatedButton.icon(
                                     icon: const Icon(Icons.cloud_upload),
                                     label: Text(l10n.uploadMaterials),
-                                    onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
+                                    onPressed: () => _openUpload(),
                                   ),
                                 ],
                               ),
@@ -481,13 +502,8 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                     typeIcon: _typeIcon(source.type),
                                     statusColor: _statusColor(source.statusEnum, context),
                                     statusLabel: processingStatusLabel(source.statusEnum, l10n),
-                                    onTap: () {
-                                      Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.sourceDetail,
-                                        arguments: source.id,
-                                      );
-                                    },
+                                    onTap: () => _openSourceDetail(source.id),
+                                    onReprocess: () => _openSourceDetail(source.id),
                                     onConfirmDismiss: () => _confirmAndDeleteSource(source),
                                     onDismissed: () => _handleSourceDismissed(source),
                                   );
@@ -565,97 +581,136 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   }
 
   void _showSubjectFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSubjects),
-            trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _subjectFilter = '');
-            },
-          ),
-          ..._subjects.map((s) => ListTile(
-                title: Text(s.name),
-                trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  setState(() => _subjectFilter = s.id);
-                },
-              )),
-        ],
-      ),
-    );
-  }
-
-  void _showTypeFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setInnerState) => Column(
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: Text(l10n.allTypes),
-              trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
+              title: Text(l10n.allSubjects),
+              trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);
-                setState(() => _typeFilters = {});
+                setState(() => _subjectFilter = '');
               },
             ),
-            ...SourceType.values.map((t) => CheckboxListTile(
-                  title: Text(sourceTypeLabel(t, l10n)),
-                  value: _typeFilters.contains(t.name),
-                  onChanged: (val) {
-                    setInnerState(() {
-                      if (val == true) {
-                        setState(() => _typeFilters = {..._typeFilters, t.name});
-                      } else {
-                        setState(() => _typeFilters = {..._typeFilters}..remove(t.name));
-                      }
-                    });
-                  },
-                  controlAffinity: ListTileControlAffinity.platform,
-                )),
+            Flexible(
+              child: ListView(
+                children: [
+                  ..._subjects.map((s) => ListTile(
+                        title: Text(s.name),
+                        trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() => _subjectFilter = s.id);
+                        },
+                      )),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  void _showStatusFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
+  void _showTypeFilter(AppLocalizations l10n) {
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setInnerState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(l10n.allStatuses),
-              trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _statusFilters = {});
-              },
-            ),
-            ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
-                  title: Text(processingStatusLabel(s, l10n)),
-                  value: _statusFilters.contains(s.name),
-                  onChanged: (val) {
-                    setInnerState(() {
-                      if (val == true) {
-                        setState(() => _statusFilters = {..._statusFilters, s.name});
-                      } else {
-                        setState(() => _statusFilters = {..._statusFilters}..remove(s.name));
-                      }
-                    });
-                  },
-                  controlAffinity: ListTileControlAffinity.platform,
-                )),
-          ],
+        builder: (ctx, setInnerState) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(l10n.allTypes),
+                trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _typeFilters = {});
+                },
+              ),
+              Flexible(
+                child: ListView(
+                  children: [
+                    ...SourceType.values.map((t) => CheckboxListTile(
+                          title: Text(sourceTypeLabel(t, l10n)),
+                          value: _typeFilters.contains(t.name),
+                          onChanged: (val) {
+                            setInnerState(() {
+                              if (val == true) {
+                                setState(() => _typeFilters = {..._typeFilters, t.name});
+                              } else {
+                                setState(() => _typeFilters = {..._typeFilters}..remove(t.name));
+                              }
+                            });
+                          },
+                          controlAffinity: ListTileControlAffinity.platform,
+                        )),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showStatusFilter(AppLocalizations l10n) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInnerState) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(l10n.allStatuses),
+                trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _statusFilters = {});
+                },
+              ),
+              Flexible(
+                child: ListView(
+                  children: [
+                    ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
+                          title: Text(processingStatusLabel(s, l10n)),
+                          value: _statusFilters.contains(s.name),
+                          onChanged: (val) {
+                            setInnerState(() {
+                              if (val == true) {
+                                setState(() => _statusFilters = {..._statusFilters, s.name});
+                              } else {
+                                setState(() => _statusFilters = {..._statusFilters}..remove(s.name));
+                              }
+                            });
+                          },
+                          controlAffinity: ListTileControlAffinity.platform,
+                        )),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -672,6 +727,10 @@ class _SourceListTile extends StatelessWidget {
   final String statusLabel;
   final VoidCallback onTap;
 
+  /// Opens the detail screen from the reprocess action; the owner awaits
+  /// the push and reloads on return, same as [onTap] (#2339).
+  final VoidCallback onReprocess;
+
   /// Shows the single delete confirmation, performs the repository delete,
   /// and returns true only on success (see `_confirmAndDeleteSource`).
   final Future<bool> Function() onConfirmDismiss;
@@ -686,6 +745,7 @@ class _SourceListTile extends StatelessWidget {
     required this.statusColor,
     required this.statusLabel,
     required this.onTap,
+    required this.onReprocess,
     required this.onConfirmDismiss,
     required this.onDismissed,
   });
@@ -758,9 +818,7 @@ class _SourceListTile extends StatelessWidget {
                   IconButton(
                     icon: Icon(Icons.refresh, size: 20, color: theme.colorScheme.error),
                     tooltip: l10n.reprocess,
-                    onPressed: () {
-                      Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: source.id);
-                    },
+                    onPressed: onReprocess,
                   ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),

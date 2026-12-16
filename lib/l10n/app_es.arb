@@ -3326,6 +3326,10 @@
   "@mentorReschedulePrompt": {
     "description": "Prompt asking if user wants to reschedule"
   },
+  "mentorPlanningWhichLesson": "¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:",
+  "@mentorPlanningWhichLesson": {
+    "description": "Clarification question when a planning request does not resolve to a specific scheduled lesson"
+  },
   "mentorRecentSessionOnDate": "Su sesión de estudio más reciente fue el {date}. ¿Le gustaría programar una nueva lección?",
   "@mentorRecentSessionOnDate": {
     "description": "Message showing recent session date",
@@ -5484,6 +5488,13 @@
   "mentorScheduleFail": "No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.",
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
+  },
+  "mentorScheduleTopicNotFound": "No encontré un tema llamado \"{topic}\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.",
+  "@mentorScheduleTopicNotFound": {
+    "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",
+    "placeholders": {
+      "topic": { "type": "String" }
+    }
   },
   "toolScheduleLessonResult": "Lección programada: {topicTitle}",
   "@toolScheduleLessonResult": {
@@ -8762,6 +8773,19 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
+  "@pipelineErrorDuplicate": {
+    "description": "Content pipeline error: duplicate upload with no known title"
+  },
+  "pipelineErrorDuplicateTitle": "Este contenido ya se había subido como \"{title}\". No se volvió a subir.",
+  "@pipelineErrorDuplicateTitle": {
+    "description": "Content pipeline error: duplicate upload, naming the existing source title",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "pipelineStageExtracting": "Extrayendo texto del contenido...",
   "@pipelineStageExtracting": {
     "description": "Content pipeline progress stage: extracting text"
@@ -9048,6 +9072,14 @@
   "generateFlashcardsFromContentHint": "Cree tarjetas de repaso espaciado",
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
+  },
+  "generateSlideDecksFromContent": "Generar presentación de diapositivas desde este contenido",
+  "@generateSlideDecksFromContent": {
+    "description": "Upload option to generate a slide deck from the uploaded material"
+  },
+  "generateSlideDecksFromContentHint": "Crea una presentación de diapositivas capítulo por capítulo desde este material",
+  "@generateSlideDecksFromContentHint": {
+    "description": "Hint for the upload slide-deck generation option"
   },
   "aiProvider": "Proveedor de IA",
   "@aiProvider": {

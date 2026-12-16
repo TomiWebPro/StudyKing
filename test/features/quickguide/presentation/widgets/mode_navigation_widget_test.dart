@@ -199,8 +199,9 @@ void main() {
         'AI Tutor: Interactive conversational lessons',
       );
       expect(semantics, findsOneWidget);
-      final node = tester.element(semantics);
-      expect(node, isNotNull);
+      final node = tester.getSemantics(semantics);
+      expect(node.label, 'AI Tutor: Interactive conversational lessons');
+      expect(node.flagsCollection.isButton, isTrue);
     });
 
     testWidgets('Container has decoration with surfaceContainerLow color',
@@ -209,11 +210,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      final container = tester.widget<Container>(
-        find.byType(Container).first,
-      );
-      expect(container.decoration, isNotNull);
+      final containerFinder = find.byType(Container).first;
+      final container = tester.widget<Container>(containerFinder);
+      expect(container.decoration, isA<BoxDecoration>());
       final decoration = container.decoration as BoxDecoration;
+      final context = tester.element(containerFinder);
+      expect(
+        decoration.color,
+        Theme.of(context).colorScheme.surfaceContainerLow,
+      );
       expect(decoration.border, isNotNull);
     });
 
@@ -261,6 +266,25 @@ void main() {
       expect(find.text('AI Tutor'), findsOneWidget);
       expect(find.text('Mentor'), findsOneWidget);
       expect(find.text('Choose a study mode'), findsOneWidget);
+
+      // On xs the cards are stacked in a Column: they share the same
+      // x offset and the Mentor card sits below the AI Tutor card.
+      // (In the Row layout used above xs they instead share y and
+      // differ in x, so these assertions fail if the layout flips.)
+      final cards = find.byType(Card);
+      expect(cards, findsNWidgets(2));
+      final tutorTopLeft = tester.getTopLeft(cards.first);
+      final mentorTopLeft = tester.getTopLeft(cards.at(1));
+      expect(
+        mentorTopLeft.dx,
+        closeTo(tutorTopLeft.dx, 1),
+        reason: 'xs Column layout keeps both cards at the same x offset',
+      );
+      expect(
+        mentorTopLeft.dy,
+        greaterThan(tutorTopLeft.dy),
+        reason: 'xs Column layout stacks the Mentor card below AI Tutor',
+      );
 
       await tester.tap(find.text('Mentor'));
       await tester.pump();

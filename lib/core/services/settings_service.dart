@@ -6,14 +6,33 @@ import 'package:studyking/core/utils/study_utils.dart';
 class SettingsService {
   static final Logger _logger = const Logger('SettingsService');
 
+  /// Conservative daily cap applied when a stored `dailyCapMinutes`
+  /// value is present but unreadable (#1758). Returning 0 there would
+  /// silently disable the overwork guard ("no limit"); an absent key
+  /// still means an explicit/no limit (0).
+  static const int conservativeDailyCapMinutes = 120;
+
   static int getDailyCapMinutes() {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 0;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      return box.get('dailyCapMinutes', defaultValue: 0) as int;
+      final raw = box.get('dailyCapMinutes');
+      if (raw == null) return 0;
+      final int? minutes;
+      if (raw is num) {
+        minutes = raw.round();
+      } else {
+        minutes = int.tryParse('$raw') ?? double.tryParse('$raw')?.round();
+      }
+      if (minutes != null && minutes >= 0) return minutes;
+      _logger.w(
+        'getDailyCapMinutes: unreadable dailyCapMinutes value '
+        '(got ${raw.runtimeType}: $raw), defaulting to $conservativeDailyCapMinutes',
+      );
+      return conservativeDailyCapMinutes;
     } catch (e) {
-      _logger.w('getDailyCapMinutes failed, defaulting to 0', e);
-      return 0;
+      _logger.w('getDailyCapMinutes failed, defaulting to $conservativeDailyCapMinutes', e);
+      return conservativeDailyCapMinutes;
     }
   }
 

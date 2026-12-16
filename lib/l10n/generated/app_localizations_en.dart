@@ -2608,6 +2608,10 @@ class AppLocalizationsEn extends AppLocalizations {
       '\nWould you like to reschedule any of these?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Your most recent study session was on $date. Would you like to schedule a new lesson?';
   }
@@ -4185,6 +4189,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mentorScheduleFail =>
       'I was unable to schedule the lesson. Please try again or check your planner.';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
+  }
 
   @override
   String toolScheduleLessonResult(String topicTitle) {
@@ -6759,6 +6768,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not read this file. Make sure it\'s a valid PDF or document.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'This content was already uploaded. It was not uploaded again.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'This content was already uploaded as \"$title\". It was not uploaded again.';
+  }
+
+  @override
   String get pipelineStageExtracting => 'Extracting text from content...';
 
   @override
@@ -6981,6 +6999,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Create flip cards for spaced-repetition review';
+
+  @override
+  String get generateSlideDecksFromContent =>
+      'Generate slide deck from this content';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Creates a chapter-by-chapter slide deck from this material';
 
   @override
   String get aiProvider => 'AI Provider';

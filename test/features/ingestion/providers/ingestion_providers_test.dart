@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, InternetAddress;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -18,6 +18,11 @@ import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show slideDeckGeneratorProvider;
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show TaskModelConfig;
 import 'package:studyking/core/providers/app_providers.dart' show selectedModelProvider;
@@ -144,6 +149,38 @@ class _ModelCapturingLlmService extends LlmService {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
     return Result.success('transcribed');
+  }
+}
+
+/// SlideDeckGenerator fake recording invocations (#2741), injected via
+/// `slideDeckGeneratorProvider` to prove `contentPipelineProvider`
+/// forwards it into the pipeline.
+class _FakeSlideDeckGenerator extends SlideDeckGenerator {
+  int calls = 0;
+
+  _FakeSlideDeckGenerator()
+      : super(
+          llmService: LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'test-key',
+            ),
+          ),
+          modelId: 'test-model',
+          lessonRepository: LessonRepository(),
+        );
+
+  @override
+  Future<Result<List<Lesson>>> generateSlideDeck({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    SlideDeckStyle style = SlideDeckStyle.detailed,
+  }) async {
+    calls++;
+    return Result.success([]);
   }
 }
 
@@ -328,7 +365,10 @@ void main() {
 
       test('behavioral: fetches content through overridden HTTP client', () async {
         final fakeClient = _FakeHttpClient();
-        final fakeScraper = WebScraper(httpClient: fakeClient);
+        final fakeScraper = WebScraper(
+          httpClient: fakeClient,
+          hostResolver: (_) async => [InternetAddress('93.184.216.34')],
+        );
         final container = ProviderContainer(
           overrides: [
             webScraperProvider.overrideWithValue(fakeScraper),
@@ -344,7 +384,10 @@ void main() {
 
       test('error-state: handles HTTP 500 from overridden client', () async {
         final failingClient = _FailingHttpClient();
-        final fakeScraper = WebScraper(httpClient: failingClient);
+        final fakeScraper = WebScraper(
+          httpClient: failingClient,
+          hostResolver: (_) async => [InternetAddress('93.184.216.34')],
+        );
         final container = ProviderContainer(
           overrides: [
             webScraperProvider.overrideWithValue(fakeScraper),
@@ -696,6 +739,30 @@ void main() {
         expect(all.isSuccess, isTrue);
         expect(all.data, hasLength(1));
         expect(all.data!.first.title, 'Pipeline Source');
+      });
+
+      test(
+          'behavioral: pipeline receives the generator from '
+          'slideDeckGeneratorProvider (#2741)', () {
+        final fakeGenerator = _FakeSlideDeckGenerator();
+        final container = ProviderContainer(
+          overrides: [
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            slideDeckGeneratorProvider
+                .overrideWithValue(fakeGenerator),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final pipeline = container.read(contentPipelineProvider);
+        expect(pipeline.slideDeckGenerator, same(fakeGenerator));
       });
 
       test('error-state: pipeline handles LLM service failure gracefully', () async {
