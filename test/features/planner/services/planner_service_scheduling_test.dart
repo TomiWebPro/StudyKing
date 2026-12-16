@@ -114,6 +114,20 @@ void main() {
       );
       expect(result.isFailure, isTrue);
     });
+
+    test('returns Result.failure (not success(false)) when the initial session save fails and books nothing (#515)', () async {
+      sessionRepo.returnFailureOnSave = true;
+      final result = await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save session failure'));
+      expect((await sessionRepo.getAll()).data, isEmpty);
+      expect((await service.getScheduledLessons()).data, isEmpty);
+    });
   });
 
   group('daily cap gate (#814)', () {
@@ -541,7 +555,7 @@ void main() {
       expect(agentCalled, isFalse);
     });
 
-    test('reports failure when the lesson-ready save fails', () async {
+    test('still reports booked when the lesson-ready save fails after the session persisted (#515)', () async {
       final lesson = Lesson(
         id: 'lesson-1',
         subjectId: 'sub_physics',
@@ -567,13 +581,20 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      // #515: the session was persisted by the first save, so the booking
+      // must report success(true) even though the lesson-ready save failed;
+      // false would make callers restore/retry an already-booked lesson.
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
       final saved = (await sessionRepo2.getAll()).data!;
       expect(saved, hasLength(1));
       expect(saved.first.lessonIds, isEmpty);
+      final scheduled = (await svcWithAgent.getScheduledLessons()).data!;
+      expect(scheduled, hasLength(1));
+      expect(scheduled.first.topicId, 'topic-1');
     });
 
-    test('reports failure when the no-lesson state save fails', () async {
+    test('still reports booked when the no-lesson state save fails after the session persisted (#515)', () async {
       sessionRepo2.failSaveFromCall = 2;
       svcWithAgent = createPlannerService(
         repository: masteryRepo,
@@ -592,10 +613,14 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      final scheduled = (await svcWithAgent.getScheduledLessons()).data!;
+      expect(scheduled, hasLength(1));
+      expect(scheduled.first.topicId, 'topic-1');
     });
 
-    test('reports failure when the catch-path save fails after generation throws', () async {
+    test('still reports booked when the catch-path save fails after generation throws (#515)', () async {
       sessionRepo2.failSaveFromCall = 2;
       svcWithAgent = createPlannerService(
         repository: masteryRepo,
@@ -616,7 +641,11 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      final scheduled = (await svcWithAgent.getScheduledLessons()).data!;
+      expect(scheduled, hasLength(1));
+      expect(scheduled.first.topicId, 'topic-1');
     });
   });
 
@@ -780,6 +809,34 @@ void main() {
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
 
+      expect(executor.prepTasks, isEmpty);
+    });
+
+    test('still reports booked when the not-ready prep-state save fails on the IdleExecutor path (#515)', () async {
+      repo.failSaveFromCall = 2;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => buildLesson()),
+        idleExecutor: executor,
+      );
+
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      expect((await svc.getScheduledLessons()).data, hasLength(1));
+      // Enqueue stays gated on the prep-state save that just failed.
       expect(executor.prepTasks, isEmpty);
     });
 
