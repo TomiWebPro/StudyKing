@@ -588,6 +588,15 @@ class EngagementScheduler {
         return;
       }
       final nudges = nudgesResult.data ?? [];
+      // Persist high-severity revision nudges first (#1866): the shared
+      // daily cap is enforced in EngagementNudgeRepository.create, so
+      // ordering here decides which nudges win when the budget is short.
+      int severityRank(EngagementNudgeModel nudge) => switch (nudge.severity) {
+            'high' => 2,
+            'medium' => 1,
+            _ => 0,
+          };
+      nudges.sort((a, b) => severityRank(b).compareTo(severityRank(a)));
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {

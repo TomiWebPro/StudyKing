@@ -565,97 +565,136 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   }
 
   void _showSubjectFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSubjects),
-            trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _subjectFilter = '');
-            },
-          ),
-          ..._subjects.map((s) => ListTile(
-                title: Text(s.name),
-                trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  setState(() => _subjectFilter = s.id);
-                },
-              )),
-        ],
-      ),
-    );
-  }
-
-  void _showTypeFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setInnerState) => Column(
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: Text(l10n.allTypes),
-              trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
+              title: Text(l10n.allSubjects),
+              trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);
-                setState(() => _typeFilters = {});
+                setState(() => _subjectFilter = '');
               },
             ),
-            ...SourceType.values.map((t) => CheckboxListTile(
-                  title: Text(sourceTypeLabel(t, l10n)),
-                  value: _typeFilters.contains(t.name),
-                  onChanged: (val) {
-                    setInnerState(() {
-                      if (val == true) {
-                        setState(() => _typeFilters = {..._typeFilters, t.name});
-                      } else {
-                        setState(() => _typeFilters = {..._typeFilters}..remove(t.name));
-                      }
-                    });
-                  },
-                  controlAffinity: ListTileControlAffinity.platform,
-                )),
+            Flexible(
+              child: ListView(
+                children: [
+                  ..._subjects.map((s) => ListTile(
+                        title: Text(s.name),
+                        trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() => _subjectFilter = s.id);
+                        },
+                      )),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  void _showStatusFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
+  void _showTypeFilter(AppLocalizations l10n) {
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setInnerState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(l10n.allStatuses),
-              trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _statusFilters = {});
-              },
-            ),
-            ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
-                  title: Text(processingStatusLabel(s, l10n)),
-                  value: _statusFilters.contains(s.name),
-                  onChanged: (val) {
-                    setInnerState(() {
-                      if (val == true) {
-                        setState(() => _statusFilters = {..._statusFilters, s.name});
-                      } else {
-                        setState(() => _statusFilters = {..._statusFilters}..remove(s.name));
-                      }
-                    });
-                  },
-                  controlAffinity: ListTileControlAffinity.platform,
-                )),
-          ],
+        builder: (ctx, setInnerState) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(l10n.allTypes),
+                trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _typeFilters = {});
+                },
+              ),
+              Flexible(
+                child: ListView(
+                  children: [
+                    ...SourceType.values.map((t) => CheckboxListTile(
+                          title: Text(sourceTypeLabel(t, l10n)),
+                          value: _typeFilters.contains(t.name),
+                          onChanged: (val) {
+                            setInnerState(() {
+                              if (val == true) {
+                                setState(() => _typeFilters = {..._typeFilters, t.name});
+                              } else {
+                                setState(() => _typeFilters = {..._typeFilters}..remove(t.name));
+                              }
+                            });
+                          },
+                          controlAffinity: ListTileControlAffinity.platform,
+                        )),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showStatusFilter(AppLocalizations l10n) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInnerState) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(l10n.allStatuses),
+                trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _statusFilters = {});
+                },
+              ),
+              Flexible(
+                child: ListView(
+                  children: [
+                    ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
+                          title: Text(processingStatusLabel(s, l10n)),
+                          value: _statusFilters.contains(s.name),
+                          onChanged: (val) {
+                            setInnerState(() {
+                              if (val == true) {
+                                setState(() => _statusFilters = {..._statusFilters, s.name});
+                              } else {
+                                setState(() => _statusFilters = {..._statusFilters}..remove(s.name));
+                              }
+                            });
+                          },
+                          controlAffinity: ListTileControlAffinity.platform,
+                        )),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

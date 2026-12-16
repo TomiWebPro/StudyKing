@@ -690,6 +690,12 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    // Set once the primary session save lands (#1861): from that point the
+    // booking has happened, so no later secondary failure (lesson-state
+    // write, reminder arming, prep enqueue) may report the booking as
+    // failed — a pending action must never be revertible once its side
+    // effect landed, or a retry would book a second session.
+    String? savedSessionId;
     try {
       await sessionRepo.init();
       // Daily-cap gate (#814): never book workload that pushes the day's
@@ -725,6 +731,7 @@ class PlannerService {
       if (!result.isSuccess) {
         return Result.success(false);
       }
+      savedSessionId = session.id;
       var lessonStateSaved = true;
       Session finalSession = session;
       if (lessonAgentService != null && topicId.isNotEmpty) {
@@ -779,11 +786,38 @@ class PlannerService {
       }
 
       // Arm an OS-level one-shot reminder so the lesson notification
-      // fires even while the app is backgrounded or terminated.
-      await _armLessonReminder(finalSession);
+      // fires even while the app is backgrounded or terminated. A reminder
+      // failure is secondary: the session is already persisted, so it must
+      // not fail the booking (#1861).
+      try {
+        await _armLessonReminder(finalSession);
+      } catch (e) {
+        _logger.w(
+          'Failed to arm lesson reminder for booked session ${session.id}',
+          e,
+        );
+      }
 
-      return Result.success(lessonStateSaved);
+      if (!lessonStateSaved) {
+        _logger.w(
+          'Lesson-state write failed for booked session ${session.id}; '
+          'the booking itself was already persisted, so it is reported '
+          'as scheduled and must not be retried as a new booking',
+        );
+      }
+      return Result.success(true);
     } catch (e) {
+      if (savedSessionId != null) {
+        // The session was already saved before this secondary failure:
+        // reporting failure here would restore the pending action and a
+        // retry would book a duplicate session (#1861).
+        _logger.w(
+          'Secondary failure after session $savedSessionId was saved; '
+          'reporting the booking as scheduled instead of failing it',
+          e,
+        );
+        return Result.success(true);
+      }
       _logger.w('Failed to schedule lesson', e);
       return Result.failure(e.toString());
     }
@@ -1356,6 +1390,53 @@ class PlannerService {
       return Result.success(null);
     } catch (e) {
       _logger.w('adjustPace failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Sets the plan's daily question target to [newTargetQuestionsPerDay]
+  /// and persists it (#1864). Mirrors [adjustPace]'s load/copyWith/save
+  /// path for minutes, but touches only the question target so a
+  /// questions-only change (or the exact question half of a combined
+  /// change, applied after [adjustPace] has rescaled proportionally) is
+  /// actually written instead of merely reported.
+  Future<Result<void>> updateTargetQuestionsPerDay(
+    int newTargetQuestionsPerDay,
+  ) async {
+    try {
+      if (newTargetQuestionsPerDay <= 0) {
+        _logger.w(
+          'updateTargetQuestionsPerDay rejected non-positive target: '
+          '$newTargetQuestionsPerDay',
+        );
+        return Result.failure('newTargetQuestionsPerDay must be positive');
+      }
+      await planRepo.init();
+      final result = await planRepo.loadPlan(studentId);
+      final plan = result.data;
+      if (plan == null) {
+        _logger.w(
+          'updateTargetQuestionsPerDay found no plan for student '
+          '$studentId; nothing was written',
+        );
+        return Result.failure('No plan found for student $studentId');
+      }
+
+      final updatedPlan = plan.copyWith(
+        targetQuestionsPerDay: newTargetQuestionsPerDay,
+      );
+      final saveResult = await planRepo.savePlan(updatedPlan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'updateTargetQuestionsPerDay failed to save plan '
+          '${updatedPlan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('updateTargetQuestionsPerDay failed', e);
       return Result.failure(e.toString());
     }
   }
