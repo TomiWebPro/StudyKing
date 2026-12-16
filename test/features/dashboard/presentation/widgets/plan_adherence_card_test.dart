@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/absence_banner.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/plan_adherence_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -158,33 +159,40 @@ void main() {
       expect(find.text('35%'), findsOneWidget);
     });
 
-    testWidgets('shows days since last activity banner when >= 1 day', (tester) async {
+    // #1741: the welcome-back/absence message has one owner — the
+    // screen-level AbsenceBanner. The card must not render it again.
+    testWidgets('does not render welcome-back message', (tester) async {
       await tester.pumpWidget(_buildTestApp(
-        PlanAdherenceCard(
+        const PlanAdherenceCard(
           averageAdherence: 0.8,
           weeklyAdherence: 0.7,
-          daysSinceLastActivity: 3,
-        ),
-      ));
-      await tester.pumpAndSettle();
-
-      expect(find.byIcon(Icons.info_outline), findsOneWidget);
-      expect(find.textContaining('Welcome back!'), findsWidgets);
-    });
-
-    testWidgets('hides days since last activity banner when 0 days', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        PlanAdherenceCard(
-          averageAdherence: 0.8,
-          weeklyAdherence: 0.7,
-          daysSinceLastActivity: 0,
         ),
       ));
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.info_outline), findsNothing);
+      expect(find.textContaining('Welcome back!'), findsNothing);
       expect(find.text('Overall'), findsOneWidget);
       expect(find.text('This Week'), findsOneWidget);
+    });
+
+    testWidgets(
+        'dashboard composition shows welcome-back exactly once',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const Column(
+          children: [
+            AbsenceBanner(daysSinceLastActivity: 3),
+            PlanAdherenceCard(
+              averageAdherence: 0.8,
+              weeklyAdherence: 0.7,
+            ),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Welcome back!'), findsOneWidget);
     });
 
     testWidgets('shows overall and this week labels', (tester) async {
@@ -200,12 +208,11 @@ void main() {
       expect(find.text('This Week'), findsOneWidget);
     });
 
-    testWidgets('shows negative days since last activity gracefully', (tester) async {
+    testWidgets('renders adherence metrics without absence banner', (tester) async {
       await tester.pumpWidget(_buildTestApp(
-        PlanAdherenceCard(
+        const PlanAdherenceCard(
           averageAdherence: 0.8,
           weeklyAdherence: 0.7,
-          daysSinceLastActivity: -1,
         ),
       ));
       await tester.pumpAndSettle();

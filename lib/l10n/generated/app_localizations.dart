@@ -2786,6 +2786,12 @@ abstract class AppLocalizations {
   /// **'Session deleted'**
   String get sessionDeleted;
 
+  /// Snackbar shown when deleting a session whose timer is still running
+  ///
+  /// In en, this message translates to:
+  /// **'This session is still running. Stop the timer before deleting it.'**
+  String get sessionRunningCannotDelete;
+
   /// Undo action label
   ///
   /// In en, this message translates to:
@@ -4417,6 +4423,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'\nWould you like to reschedule any of these?'**
   String get mentorReschedulePrompt;
+
+  /// Clarification question when a planning request does not resolve to a specific scheduled lesson
+  ///
+  /// In en, this message translates to:
+  /// **'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:'**
+  String get mentorPlanningWhichLesson;
 
   /// Message showing recent session date
   ///
@@ -6973,6 +6985,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'I was unable to schedule the lesson. Please try again or check your planner.'**
   String get mentorScheduleFail;
+
+  /// Message when scheduling a lesson fails with an actionable reason from the planner
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t schedule the lesson: {reason}'**
+  String mentorScheduleFailWithReason(String reason);
+
+  /// Message when a lesson booking is refused because of the daily study cap
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t book the lesson: it would exceed your {cap}-minute daily study cap ({planned} minutes are already planned for that day). Try a shorter lesson or another day.'**
+  String mentorScheduleCapExceeded(int cap, int planned);
+
+  /// No description provided for @mentorSchedulePickTopic.
+  ///
+  /// In en, this message translates to:
+  /// **'Topic for this lesson'**
+  String get mentorSchedulePickTopic;
+
+  /// Message when a confirmed lesson's topic cannot be resolved to an existing topic
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t find a topic called \"{topic}\", so I haven\'t booked anything. Please pick one of your existing topics and try again.'**
+  String mentorScheduleTopicNotFound(String topic);
 
   /// Result message when a lesson is scheduled via tool
   ///
@@ -11037,6 +11073,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: duplicate upload with no known title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded. It was not uploaded again.'**
+  String get pipelineErrorDuplicate;
+
+  /// Content pipeline error: duplicate upload, naming the existing source title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
+  String pipelineErrorDuplicateTitle(String title);
+
   /// Content pipeline progress stage: extracting text
   ///
   /// In en, this message translates to:
@@ -11396,6 +11444,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Create flip cards for spaced-repetition review'**
   String get generateFlashcardsFromContentHint;
+
+  /// Upload option to generate a slide deck from the uploaded material
+  ///
+  /// In en, this message translates to:
+  /// **'Generate slide deck from this content'**
+  String get generateSlideDecksFromContent;
+
+  /// Hint for the upload slide-deck generation option
+  ///
+  /// In en, this message translates to:
+  /// **'Creates a chapter-by-chapter slide deck from this material'**
+  String get generateSlideDecksFromContentHint;
 
   /// Label for the AI provider picker on the API configuration screen
   ///

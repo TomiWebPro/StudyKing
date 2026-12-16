@@ -613,6 +613,55 @@ class ModifyPlanTool extends AgentTool {
       }
     }
 
+    if (newDailyQuestions != null && newDailyQuestions > 0) {
+      // Persist the question target for real (#1864): a questions-only
+      // request previously performed no write at all yet reported success,
+      // and adjustPace above only rescales questions proportionally to the
+      // minutes change. Applied after the minutes path so the requested
+      // value wins exactly, then verified by reloading the stored plan —
+      // success is reported only when the stored plan matches.
+      final result =
+          await _plannerService.updateTargetQuestionsPerDay(newDailyQuestions);
+      if (!result.isSuccess) {
+        _logger.w(
+          'modify_plan change_targets updateTargetQuestionsPerDay failed: '
+          '${result.error}',
+        );
+        return {
+          'success': false,
+          'message': l10n.toolModifyPlanError,
+          'error': result.error ?? l10n.toolModifyPlanError,
+          'planId': plan.planId,
+        };
+      }
+      final afterResult = await _plannerService.loadExistingPlan();
+      final after = afterResult.data;
+      if (afterResult.isFailure || after == null) {
+        return {
+          'success': false,
+          'message': afterResult.isFailure
+              ? l10n.toolModifyPlanError
+              : l10n.toolModifyPlanNoPlan,
+          'error': afterResult.error ?? l10n.toolModifyPlanNoPlan,
+          'planId': plan.planId,
+        };
+      }
+      plan = after;
+      if (plan.targetQuestionsPerDay != newDailyQuestions) {
+        final message =
+            'Daily question target was not persisted: active plan '
+            '"${plan.planId}" still targets '
+            '${plan.targetQuestionsPerDay} questions per day.';
+        _logger.w(message);
+        return {
+          'success': false,
+          'message': message,
+          'error': message,
+          'planId': plan.planId,
+        };
+      }
+    }
+
     return {
       'success': true,
       'planId': plan.planId,

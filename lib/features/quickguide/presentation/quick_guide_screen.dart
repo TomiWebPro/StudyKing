@@ -150,14 +150,18 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     try {
       final llm = _getLlmService();
       if (llm.config.apiKey.isEmpty) {
-        await _showNoApiKeyMessage(l10n);
+        await _showNoApiKeyMessage(l10n, tutorMessageId);
         if (mounted) {
-          final idx = _messages.length - 1;
-          setState(() {
-            _messages[idx] = _messages[idx].copyWith(isStreaming: false);
-          });
+          final idx = _indexOfMessage(tutorMessageId);
+          if (idx >= 0) {
+            setState(() {
+              _messages[idx] = _messages[idx].copyWith(isStreaming: false);
+              _isStreaming = false;
+            });
+          } else {
+            setState(() => _isStreaming = false);
+          }
         }
-        _isStreaming = false;
         return;
       }
 
@@ -178,15 +182,21 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         feature: 'tutor_quick_guide',
       )) {
         buffer.write(chunk);
-        if (mounted) {
-          final idx = _messages.length - 1;
-          setState(() {
-            _messages[idx] = _messages[idx].copyWith(
-              content: buffer.toString(),
-              isStreaming: true,
-            );
-          });
+        if (!mounted) break;
+        final idx = _indexOfMessage(tutorMessageId);
+        if (idx < 0) {
+          // The tutor placeholder is gone (e.g. the conversation was
+          // cleared): never write by last-index onto the welcome
+          // message, and never persist this stale streamed answer.
+          _logger.w('QuickGuide tutor message cleared during stream; dropping chunk');
+          break;
         }
+        setState(() {
+          _messages[idx] = _messages[idx].copyWith(
+            content: buffer.toString(),
+            isStreaming: true,
+          );
+        });
         _scrollToBottom();
       }
     } catch (e) {
@@ -194,18 +204,29 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       buffer.write(_fallbackResponse(text, l10n));
     }
 
+    var persisted = false;
     if (mounted) {
-      final idx = _messages.length - 1;
-      setState(() {
-        _messages[idx] = _messages[idx].copyWith(
-          content: buffer.toString(),
-          isStreaming: false,
-          tokenCount: buffer.length ~/ 4,
-        );
-        _isStreaming = false;
-      });
+      final idx = _indexOfMessage(tutorMessageId);
+      if (idx >= 0) {
+        setState(() {
+          _messages[idx] = _messages[idx].copyWith(
+            content: buffer.toString(),
+            isStreaming: false,
+            tokenCount: buffer.length ~/ 4,
+          );
+          _isStreaming = false;
+        });
+        persisted = true;
+      } else {
+        // Cleared mid-stream: do not resurrect the answer in the UI
+        // or prime the freshly cleared memory with it.
+        _logger.w('QuickGuide tutor message cleared during stream; not persisting streamed answer');
+        setState(() => _isStreaming = false);
+      }
     }
-    await _getMemory().addAssistantMessage(buffer.toString());
+    if (persisted) {
+      await _getMemory().addAssistantMessage(buffer.toString());
+    }
     _scrollToBottom();
   }
 
@@ -242,8 +263,15 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     return result.data;
   }
 
-  Future<void> _showNoApiKeyMessage(AppLocalizations l10n) async {
-    final idx = _messages.length - 1;
+  int _indexOfMessage(String id) =>
+      _messages.indexWhere((message) => message.id == id);
+
+  Future<void> _showNoApiKeyMessage(
+    AppLocalizations l10n,
+    String tutorMessageId,
+  ) async {
+    final idx = _indexOfMessage(tutorMessageId);
+    if (idx < 0) return;
     if (mounted) {
       setState(() {
         _messages[idx] = _messages[idx].copyWith(
@@ -289,6 +317,10 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   }
 
   void _clearConversation() {
+    // Defence in depth alongside the disabled button: clearing
+    // mid-stream would let the in-flight loop overwrite the welcome
+    // message and re-prime the just-cleared memory.
+    if (_isStreaming) return;
     setState(() {
       final l10n = AppLocalizations.of(context)!;
       _initializedLocaleName = l10n.localeName;
@@ -333,7 +365,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
               child: IconButton(
                 icon: const Icon(Icons.refresh),
                 tooltip: l10n.clearConversation,
-                onPressed: _clearConversation,
+                onPressed: _isStreaming ? null : _clearConversation,
               ),
             ),
           Semantics(

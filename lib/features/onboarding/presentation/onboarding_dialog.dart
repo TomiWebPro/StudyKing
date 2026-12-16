@@ -25,6 +25,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
   int _currentPage = 0;
   bool _apiKeyExpanded = false;
   bool _isSaving = false;
+  bool _completed = false;
 
   @override
   void dispose() {
@@ -34,28 +35,41 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
 
   OnboardingService get _service => widget.service ?? OnboardingService();
 
-  Future<void> _completeOnboarding() async {
-    if (_isSaving) return;
+  void _showCompletionError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          AppLocalizations.of(context)?.somethingWentWrong ??
+              'Something went wrong',
+        ),
+      ),
+    );
+  }
+
+  /// Returns true only when the completion/skip flag was persisted.
+  /// On failure the caller must stay on the dialog (no navigation).
+  Future<bool> _completeOnboarding() async {
+    if (_isSaving) return false;
     setState(() => _isSaving = true);
     final service = _service;
     try {
-      if (_dontShowAgain) {
-        await service.markDontShowAgain();
-      } else {
-        await service.markCompleted();
+      final result = _dontShowAgain
+          ? await service.markDontShowAgain()
+          : await service.markCompleted();
+      if (result.isFailure) {
+        _logger.w('Failed to complete onboarding: ${result.error}');
+        _showCompletionError();
+        return false;
       }
+      if (mounted) {
+        setState(() => _completed = true);
+      }
+      return true;
     } catch (e) {
       _logger.w('Failed to complete onboarding', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)?.somethingWentWrong ??
-                  'Something went wrong',
-            ),
-          ),
-        );
-      }
+      _showCompletionError();
+      return false;
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -70,7 +84,18 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     final reduceMotion = ref.watch(settingsProvider).reduceMotion;
     final pages = _buildPages(l10n, theme);
 
-    return Dialog(
+    // System back must not dismiss this (barrier-non-dismissible)
+    // dialog before a completion/skip flag is persisted; the
+    // explicit Skip/Get Started actions record it (#2276). This
+    // also covers the settings tour: it can only be left via an
+    // action that re-records the flags it reset, so onboarding is
+    // not re-shown on the next launch.
+    return PopScope(
+      canPop: _completed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+      },
+      child: Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: Padding(
@@ -130,8 +155,8 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                     onPressed: _isSaving
                         ? null
                         : () async {
-                            await _completeOnboarding();
-                            if (!context.mounted) return;
+                            final completed = await _completeOnboarding();
+                            if (!completed || !context.mounted) return;
                             // The dialog route is the top route here;
                             // replacing it (instead of pushing on top)
                             // keeps the dialog from lingering under
@@ -162,8 +187,9 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                           onPressed: _isSaving
                               ? null
                               : () async {
-                                  await _completeOnboarding();
-                                  if (!context.mounted) return;
+                                  final completed =
+                                      await _completeOnboarding();
+                                  if (!completed || !context.mounted) return;
                                   // The dialog route is the top route
                                   // here; replacing it (instead of
                                   // pushing on top) keeps the dialog
@@ -213,6 +239,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

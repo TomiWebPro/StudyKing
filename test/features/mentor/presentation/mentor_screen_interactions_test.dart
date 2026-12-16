@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
@@ -227,7 +229,7 @@ void main() {
 
   group('MentorScreen - Scheduling & Planning', () {
     testWidgets('sending schedule message shows schedule dialog', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
@@ -241,8 +243,29 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
     });
 
+    testWidgets('schedule dialog Confirm is disabled while the topic is '
+        'unresolved (#2836)', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraIntentResponse)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
+      }
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      final confirm = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Confirm'),
+      );
+      expect(confirm.onPressed, isNull,
+          reason: 'no resolved topic means no booking');
+    });
+
     testWidgets('schedule dialog cancel returns to chat', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
@@ -262,7 +285,12 @@ void main() {
     });
 
     testWidgets('schedule confirmation dialog confirm schedules lesson', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(
+        llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraResolvedIntentResponse),
+        topicRepository: FakeTopicListRepo([
+          Topic(id: 'topic-algebra', title: 'Algebra', subjectId: 'subject-1', description: '', syllabusText: ''),
+        ]),
+      ));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'schedule a lesson about algebra');
@@ -281,13 +309,15 @@ void main() {
         if (find.byType(AlertDialog).evaluate().isEmpty) break;
       }
       await tester.pump(const Duration(milliseconds: 500));
-      // dialog should be dismissed; a new mentor message (success or failure) should be present
+      // dialog should be dismissed; the booked lesson's success message is
+      // in the chat (the planner fake accepted the booking).
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(ChatBubble), findsWidgets);
+      expect(find.textContaining('Lesson on "Algebra"'), findsOneWidget);
     });
 
     testWidgets('sends message with schedule intent and dialog shows topic', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleCalculusIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'schedule a lesson about calculus');
@@ -303,7 +333,12 @@ void main() {
 
     testWidgets('240-minute proposal clamps the duration slider into range',
         (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(
+        llmService: FakeLlmService(planningIntentResponse: scheduleAlgebra240ResolvedIntentResponse),
+        topicRepository: FakeTopicListRepo([
+          Topic(id: 'topic-algebra', title: 'Algebra', subjectId: 'subject-1', description: '', syllabusText: ''),
+        ]),
+      ));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField),
@@ -339,7 +374,7 @@ void main() {
 
     testWidgets('off-grid 37-minute proposal snaps onto the 5-minute '
         'slider divisions', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebra37IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField),
@@ -364,7 +399,7 @@ void main() {
     });
 
     testWidgets('plan message triggers roadmap confirmation dialog', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: planCalculus30IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');
@@ -382,7 +417,7 @@ void main() {
     testWidgets('roadmap dialog confirm creates roadmap and shows success', (tester) async {
       final plannerNotifier = FakePlannerNotifier();
 
-      await tester.pumpWidget(buildMentorTestApp(plannerNotifier: plannerNotifier));
+      await tester.pumpWidget(buildMentorTestApp(plannerNotifier: plannerNotifier, llmService: FakeLlmService(planningIntentResponse: planCalculus30IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');
@@ -522,6 +557,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepoNoSubject()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -567,6 +603,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepoThrowing()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),

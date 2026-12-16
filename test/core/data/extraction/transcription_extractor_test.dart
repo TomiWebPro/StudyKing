@@ -721,6 +721,39 @@ void main() {
       });
     });
 
+    group('YouTube fetches with stalled HTTP responses', () {
+      test('stalled transcript/page GETs time out instead of hanging forever',
+          () async {
+        // Every GET stalls for 500ms; a 50ms HTTP timeout must cut each one
+        // short and converge to the explicit no-transcript error.
+        final mockClient = _MockHttpClient((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: mockClient,
+          httpTimeout: const Duration(milliseconds: 50),
+        );
+        addTearDown(extractor.dispose);
+
+        final stopwatch = Stopwatch()..start();
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+        stopwatch.stop();
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(result.errorMessage, isNotNull);
+        // Three bounded GETs at 50ms each — far under the 3x500ms stall.
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+      });
+    });
+
     group('transcribeVideo with raw content and LLM', () {
       test('transcribes raw content via LLM when length > 20', () async {
         final llm = _FakeLlmService(
@@ -972,6 +1005,90 @@ void main() {
         } finally {
           dir.deleteSync(recursive: true);
         }
+      });
+
+      test('preserves ASR error instead of masking it behind LLM fallback',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('asr_error_test_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        var chatCalls = 0;
+        final llm = _FakeLlmService(
+          onChat: () async {
+            chatCalls++;
+            return Result.success('llm fallback text');
+          },
+        );
+
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (_) async {
+              asrCalls++;
+              return const TranscriptionResult(
+                text: '',
+                extractionMethod: 'whisper_api_error',
+                errorMessage: 'Whisper API error: 429',
+              );
+            },
+          ),
+        );
+        addTearDown(extractor.dispose);
+
+        final result = await extractor.transcribeAudio(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+
+        // The ASR failure is returned verbatim: exactly one ASR call, and
+        // the LLM is never consulted to mask it as an empty result.
+        expect(result.text, '');
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'whisper_api_error');
+        expect(result.errorMessage, contains('429'));
+        expect(asrCalls, 1);
+        expect(chatCalls, 0);
+      });
+
+      test('transcribeFileWithLlm never touches the ASR engine', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_skip_test_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        final llm = _FakeLlmService(
+          onChat: () async => Result.success('direct llm text'),
+        );
+
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (_) async {
+              asrCalls++;
+              return const TranscriptionResult(
+                text: 'asr text',
+                extractionMethod: 'whisper_api',
+              );
+            },
+          ),
+        );
+        addTearDown(extractor.dispose);
+
+        final result = await extractor.transcribeFileWithLlm(file.path);
+
+        expect(result.text, 'direct llm text');
+        expect(result.extractionMethod, 'transcribed_llm');
+        expect(asrCalls, 0);
       });
 
       test('skips ASR engine when not available', () async {

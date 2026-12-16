@@ -86,7 +86,9 @@ class TestSystemMonitor extends SystemMonitorService {
 // ---------------------------------------------------------------------------
 
 /// Minimal fake meter that returns a fixed per-task-type map.
-class _FakeMeter implements LlmUsageMeter {
+/// Extends (not implements) [LlmUsageMeter] because the meter is now a
+/// [ChangeNotifier] (#992).
+class _FakeMeter extends LlmUsageMeter {
   final Map<String, int> _spend;
   _FakeMeter(this._spend);
 

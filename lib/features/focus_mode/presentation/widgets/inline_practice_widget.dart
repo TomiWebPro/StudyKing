@@ -62,6 +62,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isCorrect = false;
   bool _isLoading = true;
   bool _isComplete = false;
+  bool _isCompleting = false;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
@@ -91,17 +92,18 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           ? [widget.subjectId!]
           : null;
 
+      // Topic filtering happens inside the service, before its limit is
+      // applied (#2671) — filtering the returned sample here would keep
+      // only the arbitrary intersection with the truncated sample.
       final questionsResult = await focusPracticeService.getQuestionsForSessionType(
         sessionType: widget.sessionType,
         studentId: studentId,
         subjectIds: subjectIds,
+        topicId: widget.topicId != null && widget.topicId!.isNotEmpty ? widget.topicId : null,
         limit: widget.questionCount,
       );
       final questions = questionsResult.data ?? [];
       var selected = questions.toList();
-      if (widget.topicId != null && widget.topicId!.isNotEmpty) {
-        selected = selected.where((q) => q.topicId == widget.topicId).toList();
-      }
 
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
@@ -109,6 +111,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
+        }
+        if (widget.topicId != null && widget.topicId!.isNotEmpty) {
+          fallback = fallback.where((q) => q.topicId == widget.topicId).toList();
         }
         fallback.shuffle();
         selected = fallback.take(widget.questionCount).toList();
@@ -204,6 +209,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     setState(() => _isComplete = true);
   }
 
+  void _handleClose() {
+    // Synchronous latch, set before onComplete runs any async save in the
+    // parent: a second tap cannot invoke onComplete (and so cannot
+    // double-persist the focus session) (#2700).
+    if (_isCompleting) return;
+    _isCompleting = true;
+    if (mounted) setState(() {});
+    widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -260,7 +275,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               ],
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies),
+                onPressed: _isCompleting ? null : _handleClose,
                 child: Text(l10n.close),
               ),
             ],
