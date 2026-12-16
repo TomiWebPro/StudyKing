@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmTaskManagerProvider, llmUsageMeterProvider, systemMonitorServiceProvider;

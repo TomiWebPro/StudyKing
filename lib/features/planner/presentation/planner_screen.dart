@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';

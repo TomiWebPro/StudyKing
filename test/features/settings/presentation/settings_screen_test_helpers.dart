@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 // ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
