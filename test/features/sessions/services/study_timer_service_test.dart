@@ -630,12 +630,39 @@ void main() {
         service.removeOnTick(cb);
       });
 
-      test('addOnTick and removeOnTick are idempotent', () {
-        void cb(int elapsed) {}
-        service.addOnTick(cb);
-        service.addOnTick(cb);
-        service.removeOnTick(cb);
-        service.removeOnTick(cb);
+      test('addOnTick registers per call; removeOnTick removes one per call', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        final calls = <int>[];
+        void cb(int elapsed) => calls.add(elapsed);
+
+        fakeAsync((async) {
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+
+          // Like Flutter's ChangeNotifier.addListener, addOnTick does not
+          // dedupe: two registrations mean two notifications per tick.
+          svc.addOnTick(cb);
+          svc.addOnTick(cb);
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(calls.length, 2);
+
+          // Each removeOnTick drops exactly one registration.
+          svc.removeOnTick(cb);
+          calls.clear();
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(calls.length, 1);
+
+          svc.removeOnTick(cb);
+          calls.clear();
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(calls, isEmpty);
+
+          svc.dispose();
+        });
       });
     });
 
@@ -945,7 +972,8 @@ void main() {
 
       test('can be called multiple times', () async {
         await service.dispose();
-        await service.dispose();
+        final second = await service.dispose();
+        expect(second.isSuccess, isTrue);
       });
     });
 

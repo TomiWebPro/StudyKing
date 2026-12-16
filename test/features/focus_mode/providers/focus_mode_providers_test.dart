@@ -335,8 +335,9 @@ void main() {
 
       final service = container.read(studyTimerServiceProvider);
       final result = await service.startSession(plannedDurationMinutes: 25);
-      final saved = fakeRepo.sessions.where((s) => s.id == result.data!.id);
-      expect(saved.length, 0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save failed');
+      expect(fakeRepo.sessions, isEmpty);
     });
 
     test('dependency wiring: fake repo injected through override is used by service methods', () async {

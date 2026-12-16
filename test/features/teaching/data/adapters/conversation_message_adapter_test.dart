@@ -14,11 +14,6 @@ void main() {
       expect(ConversationMessageAdapter().typeId, 27);
     });
 
-    test('hashCode is consistent', () {
-      final adapter = ConversationMessageAdapter();
-      expect(adapter.hashCode, adapter.hashCode);
-    });
-
     test('write/read round-trip with all fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(ConversationMessageAdapter());
@@ -115,11 +110,6 @@ void main() {
   group('TutorSessionAdapter', () {
     test('typeId is 28', () {
       expect(TutorSessionAdapter().typeId, 28);
-    });
-
-    test('hashCode is consistent', () {
-      final adapter = TutorSessionAdapter();
-      expect(adapter.hashCode, adapter.hashCode);
     });
 
     test('write/read round-trip with all fields', () {

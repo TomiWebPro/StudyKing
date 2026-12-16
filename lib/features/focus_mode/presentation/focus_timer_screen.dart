@@ -1584,14 +1584,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             ),
             ),
             const SizedBox(height: 8),
-            Slider(
-              value: _selectedMinutes.toDouble(),
-              min: 1,
-              max: 180,
-              divisions: 179,
-              label: l10n.minutesValue(_selectedMinutes),
-              onChanged: (v) => setState(() => _selectedMinutes = v.round()),
-            ),
+            // Fine-grained duration control is tablet-only: on mobile the
+            // preset chips above cover the same choice without eating the
+            // setup view's vertical space (see #2498).
+            if (ResponsiveUtils.breakpointOf(context).isTablet)
+              Slider(
+                value: _selectedMinutes.toDouble(),
+                min: 1,
+                max: 180,
+                divisions: 179,
+                label: l10n.minutesValue(_selectedMinutes),
+                onChanged: (v) => setState(() => _selectedMinutes = v.round()),
+              ),
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,

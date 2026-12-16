@@ -847,7 +847,14 @@ void main() {
       });
 
       test('delete on missing key does not throw', () async {
-        await repo.delete('nonexistent');
+        final existing = createSession(id: 'keep', startTime: clock.now());
+        await repo.save('keep', existing);
+
+        final result = await repo.delete('nonexistent');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('nonexistent')).data, isNull);
+        expect((await repo.get('keep')).data?.id, 'keep');
       });
 
       test('getAll on empty returns empty list', () async {

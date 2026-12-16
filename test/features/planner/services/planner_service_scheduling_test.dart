@@ -1129,7 +1129,10 @@ void main() {
     });
 
     test('completes when no missed lessons', () async {
-      await service.dismissAllMissed();
+      final result = await service.dismissAllMissed();
+      expect(result.isSuccess, isTrue);
+      // Nothing was scheduled, so nothing was cancelled or written.
+      expect((await sessionRepo.getAll()).data, isEmpty);
     });
 
     test('returns failure when a save returns Result.failure', () async {

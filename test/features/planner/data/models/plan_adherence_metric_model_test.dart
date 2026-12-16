@@ -201,14 +201,28 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
+      test('equal values share hashCode and a differing field changes it', () {
         final a = PlanAdherenceMetric(
           date: date, studentId: studentId,
           plannedQuestions: 10, actualQuestions: 8,
           plannedMinutes: 30, actualMinutes: 25,
           adherenceScore: 0.8,
         );
-        expect(a.hashCode, a.hashCode);
+        final b = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+        );
+        final c = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.9,
+        );
+        expect(a, equals(b));
+        expect(a.hashCode, equals(b.hashCode));
+        expect(a.hashCode, isNot(equals(c.hashCode)));
       });
 
       test('equal metadata contents across distinct maps are equal', () {

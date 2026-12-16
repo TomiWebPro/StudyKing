@@ -110,9 +110,15 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
+      // StudentAvailabilityModel extends HiveObject and keeps identity
+      // equality: equal-valued instances must stay distinct, so their
+      // hashCodes must differ. A field-ignoring == or a constant hashCode
+      // would break this.
+      test('distinct instances are not equal and hash differently', () {
         final a = StudentAvailabilityModel(studentId: studentId);
-        expect(a.hashCode, a.hashCode);
+        final b = StudentAvailabilityModel(studentId: studentId);
+        expect(a == b, isFalse);
+        expect(a.hashCode, isNot(b.hashCode));
       });
     });
 

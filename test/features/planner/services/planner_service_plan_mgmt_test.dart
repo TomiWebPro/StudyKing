@@ -1158,7 +1158,11 @@ void main() {
 
   group('redistributeWorkload', () {
     test('completes without error', () async {
-      await service.planService.redistributeMissedWorkloadForStudent(service.studentId, 30);
+      final result = await service.planService
+          .redistributeMissedWorkloadForStudent(service.studentId, 30);
+      expect(result.isSuccess, isTrue);
+      // No plan exists, so the call must not have created one.
+      expect((await planRepo.loadPlan(service.studentId)).data, isNull);
     });
   });
 

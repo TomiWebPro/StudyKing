@@ -185,11 +185,17 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
+      // PlanAdherenceModel extends HiveObject and keeps identity equality:
+      // equal-valued instances must stay distinct and hash differently.
+      test('distinct instances are not equal and hash differently', () {
         final a = PlanAdherenceModel(
           id: id, studentId: studentId, date: date,
         );
-        expect(a.hashCode, a.hashCode);
+        final b = PlanAdherenceModel(
+          id: id, studentId: studentId, date: date,
+        );
+        expect(a == b, isFalse);
+        expect(a.hashCode, isNot(b.hashCode));
       });
     });
   });
