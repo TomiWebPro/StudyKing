@@ -636,6 +636,39 @@ void main() {
       expect(result.errorMessage, isNotNull);
     });
 
+    test('returns error for pdf URL instead of persisting it as text (#496)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/notes.pdf',
+        sourceType: SourceType.pdf,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'web_no_content');
+      expect(result.errorMessage, isNotNull);
+    });
+
+    test('returns error for document URL instead of persisting it (#496)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/notes.docx',
+        sourceType: SourceType.document,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'web_no_content');
+    });
+
     test('returns error for YouTube video URL', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(text: '', extractionMethod: 'x'),

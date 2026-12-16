@@ -146,6 +146,29 @@ class ContentPipeline {
     return sha256.convert(bytes).toString();
   }
 
+  /// Loads the stored row for [id] so reprocessing can preserve its
+  /// metadata (#481). Returns null (logged) when the row cannot be loaded;
+  /// the caller then falls back to the parameters it was given.
+  Future<Source?> _findSourceById(String id) async {
+    try {
+      final allResult = await _sourceRepository.getAll();
+      if (allResult.isFailure) {
+        _logger.w(
+          'Failed to load existing source $id for reprocess preservation',
+          allResult.error,
+        );
+        return null;
+      }
+      for (final s in allResult.data ?? const <Source>[]) {
+        if (s.id == id) return s;
+      }
+      _logger.w('Existing source $id not found for reprocess preservation');
+    } catch (e) {
+      _logger.w('Failed to load existing source $id', e);
+    }
+    return null;
+  }
+
   Future<Source?> _findDuplicateByHash(String hash) async {
     try {
       final allResult = await _sourceRepository.getAll();
@@ -232,21 +255,47 @@ class ContentPipeline {
           );
         }
       }
-      source = Source(
-        id: sourceId,
-        title: title,
-        type: type,
-        content: content,
-        subjectId: subjectId,
-        topicId: topicId,
-        syllabusId: syllabusId,
-        sourceUrl: sourceUrl,
-        studentId: studentId,
-        language: language,
-        processingStatus: ProcessingStatus.pending.name,
-        createdAt: DateTime.now(),
-        contentHash: contentHash,
-      );
+      // Reprocessing an existing source (#481): start from the stored row
+      // via copyWith instead of building a fresh default Source, so the
+      // topic/syllabus link, createdAt, topicConfidence, contentHash and
+      // generated-id bookkeeping survive stages that are skipped or fail
+      // to match. Downstream stages still overwrite topic, questions and
+      // flashcards when they actually produce replacements.
+      final existing =
+          existingSourceId != null ? await _findSourceById(sourceId) : null;
+      source = existing != null
+          ? existing.copyWith(
+              title: title,
+              type: type,
+              content: content,
+              subjectId:
+                  subjectId.isNotEmpty ? subjectId : existing.subjectId,
+              topicId: topicId.isNotEmpty ? topicId : existing.topicId,
+              syllabusId:
+                  syllabusId.isNotEmpty ? syllabusId : existing.syllabusId,
+              sourceUrl:
+                  sourceUrl.isNotEmpty ? sourceUrl : existing.sourceUrl,
+              studentId:
+                  studentId.isNotEmpty ? studentId : existing.studentId,
+              language: language.isNotEmpty ? language : existing.language,
+              processingStatus: ProcessingStatus.pending.name,
+              errorMessage: '',
+            )
+          : Source(
+              id: sourceId,
+              title: title,
+              type: type,
+              content: content,
+              subjectId: subjectId,
+              topicId: topicId,
+              syllabusId: syllabusId,
+              sourceUrl: sourceUrl,
+              studentId: studentId,
+              language: language,
+              processingStatus: ProcessingStatus.pending.name,
+              createdAt: DateTime.now(),
+              contentHash: contentHash,
+            );
       final persistResult = existingSourceId != null
           ? await _sourceRepository.save(sourceId, source)
           : await _sourceRepository.create(source);
@@ -337,7 +386,11 @@ class ContentPipeline {
         extractedText: extractionResult.text,
         extractionMethod: extractionResult.extractionMethod,
         chunks: _chunksToJson(chunks),
-        figuresJson: extractionResult.figuresToJson(),
+        // Reprocessing runs on already-extracted text, which carries no
+        // figures; keep the stored figures instead of dropping them (#481).
+        figuresJson: extractionResult.figures.isNotEmpty
+            ? extractionResult.figuresToJson()
+            : updated.figuresJson,
         extractionMeta: jsonEncode(extractionResult.toMetaJson()),
       );
       final extractionSave = await _saveSource(updated);
@@ -767,6 +820,8 @@ class ContentPipeline {
       summarizationModelId: summarizationModelId,
       generationModelId: generationModelId,
       subjectId: source.subjectId,
+      topicId: source.topicId,
+      syllabusId: source.syllabusId,
       sourceUrl: source.sourceUrl,
       language: source.language,
       possibleTopics: possibleTopics,

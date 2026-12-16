@@ -945,34 +945,134 @@ void main() {
     });
 
     group('URL mode upload', () {
-      testWidgets('uploads URL content through pipeline',
+      // #495/#496: a URL submit must ingest the scraped page text as a
+      // webPage source with the URL kept as sourceUrl — never the bare URL
+      // (and never a file type inferred from the URL path).
+      testWidgets('uploads scraped URL text, not the bare URL (#495)',
           (tester) async {
         final pipeline = _FakeContentPipeline();
 
         await tester.pumpWidget(_buildWidget(pipeline: pipeline));
         await tester.pump();
 
-        // Switch to URL mode
         await tester.tap(find.text('URL / Link'));
         await tester.pump();
 
-        // Enter title and URL
         await tester.enterText(find.byType(TextField).first, 'Web Notes');
         await tester.pump();
 
         await enterTextInLastField(tester, 'https://example.com/article');
         await tester.pump();
 
-        // Submit via Upload & Analyze
-        final uploadButton = find.widgetWithText(FilledButton, 'Upload & Analyze');
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
         await tester.ensureVisible(uploadButton);
         await tester.pump();
         await tester.tap(uploadButton);
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastTitle, 'Web Notes');
-        expect(pipeline.lastContent, 'https://example.com/article');
+        expect(pipeline.lastContent,
+            'Fetched content for https://example.com/article');
+        expect(pipeline.lastSourceUrl, 'https://example.com/article');
+        expect(pipeline.lastSourceType, SourceType.webPage);
+      });
+
+      testWidgets(
+          'submits text from Fetch & Scrape while staying in URL mode (#495)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        pipeline.fetchAndScrapeContent = 'Scraped page text about cells';
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/article');
+        await tester.pump();
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('URL content fetched successfully'), findsOneWidget);
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastContent, 'Scraped page text about cells');
+        expect(pipeline.lastSourceUrl, 'https://example.com/article');
+        expect(pipeline.lastSourceType, SourceType.webPage);
+      });
+
+      testWidgets('pdf URL is a webPage, never a pdf source (#496)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(
+            tester, 'https://example.com/notes.pdf');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.webPage);
+        expect(pipeline.lastSourceType, isNot(SourceType.pdf));
+        expect(pipeline.lastContent,
+            'Fetched content for https://example.com/notes.pdf');
+        expect(pipeline.lastContent,
+            isNot('https://example.com/notes.pdf'));
+        expect(pipeline.lastSourceUrl, 'https://example.com/notes.pdf');
+      });
+
+      testWidgets('failed scrape on submit rejects the bare URL (#495/#496)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        pipeline.fetchAndScrapeReturnsSuccess = false;
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/article');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isFalse);
+        expect(find.textContaining('Failed to fetch URL: Server error'),
+            findsOneWidget);
       });
     });
 
