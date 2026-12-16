@@ -143,6 +143,7 @@ class FakeTranscriptionExtractor extends TranscriptionExtractor {
   Future<TranscriptionResult> transcribeAudio({
     required String rawContent,
     required String? sourceUrl,
+    bool skipAsrEngine = false,
   }) async =>
       const TranscriptionResult(text: '', extractionMethod: 'fake');
 }

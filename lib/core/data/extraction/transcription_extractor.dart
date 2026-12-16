@@ -71,11 +71,15 @@ class TranscriptionExtractor {
   Future<TranscriptionResult> transcribeAudio({
     required String rawContent,
     required String? sourceUrl,
+    bool skipAsrEngine = false,
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
     if (effectiveUrl.startsWith('file://')) {
-      return _transcribeFile(effectiveUrl.substring(7));
+      return _transcribeFile(
+        effectiveUrl.substring(7),
+        skipAsrEngine: skipAsrEngine,
+      );
     }
 
     if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
@@ -120,7 +124,10 @@ class TranscriptionExtractor {
     );
   }
 
-  Future<TranscriptionResult> _transcribeFile(String filePath) async {
+  Future<TranscriptionResult> _transcribeFile(
+    String filePath, {
+    bool skipAsrEngine = false,
+  }) async {
     if (kIsWeb) {
       return const TranscriptionResult(
         text: '',
@@ -128,7 +135,14 @@ class TranscriptionExtractor {
       );
     }
     try {
-      if (_asrEngine != null && _asrEngine.isAvailable) {
+      if (skipAsrEngine) {
+        // The caller (TranscriptionPipeline) already sent this exact file
+        // to the shared ASR engine and got an empty transcript; re-sending
+        // it here would duplicate the upload/latency/API cost (#823).
+        _logger.d(
+          'Skipping ASR for $filePath: caller already tried ASR',
+        );
+      } else if (_asrEngine != null && _asrEngine.isAvailable) {
         final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
         if (asrResult.text.isNotEmpty) {
           return asrResult;
