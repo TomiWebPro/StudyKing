@@ -44,6 +44,9 @@ import 'core/services/plan_adherence_orchestrator.dart';
 import 'core/data/repositories/engagement_nudge_repository.dart';
 import 'core/data/repositories/plan_adherence_repository.dart';
 import 'features/planner/services/planner_service.dart';
+import 'features/planner/providers/planner_providers.dart'
+    show plannerServiceProvider;
+import 'features/teaching/data/models/tutor_session_model.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
@@ -1039,15 +1042,18 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService.shared
-          .getDaysSinceLastActivity();
+      final daysSinceLastActivity =
+          ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
       if (l10n == null) return;
 
-      final studentId = StudentIdService.shared.getStudentId().data ?? '';
-      final plannerService = PlannerService();
+      final studentId = _resolveStudentId();
+      // The provider-built service carries the app's locale, clock and
+      // repository wiring; a bare `PlannerService()` would silently drop
+      // them (#2649).
+      final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
       final plan = planResult.data;
       if (plan == null) return;
@@ -1072,10 +1078,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (needsExtension == true && mounted) {
-        await plannerService.planService.extendPlan(
+        // extendPlan reports "no daily plans" / failed save as a failure
+        // Result; discarding it made a failed catch-up look successful
+        // (#2649).
+        final extendResult = await plannerService.planService.extendPlan(
           studentId,
           daysSinceLastActivity,
         );
+        if (extendResult.isFailure) {
+          _mainLogger.w('Failed to extend plan: ${extendResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.failedToExtendPlan)),
+            );
+          }
+        }
       }
     } catch (e) {
       _mainLogger.w('Plan auto-extension check failed: $e');
@@ -1116,24 +1133,63 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (action == 'discard' && mounted) {
-        final cancelled = session.copyWith(
-          status: SessionStatus.cancelled,
-          endTime: DateTime.now(),
-        );
-        await db.tutorSessionRepository.saveSession(cancelled);
+        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
     }
   }
 
+  /// Persists the discard of an orphaned session and keeps the dialog state
+  /// honest: a failed write is surfaced with a retry instead of silently
+  /// coming back as the same "Incomplete Lesson Found" dialog on the next
+  /// launch (#2650).
+  Future<void> _cancelOrphanedSession(
+    TutorSessionRepository repository,
+    TutorSession session,
+    AppLocalizations l10n,
+  ) async {
+    final cancelled = session.copyWith(
+      status: SessionStatus.cancelled,
+      endTime: DateTime.now(),
+    );
+    final saveResult = await repository.saveSession(cancelled);
+    if (saveResult.isSuccess) return;
+    _mainLogger.w(
+      'Failed to persist orphaned session cancel: ${saveResult.error}',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(saveResult.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => _cancelOrphanedSession(repository, session, l10n),
+        ),
+      ),
+    );
+  }
+
+  /// The student id for this shell: the [MainScreen.fixedStudentId] test
+  /// seam wins, otherwise the shared service through its provider. A
+  /// failed read is logged and yields '' instead of being swallowed as a
+  /// silent empty id (#2647).
+  String _resolveStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    if (result.isFailure) {
+      _mainLogger.w('Failed to read student id: ${result.error}');
+      return '';
+    }
+    return result.data ?? '';
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(
-          studentId: StudentIdService.shared.getStudentId().data ?? '',
-        ),
+        rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(
@@ -1163,10 +1219,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    final reduceMotion =
-        ref.watch(settingsProvider).reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
-
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
     // of staying up until manually dismissed.
@@ -1177,27 +1229,35 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
-    // Per-tab error boundary (#856): a build error inside a tab shows the
-    // retryable fallback in the tab body while the shell navigation keeps
-    // working. KeyedSubtree keeps the boundary per-tab (fresh on switch).
-    final bodyContent = reduceMotion
-        ? KeyedSubtree(
-            key: ValueKey(_selectedIndex),
-            child: ErrorBoundary(
-              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
-            ),
-          )
-        : AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeIn,
-            switchOutCurve: Curves.easeOut,
-            child: KeyedSubtree(
-              key: ValueKey(_selectedIndex),
-              child: ErrorBoundary(
-                child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+    // Keep every tab's Navigator mounted (#2635): replacing the child (the
+    // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
+    // after the switch animation, so a route pushed in tab A was lost once
+    // the user visited tab B and came back. Offstage hides without
+    // unmounting, TickerMode parks animation work in hidden tabs, and
+    // ExcludeFocus keeps hidden tabs out of the focus tree (the same
+    // semantics IndexedStack applies). This trades the 200 ms switch
+    // animation for stack preservation.
+    final bodyContent = Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < _tabNavigators.length; i++)
+          Offstage(
+            offstage: i != _selectedIndex,
+            child: TickerMode(
+              enabled: i == _selectedIndex,
+              child: ExcludeFocus(
+                excluding: i != _selectedIndex,
+                // Per-tab error boundary (#856): a build error inside a tab
+                // shows the retryable fallback in the tab body while the
+                // shell navigation keeps working.
+                child: ErrorBoundary(
+                  child: RepaintBoundary(child: _tabNavigators[i]),
+                ),
               ),
             ),
-          );
+          ),
+      ],
+    );
 
     return StudyKingShell(
       selectedIndex: _selectedIndex,
