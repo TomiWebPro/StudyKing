@@ -23,6 +23,7 @@ class BulkUploadFile {
   final String subjectId;
   final bool generateQuestions;
   final bool generateLessons;
+  final bool generateSlideDecks;
   final bool generateFlashcards;
   final bool fullPipeline;
 
@@ -34,6 +35,7 @@ class BulkUploadFile {
     this.subjectId = '',
     this.generateQuestions = false,
     this.generateLessons = false,
+    this.generateSlideDecks = false,
     this.generateFlashcards = false,
     this.fullPipeline = true,
   });
@@ -75,6 +77,7 @@ class BulkIngestionJob {
   final String subjectId;
   final bool generateQuestions;
   final bool generateLessons;
+  final bool generateSlideDecks;
   final bool generateFlashcards;
   final bool fullPipeline;
   final String studentId;
@@ -118,6 +121,7 @@ class BulkIngestionJob {
     this.subjectId = '',
     this.generateQuestions = false,
     this.generateLessons = false,
+    this.generateSlideDecks = false,
     this.generateFlashcards = false,
     this.fullPipeline = true,
     this.possibleTopics = const [],
@@ -138,6 +142,7 @@ class BulkIngestionJob {
         'subjectId': subjectId,
         'generateQuestions': generateQuestions,
         'generateLessons': generateLessons,
+        'generateSlideDecks': generateSlideDecks,
         'generateFlashcards': generateFlashcards,
         'fullPipeline': fullPipeline,
         'studentId': studentId,
@@ -170,6 +175,8 @@ class BulkIngestionJob {
       subjectId: json['subjectId'] as String? ?? '',
       generateQuestions: json['generateQuestions'] as bool? ?? false,
       generateLessons: json['generateLessons'] as bool? ?? false,
+      // Jobs persisted before #2741 have no slide-deck flag; default off.
+      generateSlideDecks: json['generateSlideDecks'] as bool? ?? false,
       generateFlashcards: json['generateFlashcards'] as bool? ?? false,
       fullPipeline: json['fullPipeline'] as bool? ?? true,
       possibleTopics: (json['possibleTopics'] as List<dynamic>?)
@@ -422,6 +429,7 @@ class BulkIngestionService extends ChangeNotifier {
         subjectId: file.subjectId,
         generateQuestions: file.generateQuestions,
         generateLessons: file.generateLessons,
+        generateSlideDecks: file.generateSlideDecks,
         generateFlashcards: file.generateFlashcards,
         fullPipeline: file.fullPipeline,
         studentId: studentId,
@@ -489,6 +497,7 @@ class BulkIngestionService extends ChangeNotifier {
           possibleTopics: job.possibleTopics,
           generateQuestions: job.generateQuestions,
           generateLessons: job.generateLessons,
+          generateSlideDecks: job.generateSlideDecks,
           generateFlashcards: job.generateFlashcards,
           onProgress: (status, description) {
             if (job.isCancelled) return;

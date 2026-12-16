@@ -6997,6 +6997,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Create flip cards for spaced-repetition review';
 
   @override
+  String get generateSlideDecksFromContent =>
+      'Generate slide deck from this content';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Creates a chapter-by-chapter slide deck from this material';
+
+  @override
   String get aiProvider => 'AI Provider';
 
   @override

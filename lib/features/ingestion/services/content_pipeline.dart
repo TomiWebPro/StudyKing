@@ -34,6 +34,11 @@ class ContentPipeline {
   final SourceRepository _sourceRepository;
 
   SourceRepository get sourceRepository => _sourceRepository;
+
+  /// The slide-deck generator wired into this pipeline (#2741), exposed
+  /// for provider-wiring tests; `null` only when a caller constructs the
+  /// pipeline without one (the stage then records a skip marker).
+  SlideDeckGenerator? get slideDeckGenerator => _slideDeckGenerator;
   final TopicRepository _topicRepository;
   final QuestionRepository _questionRepository;
   final LessonAgentService? _lessonAgentService;

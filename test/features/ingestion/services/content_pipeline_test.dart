@@ -2926,6 +2926,58 @@ void main() {
           isNot(contains('Flashcard generation failed')));
     });
 
+    test('successful slide-deck generation leaves no failure marker '
+        '(#2741)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final slideDeckGenerator = FakeSlideDeckGenerator(
+        Result.success([
+          Lesson(
+            id: 'deck-1',
+            subjectId: 'sub-1',
+            title: 'Biology Deck',
+            topicId: 'topic-1',
+            blocks: [],
+            createdAt: DateTime(2024, 1, 1),
+          ),
+        ]),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        slideDeckGenerator: slideDeckGenerator,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateSlideDecks: true,
+      );
+
+      expect(slideDeckGenerator.calls, 1);
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta.containsKey('slideDeckGenerationFailed'), isFalse);
+      expect(meta.containsKey('slideDeckGenerationSkipped'), isFalse);
+      expect(stored.errorMessage,
+          isNot(contains('Slide deck generation')));
+    });
+
     test('requested stages with empty topicId are skipped loudly, not '
         'silently completed (#1849)', () async {
       final sourceRepo = FakeSourceRepository();

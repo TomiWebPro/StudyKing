@@ -7074,6 +7074,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Cree tarjetas de repaso espaciado';
 
   @override
+  String get generateSlideDecksFromContent =>
+      'Generar presentación de diapositivas desde este contenido';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Crea una presentación de diapositivas capítulo por capítulo desde este material';
+
+  @override
   String get aiProvider => 'Proveedor de IA';
 
   @override

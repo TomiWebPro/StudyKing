@@ -103,6 +103,7 @@ class _FakeContentPipeline extends ContentPipeline {
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
+  bool? lastGenerateSlideDecks;
   bool fetchAndScrapeReturnsSuccess = true;
   String? fetchAndScrapeContent;
   bool processUploadShouldThrow = false;
@@ -167,6 +168,7 @@ class _FakeContentPipeline extends ContentPipeline {
     }
     processUploadCalled = true;
     processFullPipelineCalled = true;
+    lastGenerateSlideDecks = generateSlideDecks;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -900,6 +902,37 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('TimeoutException'), findsNothing);
+      });
+
+      // #2741: the slide-deck toggle must reach processFullPipeline.
+      testWidgets('slide-deck toggle forwards generateSlideDecks',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final slideDeckToggle =
+            find.text('Generate slide deck from this content');
+        expect(slideDeckToggle, findsOneWidget);
+        await tester.ensureVisible(slideDeckToggle);
+        await tester.pump();
+        await tester.tap(slideDeckToggle);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processFullPipelineCalled, isTrue);
+        expect(pipeline.lastGenerateSlideDecks, isTrue);
       });
 
       testWidgets('shows uploading state with spinner', (tester) async {
