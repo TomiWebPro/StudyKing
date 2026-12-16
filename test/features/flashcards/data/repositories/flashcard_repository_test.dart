@@ -106,6 +106,15 @@ void main() {
       expect(result.data!.first.id, 'fc1');
     });
 
+    test('getDueForReview without asOf defaults to now', () async {
+      await repo.create(_card(id: 'fc1'));
+      await repo.create(_card(id: 'fc2').copyWith(nextReview: DateTime(2099, 1, 1)));
+      final result = await repo.getDueForReview();
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.length, 1);
+      expect(result.data!.first.id, 'fc1');
+    });
+
     test('getDueCount counts due cards for a subject', () async {
       await repo.create(_card(id: 'fc1', subjectId: 'sub1'));
       await repo.create(_card(id: 'fc2', subjectId: 'sub1').copyWith(nextReview: DateTime(2099, 1, 1)));

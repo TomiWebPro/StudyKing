@@ -32,7 +32,9 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   final Map<String, Flashcard> _storage = {};
   final List<String> deletedIds = [];
   bool failAllSaves = false;
+  bool failDeletes = false;
   int? failAtIndex;
+  int? throwAtIndex;
   int _saveCount = 0;
 
   @override
@@ -54,6 +56,10 @@ class _FakeFlashcardRepository extends FlashcardRepository {
 
   @override
   Future<Result<void>> create(Flashcard flashcard) async {
+    if (throwAtIndex != null && _saveCount == throwAtIndex) {
+      _saveCount++;
+      throw Exception('create exploded');
+    }
     if (failAllSaves ||
         (failAtIndex != null && _saveCount == failAtIndex)) {
       _saveCount++;
@@ -67,6 +73,7 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   @override
   Future<Result<void>> delete(String key) async {
     deletedIds.add(key);
+    if (failDeletes) return Result.failure('delete failed');
     _storage.remove(key);
     return Result.success(null);
   }
@@ -337,6 +344,74 @@ void main() {
       final afterRetry = await repo.getAll();
       expect(afterRetry.data?.length, 3,
           reason: 'retry saves the deck exactly once, with no orphan');
+    });
+
+    test('rolls back saved cards when a later save throws', () async {
+      final flashcardsJson = '''[
+        {"front": "Q1", "back": "A1", "tags": []},
+        {"front": "Q2", "back": "A2", "tags": []},
+        {"front": "Q3", "back": "A3", "tags": []}
+      ]''';
+
+      repo.throwAtIndex = 1; // second create throws instead of returning
+      final llm = _FakeLlmService(responseJson: flashcardsJson);
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isFailure, isTrue,
+          reason: 'a throwing save must fail the whole result');
+      expect(result.error, contains('create exploded'));
+      final persisted = await repo.getAll();
+      expect(persisted.data, isEmpty,
+          reason: 'the card saved before the throw must be rolled back '
+              'on the catch path, not left as an orphan');
+      expect(repo.deletedIds, hasLength(1),
+          reason: 'catch-path rollback must delete the already-saved card');
+    });
+
+    test('logs a failed rollback delete without masking the original error',
+        () async {
+      final flashcardsJson = '''[
+        {"front": "Q1", "back": "A1", "tags": []},
+        {"front": "Q2", "back": "A2", "tags": []}
+      ]''';
+
+      repo.failAtIndex = 1; // second save fails
+      repo.failDeletes = true; // rollback delete also fails
+      final llm = _FakeLlmService(responseJson: flashcardsJson);
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Hive write failed'),
+          reason: 'the original save failure must surface, not the '
+              'rollback delete failure');
+      expect(repo.deletedIds, hasLength(1),
+          reason: 'rollback must attempt to delete the already-saved card');
+      final persisted = await repo.getAll();
+      expect(persisted.data?.length, 1,
+          reason: 'a failed rollback delete leaves the saved card behind '
+              '(logged, but the original error still wins)');
     });
   });
 }
