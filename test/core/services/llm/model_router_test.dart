@@ -336,5 +336,102 @@ void main() {
     test('returns null for unrecognized features', () {
       expect(LlmTaskType.fromFeature('weather_lookup'), isNull);
     });
+
+    test('does not classify by substring: keyword-carrying ids return null', () {
+      // #1968: routing must not branch on feature.contains(...). Ids that
+      // merely *contain* a registered keyword are unknown, not a guess —
+      // the documented fallback is null (the 'unknown' usage bucket).
+      expect(LlmTaskType.fromFeature('microphone_transcription_notes'), isNull);
+      expect(LlmTaskType.fromFeature('my_teaching_notes'), isNull);
+      expect(LlmTaskType.fromFeature('mentor_micro_ocr'), isNull);
+      expect(LlmTaskType.fromFeature('not_question_generation_at_all'), isNull);
+      expect(LlmTaskType.fromFeature('general'), isNull);
+    });
+
+    test('every featureHint round-trips through the registry', () {
+      // featureHint is the canonical declared id per task type; the
+      // exact-match registry must resolve each one back to its task.
+      for (final taskType in LlmTaskType.values) {
+        expect(
+          LlmTaskType.fromFeature(taskType.featureHint),
+          equals(taskType),
+          reason: 'featureHint ${taskType.featureHint} for $taskType',
+        );
+      }
+    });
+
+    test('normalizes case and surrounding whitespace before lookup', () {
+      expect(LlmTaskType.fromFeature('  Teaching  '), equals(LlmTaskType.tutor));
+      expect(LlmTaskType.fromFeature('PDF_INGESTION'), equals(LlmTaskType.background));
+    });
+
+    test('prep feature teaching_summary stays summarization, not tutor', () {
+      // Behaviour preserved from the old precedence: the summary call made
+      // by the teaching flow is summarization work.
+      expect(
+        LlmTaskType.fromFeature('teaching_summary'),
+        equals(LlmTaskType.summarization),
+      );
+    });
+  });
+
+  group('ModelRouter multimodal catalogue (#1968)', () {
+    test('model name substrings no longer imply multimodal capability', () {
+      // 'my-vision-gemini-model' contains the old keyword substrings
+      // 'vision' and 'gemini' but is not in the catalogue, so the
+      // documented fallback applies: the router's fallback model.
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'my-vision-gemini-model'),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openRouter,
+      );
+      expect(router.resolve(LlmTaskType.transcription), equals('main-model'));
+      // resolveMultimodal likewise falls back to the provider default
+      // rather than trusting the name.
+      expect(
+        router.resolveMultimodal(preferredModelId: 'gemini-impostor'),
+        equals('google/gemini-2.0-flash-001'),
+      );
+    });
+
+    test('explicitly catalogued model ids are honoured as multimodal', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'my-vision-model'),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openRouter,
+        multimodalModelIds: {'my-vision-model'},
+      );
+      expect(router.resolve(LlmTaskType.transcription), equals('my-vision-model'));
+      expect(
+        router.resolveMultimodal(preferredModelId: 'my-vision-model'),
+        equals('my-vision-model'),
+      );
+    });
+
+    test('vendor-prefixed ids match by exact bare-id segment', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'openai/gpt-4o-mini'),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openRouter,
+      );
+      expect(router.resolve(LlmTaskType.transcription), equals('openai/gpt-4o-mini'));
+      // A merely similar id ('gpt-4o-mini-custom') is NOT the catalogued id.
+      expect(
+        router.resolveMultimodal(preferredModelId: 'openai/gpt-4o-mini-custom'),
+        equals('google/gemini-2.0-flash-001'),
+      );
+    });
+
+    test('unknown model with no fallback uses the provider multimodal default', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'totally-unknown-model'),
+        fallbackModelId: '',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('google/gemini-2.0-flash-001'),
+      );
+    });
   });
 }

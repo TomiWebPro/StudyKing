@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 /// The distinct kinds of AI work StudyKing performs. Each maps to a model
 /// selection strategy via [ModelRouter].
@@ -38,64 +39,95 @@ enum LlmTaskType {
     }
   }
 
-  /// Best-effort mapping from an arbitrary `feature` string passed to the
-  /// LLM service to a [LlmTaskType]. Returns `null` when the feature cannot
-  /// be confidently classified.
+  /// Exact-match registry from declared `feature` ids to task types (#1968).
+  ///
+  /// Routing must never branch on substrings of a feature string: `'ocr'`
+  /// also appears inside unrelated ids, `'teaching'` inside strings that
+  /// merely mention teaching, and so on. Instead every feature id emitted
+  /// by a call site is declared here explicitly (the [featureHint] values
+  /// plus the literal ids used across `lib/`); a call site that needs a new
+  /// id registers it in this map rather than relying on a keyword. Lookup
+  /// is exact equality after normalization, so an unregistered id can never
+  /// be misclassified by accident.
+  static const Map<String, LlmTaskType> _featureTasks = {
+    // Live tutoring (ConversationManager / QuickGuide).
+    'tutor': LlmTaskType.tutor,
+    'teaching': LlmTaskType.tutor,
+    'teaching_lesson_plan': LlmTaskType.tutor,
+    'teaching_lesson_recap': LlmTaskType.tutor,
+    'teaching_image_analysis': LlmTaskType.tutor,
+    'teaching_explanation': LlmTaskType.tutor,
+    'tutor_quick_guide': LlmTaskType.tutor,
+    // Mentor mode and the planner advisor it invokes.
+    'mentor': LlmTaskType.mentor,
+    'planner_advisor_plan_generation': LlmTaskType.mentor,
+    'planner_advisor_plan_adaptation': LlmTaskType.mentor,
+    // Content classification / syllabus topic extraction (ContentPipeline
+    // uses the classification model for this), kept attributable instead of
+    // leaking into the 'unknown' bucket (Vision §0 token principle).
+    'classification': LlmTaskType.classification,
+    'content_classification': LlmTaskType.classification,
+    'syllabus_topic_extraction': LlmTaskType.classification,
+    'topic_extraction': LlmTaskType.classification,
+    // Live content generation.
+    'generation': LlmTaskType.generation,
+    'question_generation': LlmTaskType.generation,
+    'flashcard_generation': LlmTaskType.generation,
+    'study_guide': LlmTaskType.generation,
+    'study_guide_generation': LlmTaskType.generation,
+    'concept_map': LlmTaskType.generation,
+    'concept_map_generation': LlmTaskType.generation,
+    'slide_deck': LlmTaskType.generation,
+    'slide_deck_structure': LlmTaskType.generation,
+    'slide_deck_chapter': LlmTaskType.generation,
+    'lesson_agent': LlmTaskType.generation,
+    // Live summarization, incl. conversation-memory compression.
+    'summarization': LlmTaskType.summarization,
+    'content_summarization': LlmTaskType.summarization,
+    'teaching_summary': LlmTaskType.summarization,
+    'long_term_memory_summary': LlmTaskType.summarization,
+    'conversation_memory_compression': LlmTaskType.summarization,
+    // Grading / answer evaluation.
+    'evaluation': LlmTaskType.evaluation,
+    'teaching_evaluation': LlmTaskType.evaluation,
+    // OCR / speech transcription.
+    'transcription': LlmTaskType.transcription,
+    'ocr': LlmTaskType.transcription,
+    'ocr_extraction': LlmTaskType.transcription,
+    // Vision Next-Term §4.1 prep features: recorded as background so the
+    // LlmUsageMeter keeps them attributable to PrepBudgetService categories
+    // and never counts prep tokens as live. 'question_variant_generation'
+    // is registered (not caught by generation) for backwards-compatibility
+    // with the older QuestionVariantService feature string.
+    'background': LlmTaskType.background,
+    'pdf_ingestion': LlmTaskType.background,
+    'question_variants': LlmTaskType.background,
+    'question_variant_generation': LlmTaskType.background,
+    'lesson_prep': LlmTaskType.background,
+    'embeddings': LlmTaskType.background,
+    'mastery_refresh': LlmTaskType.background,
+    'idle': LlmTaskType.background,
+    'idle_executor': LlmTaskType.background,
+  };
+
+  /// Suffix appended by the LLM service's fallback path to the feature id
+  /// (`'$feature (fallback)'` in `llm_chat_service.dart`). Pure formatting,
+  /// stripped before the exact registry lookup.
+  static const String _fallbackSuffix = ' (fallback)';
+
+  /// Maps a declared `feature` id passed to the LLM service to a
+  /// [LlmTaskType] via the exact-match [_featureTasks] registry.
+  ///
+  /// Documented fallback: an unregistered feature id returns `null`
+  /// (callers record a null task type, i.e. the 'unknown' bucket) — it is
+  /// never guessed from substrings. Register new ids explicitly in
+  /// [_featureTasks] (or pass an explicit `taskType` at the call site).
   static LlmTaskType? fromFeature(String feature) {
-    final f = feature.toLowerCase();
-    if (f.contains('transcription') || f.contains('ocr')) {
-      return LlmTaskType.transcription;
+    var f = feature.normalized;
+    if (f.endsWith(_fallbackSuffix)) {
+      f = f.substring(0, f.length - _fallbackSuffix.length).normalized;
     }
-    // 'classif' covers general content classification; 'topic_extraction'
-    // covers syllabus/topic-list extraction (ContentPipeline uses the
-    // classification model for this), keeping ingestion spend attributable
-    // instead of leaking into the 'unknown' bucket (Vision §0 token principle).
-    if (f.contains('classif') || f.contains('topic_extraction')) {
-      return LlmTaskType.classification;
-    }
-    // Vision Next-Term §4.1 prep features: all map to background so the
-    // LlmUsageMeter records them with a prep-category taskType (not null),
-    // keeping spend attributable to PrepBudgetService categories.
-    //
-    // This check runs BEFORE the 'generation' block below so that prep
-    // feature strings containing 'variant_generation' (e.g.
-    // 'question_variant_generation') are not caught by the generation
-    // substring check and misclassified as live 'generation' tokens.
-    // 'question_variant_generation' is included explicitly for backwards-
-    // compatibility with any call site still using the older feature string.
-    if (f.contains('pdf_ingestion') ||
-        f.contains('question_variants') ||
-        f.contains('question_variant_generation') ||
-        f.contains('lesson_prep') ||
-        f.contains('embeddings') ||
-        f.contains('mastery_refresh')) {
-      return LlmTaskType.background;
-    }
-    if (f.contains('question_generation') ||
-        f.contains('flashcard_generation') ||
-        f.contains('study_guide') ||
-        f.contains('concept_map') ||
-        f.contains('slide_deck') ||
-        f.contains('lesson_agent')) {
-      return LlmTaskType.generation;
-    }
-    if (f.contains('summar') ||
-        f.contains('conversation_memory_compression')) {
-      return LlmTaskType.summarization;
-    }
-    if (f.contains('evaluation') || f.contains('_eval')) {
-      return LlmTaskType.evaluation;
-    }
-    if (f.contains('mentor') || f.contains('planner_advisor')) {
-      return LlmTaskType.mentor;
-    }
-    if (f.contains('tutor') || f.contains('teaching')) {
-      return LlmTaskType.tutor;
-    }
-    if (f.contains('background') || f.contains('idle')) {
-      return LlmTaskType.background;
-    }
-    return null;
+    return _featureTasks[f];
   }
 }
 
@@ -207,24 +239,50 @@ class ModelRouter {
   final String fallbackModelId;
   final LlmProvider provider;
 
-  /// Substrings that identify a model as multimodal-capable (vision/OCR).
-  static const Set<String> _multimodalKeywords = {
-    'vision',
-    'gemini',
+  /// Catalogue of model ids declared multimodal-capable (vision/OCR) (#1968).
+  ///
+  /// Capability comes from this explicit metadata, never from substrings of
+  /// a model name: a text-only model whose name happens to contain
+  /// 'vision' or 'gemini' must not be treated as image-capable (#1671), and
+  /// a multimodal model with an unlisted id falls back safely (see
+  /// [resolveMultimodal]) instead of being sent image content it may reject.
+  /// Entries are bare model ids, matched exactly (after normalization) or
+  /// by exact final path segment, so vendor-prefixed ids such as
+  /// 'openai/gpt-4o-mini' resolve by their bare id 'gpt-4o-mini'. Providers
+  /// or deployments serving additional vision models inject their own ids
+  /// via [ModelRouter.multimodalModelIds].
+  static const Set<String> defaultMultimodalModelIds = {
     'gpt-4o',
+    'gpt-4o-mini',
     'gpt-4-vision',
-    'claude',
+    'gemini-1.5-flash',
+    'gemini-1.5-pro',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-001',
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
     'llava',
-    'qwen-vl',
-    'pixtral',
-    'molmo',
-    'internvl',
+    'llava:latest',
+    'llava:7b',
+    'llava:13b',
+    'claude-3-opus-20240229',
+    'claude-3-sonnet-20240229',
+    'claude-3-haiku-20240307',
+    'claude-3-5-sonnet-20241022',
+    'claude-3-5-sonnet-latest',
+    'claude-3-5-haiku-20241022',
   };
+
+  /// Model ids declared multimodal-capable by this router's catalogue.
+  /// Entries should be normalized (trimmed, lower-case) bare ids; unknown
+  /// ids are treated as text-only (the documented fallback).
+  final Set<String> multimodalModelIds;
 
   const ModelRouter({
     required this.config,
     required this.fallbackModelId,
     required this.provider,
+    this.multimodalModelIds = defaultMultimodalModelIds,
   });
 
   /// Returns the model ID to use for [taskType].
@@ -275,8 +333,8 @@ class ModelRouter {
     }
     // Custom OpenAI-compatible endpoints are only known to serve the model
     // the user selected (#892): a hardcoded id would 404 there, so prefer
-    // an explicit/preferred or selected model even when its name carries
-    // no known multimodal keyword.
+    // an explicit/preferred or selected model even when its id is not in
+    // the multimodal catalogue.
     if (provider == LlmProvider.custom) {
       if (preferred.isNotEmpty) return preferred;
       if (fallbackModelId.isNotEmpty) return fallbackModelId;
@@ -356,8 +414,19 @@ class ModelRouter {
     }
   }
 
-  static bool _isMultimodal(String modelId) {
-    final m = modelId.toLowerCase();
-    return _multimodalKeywords.any((keyword) => m.contains(keyword));
+  /// Whether [modelId] is declared multimodal-capable in this router's
+  /// catalogue ([multimodalModelIds]). Exact match on the normalized id or
+  /// its final path segment — never substring matching. Unknown ids return
+  /// `false` (text-only), which is the safe documented fallback: callers
+  /// then use the provider's multimodal default instead.
+  bool _isMultimodal(String modelId) {
+    final m = modelId.normalized;
+    if (m.isEmpty) return false;
+    if (multimodalModelIds.contains(m)) return true;
+    final slash = m.lastIndexOf('/');
+    if (slash >= 0 && slash < m.length - 1) {
+      return multimodalModelIds.contains(m.substring(slash + 1));
+    }
+    return false;
   }
 }
