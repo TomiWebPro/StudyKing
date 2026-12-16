@@ -365,19 +365,23 @@ class StubLessonAgentService implements LessonAgentService {
   StubLessonAgentService(this._generate);
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
-  }) {
-    return _generate(subjectId, topicId, topicTitle, localeName, feature);
+  }) async {
+    final lesson =
+        await _generate(subjectId, topicId, topicTitle, localeName, feature);
+    return lesson == null
+        ? Result.failure('Lesson generation failed')
+        : Result.success(lesson);
   }
 
   @override
-  Future<Lesson?> generateLessonFromSource({
+  Future<Result<Lesson>> generateLessonFromSource({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -385,7 +389,8 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
-  }) async => null;
+  }) async =>
+      Result.failure('Lesson generation from source not stubbed');
 }
 
 class FakePlanContextRepository extends PlanContextRepository {

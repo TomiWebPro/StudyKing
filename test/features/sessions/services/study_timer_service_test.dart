@@ -49,7 +49,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     final weekAgo = DateTime.now().subtract(const Duration(days: 7));
     final week = _store.values
         .where((s) => s.startTime.isAfter(weekAgo))
@@ -74,7 +74,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     final now = DateTime.now();
     final sessionsResult = await getByDate(now);
     final sessions = sessionsResult.data!;
@@ -802,7 +802,7 @@ void main() {
       });
 
       test('getWeeklyDurationMs returns 0 when no sessions', () async {
-        expect((await service.getWeeklyDurationMs()).data, 0);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 0);
       });
 
       test('getWeeklyDurationMs delegates to repository', () async {
@@ -814,7 +814,7 @@ void main() {
           type: SessionType.focus,
         );
         await repository.save(sess.id, sess);
-        expect((await service.getWeeklyDurationMs()).data, 5000);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 5000);
       });
 
       test('getWeeklyDurationMs sums the last 7 days, not just today',
@@ -838,7 +838,7 @@ void main() {
         await repository.save(earlierThisWeek.id, earlierThisWeek);
         await repository.save(todaySession.id, todaySession);
         // Weekly includes sessions before today; today-only would be 2500.
-        expect((await service.getWeeklyDurationMs()).data, 7500);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 7500);
         expect((await service.getTodayDurationMs()).data, 2500);
       });
 
@@ -853,7 +853,7 @@ void main() {
           type: SessionType.focus,
         );
         await repository.save(staleSession.id, staleSession);
-        expect((await service.getWeeklyDurationMs()).data, 0);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 0);
       });
 
       test('getTodaySessionCount delegates to repository', () async {
@@ -899,7 +899,7 @@ void main() {
       });
 
       test('getTodayStats returns empty map when no sessions', () async {
-        final stats = (await service.getTodayStats()).data!;
+        final stats = (await service.getTodayStats(type: null)).data!;
         expect(stats, isA<Map<String, dynamic>>());
         expect(stats['totalMs'], 0);
         expect(stats['totalSessions'], 0);
@@ -924,7 +924,7 @@ void main() {
         );
         await repository.save(s1.id, s1);
         await repository.save(s2.id, s2);
-        final stats = (await service.getTodayStats()).data!;
+        final stats = (await service.getTodayStats(type: null)).data!;
         expect(stats['totalMs'], 30000);
         expect(stats['totalSessions'], 2);
         expect(stats['completedSessions'], 1);
@@ -1005,7 +1005,7 @@ void main() {
       test('getWeeklyDurationMs returns failure when repository throws',
           () async {
         throwingRepo.throwOnGetWeeklyDurationMs = true;
-        final result = await throwingService.getWeeklyDurationMs();
+        final result = await throwingService.getWeeklyDurationMs(type: null);
         expect(result.isFailure, isTrue);
       });
 
@@ -1023,7 +1023,7 @@ void main() {
 
       test('getTodayStats returns failure when repository throws', () async {
         throwingRepo.throwOnGetTodayStats = true;
-        final result = await throwingService.getTodayStats();
+        final result = await throwingService.getTodayStats(type: null);
         expect(result.isFailure, isTrue);
       });
 
@@ -1061,13 +1061,13 @@ void main() {
 
       test('getWeeklyDurationMs propagates inner Result.failure', () async {
         failingResultRepo.failOnGetWeeklyDurationMs = true;
-        final result = await failingResultService.getWeeklyDurationMs();
+        final result = await failingResultService.getWeeklyDurationMs(type: null);
         expect(result.isFailure, isTrue);
       });
 
       test('getWeeklyDurationMs succeeds with 0 when inner succeeds empty',
           () async {
-        final result = await failingResultService.getWeeklyDurationMs();
+        final result = await failingResultService.getWeeklyDurationMs(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
       });
@@ -1086,12 +1086,12 @@ void main() {
 
       test('getTodayStats propagates inner failure', () async {
         failingResultRepo.failOnGetTodayStats = true;
-        final result = await failingResultService.getTodayStats();
+        final result = await failingResultService.getTodayStats(type: null);
         expect(result.isFailure, isTrue);
       });
 
       test('getTodayStats succeeds with empty map when inner succeeds empty', () async {
-        final result = await failingResultService.getTodayStats();
+        final result = await failingResultService.getTodayStats(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, isA<Map<String, dynamic>>());
       });
@@ -1321,7 +1321,7 @@ class _ThrowingFakeRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     if (throwOnGetWeeklyDurationMs) throw Exception('getWeeklyDurationMs failed');
     return Result.success(0);
   }
@@ -1339,7 +1339,7 @@ class _ThrowingFakeRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     if (throwOnGetTodayStats) throw Exception('getTodayStats failed');
     return Result.success({});
   }
@@ -1369,7 +1369,7 @@ class _FailingResultRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     if (failOnGetWeeklyDurationMs) return Result.failure('getWeeklyDurationMs failed');
     return Result.success(0);
   }
@@ -1387,7 +1387,7 @@ class _FailingResultRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     if (failOnGetTodayStats) return Result.failure('getTodayStats failed');
     return Result.success({});
   }
@@ -1423,7 +1423,7 @@ class _SaveFailingRepository extends SessionRepository {
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async => Result.success(0);
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(0);
 
   @override
   Future<Result<int>> getTodaySessionCount() async => Result.success(0);
@@ -1433,7 +1433,7 @@ class _SaveFailingRepository extends SessionRepository {
       Result.success(0);
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async =>
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async =>
       Result.success({});
 }
 

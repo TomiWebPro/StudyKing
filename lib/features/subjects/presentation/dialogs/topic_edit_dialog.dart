@@ -7,6 +7,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class TopicEditDialog extends StatefulWidget {
   final String title;
   final Topic? topic;
+  final String? subjectId;
   final List<Topic> existingTopics;
   final List<TopicDependency> existingDependencies;
 
@@ -14,6 +15,7 @@ class TopicEditDialog extends StatefulWidget {
     super.key,
     required this.title,
     this.topic,
+    this.subjectId,
     required this.existingTopics,
     required this.existingDependencies,
   });
@@ -107,7 +109,8 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   Topic _buildTopic() {
     return Topic(
       id: _isEditing ? widget.topic!.id : IdGenerator.generate('topic'),
-      subjectId: _isEditing ? widget.topic!.subjectId : '',
+      subjectId:
+          _isEditing ? widget.topic!.subjectId : (widget.subjectId ?? ''),
       title: _titleController.text.trim(),
       description: _descriptionController.text.trim(),
       syllabusText: _syllabusController.text.trim(),

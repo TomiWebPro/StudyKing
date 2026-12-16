@@ -422,7 +422,8 @@ void main() {
       expect(result!.id, startsWith('topic_'));
     });
 
-    testWidgets('new topic has empty subjectId and null parentId', (tester) async {
+    testWidgets('new topic carries the passed subjectId and null parentId',
+        (tester) async {
       Topic? result;
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -434,6 +435,7 @@ void main() {
                 context: context,
                 builder: (_) => TopicEditDialog(
                   title: 'Add Topic',
+                  subjectId: 'sub-99',
                   existingTopics: [existingTopics.first],
                   existingDependencies: const [],
                 ),
@@ -454,7 +456,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(result, isNotNull);
-      expect(result!.subjectId, '');
+      // #2353: a topic created from a subject must carry that
+      // subject's id, otherwise subject-scoped queries hide it.
+      expect(result!.subjectId, 'sub-99');
       expect(result!.parentId, isNull);
     });
 
