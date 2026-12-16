@@ -78,6 +78,48 @@ void main() {
       expect(service.init(), completes);
     });
 
+    group('init tap handler registration', () {
+      const response = NotificationResponse(
+        notificationResponseType:
+            NotificationResponseType.selectedNotification,
+        payload: 'lesson_1',
+      );
+
+      test('a second init replaces the active tap handler (#2803)', () async {
+        final service = NotificationService();
+        final taps = <String?>[];
+
+        final first = await service.init(
+          onNotificationTap: (payload) => taps.add('first:$payload'),
+        );
+        expect(first.isSuccess, isTrue);
+
+        final second = await service.init(
+          onNotificationTap: (payload) => taps.add('second:$payload'),
+        );
+        expect(second.isSuccess, isTrue);
+
+        service.handleNotificationResponse(response);
+
+        expect(taps, ['second:lesson_1']);
+      });
+
+      test('a later init without a handler keeps the previous handler',
+          () async {
+        final service = NotificationService();
+        final taps = <String?>[];
+
+        await service.init(
+          onNotificationTap: (payload) => taps.add('kept:$payload'),
+        );
+        await service.init();
+
+        service.handleNotificationResponse(response);
+
+        expect(taps, ['kept:lesson_1']);
+      });
+    });
+
     // --- Behavioral assertions: Result<T> return types and l10n fallback ---
 
     test('showNotification returns success when l10n is set', () async {
