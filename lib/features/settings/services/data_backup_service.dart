@@ -64,6 +64,8 @@ import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart'
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart'
     show TutorSession;
 
+import '../../../core/data/atomic_box_batch.dart';
+import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
@@ -76,6 +78,7 @@ class DataBackupService {
   static const _tagLength = 16;
   static const passwordRequired = 'Backup_password_required';
   static const decryptionFailed = 'Decryption_failed';
+  static const newerSchema = 'Backup_from_newer_schema';
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -154,8 +157,8 @@ class DataBackupService {
   /// Resolves the writable box surface for [name].
   ///
   /// A separate method (rather than direct Hive access) so tests can
-  /// substitute a throwing [RestoreTarget] and verify that a mid-restore
-  /// failure leaves every box in its pre-restore state.
+  /// substitute a throwing [RestoreTarget] and verify that a mid-restore (or
+  /// mid-clear) failure leaves every box in its previous state.
   @visibleForTesting
   RestoreTarget openRestoreTarget(String name) =>
       _HiveRestoreTarget(_openBackupBox(name));
@@ -172,13 +175,18 @@ class DataBackupService {
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
   /// rolled back to their snapshots before the failure is returned.
-  Future<Result<void>> applyRestore(
+  ///
+  /// The returned [RestoreOutcome] reports what was actually applied: in
+  /// merge mode records whose key already exists (or that have no restorable
+  /// key) are counted as skipped instead of being silently dropped.
+  Future<Result<RestoreOutcome>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
     required Object? Function(String, Map<String, dynamic>) deserialize,
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
     final writes = <_RestoreWrite>[];
+    var skippedRecords = 0;
     try {
       for (final entry in data.entries) {
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
@@ -216,14 +224,20 @@ class DataBackupService {
           if (key is! String && key is! int) {
             // Old backups did not retain the storage key for these records.
             // There is no reliable way to restore them to their original place.
-            if (merge) continue;
+            if (merge) {
+              skippedRecords++;
+              continue;
+            }
             return Result.failure('Missing backup key in ${entry.key}');
           }
           if ((key is String && key.length > 255) ||
               (key is int && (key < 0 || key > 0xffffffff))) {
             return Result.failure('Invalid backup key in ${entry.key}');
           }
-          if (merge && target.containsKey(key)) continue;
+          if (merge && target.containsKey(key)) {
+            skippedRecords++;
+            continue;
+          }
           if (records.containsKey(key)) {
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
@@ -235,10 +249,27 @@ class DataBackupService {
           }
           records[key] = value;
         }
-        writes.add(_RestoreWrite(target, records));
+        writes.add(_RestoreWrite(entry.key, target, records));
       }
       await _applyRestoreWrites(writes, merge: merge);
-      return Result.success(null);
+      final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+      if (migrated.isFailure) {
+        return Result.failure(
+          'Backup restored, but legacy data could not be migrated: '
+          '${migrated.error}',
+        );
+      }
+      return Result.success(
+        RestoreOutcome(
+          appliedBoxes:
+              writes.where((write) => write.records.isNotEmpty).length,
+          appliedRecords: writes.fold(
+            0,
+            (int total, write) => total + write.records.length,
+          ),
+          skippedRecords: skippedRecords,
+        ),
+      );
     } catch (e, stackTrace) {
       _logger.w('Could not apply backup', e, stackTrace);
       return Result.failure('Could not apply backup: $e');
@@ -285,78 +316,56 @@ class DataBackupService {
   }
 
   /// Writes all validated records, then removes stale records in overwrite
-  /// mode. Every touched box is snapshotted before the first write; if any
-  /// step throws, touched boxes are restored from their snapshots so the
-  /// database is never left half-restored.
+  /// mode. The whole batch is atomic: every touched box is snapshotted
+  /// before the first write and all touched boxes are restored from their
+  /// snapshots if any step throws.
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
   }) async {
-    final snapshots = <MapEntry<RestoreTarget, Map<dynamic, dynamic>>>[];
-    for (final write in writes) {
-      snapshots.add(
-        MapEntry(write.target, Map<dynamic, dynamic>.from(write.target.readAll())),
-      );
-    }
-    try {
-      // Write all replacement records before removing any stale records.
-      for (final write in writes) {
-        await write.target.writeAll(write.records);
-      }
-      if (!merge) {
-        for (final write in writes) {
-          final current = write.target.readAll();
-          final stale = current.keys
-              .where((key) => !write.records.containsKey(key))
-              .toList();
-          if (stale.isNotEmpty) await write.target.deleteKeys(stale);
-        }
-      }
-    } catch (e) {
-      for (final snapshot in snapshots) {
-        try {
-          await _rollbackRestoreTarget(snapshot.key, snapshot.value);
-        } catch (rollbackError, stackTrace) {
-          _logger.w(
-            'Could not roll back backup box after failed restore',
-            rollbackError,
-            stackTrace,
-          );
-        }
-      }
-      rethrow;
-    }
+    final failure = await runAtomicBoxBatch([
+      for (final write in writes)
+        AtomicBoxStep(write.boxName, write.target, () =>
+            write.target.writeAll(write.records)),
+      if (!merge)
+        for (final write in writes)
+          AtomicBoxStep(write.boxName, write.target, () async {
+            final current = write.target.readAll();
+            final stale = current.keys
+                .where((key) => !write.records.containsKey(key))
+                .toList();
+            if (stale.isNotEmpty) await write.target.deleteKeys(stale);
+          }),
+    ]);
+    if (failure != null) throw _AtomicBatchException(failure);
   }
 
-  /// Restores a single box to [before]: removes keys added by the failed
-  /// restore, then writes back the original entries (including ones the
-  /// failed restore deleted or overwrote).
-  static Future<void> _rollbackRestoreTarget(
-    RestoreTarget target,
-    Map<dynamic, dynamic> before,
-  ) async {
-    final current = target.readAll();
-    final added = current.keys
-        .where((key) => !before.containsKey(key))
-        .toList();
-    if (added.isNotEmpty) await target.deleteKeys(added);
-    if (before.isNotEmpty) await target.writeAll(before);
-  }
-
+  /// Clears every open study-data box as one atomic batch.
+  ///
+  /// All boxes are snapshotted before the first clear; if a clear throws, the
+  /// boxes already cleared are restored from their snapshots and the failure
+  /// names the box that could not be recovered (#2607, #2648).
   Future<Result<void>> clearStudyData() async {
+    final List<AtomicBoxStep> steps;
     try {
-      final boxes = [
+      final targets = <({String name, RestoreTarget target})>[
         for (final name in HiveBoxNames.allStudyDataBoxes)
-          if (Hive.isBoxOpen(name)) _openBackupBox(name).box,
+          if (Hive.isBoxOpen(name)) (name: name, target: openRestoreTarget(name)),
       ];
-      for (final box in boxes) {
-        await box.clear();
-      }
-      return Result.success(null);
+      steps = [
+        for (final entry in targets)
+          AtomicBoxStep(entry.name, entry.target, () async {
+            await entry.target.deleteKeys(entry.target.readAll().keys.toList());
+          }),
+      ];
     } catch (e, stackTrace) {
-      _logger.w('Could not clear study data', e, stackTrace);
-      return Result.failure('Could not clear study data');
+      _logger.w('Could not open study data boxes for clearing', e, stackTrace);
+      return Result.failure('Could not clear study data: $e');
     }
+    final failure = await runAtomicBoxBatch(steps);
+    if (failure == null) return Result.success(null);
+    _logger.w('Could not clear study data', failure.error);
+    return Result.failure('Could not clear study data: ${failure.message}');
   }
 
   _BackupBox<dynamic> _openBackupBox(String name) {
@@ -457,6 +466,9 @@ class DataBackupService {
     try {
       final backup = {
         'version': encrypted ? 3 : (compress ? 2 : 1),
+        // Schema version of the data, so restore can refuse a backup from a
+        // newer app and re-run migrations for an older one (#2610).
+        'schemaVersion': DatabaseMigration.currentVersionNum,
         'exportedAt': DateTime.now().toIso8601String(),
         'boxes': boxData,
       };
@@ -625,6 +637,23 @@ class DataBackupService {
         return Result.failure('Invalid_backup_format');
       }
 
+      // Migration state is device-local, so an older backup may still carry
+      // pre-migration rows; the schema version decides whether they must be
+      // migrated after restore. A backup from a newer schema cannot be
+      // understood by this app version and is refused before any write.
+      final schemaVersion = data['schemaVersion'];
+      if (schemaVersion != null && schemaVersion is! int) {
+        return Result.failure('Invalid_backup_format');
+      }
+      if (schemaVersion is int &&
+          schemaVersion > DatabaseMigration.currentVersionNum) {
+        _logger.w(
+          'Refusing backup from newer schema $schemaVersion '
+          '(current ${DatabaseMigration.currentVersionNum})',
+        );
+        return Result.failure(newerSchema);
+      }
+
       final boxes = data['boxes'] as Map<String, dynamic>;
       final result = <String, List<Map<String, dynamic>>>{};
       for (final entry in boxes.entries) {
@@ -724,16 +753,13 @@ class _BackupBox<T> {
       box.putAll(Map<dynamic, T>.from(records));
 }
 
-/// Minimal writable surface used while applying a restore.
+/// Minimal writable surface used while applying a restore or clearing data.
 ///
 /// Production code adapts Hive boxes ([_HiveRestoreTarget]); tests implement
 /// this interface directly to inject a throwing box and verify rollback.
-abstract interface class RestoreTarget {
+abstract interface class RestoreTarget implements AtomicBoxTarget {
   bool accepts(Object? value);
   bool containsKey(Object? key);
-  Map<dynamic, dynamic> readAll();
-  Future<void> writeAll(Map<dynamic, dynamic> records);
-  Future<void> deleteKeys(Iterable<dynamic> keys);
 }
 
 class _HiveRestoreTarget implements RestoreTarget {
@@ -761,8 +787,44 @@ class _HiveRestoreTarget implements RestoreTarget {
 }
 
 class _RestoreWrite {
-  const _RestoreWrite(this.target, this.records);
+  const _RestoreWrite(this.boxName, this.target, this.records);
 
+  final String boxName;
   final RestoreTarget target;
   final Map<dynamic, dynamic> records;
+}
+
+/// What a restore actually applied, as opposed to what the backup contained.
+///
+/// In merge mode records whose key already exists in the target box (or that
+/// have no restorable key) are skipped rather than silently dropped; the
+/// counts let the UI report the difference.
+class RestoreOutcome {
+  const RestoreOutcome({
+    required this.appliedBoxes,
+    required this.appliedRecords,
+    required this.skippedRecords,
+  });
+
+  /// Boxes that received at least one record.
+  final int appliedBoxes;
+
+  /// Records actually written to storage.
+  final int appliedRecords;
+
+  /// Records left untouched because merge mode already had their key.
+  final int skippedRecords;
+
+  /// True when merge mode left every record untouched: nothing was written
+  /// and something was skipped, so reporting a full success would hide it.
+  bool get allSkipped => appliedRecords == 0 && skippedRecords > 0;
+}
+
+class _AtomicBatchException implements Exception {
+  const _AtomicBatchException(this.failure);
+
+  final AtomicBoxBatchFailure failure;
+
+  @override
+  String toString() => failure.message;
 }

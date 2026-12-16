@@ -1104,6 +1104,37 @@
   "@importSuccess": {
     "description": "Snackbar message when data restore succeeds"
   },
+  "importRestoredRecords": "{count,plural,=1{1 registro restaurado} other{{count} registros restaurados}}",
+  "@importRestoredRecords": {
+    "description": "How many backup records were actually written during restore",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importSkippedRecords": "{count,plural,=1{1 registro omitido} other{{count} registros omitidos}}",
+  "@importSkippedRecords": {
+    "description": "How many backup records merge restore left untouched because their key already existed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importNothingRestored": "No se restauró nada: todos los registros seleccionados se omitieron.",
+  "@importNothingRestored": {
+    "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "clearStudyDataFailed": "No se pudieron borrar los datos de estudio: {error}",
+  "@clearStudyDataFailed": {
+    "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "importFailed": "Error al restaurar los datos",
   "@importFailed": {
     "description": "Error message when data restore fails"

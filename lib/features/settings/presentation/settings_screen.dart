@@ -1597,6 +1597,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
+      final restored = restore.data!;
       if (mounted) {
         ref.invalidate(settingsProvider);
         ref.invalidate(databaseProvider);
@@ -1605,6 +1606,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ref.invalidate(studyProgressTrackerProvider);
         ref.invalidate(mentorServiceProvider(currentStudentId));
         ref.invalidate(engagementSchedulerProvider);
+        if (restored.allSkipped) {
+          // Nothing was written (an all-skipped merge): reporting the
+          // backup counts as a success would hide the dropped records.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.importNothingRestored)),
+          );
+          return;
+        }
         showDialog(
           context: context,
           barrierDismissible: false,
@@ -1614,10 +1623,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(l10n.importPreview(
-                  filteredData.length,
-                  filteredData.values.fold(0, (total, records) => total + records.length),
-                )),
+                Text(l10n.importRestoredRecords(restored.appliedRecords)),
+                if (restored.skippedRecords > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(l10n.importSkippedRecords(restored.skippedRecords)),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   l10n.importRestartHint,
@@ -1987,7 +1997,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
         );
         return;
       }

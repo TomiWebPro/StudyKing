@@ -1580,6 +1580,30 @@ abstract class AppLocalizations {
   /// **'Data restored successfully'**
   String get importSuccess;
 
+  /// How many backup records were actually written during restore
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record restored} other{{count} records restored}}'**
+  String importRestoredRecords(int count);
+
+  /// How many backup records merge restore left untouched because their key already existed
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record skipped} other{{count} records skipped}}'**
+  String importSkippedRecords(int count);
+
+  /// Shown instead of the success dialog when a restore applied no records
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was restored: every selected record was skipped.'**
+  String get importNothingRestored;
+
+  /// Shown when clearing study data failed, with the boxes that could not be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'Could not clear study data: {error}'**
+  String clearStudyDataFailed(String error);
+
   /// Error message when data restore fails
   ///
   /// In en, this message translates to:
