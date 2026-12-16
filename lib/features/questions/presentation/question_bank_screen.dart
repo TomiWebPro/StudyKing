@@ -1787,7 +1787,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _modelFilter == null ? l10n.allTypes : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
+                  label: _modelFilter == null ? l10n.allModels : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
                   selected: _modelFilter != null,
                   onTap: () => _showModelFilter(l10n),
                   onClear: _modelFilter != null ? () => setState(() => _modelFilter = null) : null,
@@ -1881,7 +1881,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: Text(l10n.allTypes),
+            title: Text(l10n.allModels),
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);

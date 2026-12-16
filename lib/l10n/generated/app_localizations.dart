@@ -8298,6 +8298,12 @@ abstract class AppLocalizations {
   /// **'All types'**
   String get allTypes;
 
+  /// Filter label showing all question provenance models (AI or manual)
+  ///
+  /// In en, this message translates to:
+  /// **'All models'**
+  String get allModels;
+
   /// Label for the task-type filter dropdown in the LLM task manager
   ///
   /// In en, this message translates to:

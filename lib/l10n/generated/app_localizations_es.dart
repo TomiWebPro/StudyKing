@@ -5076,6 +5076,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get allTypes => 'Todos los tipos';
 
   @override
+  String get allModels => 'Todos los modelos';
+
+  @override
   String get taskTypeFilterLabel => 'Filtro';
 
   @override
