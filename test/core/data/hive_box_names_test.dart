@@ -91,6 +91,17 @@ void main() {
       );
     });
 
+    test('web scraper cache is cleared with study data but not backed up', () {
+      expect(
+        HiveBoxNames.allStudyDataBoxes,
+        contains(HiveBoxNames.webScraperCache),
+      );
+      expect(
+        HiveBoxNames.allBackupBoxes,
+        isNot(contains(HiveBoxNames.webScraperCache)),
+      );
+    });
+
     test('constructor is private', () {
       expect(HiveBoxNames, isA<Type>());
     });

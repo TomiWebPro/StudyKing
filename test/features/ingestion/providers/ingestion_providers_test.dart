@@ -417,7 +417,7 @@ void main() {
           final dir = await Directory.systemTemp.createTemp();
           addTearDown(() async {
             final cacheName = HiveScrapeCache().boxName;
-            if (Hive.isBoxOpen(cacheName)) await Hive.box(cacheName).close();
+            if (Hive.isBoxOpen(cacheName)) await Hive.box<Map>(cacheName).close();
             await dir.delete(recursive: true);
           });
           Hive.init(dir.path);

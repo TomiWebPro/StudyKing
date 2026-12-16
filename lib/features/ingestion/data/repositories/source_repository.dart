@@ -21,12 +21,22 @@ class SourceRepository extends Repository<Source> {
   }
 
   Future<Result<void>> create(Source source) async {
-    await _ensureReady();
-    final result = await save(source.id, source);
-    if (result.isFailure) {
-      _logger.w('Failed to create source ${source.id}', result.error);
+    // _ensureReady() -> init() -> openBox() throws when Hive is not
+    // initialised, the box is corrupted or its type does not match. A public
+    // repository method must never leak that as an exception (AGENTS.md:
+    // Result<T> on public I/O), so it is converted here like the sibling
+    // read methods do.
+    try {
+      await _ensureReady();
+      final result = await save(source.id, source);
+      if (result.isFailure) {
+        _logger.w('Failed to create source ${source.id}', result.error);
+      }
+      return result;
+    } catch (e, stack) {
+      _logger.w('Failed to create source ${source.id}', e, stack);
+      return Result.failure(e.toString());
     }
-    return result;
   }
 
   Future<Result<List<Source>>> getBySubject(String subjectId) async {

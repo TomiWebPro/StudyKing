@@ -177,6 +177,32 @@ class Session {
     'reminderScheduled': reminderScheduled,
   };
 
+  /// Status for records written before the status field existed (Hive field
+  /// 20 / JSON `status`): infer it from the legacy completion markers instead
+  /// of reporting finished history as `planned`.
+  static SessionStatus legacyStatus({
+    required bool completed,
+    DateTime? endTime,
+  }) {
+    if (completed) return SessionStatus.completed;
+    if (endTime != null) return SessionStatus.inProgress;
+    return SessionStatus.planned;
+  }
+
+  static SessionStatus _readStatus(Map<String, dynamic> json) {
+    final name = json['status'];
+    if (name is String) {
+      for (final status in SessionStatus.values) {
+        if (status.name == name) return status;
+      }
+    }
+    return legacyStatus(
+      completed: json['completed'] as bool? ?? false,
+      endTime:
+          json['endTime'] != null ? DateTime.parse(json['endTime']) : null,
+    );
+  }
+
   factory Session.fromJson(Map<String, dynamic> json) => Session(
     id: json['id'],
     studentId: json['studentId'] ?? '',
@@ -196,11 +222,7 @@ class Session {
     completed: json['completed'] ?? false,
     sourceId: json['sourceId'],
     tutorSessionId: json['tutorSessionId'],
-    status: json['status'] != null
-        ? SessionStatus.values.firstWhere(
-            (e) => e.name == json['status'],
-            orElse: () => SessionStatus.planned)
-        : SessionStatus.planned,
+    status: _readStatus(json),
     sourceIds: json['sourceIds'] != null ? List<String>.from(json['sourceIds']) : [],
     lessonIds: json['lessonIds'] != null ? List<String>.from(json['lessonIds']) : [],
     lessonReady: json['lessonReady'] as bool? ?? true,

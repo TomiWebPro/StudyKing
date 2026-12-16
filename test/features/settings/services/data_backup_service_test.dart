@@ -618,6 +618,19 @@ void main() {
         expect(planContext.isEmpty, isTrue);
         expect(sessions.isEmpty, isTrue);
       });
+
+      test('clears the web scraper cache along with study data', () async {
+        final cache = await Hive.openBox<Map>(HiveBoxNames.webScraperCache);
+        await cache.put('https://example.com', {
+          'content': 'cached page',
+          'expiresAt': DateTime.now().millisecondsSinceEpoch,
+        });
+
+        final result = await service.clearStudyData();
+
+        expect(result.error, isNull);
+        expect(cache.isEmpty, isTrue);
+      });
     });
 
     group('settings and mastery-improvement backup round trip', () {

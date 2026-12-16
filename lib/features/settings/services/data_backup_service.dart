@@ -408,6 +408,7 @@ class DataBackupService {
         HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
         HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
         HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
+        HiveBoxNames.webScraperCache => _BackupBox(Hive.box<Map>(name)),
         HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
         HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),
         HiveBoxNames.sources => _BackupBox(Hive.box<Source>(name)),
