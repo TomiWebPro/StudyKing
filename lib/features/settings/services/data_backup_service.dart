@@ -658,16 +658,43 @@ class DataBackupService {
   /// quiet-hour values, `llmProvider`, legacy per-key settings — is returned
   /// unchanged so restore cannot replace it with a default SettingsBox map.
   /// The envelope tag is stripped and never reaches storage.
+  ///
+  /// A SettingsBox payload is merged onto the current settings record
+  /// ([currentSettings], or the live Hive record when omitted): only keys
+  /// actually present in the backup override current values, so restoring
+  /// an older backup that predates a field cannot reset that field to its
+  /// model default.
   static Map<String, dynamic> decodeSettingsRecord(
-    Map<String, dynamic> json,
-  ) {
+    Map<String, dynamic> json, {
+    Map<String, dynamic>? currentSettings,
+  }) {
     final record = Map<String, dynamic>.of(json);
     final tag = record.remove(backupRecordTypeKey);
     if (tag == settingsBoxRecordType ||
         (tag == null && _isSettingsBoxPayload(record))) {
-      return SettingsBox.fromJson(record).toJson();
+      final current = currentSettings ?? _currentSettingsRecord();
+      final merged = <String, dynamic>{
+        if (current != null) ...current,
+        ...record,
+      };
+      return SettingsBox.fromJson(merged).toJson();
     }
     return record;
+  }
+
+  /// Live `settings` record as a plain map, or null when unavailable
+  /// (box closed/not yet restored), in which case restore falls back to
+  /// model defaults for absent keys.
+  static Map<String, dynamic>? _currentSettingsRecord() {
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return null;
+      final stored = Hive.box(HiveBoxNames.settings).get('settings');
+      if (stored is SettingsBox) return stored.toJson();
+      if (stored is Map) return Map<String, dynamic>.from(stored);
+    } catch (e) {
+      _logger.w('Failed to read current settings for restore merge', e);
+    }
+    return null;
   }
 
   /// Decodes one mastery-improvement-metrics backup record back into a
