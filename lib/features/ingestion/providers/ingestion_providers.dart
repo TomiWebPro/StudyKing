@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -41,7 +42,10 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
     return NoopAsrEngine();
   }
   if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    return WhisperApiAsrEngine(apiKey: whisperApiKey);
+    return WhisperApiAsrEngine(
+      apiKey: whisperApiKey,
+      model: ApiConfig.whisperModel,
+    );
   }
   return NoopAsrEngine();
 });
@@ -67,10 +71,12 @@ final transcriptionPipelineProvider = Provider<TranscriptionPipeline>((ref) {
   final extractor = ref.watch(transcriptionExtractorProvider);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final llmService = ref.watch(llmServiceProvider);
+  final locale = ref.watch(localeProvider);
   return TranscriptionPipeline(
     extractor: extractor,
     asrEngine: asrEngine,
     llmService: llmService,
+    localeName: locale.languageCode,
   );
 });
 

@@ -16,17 +16,25 @@ abstract class AsrEngine {
 }
 
 class WhisperApiAsrEngine implements AsrEngine {
+  /// Model name sent to OpenAI-compatible transcription servers by default.
+  static const String defaultModel = 'whisper-1';
+
   final String? _apiKey;
   final Uri _apiUrl;
+  final String _model;
   final http.Client _httpClient;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
 
   WhisperApiAsrEngine({
     String? apiKey,
     String? baseUrl,
+    String? model,
     http.Client? httpClient,
   })  : _apiKey = apiKey,
         _apiUrl = _resolveApiUrl(baseUrl),
+        _model = (model == null || model.trim().isEmpty)
+            ? defaultModel
+            : model.trim(),
         _httpClient = httpClient ?? http.Client();
 
   /// Resolves the transcription endpoint. An explicit [baseUrl] (or the
@@ -74,7 +82,7 @@ class WhisperApiAsrEngine implements AsrEngine {
       }
       final request = http.MultipartRequest('POST', _apiUrl)
         ..headers['Authorization'] = 'Bearer $_apiKey'
-        ..fields['model'] = 'whisper-1'
+        ..fields['model'] = _model
         ..fields['response_format'] = 'verbose_json'
         ..files.add(http.MultipartFile.fromBytes(
           'file',

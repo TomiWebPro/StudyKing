@@ -72,6 +72,69 @@ void main() {
       expect(result.extractionMethod, 'whisper_file_not_found');
     });
 
+    Future<Map<String, String>> captureFields({
+      String? model,
+      String? language,
+    }) async {
+      final dir = Directory.systemTemp.createTempSync('whisper_fields_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        late Map<String, String> capturedFields;
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            capturedFields = Map.of(request.fields);
+            return http.StreamedResponse(
+              Stream.value(utf8.encode('{"text": "ok"}')),
+              200,
+            );
+          },
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          model: model,
+          httpClient: mockClient,
+        );
+        await engine.transcribeFile(filePath: file.path, language: language);
+        engine.dispose();
+        return capturedFields;
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+
+    test('sends the default whisper-1 model in the multipart request',
+        () async {
+      final fields = await captureFields();
+      expect(fields['model'], WhisperApiAsrEngine.defaultModel);
+      expect(fields['model'], 'whisper-1');
+    });
+
+    test('sends a custom model name for self-hosted ASR servers', () async {
+      // Self-hosted OpenAI-compatible servers (e.g. vLLM) validate the model
+      // field and reject the hardcoded whisper-1.
+      final fields = await captureFields(model: 'whisper-large-v3');
+      expect(fields['model'], 'whisper-large-v3');
+    });
+
+    test('blank model name falls back to whisper-1', () async {
+      final fields = await captureFields(model: '   ');
+      expect(fields['model'], 'whisper-1');
+    });
+
+    test('includes the language hint when provided', () async {
+      final fields = await captureFields(language: 'es');
+      expect(fields['language'], 'es');
+    });
+
+    test('omits the language field when no hint is provided', () async {
+      final fields = await captureFields();
+      expect(fields.containsKey('language'), isFalse);
+    });
+
     test('parses verbose JSON response correctly', () async {
       final dir = Directory.systemTemp.createTempSync('whisper_test_');
       try {

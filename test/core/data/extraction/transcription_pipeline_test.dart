@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
@@ -57,6 +58,12 @@ class _FakeAsrEngine extends AsrEngine {
   final bool available;
   final Future<TranscriptionResult> Function(String filePath) onTranscribeFile;
 
+  /// Paths and language hints of every [transcribeFile] call, so tests can
+  /// assert which files reached ASR (whole file vs. chunks) and with what
+  /// language hint.
+  final List<String> transcribedPaths = [];
+  final List<String?> languages = [];
+
   _FakeAsrEngine({
     required this.available,
     required this.onTranscribeFile,
@@ -70,6 +77,8 @@ class _FakeAsrEngine extends AsrEngine {
     required String filePath,
     String? language,
   }) {
+    transcribedPaths.add(filePath);
+    languages.add(language);
     return onTranscribeFile(filePath);
   }
 }
@@ -1295,6 +1304,282 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_download_timeout');
       pipeline.dispose();
+    });
+
+    test('forwards the locale language hint to every ASR call', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_lang_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1200)); // ~31s → 2 chunks
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'chunk text',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'de',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        localeName: 'de',
+        maxFileSizeBytes: 1024,
+      );
+
+      await pipeline.transcribe(rawContent: 'file://${largeFile.path}');
+
+      // Every chunk must carry the student's language so Whisper does not
+      // auto-detect each 30 s slice independently.
+      expect(asrEngine.languages, isNotEmpty);
+      expect(asrEngine.languages, everyElement('de'));
+      pipeline.dispose();
+    });
+
+    group('downloaded file extension matches the content type', () {
+      Future<String> downloadedExtension(
+        String contentType, {
+        String url = 'https://example.com/media',
+      }) async {
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async => const TranscriptionResult(
+            text: 'ok',
+            extractionMethod: 'whisper_api',
+          ),
+        );
+        final mockClient = _StreamableMockHttpClient(
+          (request) async => http.StreamedResponse(
+            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00])),
+            200,
+            headers: {'content-type': contentType},
+          ),
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: mockClient,
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          httpClient: mockClient,
+        );
+
+        await pipeline.transcribe(rawContent: url);
+        pipeline.dispose();
+        return p.extension(asrEngine.transcribedPaths.single);
+      }
+
+      final cases = <String, String>{
+        'audio/mpeg': '.mp3',
+        'audio/mp3': '.mp3',
+        'audio/wav': '.wav',
+        'audio/x-wav': '.wav',
+        'audio/ogg': '.ogg',
+        'application/ogg': '.ogg',
+        'video/ogg': '.ogg',
+        'audio/mp4': '.m4a',
+        'audio/m4a': '.m4a',
+        'audio/aac': '.aac',
+        'audio/flac': '.flac',
+        'audio/webm': '.webm',
+        'video/mp4': '.mp4',
+        'video/webm': '.webm',
+        'video/quicktime': '.mov',
+        'audio/mpeg; charset=binary': '.mp3',
+      };
+      for (final entry in cases.entries) {
+        test('${entry.key} is saved as ${entry.value}', () async {
+          expect(await downloadedExtension(entry.key), entry.value);
+        });
+      }
+
+      test('an unknown content type falls back to the URL extension',
+          () async {
+        expect(
+          await downloadedExtension(
+            'application/octet-stream',
+            url: 'https://example.com/lecture.ogg',
+          ),
+          '.ogg',
+        );
+      });
+    });
+
+    group('oversized unsplittable containers', () {
+      Uint8List buildMp4({required int padding}) {
+        final bb = BytesBuilder()
+          ..add([0x00, 0x00, 0x00, 0x18]) // ftyp box size
+          ..add('ftyp'.codeUnits)
+          ..add('M4A '.codeUnits) // major brand
+          ..add([0x00, 0x00, 0x00, 0x00]) // minor version
+          ..add('M4A isom'.codeUnits) // compatible brands
+          ..add(Uint8List(padding));
+        return Uint8List.fromList(bb.toBytes());
+      }
+
+      Uint8List buildWebm({required int padding}) {
+        // EBML header magic + a zero padding element.
+        final bb = BytesBuilder()
+          ..add([0x1A, 0x45, 0xDF, 0xA3, 0x80])
+          ..add(Uint8List(padding));
+        return Uint8List.fromList(bb.toBytes());
+      }
+
+      test('sends an oversized M4A whole to ASR when it cannot be chunked',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('pipeline_m4a_test_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/lecture.m4a');
+        await file.writeAsBytes(buildMp4(padding: 4096));
+
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async => const TranscriptionResult(
+            text: 'whole m4a transcript',
+            extractionMethod: 'whisper_api',
+          ),
+        );
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+        );
+
+        // MP4 cannot be cut without a demuxer, so the only way to a
+        // transcript is one whole-file ASR call on the original file.
+        expect(result.text, 'whole m4a transcript');
+        expect(asrEngine.transcribedPaths, [file.path]);
+        pipeline.dispose();
+      });
+
+      test('oversized M4A rejected by ASR yields a specific actionable error',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('pipeline_m4a_err_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/lecture.m4a');
+        await file.writeAsBytes(buildMp4(padding: 4096));
+
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async => const TranscriptionResult(
+            text: '',
+            extractionMethod: 'whisper_api_error',
+            errorMessage: 'Whisper API error: 413',
+          ),
+        );
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+        );
+
+        expect(result.text, isEmpty);
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'asr_container_unsupported');
+        expect(result.errorMessage, contains('MP4/M4A'));
+        expect(result.errorMessage, contains('413'));
+        expect(result.errorMessage, contains('Convert'));
+        pipeline.dispose();
+      });
+
+      test('oversized WebM also takes the whole-file ASR path', () async {
+        final dir = Directory.systemTemp.createTempSync('pipeline_webm_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/lecture.webm');
+        await file.writeAsBytes(buildWebm(padding: 4096));
+
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async => const TranscriptionResult(
+            text: 'whole webm transcript',
+            extractionMethod: 'whisper_api',
+          ),
+        );
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+        );
+
+        expect(result.text, 'whole webm transcript');
+        expect(asrEngine.transcribedPaths, [file.path]);
+        pipeline.dispose();
+      });
+
+      test('does not attempt whole-file ASR above the attempt ceiling',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('pipeline_m4a_cap_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/lecture.m4a');
+        await file.writeAsBytes(buildMp4(padding: 8192));
+
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async => const TranscriptionResult(
+            text: 'should not happen',
+            extractionMethod: 'whisper_api',
+          ),
+        );
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+          maxWholeFileAttemptBytes: 2048,
+        );
+
+        final result = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+        );
+
+        expect(asrEngine.transcribedPaths, isEmpty);
+        expect(result.extractionMethod, 'asr_unsupported_format');
+        expect(result.errorMessage, contains('attempt limit'));
+        pipeline.dispose();
+      });
     });
   });
 }

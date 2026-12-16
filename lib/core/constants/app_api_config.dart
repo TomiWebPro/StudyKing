@@ -67,11 +67,19 @@ class ApiConfig {
 
   static String get _ollamaUrlFromEnv => const String.fromEnvironment('OLLAMA_BASE_URL');
   static String get _openAIUrlFromEnv => const String.fromEnvironment('OPENAI_BASE_URL');
+  static String get _whisperModelFromEnv =>
+      const String.fromEnvironment('WHISPER_MODEL');
 
   static String get ollamaDefaultUrl =>
       _ollamaUrlFromEnv.isNotEmpty ? _ollamaUrlFromEnv : 'http://localhost:11434';
   static String get openAIDefaultUrl =>
       _openAIUrlFromEnv.isNotEmpty ? _openAIUrlFromEnv : 'https://api.openai.com/v1';
+
+  /// Model name for the ASR endpoint: `WHISPER_MODEL` when set (self-hosted
+  /// OpenAI-compatible servers often validate the model name), otherwise the
+  /// OpenAI default `whisper-1`.
+  static String get whisperModel =>
+      _whisperModelFromEnv.isNotEmpty ? _whisperModelFromEnv : 'whisper-1';
   static const String youtubetranscriptBaseUrl = 'https://youtubetranscript.com';
   static const String youtubetranscriptApiUrl = 'https://youtubetranscript.com/api/transcript';
   static const String userAgent = 'Mozilla/5.0 (compatible; StudyKing/1.0)';

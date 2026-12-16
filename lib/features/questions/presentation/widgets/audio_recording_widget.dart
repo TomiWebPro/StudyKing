@@ -40,6 +40,38 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
     if (oldWidget.currentAnswer != widget.currentAnswer) {
       _localAnswer = widget.currentAnswer;
     }
+    // Submitting disables the only stop control, so an in-flight recording
+    // must be stopped here: otherwise the mic and its amplitude polling keep
+    // running until the card is disposed and the student has no way to end
+    // the recording.
+    if (!oldWidget.isSubmitted && widget.isSubmitted && _isRecording) {
+      unawaited(_stopRecordingOnSubmit());
+    }
+  }
+
+  /// Stops a recording that was still running when the question was
+  /// submitted and deletes its temp file.
+  ///
+  /// The answer is already submitted at this point, so the new recording can
+  /// no longer be attached to it; deleting the temp file avoids leaving an
+  /// orphaned recording on disk.
+  Future<void> _stopRecordingOnSubmit() async {
+    _amplitudeSubscription?.cancel();
+    _amplitudeSubscription = null;
+    try {
+      final path = await _audioRecorder.stop();
+      if (path != null && path.isNotEmpty) {
+        final file = File(path);
+        if (file.existsSync()) {
+          file.deleteSync();
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to stop recording after submit', e);
+    }
+    if (mounted && _isRecording) {
+      setState(() => _isRecording = false);
+    }
   }
 
   @override
