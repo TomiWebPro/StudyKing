@@ -490,19 +490,28 @@ class AgentLoop {
     return 0;
   }
 
+  /// True for characters that may sit between a `TOOL_CALL:` marker and its
+  /// tool name without proving the marker is complete.
+  static bool _isMarkerGap(String ch) =>
+      ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+
   /// Holdback for a trailing line that could still become a strict marker:
-  /// a prefix of `TOOL_CALL:` at a line start, or `TOOL_CALL:` plus blanks
-  /// with the tool name not yet arrived (e.g. a chunk ending exactly at
-  /// `"TOOL_CALL: "`). Falls back to [_markerPrefixHoldback] otherwise.
+  /// a prefix of `TOOL_CALL:` at a line start, or a complete `TOOL_CALL:`
+  /// followed only by blanks/newlines with the tool name not yet arrived
+  /// (e.g. a chunk ending exactly at `"TOOL_CALL: "` or `"TOOL_CALL:\n"`).
+  /// Trailing whitespace-only lines are ignored, so the complete marker plus
+  /// its newline is held too (#2664). Falls back to [_markerPrefixHoldback]
+  /// otherwise.
   static int _trailingMarkerHoldback(String text) {
-    final lineStart = text.lastIndexOf('\n') + 1;
-    final tail = text.substring(lineStart);
-    final stripped = tail.replaceFirst(RegExp(r'^[ \t]{0,3}'), '');
-    if (stripped.isNotEmpty && _toolMarker.startsWith(stripped)) {
-      return tail.length;
+    var end = text.length;
+    while (end > 0 && _isMarkerGap(text[end - 1])) {
+      end--;
     }
-    if (RegExp(r'^TOOL_CALL:[ \t]*$').hasMatch(stripped)) {
-      return tail.length;
+    final lineStart = end == 0 ? 0 : text.lastIndexOf('\n', end - 1) + 1;
+    final line = text.substring(lineStart, end);
+    final stripped = line.replaceFirst(RegExp(r'^[ \t]{0,3}'), '');
+    if (stripped.isNotEmpty && _toolMarker.startsWith(stripped)) {
+      return text.length - lineStart;
     }
     return _markerPrefixHoldback(text);
   }

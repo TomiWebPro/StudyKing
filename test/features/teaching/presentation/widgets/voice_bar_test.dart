@@ -609,6 +609,39 @@ void main() {
       expect(submitted, isEmpty);
     });
 
+    testWidgets('restarting mic during review window cancels the pending submission', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      controller.addTranscription('Hello world');
+      await tester.pump();
+
+      // Stop: the review overlay arms a 2-second submit timer.
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      // Restart within the review window: the pending submit must be
+      // dropped and the live transcription kept.
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.text('Hello world'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      expect(submitted, isEmpty);
+    });
+
     testWidgets('permission denied shows dialog and retry re-requests permission', (tester) async {
       final deniedController = FakeVoiceService();
       deniedController.setPermissionResult(false);

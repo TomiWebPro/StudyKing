@@ -74,6 +74,14 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
         }
       }
     } else {
+      // Restarting the mic while a review is pending must not submit the
+      // stale transcription when the review timer fires mid-recording
+      // (#2795): cancel the timer and hide the overlay before listening.
+      _reviewTimer?.cancel();
+      _reviewTimer = null;
+      if (_showReviewOverlay) {
+        setState(() => _showReviewOverlay = false);
+      }
       final granted = await widget.controller.requestPermission();
       if (!granted) {
         if (mounted) {
