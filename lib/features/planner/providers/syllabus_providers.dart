@@ -24,8 +24,11 @@ class SyllabusProgressData {
   });
 }
 
+// Not a family: the planner service is bound to one student, so keying these
+// by studentId only duplicated identical data per key and made
+// `ref.invalidate(...)` with another key a no-op (#2557).
 final syllabusProgressProvider =
-    FutureProvider.family<SyllabusProgressData, String>((ref, studentId) async {
+    FutureProvider<SyllabusProgressData>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   try {
@@ -83,7 +86,7 @@ class RoadmapListData {
 }
 
 final roadmapListProvider =
-    FutureProvider.family<RoadmapListData, String>((ref, studentId) async {
+    FutureProvider<RoadmapListData>((ref) async {
   final service = ref.watch(plannerServiceProvider);
   try {
     final result = await service.loadRoadmaps();

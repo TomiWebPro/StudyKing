@@ -19,6 +19,8 @@ class _FakePlannerService extends PlannerService {
   List<RoadmapModel> _roadmaps = [];
   bool _throwOnLoadPlan = false;
   bool _throwOnLoadRoadmaps = false;
+  int loadPlanCalls = 0;
+  int loadRoadmapsCalls = 0;
 
   _FakePlannerService() : super(fixedStudentId: 'test-student');
 
@@ -30,6 +32,7 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    loadPlanCalls++;
     if (_throwOnLoadPlan) throw Exception('load plan error');
     return Result.success(_plan);
   }
@@ -41,6 +44,7 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<List<RoadmapModel>>> loadRoadmaps() async {
+    loadRoadmapsCalls++;
     if (_throwOnLoadRoadmaps) throw Exception('load roadmaps error');
     return Result.success(_roadmaps);
   }
@@ -101,7 +105,7 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(syllabusProgressProvider('test-student').future);
+      final data = await container.read(syllabusProgressProvider.future);
       expect(data.totalTopics, 0);
       expect(data.completedTopics, 0);
       expect(data.completionPercentage, 0.0);
@@ -154,7 +158,7 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(syllabusProgressProvider('test-student').future);
+      final data = await container.read(syllabusProgressProvider.future);
       expect(data.totalTopics, 2);
       expect(data.completedTopics, 2);
       expect(data.completionPercentage, 1.0);
@@ -173,9 +177,95 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(syllabusProgressProvider('test-student').future);
+      final data = await container.read(syllabusProgressProvider.future);
       expect(data.totalTopics, 0);
       expect(data.completedTopics, 0);
+    });
+
+    test(
+      'shares one cache for the student instead of a per-key family cache (#2557)',
+      () async {
+        final service = _FakePlannerService();
+        final container = ProviderContainer(
+          overrides: [
+            plannerServiceProvider.overrideWithValue(service),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final first = await container.read(syllabusProgressProvider.future);
+        final second = await container.read(syllabusProgressProvider.future);
+
+        // The old family keyed by studentId never selected the service, so
+        // two keys cached identical data twice. Now there is exactly one
+        // cache entry and one service load.
+        expect(identical(first, second), isTrue);
+        expect(service.loadPlanCalls, 1);
+      },
+    );
+
+    test('invalidate refreshes the shared data after a plan switch (#2557)',
+        () async {
+      PersonalLearningPlan planWithTopics(List<String> topicIds) =>
+          PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime.now(),
+            dailyPlans: [
+              DailyPlan(
+                date: DateTime.now(),
+                dayNumber: 1,
+                priorityTopics: [
+                  for (final id in topicIds)
+                    PlannedTopic(
+                      topicId: id,
+                      topicTitle: id,
+                      priority: 0.5,
+                      reason: 'test',
+                      readinessScore: 0.5,
+                      reviewUrgency: 0.3,
+                      estimatedQuestions: 5,
+                      estimatedMinutes: 30,
+                      reasons: [],
+                      subjectId: 'sub-1',
+                    ),
+                ],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: 60,
+              newTopics: topicIds.length,
+              reviewTopics: 0,
+              estimatedCoverage: 0.5,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+      final service = _FakePlannerService();
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      service.setPlan(planWithTopics(['topic-1']));
+      final first = await container.read(syllabusProgressProvider.future);
+      expect(first.totalTopics, 1);
+
+      // switchActivePlan invalidates without a studentId key now.
+      service.setPlan(planWithTopics(['topic-1', 'topic-2']));
+      container.invalidate(syllabusProgressProvider);
+      final second = await container.read(syllabusProgressProvider.future);
+
+      expect(second.totalTopics, 2);
+      expect(service.loadPlanCalls, 2);
     });
   });
 
@@ -188,7 +278,7 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(roadmapListProvider('test-student').future);
+      final data = await container.read(roadmapListProvider.future);
       expect(data.roadmaps, isEmpty);
       expect(data.isLoading, false);
     });
@@ -207,7 +297,7 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(roadmapListProvider('test-student').future);
+      final data = await container.read(roadmapListProvider.future);
       expect(data.roadmaps, hasLength(2));
       expect(data.roadmaps.first.goal, 'Learn Physics');
       expect(data.isLoading, false);
@@ -224,10 +314,29 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(roadmapListProvider('test-student').future);
+      final data = await container.read(roadmapListProvider.future);
       expect(data.roadmaps, isEmpty);
       expect(data.isLoading, false);
     });
+
+    test(
+      'shares one cache for the student instead of a per-key family cache (#2557)',
+      () async {
+        final service = _FakePlannerService();
+        final container = ProviderContainer(
+          overrides: [
+            plannerServiceProvider.overrideWithValue(service),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final first = await container.read(roadmapListProvider.future);
+        final second = await container.read(roadmapListProvider.future);
+
+        expect(identical(first, second), isTrue);
+        expect(service.loadRoadmapsCalls, 1);
+      },
+    );
   });
 
   group('syllabusProgressForCardsProvider', () {

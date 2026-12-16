@@ -2,8 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
@@ -15,6 +19,7 @@ import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'mentor_screen_test_helpers.dart';
+import '../../../helpers/navigator_observer_helper.dart';
 
 void main() {
   group('MentorScreen - Progress Report', () {
@@ -165,6 +170,115 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    });
+
+    testWidgets(
+        'failure before the dialog opens leaves the mentor screen on the stack',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final now = DateTime.now();
+      final masteryGraph = FakeMasteryGraphService();
+      masteryGraph.setWeakTopics([
+        MasteryState(
+          studentId: 'test', topicId: 'algebra',
+          accuracy: 0.35, lastAttempt: now, lastUpdated: now,
+        ),
+      ]);
+      final topicRepo = _ThrowingTopicRepo()..shouldThrow = true;
+
+      await tester.pumpWidget(
+        _buildProgressTestApp(
+          masteryGraph: masteryGraph,
+          topicRepository: topicRepo,
+          navigatorObserver: observer,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+
+      // The error handler must not pop the mentor route when no dialog is open.
+      expect(find.byType(MentorScreen), findsOneWidget);
+      expect(observer.poppedRoutes, isEmpty);
+      expect(find.byType(SnackBar), findsOneWidget);
+    });
+
+    testWidgets('failure after the dialog was closed does not pop the mentor',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final now = DateTime.now();
+      final masteryGraph = FakeMasteryGraphService();
+      masteryGraph.setWeakTopics([
+        MasteryState(
+          studentId: 'test', topicId: 'algebra',
+          accuracy: 0.35, lastAttempt: now, lastUpdated: now,
+        ),
+      ]);
+      final topicRepo = _ThrowingTopicRepo();
+
+      await tester.pumpWidget(
+        _buildProgressTestApp(
+          masteryGraph: masteryGraph,
+          topicRepository: topicRepo,
+          navigatorObserver: observer,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      observer.reset();
+
+      topicRepo.shouldThrow = true;
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+
+      // Previously this popped whatever was on top (the mentor route).
+      expect(find.byType(MentorScreen), findsOneWidget);
+      expect(observer.poppedRoutes, isEmpty);
+    });
+
+    testWidgets('failure while the dialog is open closes only the dialog',
+        (tester) async {
+      final now = DateTime.now();
+      final masteryGraph = FakeMasteryGraphService();
+      masteryGraph.setWeakTopics([
+        MasteryState(
+          studentId: 'test', topicId: 'algebra',
+          accuracy: 0.35, lastAttempt: now, lastUpdated: now,
+        ),
+      ]);
+      final topicRepo = _ThrowingTopicRepo();
+
+      await tester.pumpWidget(
+        _buildProgressTestApp(
+          masteryGraph: masteryGraph,
+          topicRepository: topicRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      // A second report request fails while the first dialog is still open.
+      topicRepo.shouldThrow = true;
+      final appBar = tester.widget<ScreenAppBar>(find.byType(ScreenAppBar));
+      final progressAction = appBar.commands
+          .firstWhere((action) => action.label == 'Progress Report');
+      progressAction.onSelected!();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(MentorScreen), findsOneWidget);
+      expect(find.byType(SnackBar), findsOneWidget);
     });
 
     testWidgets('progress report dialog can be closed', (tester) async {
@@ -550,4 +664,54 @@ void main() {
       expect(find.text('Review algebra'), findsWidgets);
     });
   });
+}
+
+/// Topic repository whose lookups can be made to throw, so the progress
+/// report's outer error handler is exercised (a `Result.failure` would just
+/// render "Unknown" instead).
+class _ThrowingTopicRepo extends TopicRepository {
+  bool shouldThrow = false;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String key) async {
+    if (shouldThrow) throw Exception('topic lookup failed');
+    return Result.success(null);
+  }
+}
+
+/// Mentor app wired like [buildMentorTestApp] but with the topic repository
+/// overridden directly: [topicRepositoryProvider] constructs its own
+/// repository and ignores the one inside the database service.
+Widget _buildProgressTestApp({
+  required FakeMasteryGraphService masteryGraph,
+  required TopicRepository topicRepository,
+  TestNavigatorObserver? navigatorObserver,
+}) {
+  return ProviderScope(
+    overrides: [
+      llmServiceProvider.overrideWithValue(FakeLlmService()),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(FakeSettingsRepo()),
+      ),
+      plannerServiceProvider.overrideWithValue(FakePlannerService()),
+      mentorEngagementNudgeRepoProvider.overrideWithValue(FakeNudgeRepo()),
+      mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
+      masteryGraphServiceProvider.overrideWithValue(masteryGraph),
+      mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+      databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
+      topicRepositoryProvider.overrideWithValue(topicRepository),
+      llmAgentProvider.overrideWith((ref, studentId) => null),
+      longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
+      home: const MentorScreen(),
+    ),
+  );
 }

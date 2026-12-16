@@ -87,16 +87,20 @@ class AddSubjectToPlanTool extends AgentTool {
           'targetDays': {
             'type': 'integer',
             'description':
-                'Number of days the new subject should run (e.g. 90). '
-                'Defaults to 30 when omitted.',
+                'Number of days the new subject should run, 1-365 '
+                '(e.g. 90). Defaults to 30 when omitted.',
             'default': 30,
+            'minimum': 1,
+            'maximum': 365,
           },
           'targetHoursPerDay': {
             'type': 'integer',
             'description':
-                'Study hours per day for the new subject. '
+                'Study hours per day for the new subject, 1-24. '
                 'Defaults to 1 when omitted.',
             'default': 1,
+            'minimum': 1,
+            'maximum': 24,
           },
           'syllabusCode': {
             'type': 'string',
@@ -133,22 +137,26 @@ class AddSubjectToPlanTool extends AgentTool {
     final targetHoursPerDay = AgentTool.intArg(args, 'targetHoursPerDay') ?? 1;
     final syllabusCode = args['syllabusCode']?.toString();
 
-    if (targetDays <= 0) {
-      _logger.w('add_subject_to_plan received non-positive targetDays: $targetDays');
+    // The planner clamps planDurationDays to 1-365 and takes
+    // targetHoursPerDay straight into targetMinutesPerDay, so reject anything
+    // outside those ranges here: the confirmation proposal must equal what is
+    // actually applied (#2509).
+    if (targetDays < 1 || targetDays > 365) {
+      _logger.w('add_subject_to_plan received out-of-range targetDays: $targetDays');
       return {
         'success': false,
-        'error': 'targetDays must be a positive integer when provided',
+        'error': 'targetDays must be between 1 and 365 days when provided',
         'subjectId': subjectId,
       };
     }
-    if (targetHoursPerDay <= 0) {
+    if (targetHoursPerDay < 1 || targetHoursPerDay > 24) {
       _logger.w(
-        'add_subject_to_plan received non-positive targetHoursPerDay: $targetHoursPerDay',
+        'add_subject_to_plan received out-of-range targetHoursPerDay: $targetHoursPerDay',
       );
       return {
         'success': false,
         'error':
-            'targetHoursPerDay must be a positive integer when provided',
+            'targetHoursPerDay must be between 1 and 24 hours when provided',
         'subjectId': subjectId,
       };
     }

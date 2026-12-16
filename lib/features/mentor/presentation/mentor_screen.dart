@@ -70,6 +70,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _isLoadingUpcoming = false;
   Timer? _throttleTimer;
 
+  /// The progress-report dialog route while it is on the navigator, so the
+  /// error handler can close exactly that route instead of blindly popping
+  /// the mentor screen itself (#2507).
+  Route<dynamic>? _progressReportDialogRoute;
+
   @override
   void initState() {
     super.initState();
@@ -1426,6 +1431,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         showDialog(
           context: context,
           builder: (ctx) {
+            _progressReportDialogRoute = ModalRoute.of(ctx);
             final theme = Theme.of(ctx);
             final l10n = _localizations(ctx);
             return AlertDialog(
@@ -1713,21 +1719,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to load mentor progress report', e);
       if (!mounted) return;
-      try {
-        Navigator.of(context).pop();
-      } catch (e) {
-        _logger.w('Failed to pop navigator in error handler', e);
+      // Never pop blindly: when the failure happens before the dialog is
+      // pushed (or after it was already closed) a bare pop closed the mentor
+      // screen itself. Remove exactly the progress-report dialog route, and
+      // only while it is still active (#2507).
+      final dialogRoute = _progressReportDialogRoute;
+      _progressReportDialogRoute = null;
+      if (dialogRoute != null && dialogRoute.isActive) {
+        Navigator.of(context, rootNavigator: true).removeRoute(dialogRoute);
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)?.mentorProgressReportError ??
-                  'Unable to generate progress report. Please try again later.',
-            ),
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)?.mentorProgressReportError ??
+                'Unable to generate progress report. Please try again later.',
           ),
-        );
-      }
+        ),
+      );
     }
   }
 
