@@ -148,8 +148,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           studentId = await ref.read(studentIdProvider.future);
         }
         final lastSessionResult = await focusSessionRepo.getLatest(studentId);
-        if (lastSessionResult.isSuccess && lastSessionResult.data != null) {
-          _lastFocusSession = lastSessionResult.data;
+        if (lastSessionResult.isSuccess) {
+          final latest = lastSessionResult.data!;
+          if (latest.isPartial) {
+            // Some stored sessions could not be decoded, so resuming the
+            // latest readable one may skip the true latest (#2622).
+            _logger.w(
+              'Some focus sessions could not be decoded; the resumed session '
+              'may not be the latest: ${latest.failedKeys.join(', ')}',
+            );
+          }
+          _lastFocusSession = latest.data;
         }
       } catch (e) {
         _logger.w('Failed to load persisted focus session', e);

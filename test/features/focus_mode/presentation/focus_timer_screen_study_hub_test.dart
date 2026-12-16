@@ -430,8 +430,12 @@ class _FakeFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async =>
-      Result.success(_latest?.studentId == studentId ? _latest : null);
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(
+        PartialResult(_latest?.studentId == studentId ? _latest : null),
+      );
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -453,8 +457,12 @@ class _DelayedFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async =>
-      Result.success(_latest?.studentId == studentId ? _latest : null);
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(
+        PartialResult(_latest?.studentId == studentId ? _latest : null),
+      );
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -473,7 +481,10 @@ class _FailingFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(const PartialResult(null));
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -1029,8 +1040,8 @@ void main() {
 
       // The topic stayed at 0.5 accuracy: the delta must be ~0, not +50%.
       final latest = await focusSessionRepo.getLatest('test-student');
-      expect(latest.data, isNotNull);
-      expect(latest.data!.masteryChanges['t1'], closeTo(0.0, 1e-9));
+      expect(latest.data?.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges['t1'], closeTo(0.0, 1e-9));
 
       expect(find.text('Mastery Change'), findsOneWidget);
       expect(find.text('t1: +0.0%'), findsOneWidget);
@@ -1088,8 +1099,8 @@ void main() {
 
       // The delta must be the 0.3 improvement, not the 0.8 absolute accuracy.
       final latest = await focusSessionRepo.getLatest('test-student');
-      expect(latest.data, isNotNull);
-      expect(latest.data!.masteryChanges['t1'], closeTo(0.3, 1e-9));
+      expect(latest.data?.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges['t1'], closeTo(0.3, 1e-9));
 
       expect(find.text('t1: +30.0%'), findsOneWidget);
       expect(find.text('t1: +80.0%'), findsNothing);
@@ -1151,8 +1162,8 @@ void main() {
       final finished = DateTime.now();
 
       final latest = await focusSessionRepo.getLatest('test-student');
-      expect(latest.data, isNotNull);
-      final session = latest.data!;
+      expect(latest.data?.data, isNotNull);
+      final session = latest.data!.data!;
       // The persisted window must be the actual practice window, not a
       // hardcoded 5 minutes: startTime is recent and durationMinutes is
       // derived from it.
