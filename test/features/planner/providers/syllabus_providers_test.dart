@@ -367,7 +367,7 @@ void main() {
       expect(result, isEmpty);
     });
 
-    test('returns scoped mastery with empty topics when topic fetch fails', () async {
+    test('surfaces an error when the topic fetch fails, never 0%', () async {
       final masteryStates = [
         MasteryState(studentId: 'test-student', topicId: 'math-t1', masteryLevel: MasteryLevel.proficient, lastAttempt: now, lastUpdated: now),
       ];
@@ -390,11 +390,48 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final result = await container.read(syllabusProgressForCardsProvider('test-student').future);
-      expect(result, hasLength(1));
-      final scope = result['math-101'];
-      expect(scope!.masteryStates, isEmpty); // No topicIds known → all scoped out
-      expect(scope.totalTopics, 0);
+      // Behavioral (#968): a failed topic read must surface AsyncError
+      // so the card can render a retry, not a scope with totalTopics 0
+      // that renders as fabricated 0% progress.
+      await expectLater(
+        container.read(syllabusProgressForCardsProvider('test-student').future),
+        throwsA(predicate((e) => e.toString().contains('topic fetch failed'))),
+      );
+      final state = container.read(syllabusProgressForCardsProvider('test-student'));
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
+    });
+
+    test('surfaces an error when the mastery fetch fails, never 0%', () async {
+      final topics = [
+        Topic(id: 'math-t1', subjectId: 'math-101', title: 'Algebra', description: '', syllabusText: ''),
+      ];
+      final plan = createPlanWithGoals([
+        const SyllabusGoal(subjectId: 'math-101', subjectTitle: 'Mathematics'),
+      ]);
+
+      final service = _FakePlannerService()..setPlan(plan);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          masteryGraphServiceProvider.overrideWithValue(
+            _FakeMasteryServiceForCards(failGetAllMastery: true),
+          ),
+          topicRepositoryProvider.overrideWithValue(
+            _FakeTopicRepoForCards(topics: topics),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(syllabusProgressForCardsProvider('test-student').future),
+        throwsA(predicate((e) => e.toString().contains('mastery fetch failed'))),
+      );
+      final state = container.read(syllabusProgressForCardsProvider('test-student'));
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
     });
   });
 }

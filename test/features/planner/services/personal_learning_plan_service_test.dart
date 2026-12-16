@@ -20,6 +20,8 @@ import 'package:studyking/core/data/repositories/plan_adherence_repository.dart'
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
+import 'package:studyking/features/planner/services/syllabus_resolver.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -340,6 +342,34 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<RoadmapModel?>> loadRoadmap(String id) async =>
       Result.success(_roadmaps[id]);
+}
+
+/// Hand-written fake resolver that records every subject id it is
+/// called with, so #963 regressions (student id passed as subject id,
+/// or only the first syllabus subject resolved) fail loudly.
+class _RecordingSyllabusResolver extends SyllabusResolver {
+  final Map<String, List<SyllabusTopicNode>> nodesBySubjectId;
+  final List<String> subjectIds = [];
+
+  _RecordingSyllabusResolver(this.nodesBySubjectId)
+      : super(
+          topicRepository: FakeTopicRepository(),
+          masteryRepository: FakeMasteryGraphRepository(),
+        );
+
+  @override
+  Future<Result<List<SyllabusTopicNode>>> resolveSyllabus({
+    required String subjectId,
+    String? studentId,
+    AppLocalizations? l10n,
+  }) async {
+    subjectIds.add(subjectId);
+    final nodes = nodesBySubjectId[subjectId];
+    if (nodes == null || nodes.isEmpty) {
+      return Result.failure('no topics for subject $subjectId');
+    }
+    return Result.success(nodes);
+  }
 }
 
 final _logger = Logger('PlannerPLSPTest');
@@ -805,6 +835,116 @@ void main() {
         // _getReadinessScore + _getReviewUrgency each call
         // getMasteryState once per unique topic = 2 × 2 = 4, NOT 2 × 365 × 2.
         expect(mockRepo.getMasteryStateCallCount, lessThanOrEqualTo(4));
+      });
+    });
+
+    group('resolveSyllabus subject ids (#963)', () {
+      Topic topic(String id, String subjectId) => Topic(
+            id: id,
+            subjectId: subjectId,
+            title: 'Title $id',
+            description: '',
+            syllabusText: '',
+          );
+
+      PersonalLearningPlanService serviceWithResolver(
+        _RecordingSyllabusResolver resolver,
+      ) {
+        return PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+          syllabusResolver: resolver,
+        );
+      }
+
+      void seedTopicMastery() {
+        // topicB outranks topicA on priority alone (accuracy 0.1 vs
+        // 0.9); only the learning-level sort can put topicA first.
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'topicA')
+              .copyWith(accuracy: 0.9),
+          MasteryState.initial(studentId: 'student1', topicId: 'topicB')
+              .copyWith(accuracy: 0.1),
+        ];
+      }
+
+      _RecordingSyllabusResolver resolverFor(Topic a, Topic b) {
+        return _RecordingSyllabusResolver({
+          a.subjectId: [
+            SyllabusTopicNode(topic: a, prerequisiteTopicIds: const []),
+          ],
+          b.subjectId: [
+            SyllabusTopicNode(topic: b, prerequisiteTopicIds: [a.id]),
+          ],
+        });
+      }
+
+      test('never called with the student id; level order applies across subjects', () async {
+        final a = topic('topicA', 'subj-a');
+        final b = topic('topicB', 'subj-b');
+        mockTopicRepo.addTopic(a);
+        mockTopicRepo.addTopic(b);
+        seedTopicMastery();
+        final resolver = resolverFor(a, b);
+
+        final result = await serviceWithResolver(resolver)
+            .generatePlan('student-uuid-123');
+
+        expect(result.isSuccess, isTrue);
+        // Behavioral: every distinct subject present is resolved, and
+        // the student id never masquerades as a subject id.
+        expect(resolver.subjectIds, containsAll(['subj-a', 'subj-b']));
+        expect(resolver.subjectIds, isNot(contains('student-uuid-123')));
+        final firstDayTopicIds = result.data!.dailyPlans.first.priorityTopics
+            .map((t) => t.topicId)
+            .toList();
+        expect(firstDayTopicIds.first, 'topicA');
+        expect(
+          firstDayTopicIds.indexOf('topicA'),
+          lessThan(firstDayTopicIds.indexOf('topicB')),
+        );
+      });
+
+      test('resolves every syllabus goal subject, not just the first', () async {
+        final a = topic('topicA', 'subj-a');
+        final b = topic('topicB', 'subj-b');
+        mockTopicRepo.addTopic(a);
+        mockTopicRepo.addTopic(b);
+        seedTopicMastery();
+        final resolver = resolverFor(a, b);
+
+        final result = await serviceWithResolver(resolver)
+            .generatePlanFromSyllabus(
+          studentId: 'student1',
+          syllabusGoals: const [
+            SyllabusGoal(subjectId: 'subj-a', subjectTitle: 'A'),
+            SyllabusGoal(subjectId: 'subj-b', subjectTitle: 'B'),
+          ],
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(resolver.subjectIds, containsAll(['subj-a', 'subj-b']));
+        expect(resolver.subjectIds, isNot(contains('student1')));
+        final firstDayTopicIds = result.data!.dailyPlans.first.priorityTopics
+            .map((t) => t.topicId)
+            .toList();
+        expect(firstDayTopicIds.first, 'topicA');
+      });
+
+      test('skips the resolver entirely when no subject id is known', () async {
+        // No topics in the repo backing the recommendations, so no
+        // subject id can be derived: the resolver must not be called
+        // with the student id as a fallback.
+        final resolver = _RecordingSyllabusResolver({});
+
+        final result = await serviceWithResolver(resolver)
+            .generatePlan('student1');
+
+        expect(result.isSuccess, isTrue);
+        expect(resolver.subjectIds, isEmpty);
       });
     });
 
