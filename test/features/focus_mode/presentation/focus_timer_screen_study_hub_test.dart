@@ -103,6 +103,14 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     throw Exception('SR unavailable');
   }
+
+  // #2673 moved `_loadDueCounts` to the grouped query; the error-path
+  // test (#2708) only exercises its error branch if this throws too.
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    throw Exception('SR unavailable');
+  }
 }
 
 class _FakeAttemptRepo extends AttemptRepository {
