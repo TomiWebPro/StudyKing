@@ -92,7 +92,8 @@ class _FakeSubjectRepository extends SubjectRepository {
     if (throwOnAddTopic) return Result.failure('Add topic failed');
     addTopicCalls.add(topicId);
     final subject = _storage[subjectId];
-    if (subject != null) {
+    // Mirror SubjectRepository: re-adding a linked topic is a no-op.
+    if (subject != null && !subject.topicIds.contains(topicId)) {
       _storage[subjectId] = subject.copyWith(
         topicIds: [...subject.topicIds, topicId],
       );
@@ -136,6 +137,8 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 
 class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   final Map<String, TopicDependency> _storage = {};
+  bool updateReturnsFailure = false;
+  bool getAllReturnsFailure = false;
 
   void seed(TopicDependency dep) => _storage[dep.topicId] = dep;
   TopicDependency? stored(String topicId) => _storage[topicId];
@@ -153,12 +156,14 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
 
   @override
   Future<Result<void>> updateTopicDependency(TopicDependency dependency) async {
+    if (updateReturnsFailure) return Result.failure('write failed');
     _storage[dependency.topicId] = dependency;
     return Result.success(null);
   }
 
   @override
   Future<Result<List<TopicDependency>>> getAllDependencies() async {
+    if (getAllReturnsFailure) return Result.failure('read failed');
     return Result.success(_storage.values.toList());
   }
 }
@@ -431,14 +436,123 @@ void main() {
       // Failure is surfaced, not masked as success.
       expect(find.textContaining('Failed to delete topic'), findsOneWidget);
       expect(find.text('Topic deleted'), findsNothing);
-      // The topic stays persisted and linked to the subject.
+      // Unlink runs before delete, so the failed delete rolls the subject
+      // link back: the topic stays persisted and linked to the subject.
+      expect(fakeTopicRepo.hasKey('t-1'), isTrue);
+      final subject = await fakeSubjectRepo.get('sub-1');
+      expect(subject.data?.topicIds, contains('t-1'));
+      expect(fakeSubjectRepo.removeTopicCalls, ['t-1']);
+      expect(fakeSubjectRepo.addTopicCalls, ['t-1']);
+    });
+
+    testWidgets('delete topic shows failure snackbar and keeps topic intact when unlink fails',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      fakeSubjectRepo.seed(
+          Subject(id: 'sub-1', name: 'Math', topicIds: ['t-1', 't-2']));
+      fakeSubjectRepo.removeTopicReturnsFailure = true;
+      fakeDepRepo.seed(TopicDependency(
+        topicId: 't-2',
+        prerequisites: ['t-1'],
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // Failure is surfaced, not masked as success.
+      expect(find.textContaining('Failed to delete topic'), findsOneWidget);
+      expect(find.text('Topic deleted'), findsNothing);
+      // No dangling id: the topic is still persisted and still linked to
+      // the subject, and its dependency rows were rolled back.
+      expect(fakeTopicRepo.hasKey('t-1'), isTrue);
+      final subject = await fakeSubjectRepo.get('sub-1');
+      expect(subject.data?.topicIds, contains('t-1'));
+      expect(fakeSubjectRepo.removeTopicCalls, ['t-1']);
+      expect(fakeSubjectRepo.addTopicCalls, isEmpty);
+      expect(fakeDepRepo.stored('t-2')?.prerequisites, contains('t-1'));
+      expect(find.text('Algebra'), findsOneWidget);
+    });
+
+    testWidgets('delete topic aborts before unlink when dependency update fails',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      fakeSubjectRepo.seed(
+          Subject(id: 'sub-1', name: 'Math', topicIds: ['t-1', 't-2']));
+      fakeDepRepo.seed(TopicDependency(
+        topicId: 't-2',
+        prerequisites: ['t-1'],
+      ));
+      fakeDepRepo.updateReturnsFailure = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // The dependency failure is propagated, not dropped as success.
+      expect(find.textContaining('Failed to delete topic'), findsOneWidget);
+      expect(find.text('Topic deleted'), findsNothing);
+      // Nothing was unlinked or deleted; the dependency row is unchanged.
       expect(fakeTopicRepo.hasKey('t-1'), isTrue);
       final subject = await fakeSubjectRepo.get('sub-1');
       expect(subject.data?.topicIds, contains('t-1'));
       expect(fakeSubjectRepo.removeTopicCalls, isEmpty);
+      expect(fakeDepRepo.stored('t-2')?.prerequisites, contains('t-1'));
     });
 
-    testWidgets('delete topic shows failure snackbar and keeps subject link when unlink fails',
+    testWidgets('delete topic aborts before unlink when dependency load fails',
         (tester) async {
       fakeTopicRepo.seed(Topic(
         id: 't-1',
@@ -449,7 +563,7 @@ void main() {
       ));
       fakeSubjectRepo.seed(
           Subject(id: 'sub-1', name: 'Math', topicIds: ['t-1']));
-      fakeSubjectRepo.removeTopicReturnsFailure = true;
+      fakeDepRepo.getAllReturnsFailure = true;
 
       await tester.pumpWidget(_buildTestApp(
         topicRepo: fakeTopicRepo,
@@ -466,14 +580,12 @@ void main() {
       await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
       await tester.pumpAndSettle();
 
-      // Failure is surfaced, not masked as success.
       expect(find.textContaining('Failed to delete topic'), findsOneWidget);
       expect(find.text('Topic deleted'), findsNothing);
-      // The topic was deleted but the subject link was kept.
-      expect(fakeTopicRepo.hasKey('t-1'), isFalse);
+      expect(fakeTopicRepo.hasKey('t-1'), isTrue);
       final subject = await fakeSubjectRepo.get('sub-1');
       expect(subject.data?.topicIds, contains('t-1'));
-      expect(fakeSubjectRepo.removeTopicCalls, ['t-1']);
+      expect(fakeSubjectRepo.removeTopicCalls, isEmpty);
     });
 
     testWidgets('edit topic opens TopicEditDialog with pre-filled data',

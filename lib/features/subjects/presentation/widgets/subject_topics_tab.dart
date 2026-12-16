@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
@@ -279,48 +280,141 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     if (confirmed != true || !mounted) return;
 
     try {
-      final topicRepo = ref.read(topicRepositoryProvider);
-      final deleteResult = await topicRepo.delete(topic.id);
-      if (deleteResult.isFailure) {
-        _logger.w('Topic delete failed: ${deleteResult.error}');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
-            ),
-          );
-        }
-        return;
+      void showDeleteFailed() {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
+          ),
+        );
       }
 
+      // Rewrite dependency rows first, propagating failures. The topic is
+      // only unlinked/deleted after every dependent row was rewritten, and
+      // each later step rolls the earlier ones back on failure so a failed
+      // delete never leaves a dangling id in Subject.topicIds (or an
+      // orphaned topic) behind.
       final depRepo = ref.read(topicDependencyRepositoryProvider);
       final depsResult = await depRepo.getAllDependencies();
+      if (depsResult.isFailure) {
+        _logger.w(
+            'Failed to load dependencies before deleting topic: ${depsResult.error}');
+        showDeleteFailed();
+        return;
+      }
       final existingDeps = depsResult.data ?? [];
 
+      final originalDeps = <TopicDependency>[];
+      final rewrittenDeps = <TopicDependency>[];
       for (final other in _topics) {
         if (other.id == topic.id) continue;
-        final existingDep = existingDeps.where((d) => d.topicId == other.id).firstOrNull;
+        final existingDep =
+            existingDeps.where((d) => d.topicId == other.id).firstOrNull;
         if (existingDep == null) continue;
-        final updated = existingDep.copyWith(
-          prerequisites: existingDep.prerequisites.where((id) => id != topic.id).toList(),
-          downstreamTopics: existingDep.downstreamTopics.where((id) => id != topic.id).toList(),
-        );
-        await depRepo.updateTopicDependency(updated);
+        if (!existingDep.prerequisites.contains(topic.id) &&
+            !existingDep.downstreamTopics.contains(topic.id)) {
+          continue;
+        }
+        originalDeps.add(existingDep);
+        rewrittenDeps.add(existingDep.copyWith(
+          prerequisites:
+              existingDep.prerequisites.where((id) => id != topic.id).toList(),
+          downstreamTopics: existingDep.downstreamTopics
+              .where((id) => id != topic.id)
+              .toList(),
+        ));
       }
 
-      final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
-      final unlinkResult = await subjectRepoResult.removeTopicFromSubject(
-          widget.subjectId, topic.id);
+      Future<void> rollbackDependencies() async {
+        for (final original in originalDeps) {
+          try {
+            final rollbackResult =
+                await depRepo.updateTopicDependency(original);
+            if (rollbackResult.isFailure) {
+              _logger.w(
+                  'Failed to roll back dependency row for ${original.topicId}: ${rollbackResult.error}');
+            }
+          } catch (e) {
+            _logger.w(
+                'Failed to roll back dependency row for ${original.topicId}: $e');
+          }
+        }
+      }
+
+      for (final updated in rewrittenDeps) {
+        Result<void> updateResult;
+        try {
+          updateResult = await depRepo.updateTopicDependency(updated);
+        } catch (e) {
+          _logger.w(
+              'Failed to update dependency row for ${updated.topicId}: $e');
+          await rollbackDependencies();
+          showDeleteFailed();
+          return;
+        }
+        if (updateResult.isFailure) {
+          _logger.w(
+              'Failed to update dependency row for ${updated.topicId}: ${updateResult.error}');
+          await rollbackDependencies();
+          showDeleteFailed();
+          return;
+        }
+      }
+
+      // Unlink from the subject before deleting the topic: a failed unlink
+      // must leave the topic (and its dependency rows, rolled back above)
+      // intact instead of deleting the topic while its id stays dangling
+      // in Subject.topicIds forever.
+      final subjectRepoResult =
+          await ref.read(subjectsRepositoryProvider.future);
+      Result<void> unlinkResult;
+      try {
+        unlinkResult = await subjectRepoResult.removeTopicFromSubject(
+            widget.subjectId, topic.id);
+      } catch (e) {
+        _logger.w(
+            'Failed to remove topic ${topic.id} from subject: $e');
+        await rollbackDependencies();
+        showDeleteFailed();
+        return;
+      }
       if (unlinkResult.isFailure) {
         _logger.w(
             'Failed to remove topic ${topic.id} from subject: ${unlinkResult.error}');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
-            ),
-          );
+        await rollbackDependencies();
+        showDeleteFailed();
+        return;
+      }
+
+      Future<void> rollbackAfterDeleteFailure() async {
+        try {
+          final relinkResult = await subjectRepoResult.addTopicToSubject(
+              widget.subjectId, topic.id);
+          if (relinkResult.isFailure) {
+            _logger.w(
+                'Failed to restore topic ${topic.id} to subject after delete failure: ${relinkResult.error}');
+          }
+        } catch (e) {
+          _logger.w(
+              'Failed to restore topic ${topic.id} to subject after delete failure: $e');
         }
+        await rollbackDependencies();
+      }
+
+      final topicRepo = ref.read(topicRepositoryProvider);
+      Result<void> deleteResult;
+      try {
+        deleteResult = await topicRepo.delete(topic.id);
+      } catch (e) {
+        _logger.w('Topic delete failed: $e');
+        await rollbackAfterDeleteFailure();
+        showDeleteFailed();
+        return;
+      }
+      if (deleteResult.isFailure) {
+        _logger.w('Topic delete failed: ${deleteResult.error}');
+        await rollbackAfterDeleteFailure();
+        showDeleteFailed();
         return;
       }
 
