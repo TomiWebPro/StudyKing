@@ -723,9 +723,19 @@ class PlannerService {
       );
       final result = await sessionRepo.save(session.id, session);
       if (!result.isSuccess) {
-        return Result.success(false);
+        // Nothing was booked, so report a real failure (not success(false)):
+        // callers may safely retry, and the persist error is not masked.
+        _logger.w(
+          'Failed to save scheduled lesson session ${session.id}',
+          result.error,
+        );
+        return Result.failure(result.error);
       }
-      var lessonStateSaved = true;
+      // From here on the lesson IS persisted in the session repo. A later
+      // prep-state save failure must never be encoded as "not booked"
+      // (#515): callers reading false restore/retry as if nothing was
+      // booked and leave a duplicate replacement alongside this lesson.
+      var prepStateSaved = true;
       Session finalSession = session;
       if (lessonAgentService != null && topicId.isNotEmpty) {
         final executor = idleExecutor;
@@ -736,11 +746,11 @@ class PlannerService {
           // links the generated lesson back; TutorService already falls back to
           // live generation when a lesson is not ready by class time.
           finalSession = session.copyWith(lessonReady: false);
-          lessonStateSaved = await _persistLessonState(
+          prepStateSaved = await _persistLessonState(
             session.id,
             finalSession,
           );
-          if (lessonStateSaved) {
+          if (prepStateSaved) {
             await _enqueueLessonPrep(executor, finalSession);
           }
         } else {
@@ -763,14 +773,14 @@ class PlannerService {
                     lessonReady: true,
                   )
                 : session.copyWith(lessonReady: false);
-            lessonStateSaved = await _persistLessonState(
+            prepStateSaved = await _persistLessonState(
               session.id,
               finalSession,
             );
           } catch (e) {
             _logger.w('Lesson generation failed', e);
             finalSession = session.copyWith(lessonReady: false);
-            lessonStateSaved = await _persistLessonState(
+            prepStateSaved = await _persistLessonState(
               session.id,
               finalSession,
             );
@@ -778,11 +788,24 @@ class PlannerService {
         }
       }
 
+      if (!prepStateSaved) {
+        // Booked but not prepared: log it and still report the booking
+        // truthfully. The persisted session stays listed as scheduled and
+        // the tutor falls back to live generation at class time; returning
+        // false here would make callers restore/retry a booking that
+        // already exists (duplicate-on-retry hazard, #515).
+        _logger.w(
+          'Lesson session ${session.id} was booked but its prep state '
+          'could not be saved; reporting booked so callers do not '
+          'retry or restore the original lesson',
+        );
+      }
+
       // Arm an OS-level one-shot reminder so the lesson notification
       // fires even while the app is backgrounded or terminated.
       await _armLessonReminder(finalSession);
 
-      return Result.success(lessonStateSaved);
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to schedule lesson', e);
       return Result.failure(e.toString());
