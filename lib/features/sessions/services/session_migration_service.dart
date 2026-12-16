@@ -55,10 +55,9 @@ class SessionMigrationService {
           return value is Map && value.isNotEmpty;
         }
 
-        keepDetails =
-            focus &&
-            (hasNonEmptyMap('topicBreakdown') ||
-                hasNonEmptyMap('masteryChanges'));
+        final hasTopicBreakdown = hasNonEmptyMap('topicBreakdown');
+        final hasMasteryChanges = hasNonEmptyMap('masteryChanges');
+        keepDetails = focus && (hasTopicBreakdown || hasMasteryChanges);
         session = focus
             ? _focus(row, id, DateTime.parse(start))
             : Session.fromJson(row);
