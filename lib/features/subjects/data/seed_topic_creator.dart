@@ -8,6 +8,12 @@ import 'curriculum_seed_data.dart';
 ///
 /// Returns the IDs of every created topic/subtopic in creation order.
 ///
+/// [SeedTopic.subtopics] is recursive, so the hierarchy is created to any
+/// depth: each subtopic becomes a [Topic] whose `parentId` is its parent,
+/// and after its children exist the parent is written again with their IDs
+/// in `childTopicIds` (the field would otherwise stay empty for every
+/// seeded topic).
+///
 /// [TopicRepository.create] catches Hive write errors internally and
 /// returns [Result.failure] instead of throwing, so every write result
 /// is checked: the first failure aborts the seeding and is propagated
@@ -28,42 +34,74 @@ Future<Result<List<String>>> createSeedTopics(
 ) async {
   final createdTopicIds = <String>[];
   for (final seedTopic in entry.topics) {
-    final topicId = IdGenerator.generate('topic');
-    final topic = Topic(
-      id: topicId,
+    final created = await _createSeedTopicTree(
+      topicRepo: topicRepo,
       subjectId: subjectId,
-      title: seedTopic.title,
-      description: seedTopic.description,
-      syllabusText: seedTopic.syllabusText,
-      sortOrder: seedTopic.sortOrder,
+      seedTopic: seedTopic,
+      parentId: null,
     );
-    final created = await topicRepo.create(topic);
     if (created.isFailure) {
-      return Result.failure(
-        'Failed to create seed topic "$topicId" for subject "$subjectId": ${created.error}',
-      );
+      return Result.failure(created.error);
     }
-    createdTopicIds.add(topicId);
-
-    for (final sub in seedTopic.subtopics) {
-      final subId = IdGenerator.generate('topic');
-      final subtopic = Topic(
-        id: subId,
-        subjectId: subjectId,
-        title: sub.title,
-        description: sub.description,
-        syllabusText: sub.syllabusText,
-        sortOrder: sub.sortOrder,
-        parentId: topicId,
-      );
-      final createdSubtopic = await topicRepo.create(subtopic);
-      if (createdSubtopic.isFailure) {
-        return Result.failure(
-          'Failed to create seed topic "$subId" for subject "$subjectId": ${createdSubtopic.error}',
-        );
-      }
-      createdTopicIds.add(subId);
-    }
+    createdTopicIds.addAll(created.data!);
   }
   return Result.success(createdTopicIds);
+}
+
+/// Creates [seedTopic] and its whole subtree, returning the IDs of the
+/// created records with the root of the subtree first.
+Future<Result<List<String>>> _createSeedTopicTree({
+  required TopicRepository topicRepo,
+  required String subjectId,
+  required SeedTopic seedTopic,
+  required String? parentId,
+}) async {
+  final topicId = IdGenerator.generate('topic');
+  final topic = Topic(
+    id: topicId,
+    subjectId: subjectId,
+    title: seedTopic.title,
+    description: seedTopic.description,
+    syllabusText: seedTopic.syllabusText,
+    sortOrder: seedTopic.sortOrder,
+    parentId: parentId,
+  );
+  final created = await topicRepo.create(topic);
+  if (created.isFailure) {
+    return Result.failure(
+      'Failed to create seed topic "$topicId" for subject "$subjectId": ${created.error}',
+    );
+  }
+
+  final createdIds = <String>[topicId];
+  final childIds = <String>[];
+  for (final sub in seedTopic.subtopics) {
+    final createdSub = await _createSeedTopicTree(
+      topicRepo: topicRepo,
+      subjectId: subjectId,
+      seedTopic: sub,
+      parentId: topicId,
+    );
+    if (createdSub.isFailure) {
+      return Result.failure(createdSub.error);
+    }
+    final subIds = createdSub.data!;
+    // Only the direct child is linked from this parent; the deeper
+    // descendants are reachable through that child.
+    childIds.add(subIds.first);
+    createdIds.addAll(subIds);
+  }
+
+  if (childIds.isNotEmpty) {
+    final linked = await topicRepo.create(
+      topic.copyWith(childTopicIds: childIds),
+    );
+    if (linked.isFailure) {
+      return Result.failure(
+        'Failed to link subtopics of seed topic "$topicId" for subject "$subjectId": ${linked.error}',
+      );
+    }
+  }
+
+  return Result.success(createdIds);
 }

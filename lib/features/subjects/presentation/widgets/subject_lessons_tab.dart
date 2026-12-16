@@ -6,6 +6,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -38,6 +39,41 @@ class SubjectLessonsTab extends ConsumerWidget {
         _logger.w('Failed to load subject lessons', e);
         return [];
       }
+    }
+
+    // The lesson title is not the topic title: LessonDetailScreen forwards
+    // this to the tutor (greeting and persisted TutorSession.topicTitle), so
+    // resolve the real topic the lesson belongs to (#2598).
+    Future<void> openLesson(Lesson lesson) async {
+      var topicTitle = lesson.title;
+      try {
+        final topicResult =
+            await ref.read(topicRepositoryProvider).get(lesson.topicId);
+        if (topicResult.isFailure) {
+          _logger.w(
+            'Failed to resolve topic ${lesson.topicId} for lesson ${lesson.id}',
+            topicResult.error,
+          );
+        } else if (topicResult.data != null) {
+          topicTitle = topicResult.data!.title;
+        }
+      } catch (e) {
+        _logger.w(
+          'Failed to resolve topic ${lesson.topicId} for lesson ${lesson.id}',
+          e,
+        );
+      }
+      if (!context.mounted) return;
+      Navigator.pushNamed(
+        context,
+        AppRoutes.lessonDetail,
+        arguments: LessonDetailArgs(
+          lessonId: lesson.id,
+          topicId: lesson.topicId,
+          topicTitle: topicTitle,
+          subjectId: subjectId,
+        ),
+      );
     }
 
     return FutureBuilder<List<Lesson>>(
@@ -105,16 +141,7 @@ class SubjectLessonsTab extends ConsumerWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 trailing: DirectionalChevron(),
-                onTap: () => Navigator.pushNamed(
-                  context,
-                  AppRoutes.lessonDetail,
-                  arguments: LessonDetailArgs(
-                    lessonId: lesson.id,
-                    topicId: lesson.topicId,
-                    topicTitle: lesson.title,
-                    subjectId: subjectId,
-                  ),
-                ),
+                onTap: () => openLesson(lesson),
               ),
             );
           },
