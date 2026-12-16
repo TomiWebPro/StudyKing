@@ -27,6 +27,27 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/mentor/providers/mentor_providers.dart'
+    show mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 
 void main() {
   group('defaultModelForProvider', () {
@@ -230,6 +251,141 @@ void main() {
       expect(
         container.read(engagementSchedulerConfigProvider).studentId,
         equals(EngagementSchedulerConfig.fallbackStudentId),
+      );
+    });
+  });
+
+  group('engagementSchedulerProvider (#2271)', () {
+    late _RecordingSchedulerNotificationService notif;
+    late EngagementScheduler scheduler;
+
+    setUp(() {
+      notif = _RecordingSchedulerNotificationService();
+      scheduler = EngagementScheduler(
+        tracker: StudyProgressTracker(
+          attemptRepo: _FakeAttemptRepository(),
+          l10n: AppLocalizationsEn(),
+        ),
+        masteryService: _FakeMasteryForSchedulerProvider(),
+        notificationService: notif,
+        nudgeRepository: _FakeNudgeRepoForScheduler(),
+        adherenceRepository: _FakeAdherenceRepoForScheduler(),
+        config: const EngagementSchedulerConfig(studentId: 's1'),
+        l10n: AppLocalizationsEn(),
+      );
+      setAppEngagementScheduler(scheduler);
+    });
+
+    tearDown(() {
+      setAppEngagementScheduler(null);
+      scheduler.dispose();
+    });
+
+    test('behavioral: returns the registered app scheduler and propagates '
+        'settings so disabled reminders stay silent', () async {
+      final container = ProviderContainer(
+        overrides: [
+          settingsRepositoryProvider
+              .overrideWithValue(_FakeSettingsRepository()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(engagementSchedulerProvider), same(scheduler));
+
+      // Default settings (reminders on): the revision check notifies.
+      await scheduler.runDailyChecksNow();
+      expect(notif.revisionTopicNames, ['algebra']);
+
+      // Turning the master reminder switch off must reach the scheduler
+      // through the provider — previously the provider scheduler never
+      // received settings, so its gates always passed and "Check nudges
+      // now" could fire notifications the user had disabled.
+      await container
+          .read(settingsProvider.notifier)
+          .updateSettings(const SettingsUpdate(studyRemindersEnabled: false));
+      await Future<void>.delayed(Duration.zero);
+
+      await scheduler.runDailyChecksNow();
+      expect(notif.revisionTopicNames, ['algebra']);
+    });
+
+    test('behavioral: provider-built scheduler honors settings and uses '
+        'the overridden notification service', () async {
+      // No canonical scheduler registered: the provider constructs one.
+      // It must be seeded with the current settings, keep them current
+      // via the settings listener, use the shared (overridden)
+      // notification service, and initialize (#2271).
+      setAppEngagementScheduler(null);
+      final providerNotif = _RecordingSchedulerNotificationService();
+      final mastery = _FakeMasteryForSchedulerProvider();
+      final adherenceRepo = _FakeAdherenceRepoForScheduler();
+      final container = ProviderContainer(
+        overrides: [
+          settingsRepositoryProvider
+              .overrideWithValue(_FakeSettingsRepository()),
+          studentIdProvider.overrideWith((ref) async => 's1'),
+          notificationServiceProvider.overrideWithValue(providerNotif),
+          studyProgressTrackerProvider.overrideWithValue(
+            StudyProgressTracker(
+              attemptRepo: _FakeAttemptRepository(),
+              l10n: AppLocalizationsEn(),
+            ),
+          ),
+          masteryGraphServiceProvider.overrideWithValue(mastery),
+          engagementNudgeRepoProvider
+              .overrideWithValue(_FakeNudgeRepoForScheduler()),
+          engagementAdherenceRepoProvider.overrideWithValue(adherenceRepo),
+          planOrchestratorProvider.overrideWithValue(
+            PlanAdherenceOrchestrator(
+              l10n: AppLocalizationsEn(),
+              adherenceRepository: adherenceRepo,
+            ),
+          ),
+          engagementPlannerServiceProvider
+              .overrideWithValue(_FakePlannerServiceForScheduler()),
+          mentorServiceProvider.overrideWith(
+            (ref, studentId) =>
+                _FakeMentorServiceForScheduler(masteryService: mastery),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Let the student-id future resolve first so the provider does not
+      // rebuild (and replace) the scheduler mid-test.
+      await container.read(studentIdProvider.future);
+
+      final providerScheduler = container.read(engagementSchedulerProvider);
+
+      await providerScheduler.runDailyChecksNow();
+      expect(providerNotif.revisionTopicNames, ['algebra']);
+
+      await container
+          .read(settingsProvider.notifier)
+          .updateSettings(const SettingsUpdate(studyRemindersEnabled: false));
+      await Future<void>.delayed(Duration.zero);
+
+      // Re-read like production consumers do (settings screen reads the
+      // provider at tap time) and verify the gate now blocks the nudge.
+      await container.read(engagementSchedulerProvider).runDailyChecksNow();
+      expect(providerNotif.revisionTopicNames, ['algebra']);
+    });
+
+    test('behavioral: notificationServiceProvider is one shared instance '
+        'across containers', () {
+      final first = ProviderContainer();
+      addTearDown(first.dispose);
+      final second = ProviderContainer();
+      addTearDown(second.dispose);
+
+      expect(
+        first.read(notificationServiceProvider),
+        same(second.read(notificationServiceProvider)),
+      );
+      expect(
+        first.read(notificationServiceProvider),
+        same(sharedNotificationService),
       );
     });
   });
@@ -491,4 +647,139 @@ class _FakeAttemptRepository extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
       Result.success(
           _attempts.where((a) => a.studentId == studentId).toList());
+}
+
+/// Notification service stub that records revision nudges and succeeds
+/// every init/daily-reminder call without touching platform channels
+/// (#2271 settings-gate tests).
+class _RecordingSchedulerNotificationService extends NotificationService {
+  final List<String> revisionTopicNames = [];
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> showRevisionNudge({
+    required int id,
+    required String topicName,
+    required int daysSinceLastPractice,
+  }) async {
+    revisionTopicNames.add(topicName);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async =>
+      Result.success(null);
+}
+
+/// Mastery service stub reporting one topic needing review (last attempt
+/// 5 days ago), so the scheduler's revision check produces a nudge
+/// whenever the settings gate lets it through (#2271).
+class _FakeMasteryForSchedulerProvider extends MasteryGraphService {
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+          {String? subjectId}) async =>
+      Result.success([]);
+
+  @override
+  Future<Result<List<MasteryState>>> getTopicsNeedingReview(
+      String studentId) async {
+    final lastAttempt = DateTime.now().subtract(const Duration(days: 5));
+    return Result.success([
+      MasteryState(
+        studentId: studentId,
+        topicId: 'algebra',
+        lastAttempt: lastAttempt,
+        lastUpdated: lastAttempt,
+      ),
+    ]);
+  }
+}
+
+/// Nudge repository stub recording created nudges in memory (#2271).
+class _FakeNudgeRepoForScheduler extends EngagementNudgeRepository {
+  final List<EngagementNudgeModel> created = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> create(EngagementNudgeModel model) async {
+    created.add(model);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByStudent(
+          String studentId) async =>
+      Result.success(created.where((n) => n.studentId == studentId).toList());
+}
+
+/// Adherence repository stub reporting no low-adherence days (#2271).
+class _FakeAdherenceRepoForScheduler extends PlanAdherenceRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
+          {double threshold = 0.5}) async =>
+      Result.success(0);
+}
+
+/// Planner service stub with no scheduled lessons (#2271).
+class _FakePlannerServiceForScheduler extends PlannerService {
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success([]);
+}
+
+/// Mentor service stub whose wellbeing check produces no nudges, so the
+/// provider-built scheduler's mentor path stays silent in tests (#2271).
+class _FakeMentorServiceForScheduler extends MentorService {
+  _FakeMentorServiceForScheduler({required super.masteryService})
+      : super(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: _FakeAttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'test',
+            ),
+          ),
+          progressTracker: StudyProgressTracker(
+            attemptRepo: _FakeAttemptRepository(),
+            masteryService: _FakeMasteryForSchedulerProvider(),
+            l10n: AppLocalizationsEn(),
+          ),
+          modelId: 'test-model',
+          studentId: 's1',
+          plannerService: PlannerService(l10n: AppLocalizationsEn()),
+          nudgeRepo: _FakeNudgeRepoForScheduler(),
+          sessionRepository: SessionRepository(),
+          localeName: 'en',
+        );
+
+  @override
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async =>
+      Result.success([]);
 }

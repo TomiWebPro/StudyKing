@@ -471,6 +471,41 @@ class _FailingNudgeRepository extends EngagementNudgeRepository {
       Result.success([]);
 }
 
+/// Nudge repository stub whose [init] throws on the first call and
+/// succeeds afterwards, used to verify a failed scheduler init can be
+/// retried instead of being stuck marked-initialized (#2269).
+class _ThrowOnceInitNudgeRepository extends EngagementNudgeRepository {
+  int initAttempts = 0;
+
+  @override
+  Future<void> init() async {
+    initAttempts++;
+    if (initAttempts == 1) {
+      throw StateError('simulated nudge repository init failure');
+    }
+  }
+
+  @override
+  Future<Result<void>> create(EngagementNudgeModel model) async =>
+      Result.success(null);
+}
+
+/// Adherence repository stub whose [init] reports failure on the first
+/// call and succeeds afterwards, used to verify the scheduler propagates
+/// the adherence init [Result] instead of discarding it (#2269).
+class _FailOnceInitAdherenceRepository extends PlanAdherenceRepository {
+  int initAttempts = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initAttempts++;
+    if (initAttempts == 1) {
+      return Result.failure('simulated adherence repository init failure');
+    }
+    return Result.success(null);
+  }
+}
+
 /// Session repository stub whose [save] always fails, used to verify
 /// stale-session finalization surfaces the write failure instead of
 /// reporting success.
@@ -1040,6 +1075,72 @@ void main() {
           warnings.any((l) => l.contains('Auto-finalized stale session: stale-fail-1')),
           isFalse,
         );
+      });
+    });
+
+    group('init retry (#2269)', () {
+      EngagementScheduler buildScheduler({
+        required EngagementNudgeRepository nudgeRepository,
+        required PlanAdherenceRepository adherenceRepository,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepository,
+          adherenceRepository: adherenceRepository,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('a throwing repository init fails init and can be retried',
+          () async {
+        final flakyNudgeRepo = _ThrowOnceInitNudgeRepository();
+        final retryScheduler = buildScheduler(
+          nudgeRepository: flakyNudgeRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+        );
+        addTearDown(retryScheduler.dispose);
+
+        final first = await retryScheduler.init();
+        expect(first.isFailure, isTrue);
+        expect(flakyNudgeRepo.initAttempts, 1);
+
+        // Regression: _isInitialized was set before any work ran, so this
+        // retry returned success immediately without re-running init —
+        // no repository init, no timers.
+        final second = await retryScheduler.init();
+        expect(second.isSuccess, isTrue);
+        expect(flakyNudgeRepo.initAttempts, 2);
+
+        final third = await retryScheduler.init();
+        expect(third.isSuccess, isTrue);
+        expect(flakyNudgeRepo.initAttempts, 2);
+      });
+
+      test('a failed adherence init Result fails init and can be retried',
+          () async {
+        final flakyAdherenceRepo = _FailOnceInitAdherenceRepository();
+        final retryScheduler = buildScheduler(
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: flakyAdherenceRepo,
+        );
+        addTearDown(retryScheduler.dispose);
+
+        final first = await retryScheduler.init();
+        expect(first.isFailure, isTrue);
+        expect(flakyAdherenceRepo.initAttempts, 1);
+
+        final second = await retryScheduler.init();
+        expect(second.isSuccess, isTrue);
+        expect(flakyAdherenceRepo.initAttempts, 2);
       });
     });
 
