@@ -528,14 +528,21 @@ class MentorService {
     return PlanProposal(days: days, goal: goal);
   }
 
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
-    final result = await _wellbeingService.checkWellbeingAndGenerateNudges();
-    if (result.isSuccess && result.data != null) {
-      for (final msg in result.data!) {
-        await _memory.addAssistantMessage(msg);
-      }
-    }
-    return result;
+  /// Generates proactive wellbeing nudges. [isNudgeTypeEnabled] is
+  /// forwarded to the wellbeing service so disabled categories are
+  /// dropped before persisting (#2800).
+  ///
+  /// Messages are deliberately NOT written into conversation memory
+  /// (#2801): the nudge box is the store of record and the mentor
+  /// screen renders nudges from it (the "While you were away" block,
+  /// plus the in-chat append after a chat turn). Persisting them in
+  /// memory as well made every proactive nudge render twice.
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(String nudgeType)? isNudgeTypeEnabled,
+  }) async {
+    return _wellbeingService.checkWellbeingAndGenerateNudges(
+      isNudgeTypeEnabled: isNudgeTypeEnabled,
+    );
   }
 
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
@@ -672,8 +679,20 @@ class MentorService {
     final result = await _nudgeRepo.getRecentByStudent(_studentId, limit: limit);
     if (result.isFailure) {
       _logger.w('Failed to load recent nudges', result.error);
+      return result;
     }
-    return result;
+    // One copy only (#2801): nudges written into conversation memory
+    // by older builds already render as chat history, so nudge-box
+    // records whose text is already in memory must not render again
+    // in the while-away block.
+    final data = result.data;
+    if (data == null) return result;
+    final memoryContents =
+        _memory.getHistory().map((m) => m.content).toSet();
+    if (memoryContents.isEmpty) return result;
+    return Result.success(
+      data.where((n) => !memoryContents.contains(n.message)).toList(),
+    );
   }
 
   Future<Result<List<Session>>> getUpcomingLessons() async {

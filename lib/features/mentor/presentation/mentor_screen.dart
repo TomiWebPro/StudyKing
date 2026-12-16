@@ -94,10 +94,19 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         return;
       }
       final recentNudges = recentNudgesResult.data ?? [];
-      if (recentNudges.isNotEmpty && mounted) {
+      // Exactly one copy (#2801): nudges persisted into conversation
+      // memory by older builds are already in [_messages] as history;
+      // skip nudge-box records whose text is already loaded so the
+      // same message never renders twice (history + while-away block).
+      final existingContents =
+          _messages.map((m) => m.message.content).toSet();
+      final newNudges = recentNudges
+          .where((n) => !existingContents.contains(n.message))
+          .toList();
+      if (newNudges.isNotEmpty && mounted) {
         final l10n = _localizations(context);
         setState(() {
-          final nudgeMessages = recentNudges
+          final nudgeMessages = newNudges
               .map(
                 (n) => ChatMessageData(
                   message: ConversationMessage(
@@ -480,8 +489,22 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         _scrollToBottom();
       }
 
-      final nudgeResult = await _mentorService
-          .checkWellbeingAndGenerateNudges();
+      // Respect the per-category notification switches (#2800) for
+      // in-chat wellbeing nudges too, not only in the scheduler path.
+      final settings = ref.read(settingsProvider);
+      bool isNudgeTypeEnabled(String nudgeType) {
+        if (!settings.studyRemindersEnabled) return false;
+        return switch (nudgeType) {
+          'overwork' => settings.overworkAlertsEnabled,
+          'revision' => settings.revisionRemindersEnabled,
+          'planAdjustment' => settings.planAdjustmentNotificationsEnabled,
+          _ => true,
+        };
+      }
+
+      final nudgeResult = await _mentorService.checkWellbeingAndGenerateNudges(
+        isNudgeTypeEnabled: isNudgeTypeEnabled,
+      );
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {
         setState(() {

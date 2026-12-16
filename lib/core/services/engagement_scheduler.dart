@@ -7,6 +7,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import '../utils/logger.dart';
 import '../utils/clock.dart';
+import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../services/study_progress_tracker.dart';
@@ -364,7 +365,12 @@ class EngagementScheduler {
     final frequencyDays = _getMentorCheckinFrequency();
     if (frequencyDays == 0) return;
     try {
-      final result = await mentorService.checkWellbeingAndGenerateNudges();
+      // Per-category gates (#2800): a mentor candidate whose category
+      // (overwork / revision / planAdjustment) is switched OFF must
+      // never deliver, even though the master mentor switch is on.
+      final result = await mentorService.checkWellbeingAndGenerateNudges(
+        isNudgeTypeEnabled: _isNotificationEnabled,
+      );
       if (result.isFailure) {
         _logger.w('Failed to load mentor nudges: ${result.error}');
         return;
@@ -558,10 +564,35 @@ class EngagementScheduler {
       }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
+        // Same-day dedupe (#2799): if this cause (`overwork_…` id
+        // prefix, mirroring the repository's dedupe-key cause segment)
+        // was already recorded today, the warning already fired — a
+        // repeated evening/manual check must not re-alert. A failed
+        // pre-check fails open so the wellbeing signal is not lost.
+        final existingResult = await _nudgeRepository.getByType(
+          studentId,
+          NudgeType.overwork.name,
+        );
+        if (existingResult.isFailure) {
+          _logger.w(
+            'Failed to load existing overwork nudges before dedupe check: '
+            '${existingResult.error}',
+          );
+        } else if ((existingResult.data ?? []).any(
+          (existing) =>
+              existing.id.startsWith('overwork_') &&
+              existing.sentAt.isSameDay(_clock.now()),
+        )) {
+          _logger.d('Overwork nudge already recorded today; skipping repeat');
+          continue;
+        }
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
+          // The 09:00 batch may have spent the shared 5/day budget
+          // (#2799): the overwork (wellbeing) warning must still fire
+          // even though its record was dropped. Log the drop at
+          // warning level and show the warning regardless.
           _logger.w('Failed to persist overwork nudge', createResult.error);
-          continue;
         }
         final notifResult = await _notificationService.showOverworkWarning(
           id: _notificationIdCounter++,
