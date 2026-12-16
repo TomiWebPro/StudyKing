@@ -728,6 +728,24 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    // A lesson must belong to a syllabus topic (#2625): with an empty
+    // topicId/subjectId the session is invisible to per-subject stats and
+    // the tutor starts without a topic. Callers resolve the ids first
+    // (MentorScheduleHandler fails closed), but this is the shared
+    // chokepoint every caller goes through, so refuse here too instead of
+    // persisting an orphan session.
+    final trimmedTopicId = topicId.trim();
+    final trimmedSubjectId = subjectId.trim();
+    if (trimmedTopicId.isEmpty || trimmedSubjectId.isEmpty) {
+      _logger.w(
+        'scheduleLesson refused: lesson has no syllabus topic '
+        '(topicId="$topicId", subjectId="$subjectId")',
+      );
+      return Result.failure(
+        'Cannot book a lesson without a topic and subject; '
+        'select a syllabus topic first.',
+      );
+    }
     // Set once the primary session save lands (#1861): from that point the
     // booking has happened, so no later secondary failure (lesson-state
     // write, reminder arming, prep enqueue) may report the booking as
@@ -795,8 +813,8 @@ class PlannerService {
       final session = Session(
         id: const Uuid().v4(),
         studentId: studentId,
-        subjectId: subjectId,
-        topicId: topicId,
+        subjectId: trimmedSubjectId,
+        topicId: trimmedTopicId,
         type: SessionType.tutoring,
         startTime: scheduledTime,
         plannedDurationMinutes: durationMinutes,
@@ -814,7 +832,7 @@ class PlannerService {
       savedSessionId = session.id;
       var lessonStateSaved = true;
       Session finalSession = session;
-      if (lessonAgentService != null && topicId.isNotEmpty) {
+      if (lessonAgentService != null && trimmedTopicId.isNotEmpty) {
         final executor = idleExecutor;
         if (executor != null) {
           // Vision Next-Term §4.1: lesson pre-generation is preparation and
@@ -833,8 +851,8 @@ class PlannerService {
         } else {
           try {
             final lessonResult = await lessonAgentService!.generateLesson(
-              subjectId: subjectId,
-              topicId: topicId,
+              subjectId: trimmedSubjectId,
+              topicId: trimmedTopicId,
               topicTitle: topicTitle,
               localeName: _localeName,
               // Vision Next-Term §0/§4.1: even the degraded inline path is

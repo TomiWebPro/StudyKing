@@ -90,6 +90,43 @@ void main() {
       expect(success.data, isTrue);
     });
 
+    test('refuses to book a lesson without a topic', () async {
+      final result = await service.scheduleLesson(
+        topicId: '',
+        topicTitle: 'No Topic',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('topic and subject'));
+      expect((await sessionRepo.getAll()).data, isEmpty);
+    });
+
+    test('refuses to book a lesson without a subject', () async {
+      final result = await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: '',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect((await sessionRepo.getAll()).data, isEmpty);
+    });
+
+    test('refuses to book whitespace-only ids', () async {
+      final result = await service.scheduleLesson(
+        topicId: '   ',
+        topicTitle: 'Kinematics',
+        subjectId: '  ',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect((await sessionRepo.getAll()).data, isEmpty);
+    });
+
     test('scheduled lesson appears in getScheduledLessons', () async {
       await service.scheduleLesson(
         topicId: 'topic-1',
@@ -578,7 +615,7 @@ void main() {
       expect(saved.first.lessonReady, isFalse);
     });
 
-    test('does not call lessonAgentService when topicId is empty', () async {
+    test('refuses an empty topicId and never calls lessonAgentService', () async {
       bool agentCalled = false;
       final svc = createPlannerService(
         repository: masteryRepo,
@@ -595,13 +632,15 @@ void main() {
         }),
       );
 
-      await svc.scheduleLesson(
+      final result = await svc.scheduleLesson(
         topicId: '',
         topicTitle: 'No Topic',
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
+      expect(result.isFailure, isTrue);
       expect(agentCalled, isFalse);
+      expect((await sessionRepo2.getAll()).data, isEmpty);
     });
 
     test('reports booked when the lesson-ready save fails (#1861)', () async {
@@ -881,7 +920,7 @@ void main() {
       expect((await repo.getAll()).data!.single.lessonIds, isEmpty);
     });
 
-    test('does not enqueue prep when topicId is empty', () async {
+    test('refuses an empty topicId and never enqueues prep', () async {
       final svc = createPlannerService(
         repository: masteryRepo,
         topicRepository: topicRepo,
@@ -894,14 +933,16 @@ void main() {
         idleExecutor: executor,
       );
 
-      await svc.scheduleLesson(
+      final result = await svc.scheduleLesson(
         topicId: '',
         topicTitle: 'No Topic',
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
 
+      expect(result.isFailure, isTrue);
       expect(executor.prepTasks, isEmpty);
+      expect((await repo.getAll()).data, isEmpty);
     });
 
     test('inline fallback stamps lesson_prep so tokens are not misclassified as live', () async {
