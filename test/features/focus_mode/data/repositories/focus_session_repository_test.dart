@@ -100,18 +100,77 @@ void main() {
 
         final forA = await repo.getLatest('student-a');
         expect(forA.isSuccess, isTrue);
-        expect(forA.data?.id, 'a-new');
-        expect(forA.data?.studentId, 'student-a');
+        expect(forA.data?.data?.id, 'a-new');
+        expect(forA.data?.data?.studentId, 'student-a');
 
         final forB = await repo.getLatest('student-b');
-        expect(forB.data?.id, 'b-new');
+        expect(forB.data?.data?.id, 'b-new');
       });
 
       test('returns null when the student has no sessions', () async {
         await repo.save(session('a-1', 'student-a', DateTime(2025, 1, 1)));
         final result = await repo.getLatest('student-without-sessions');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isNull);
+        expect(result.data?.data, isNull);
+        expect(result.data?.failedKeys, isEmpty);
+      });
+    });
+
+    group('partial decode (#2622)', () {
+      late _FakeStringBox box;
+      late FocusSessionRepository repo;
+
+      FocusSession session(String id, String studentId, DateTime start) =>
+          FocusSession(id: id, studentId: studentId, startTime: start);
+
+      setUp(() {
+        box = _FakeStringBox();
+        repo = FocusSessionRepository()..attachBox(box);
+      });
+
+      test('getAll reports the keys it could not decode', () async {
+        await repo.save(session('ok', 'student-a', DateTime(2025, 1, 1)));
+        await box.put('corrupt', '{not json');
+
+        final result = await repo.getAll();
+
+        expect(result.isSuccess, isTrue);
+        final partial = result.data!;
+        expect(partial.data.map((s) => s.id), ['ok']);
+        expect(partial.failedKeys, ['corrupt']);
+        expect(partial.isPartial, isTrue);
+      });
+
+      test('a corrupt newest record is distinguishable from no sessions',
+          () async {
+        await repo.save(session('older', 'student-a', DateTime(2025, 1, 1)));
+        await box.put('newest-corrupt', '{"id": "broken"');
+
+        final partial = (await repo.getLatest('student-a')).data!;
+
+        // The caller still gets the latest readable session, plus the
+        // identity of the records that may be newer. failedKeys is
+        // box-wide (a corrupt record has no readable student id), so
+        // any caller sharing the box sees that the read is incomplete.
+        expect(partial.data?.id, 'older');
+        expect(partial.failedKeys, contains('newest-corrupt'));
+
+        // On a clean box the same lookup is unambiguous: null data with
+        // no failed keys means "no sessions", not "unreadable sessions".
+        final cleanRepo = FocusSessionRepository()..attachBox(_FakeStringBox());
+        final noSessions = (await cleanRepo.getLatest('student-a')).data!;
+        expect(noSessions.data, isNull);
+        expect(noSessions.failedKeys, isEmpty);
+      });
+
+      test('only corrupt records: latest is null but the loss is visible',
+          () async {
+        await box.put('corrupt', 'not json at all');
+
+        final partial = (await repo.getLatest('student-a')).data!;
+
+        expect(partial.data, isNull);
+        expect(partial.failedKeys, ['corrupt']);
       });
     });
 

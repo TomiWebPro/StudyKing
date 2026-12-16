@@ -94,13 +94,30 @@ class EngagementScheduler {
   AppLocalizations _l10n;
   SettingsBox? _settingsBox;
   final   PlannerService? _plannerService;
-  final MentorService? _mentorService;
+
+  /// Proactive mentor used by the daily check. Mutable (not a constructor
+  /// snapshot) so a key saved/rotated after startup can replace it in the
+  /// same session via [updateMentorService] (#1127).
+  MentorService? _mentorService;
   final Clock _clock;
 
   Timer? _dailyTimer;
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
   bool _isInitialized = false;
+  bool _disposed = false;
+
+  /// Whether [init] has completed and the scheduler has not been disposed.
+  bool get isInitialized => _isInitialized && !_disposed;
+
+  /// Whether [dispose] has been called. Disposal is terminal: a disposed
+  /// scheduler cancels every timer, drops in-flight work, and [init]
+  /// refuses to restart it.
+  bool get isDisposed => _disposed;
+
+  /// Whether any scheduler timer is currently armed.
+  bool get hasActiveTimers =>
+      _dailyTimer != null || _eveningTimer != null || _lessonCheckTimer != null;
   int _notificationIdCounter = 1000;
   /// Keys of lessons that already had an upcoming-lesson reminder shown
   /// for their current 30-minute window, as `lessonId|startTimeMillis`.
@@ -174,6 +191,23 @@ class EngagementScheduler {
     return Result.success(null);
   }
 
+  /// The mentor service the next daily check will use.
+  MentorService? get currentMentorService => _mentorService;
+
+  /// Replaces the proactive [MentorService] with [mentorService] (or
+  /// disables proactive mentor nudges when it is `null`).
+  ///
+  /// The scheduler is constructed once at startup, so without this the
+  /// mentor keeps the API-key snapshot from launch: a key saved later
+  /// never enables nudges and a rotated-out key keeps being used until
+  /// restart (#1127). Callers push the current provider-built mentor
+  /// whenever the LLM config changes; the previous instance is simply
+  /// dropped, so no further requests are made with its credential.
+  Future<Result<void>> updateMentorService(MentorService? mentorService) async {
+    _mentorService = mentorService;
+    return Result.success(null);
+  }
+
   /// Keeps the OS daily-reminder alarm in sync with the persisted
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
@@ -194,6 +228,7 @@ class EngagementScheduler {
   /// [updateSettings] with an unchanged spec retries instead of
   /// treating the failed sync as applied.
   Future<void> _syncDailyReminderSchedule() async {
+    if (_disposed) return;
     final settings = _settingsBox;
     if (settings == null) return;
     final spec = (
@@ -249,6 +284,9 @@ class EngagementScheduler {
 
   Future<Result<void>> init() async {
     try {
+      if (_disposed) {
+        return Result.failure('EngagementScheduler has been disposed');
+      }
       if (_isInitialized) return Result.success(null);
       _isInitialized = true;
       final notifResult = await _notificationService.init();
@@ -325,6 +363,7 @@ class EngagementScheduler {
   }
 
   void _startLessonCheckTimer() {
+    if (_disposed) return;
     _lessonCheckTimer?.cancel();
     _lessonCheckTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
       await _checkUpcomingLessons();
@@ -333,6 +372,7 @@ class EngagementScheduler {
   }
 
   void _scheduleDailyCheck() {
+    if (_disposed) return;
     _dailyTimer?.cancel();
     _dailyTimer = Timer(_config.nextCheckDelay, _runDailyChecks);
   }
@@ -343,6 +383,7 @@ class EngagementScheduler {
   /// evaluated here. The morning and evening checks evaluate disjoint
   /// signal sets, so running both never double-notifies for one signal.
   void _scheduleEveningCheck() {
+    if (_disposed) return;
     _eveningTimer?.cancel();
     _eveningTimer = Timer(_config.nextEveningCheckDelay, _runEveningChecks);
   }
@@ -462,6 +503,7 @@ class EngagementScheduler {
   /// flight; overlapping callers share that in-flight future instead of
   /// racing its check-then-await-then-add dedupe.
   Future<void> _checkUpcomingLessons() {
+    if (_disposed) return Future<void>.value();
     final inFlight = _lessonCheckInFlight;
     if (inFlight != null) return inFlight;
     final completer = Completer<void>();
@@ -486,9 +528,13 @@ class EngagementScheduler {
     if (_plannerService == null) return;
     try {
       final lessonsResult = await _plannerService.getScheduledLessons();
+      // Disposed while the read was in flight: drop the result instead of
+      // notifying from a scheduler whose owner has torn it down.
+      if (_disposed) return;
       final lessons = lessonsResult.data ?? [];
       final now = DateTime.now();
       for (final lesson in lessons) {
+        if (_disposed) return;
         // Dedupe is per window: the key carries the start time, so a
         // rescheduled lesson (same id, new start) is a new key and can
         // be reminded again when its new window arrives.
@@ -588,6 +634,15 @@ class EngagementScheduler {
         return;
       }
       final nudges = nudgesResult.data ?? [];
+      // Persist high-severity revision nudges first (#1866): the shared
+      // daily cap is enforced in EngagementNudgeRepository.create, so
+      // ordering here decides which nudges win when the budget is short.
+      int severityRank(EngagementNudgeModel nudge) => switch (nudge.severity) {
+            'high' => 2,
+            'medium' => 1,
+            _ => 0,
+          };
+      nudges.sort((a, b) => severityRank(b).compareTo(severityRank(a)));
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
@@ -750,7 +805,7 @@ class EngagementScheduler {
       double todayHours = 0;
       final sessionRepo = _sessionRepository;
       if (sessionRepo != null) {
-        final todayMsResult = await sessionRepo.getTodayDurationMs();
+        final todayMsResult = await sessionRepo.getTodayDurationMs(studentId);
         if (todayMsResult.isFailure) {
           _logger.w('Failed to get today study duration for overwork nudge: ${todayMsResult.error}');
           return Result.failure(
@@ -979,10 +1034,22 @@ class EngagementScheduler {
     }
   }
 
+  /// Terminal teardown: cancels every timer, resets the initialized flag,
+  /// and detaches any in-flight lesson check so its result is dropped
+  /// (see the `_disposed` guards in [_checkUpcomingLessonsInner]) instead
+  /// of notifying after the owner has gone away. The scheduler cannot be
+  /// re-initialized afterwards; create a new instance.
   void dispose() {
+    _disposed = true;
+    _isInitialized = false;
     _dailyTimer?.cancel();
+    _dailyTimer = null;
     _eveningTimer?.cancel();
+    _eveningTimer = null;
     _lessonCheckTimer?.cancel();
+    _lessonCheckTimer = null;
+    _lessonCheckInFlight = null;
+    _notifiedLessonKeys.clear();
   }
 }
 

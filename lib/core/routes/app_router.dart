@@ -265,6 +265,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
             durationMinutes: args.durationMinutes,
             scheduledSessionId: args.scheduledSessionId,
             initialPrompt: args.initialPrompt,
+            contextQuestionId: args.contextQuestionId,
           ),
           routeSettings,
         );

@@ -4,7 +4,13 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/llm_providers.dart'
+    show llmServiceProvider, modelRouterProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart'
+    show ModelRouter, TaskModelConfig;
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/lessons/services/session_query_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -146,6 +152,72 @@ void main() {
     });
   });
 
+  group('slideDeckGeneratorProvider (#2741)', () {
+    test('creates a SlideDeckGenerator and is singleton', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_ScriptedSlideDeckLlm()),
+          lessonRepositoryProvider
+              .overrideWithValue(_CapturingLessonRepository()),
+          modelRouterProvider.overrideWithValue(const ModelRouter(
+            config: TaskModelConfig(generationModelId: 'gen-model-2741'),
+            fallbackModelId: 'fallback-model',
+            provider: LlmProvider.openRouter,
+          )),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final gen1 = container.read(slideDeckGeneratorProvider);
+      final gen2 = container.read(slideDeckGeneratorProvider);
+      expect(gen1, isA<SlideDeckGenerator>());
+      expect(gen1, same(gen2));
+    });
+
+    test(
+        'behavioral: provider-built generator resolves the generation '
+        'model via the router and persists the deck to the injected '
+        'lesson repository', () async {
+      final fakeLlm = _ScriptedSlideDeckLlm();
+      final fakeRepo = _CapturingLessonRepository();
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(fakeLlm),
+          lessonRepositoryProvider.overrideWithValue(fakeRepo),
+          modelRouterProvider.overrideWithValue(const ModelRouter(
+            config: TaskModelConfig(generationModelId: 'gen-model-2741'),
+            fallbackModelId: 'fallback-model',
+            provider: LlmProvider.openRouter,
+          )),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final generator = container.read(slideDeckGeneratorProvider);
+      final result = await generator.generateSlideDeck(
+        subjectId: 'sub-1',
+        topicId: 'topic-1',
+        topicTitle: 'Biology Basics',
+        sourceContent: 'Photosynthesis converts light into chemical energy.',
+        localeName: 'en',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Both slide-deck LLM features ran on the router-resolved
+      // generation model, not a hardcoded/global model.
+      expect(fakeLlm.capturedFeatures,
+          containsAll(['slide_deck_structure', 'slide_deck_chapter']));
+      expect(fakeLlm.capturedModelIds,
+          everyElement('gen-model-2741'));
+      // The deck (table of contents + chapter) reached the repository
+      // injected through lessonRepositoryProvider.
+      expect(fakeRepo.created, hasLength(2));
+      expect(fakeRepo.created.first.title, 'Chapter 1');
+      expect(fakeRepo.created.last.title, contains('Table of Contents'));
+      expect(result.data, hasLength(2));
+    });
+  });
+
   group('lessonServiceProvider', () {
     test('creates a SessionQueryService and is singleton', () {
       final container = ProviderContainer();
@@ -219,6 +291,57 @@ void main() {
   });
 }
 
+/// Scripted LLM fake for slide-deck generation (#2741): answers the
+/// structure-analysis and chapter-slide prompts with canned JSON and
+/// records the model/feature of every call.
+class _ScriptedSlideDeckLlm extends LlmService {
+  final List<String> capturedModelIds = [];
+  final List<String> capturedFeatures = [];
+
+  _ScriptedSlideDeckLlm()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    capturedModelIds.add(modelId);
+    capturedFeatures.add(feature);
+    if (feature == 'slide_deck_structure') {
+      return Result.success(
+          '{"chapters":[{"title":"Chapter 1","sections":["Intro"],'
+          '"startIndex":0,"endIndex":20}]}');
+    }
+    return Result.success(
+        '[{"slideType":"concept","content":"Photosynthesis intro",'
+        '"sectionTitle":"Intro","sectionOrder":0}]');
+  }
+}
+
+/// Lesson repository fake that captures every persisted lesson (#2741).
+class _CapturingLessonRepository extends LessonRepository {
+  final List<Lesson> created = [];
+
+  @override
+  Future<Result<void>> create(Lesson lesson) async {
+    created.add(lesson);
+    return Result.success(null);
+  }
+}
+
 class _SeededFakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
 
@@ -270,7 +393,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
     final start = DateTime(date.year, date.month, date.day);

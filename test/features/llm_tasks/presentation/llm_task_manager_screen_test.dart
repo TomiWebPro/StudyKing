@@ -241,7 +241,7 @@ void main() {
 
       expect(find.text('No LLM tasks yet'), findsOneWidget);
       expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
-      expect(find.byType(ListView), findsNothing);
+      expect(find.byType(CustomScrollView), findsNothing);
     });
 
     // =====================
@@ -288,7 +288,7 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
-      expect(find.byType(ListView), findsOneWidget);
+      expect(find.byType(CustomScrollView), findsOneWidget);
       expect(find.text('No LLM tasks yet'), findsNothing);
     });
 

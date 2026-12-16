@@ -27,6 +27,7 @@ void main() {
     test('contentLibrary', () => expect(AppRoutes.contentLibrary, '/content-library'));
     test('sourceDetail', () => expect(AppRoutes.sourceDetail, '/source-detail'));
     test('questionBank', () => expect(AppRoutes.questionBank, '/question-bank'));
+    test('topicList', () => expect(AppRoutes.topicList, '/topic-list'));
   });
 
   group('Subject', () {

@@ -26,6 +26,18 @@ class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> 
       largeTouchTargets: t < 0.5 ? largeTouchTargets : other.largeTouchTargets,
     );
   }
+
+  // Value equality keeps ThemeData comparable: without it every rebuilt theme
+  // is unequal, so theme dependents rebuild and the theme animation restarts
+  // even when no setting changed (#2527).
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppTouchTargetsExtension &&
+          other.largeTouchTargets == largeTouchTargets;
+
+  @override
+  int get hashCode => largeTouchTargets.hashCode;
 }
 
 class AppTheme {
@@ -211,38 +223,38 @@ class AppTheme {
           side: WidgetStatePropertyAll(
             BorderSide(color: colorScheme.outlineVariant),
           ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.disabled)
-                ? null
-                : states.contains(WidgetState.selected)
-                ? colorScheme.onPrimary
-                : colorScheme.onSurfaceVariant,
+          foregroundColor: WidgetStateProperty<Color?>.fromMap(
+            <WidgetStatesConstraint, Color?>{
+              WidgetState.disabled: null,
+              WidgetState.selected: colorScheme.onPrimary,
+              WidgetState.any: colorScheme.onSurfaceVariant,
+            },
           ),
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? colorScheme.primary
-                : null,
+          backgroundColor: WidgetStateProperty<Color?>.fromMap(
+            <WidgetStatesConstraint, Color?>{
+              WidgetState.selected: colorScheme.primary,
+            },
           ),
         ),
       ),
       switchTheme: SwitchThemeData(
         materialTapTargetSize: MaterialTapTargetSize.padded,
-        trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? null
-              : states.contains(WidgetState.selected)
-              ? colorScheme.primary
-              : colorScheme.outline,
+        trackColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.disabled: null,
+            WidgetState.selected: colorScheme.primary,
+            WidgetState.any: colorScheme.outline,
+          },
         ),
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? null
-              : states.contains(WidgetState.selected)
-              ? colorScheme.onPrimary
-              // Off-state thumb must stay >=3:1 against the outline track
-              // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
-              // (dark). The surface color clears 4:1 in both themes.
-              : colorScheme.surface,
+        thumbColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.disabled: null,
+            WidgetState.selected: colorScheme.onPrimary,
+            // Off-state thumb must stay >=3:1 against the outline track
+            // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
+            // (dark). The surface color clears 4:1 in both themes.
+            WidgetState.any: colorScheme.surface,
+          },
         ),
       ),
       checkboxTheme: CheckboxThemeData(
@@ -250,12 +262,11 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.xs),
         ),
-        fillColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) &&
-                  !states.contains(WidgetState.disabled)
-              ? colorScheme.primary
-              : null,
+        fillColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.selected & ~WidgetState.disabled:
+                colorScheme.primary,
+          },
         ),
         checkColor: WidgetStatePropertyAll(colorScheme.onPrimary),
         side: BorderSide(color: colorScheme.outline, width: 2),
@@ -263,7 +274,13 @@ class AppTheme {
       sliderTheme: SliderThemeData(
         trackHeight: 4,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+        // The slider sizes itself to the overlay's preferred height
+        // (2 * overlayRadius), so the radius must stay at the 48dp
+        // Material touch target (56dp with large touch targets) even
+        // though the visual thumb remains 8dp (#995).
+        overlayShape: RoundSliderOverlayShape(
+          overlayRadius: largeTouchTargets ? 28 : 24,
+        ),
         activeTrackColor: colorScheme.primary,
         inactiveTrackColor: colorScheme.outlineVariant,
       ),
@@ -373,12 +390,15 @@ class AppTheme {
             : colorScheme.primary,
         iconTheme: highContrast
             ? null
-            : WidgetStateProperty.resolveWith(
-                (states) => IconThemeData(
-                  color: states.contains(WidgetState.selected)
-                      ? colorScheme.onPrimary
-                      : colorScheme.onSurfaceVariant,
-                ),
+            : WidgetStateProperty<IconThemeData?>.fromMap(
+                <WidgetStatesConstraint, IconThemeData?>{
+                  WidgetState.selected: IconThemeData(
+                    color: colorScheme.onPrimary,
+                  ),
+                  WidgetState.any: IconThemeData(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                },
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
@@ -662,7 +682,7 @@ class AppTheme {
   static Color statusColor(LlmTaskStatus status, BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return switch (status) {
-      LlmTaskStatus.running => cs.primary,
+      LlmTaskStatus.running => cs.secondary,
       LlmTaskStatus.done => cs.primary,
       LlmTaskStatus.failed => cs.error,
       LlmTaskStatus.cancelled => cs.tertiary,

@@ -201,7 +201,7 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
 }
 
 /// Session repo holding fixed sessions and running the REAL
@@ -222,7 +222,7 @@ class _StoredSessionRepo extends SessionRepository {
 /// verify the overwork getter propagates the failure.
 class _FailingTodayDurationSessionRepo extends SessionRepository {
   @override
-  Future<Result<int>> getTodayDurationMs() async =>
+  Future<Result<int>> getTodayDurationMs(String studentId) async =>
       Result.failure('simulated today duration failure');
 }
 
@@ -234,7 +234,7 @@ class _TodayDurationSessionRepo extends SessionRepository {
   _TodayDurationSessionRepo(this.todayMs);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(todayMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(todayMs);
 }
 
 class _RecordingSessionRepo extends SessionRepository {
@@ -342,6 +342,18 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
+/// Planner service stub whose scheduled-lesson read is delayed, used to
+/// hold a lesson check in flight while the scheduler is disposed (#2270).
+class _DelayedPlannerService extends PlannerService {
+  final List<Session> lessons = [];
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    return Result.success(lessons);
+  }
+}
+
 /// Minimal LlmService subclass used solely to satisfy the MentorService
 /// constructor in scheduler unit tests (the wellbeing-nudge path does not
 /// call the LLM).
@@ -360,6 +372,7 @@ class _FakeLlmService extends LlmService {
 /// tested without LLM or Hive involvement.
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
+  int checkCount = 0;
 
   _FakeMentorService({
     this.nudges = const ['Wellbeing check: remember to take a break.'],
@@ -387,6 +400,7 @@ class _FakeMentorService extends MentorService {
 
   @override
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+    checkCount++;
     return Result.success(nudges);
   }
 }
@@ -664,6 +678,85 @@ void main() {
         ),
         l10n: lookupAppLocalizations(const Locale('en')),
       );
+    });
+
+    group('dispose (#2270)', () {
+      EngagementScheduler buildScheduler({
+        PlannerService? planner,
+        NotificationService? notif,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif ?? NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('dispose cancels all timers, resets initialized, and is terminal',
+          () async {
+        final s = buildScheduler();
+
+        final initResult = await s.init();
+        expect(initResult.isSuccess, true);
+        expect(s.isInitialized, true);
+        expect(s.hasActiveTimers, true);
+
+        s.dispose();
+
+        expect(s.isDisposed, true);
+        expect(s.isInitialized, false);
+        expect(s.hasActiveTimers, false);
+
+        // Disposal is terminal: re-init fails and arms no new timers.
+        final reinitResult = await s.init();
+        expect(reinitResult.isFailure, true);
+        expect(s.hasActiveTimers, false);
+
+        // Disposing twice is safe.
+        s.dispose();
+        expect(s.hasActiveTimers, false);
+      });
+
+      test('dispose during an in-flight lesson check drops its reminders',
+          () async {
+        final recording = _LessonReminderRecordingNotificationService();
+        final planner = _DelayedPlannerService()
+          ..lessons.add(
+            Session(
+              id: 'lesson-soon',
+              studentId: 'test-student',
+              topicId: 'topic-soon',
+              // Inside the 30-minute reminder window, so the check
+              // would remind if it were allowed to finish.
+              startTime: DateTime.now().add(const Duration(minutes: 10)),
+              status: SessionStatus.planned,
+            ),
+          );
+        final s = buildScheduler(planner: planner, notif: recording);
+
+        // init() starts the lesson check, which is now awaiting the
+        // delayed planner read.
+        await s.init();
+        s.dispose();
+
+        // Let the delayed read (and the check that follows it) settle.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(recording.lessonReminders, isEmpty);
+      });
     });
 
     group('getOverworkNudge', () {
@@ -2559,6 +2652,93 @@ void main() {
 
         expect(notif.mentorMessages, isNotEmpty);
         expect(notif.mentorMessages.first.body, contains('Streak'));
+      });
+
+      EngagementScheduler mentorScheduler({
+        required NotificationService notificationService,
+        MentorService? mentorService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: _FakePlannerService(),
+          mentorService: mentorService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('mentor pushed after startup reaches the next check without a restart (#1127)',
+          () async {
+        final notif = _FakeNotificationService();
+        // Simulates launch with no API key: no mentor service at startup.
+        final scheduler = mentorScheduler(notificationService: notif);
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.mentorMessages, isEmpty);
+        expect(scheduler.currentMentorService, isNull);
+
+        // The key is saved mid-session; main pushes the live mentor in.
+        final liveMentor = _FakeMentorService(
+          nudges: ['Saved after startup'],
+        );
+        final updateResult =
+            await scheduler.updateMentorService(liveMentor);
+        expect(updateResult.isSuccess, isTrue);
+        expect(scheduler.currentMentorService, same(liveMentor));
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.mentorMessages, hasLength(1));
+        expect(notif.mentorMessages.first.body, contains('Saved after startup'));
+        expect(liveMentor.checkCount, 1);
+      });
+
+      test('rotating the pushed mentor stops use of the previous credential (#1127)',
+          () async {
+        final notif = _FakeNotificationService();
+        final oldMentor = _FakeMentorService(nudges: ['Old key nudge']);
+        final scheduler = mentorScheduler(
+          notificationService: notif,
+          mentorService: oldMentor,
+        );
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(oldMentor.checkCount, 1);
+        expect(notif.mentorMessages, hasLength(1));
+
+        // Key rotated: the new mentor replaces the stale snapshot.
+        final rotatedMentor = _FakeMentorService(nudges: ['Rotated key nudge']);
+        await scheduler.updateMentorService(rotatedMentor);
+        await scheduler.runDailyChecksNow();
+
+        expect(rotatedMentor.checkCount, 1);
+        expect(oldMentor.checkCount, 1,
+            reason: 'the old credential must not be called after rotation');
+        expect(notif.mentorMessages, hasLength(2));
+        expect(notif.mentorMessages.last.body, contains('Rotated key'));
+
+        // Key removed: pushing null disables proactive mentor nudges again.
+        await scheduler.updateMentorService(null);
+        await scheduler.runDailyChecksNow();
+        expect(rotatedMentor.checkCount, 1);
+        expect(notif.mentorMessages, hasLength(2));
       });
     });
   });

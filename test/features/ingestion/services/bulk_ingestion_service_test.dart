@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 
@@ -35,6 +37,23 @@ class FakeContentPipeline extends ContentPipeline {
   int callCount = 0;
   List<String> capturedTitles = [];
 
+  /// Last `generateSlideDecks` flag forwarded by the bulk service (#2741).
+  bool? lastGenerateSlideDecks;
+
+  /// Number of times [cancel] was invoked on the shared pipeline
+  /// (issue #1900: a pending-job cancel must not signal it).
+  int cancelCallCount = 0;
+
+  /// When set, [processFullPipeline] blocks until the completer fires,
+  /// modelling a job cancelled while its pipeline run is in flight.
+  Completer<void>? processGate;
+
+  @override
+  void cancel() {
+    cancelCallCount++;
+    super.cancel();
+  }
+
   @override
   Future<Result<Source>> processFullPipeline({
     required String title,
@@ -54,7 +73,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice', 'multiChoice', 'typedAnswer',
       'mathExpression', 'essay',
@@ -65,9 +84,13 @@ class FakeContentPipeline extends ContentPipeline {
   }) async {
     callCount++;
     capturedTitles.add(title);
+    lastGenerateSlideDecks = generateSlideDecks;
 
     onProgress?.call(ProcessingStatus.extracting, 'Extracting content');
     onProgress?.call(ProcessingStatus.classifying, 'Classifying content');
+
+    final gate = processGate;
+    if (gate != null) await gate.future;
 
     if (callCount <= failCount) {
       return Result.failure(failureError.isNotEmpty
@@ -193,6 +216,29 @@ class _SyncIdleExecutor extends IdleExecutor {
       payload: payload,
     ));
     await task();
+  }
+}
+
+/// Capturing fake [IdleExecutor]: records task closures without running
+/// them, so tests can cancel a still-queued job and then fire its queued
+/// closure manually (issue #1900).
+class _CapturingIdleExecutor extends IdleExecutor {
+  final List<Future<Map<String, dynamic>> Function()> capturedTasks = [];
+
+  @override
+  Future<void> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    capturedTasks.add(task);
   }
 }
 
@@ -505,6 +551,105 @@ void main() {
         service.cancelJob(job.id);
 
         expect(job.isCancelled, isTrue);
+        // The job does not own an in-flight pipeline run, so the shared
+        // pipeline must not be signalled (issue #1900).
+        expect(pipeline.cancelCallCount, 0);
+
+        // Observe the status after the retry delay fires (#1900): the
+        // cancelled job must never transition to running/pending/failed
+        // and the pipeline must not run again for it.
+        await Future.delayed(
+          Duration(
+            seconds: BulkIngestionService.retryBaseDelaySeconds + 1,
+          ),
+        );
+
+        expect(job.isCancelled, isTrue);
+        expect(job.isPending, isFalse);
+        expect(job.isFailed, isFalse);
+        expect(job.retryCount, 1);
+        expect(pipeline.callCount, 1);
+      });
+
+      test('a cancelled queued job never runs when its task fires (#1900)',
+          () async {
+        final capturingExecutor = _CapturingIdleExecutor();
+        final capturingService = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: capturingExecutor,
+        );
+
+        await capturingService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/cancel_queued.pdf',
+              fileName: 'cancel_queued.pdf',
+              title: 'Cancel Queued',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        final job = capturingService.jobs.first;
+        expect(job.isPending, isTrue);
+        expect(pipeline.callCount, 0);
+
+        capturingService.cancelJob(job.id);
+        expect(job.isCancelled, isTrue);
+        // Pending cancel must not signal the shared pipeline singleton.
+        expect(pipeline.cancelCallCount, 0);
+
+        // The queued idle task fires after the cancel.
+        final result = await capturingExecutor.capturedTasks.first();
+        expect(result['success'], isFalse);
+        expect(pipeline.callCount, 0,
+            reason: 'A cancelled job must never reach the pipeline');
+        expect(job.isCancelled, isTrue);
+      });
+
+      test('a cancelled running job stays cancelled after the pipeline '
+          'returns (#1900)', () async {
+        pipeline.processGate = Completer<void>();
+
+        final enqueueFuture = service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/cancel_running.pdf',
+              fileName: 'cancel_running.pdf',
+              title: 'Cancel Running',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        // Let the sync executor enter the pipeline run.
+        await Future.delayed(Duration.zero);
+        expect(pipeline.callCount, 1);
+
+        final job = service.jobs.first;
+        expect(job.isRunning, isTrue);
+
+        service.cancelJob(job.id);
+        expect(job.isCancelled, isTrue);
+        // This job owns the in-flight run, so the pipeline is signalled.
+        expect(pipeline.cancelCallCount, 1);
+
+        // Pipeline returns success after the cancel.
+        pipeline.processGate!.complete();
+        await enqueueFuture;
+
+        expect(job.isCancelled, isTrue);
+        expect(job.isCompleted, isFalse);
+        expect(job.isFailed, isFalse);
+        expect(job.isPending, isFalse);
       });
 
       test('completed job stays completed when cancel is called', () async {
@@ -817,6 +962,7 @@ void main() {
         subjectId: 'math',
         generateQuestions: true,
         generateLessons: false,
+        generateSlideDecks: true,
         fullPipeline: true,
         possibleTopics: ['algebra', 'geometry'],
         createdAt: DateTime(2024, 1, 1, 10, 0, 0),
@@ -846,6 +992,7 @@ void main() {
       expect(restored.subjectId, equals('math'));
       expect(restored.generateQuestions, isTrue);
       expect(restored.generateLessons, isFalse);
+      expect(restored.generateSlideDecks, isTrue);
       expect(restored.fullPipeline, isTrue);
       expect(restored.possibleTopics, equals(['algebra', 'geometry']));
       expect(restored.createdAt, equals(DateTime(2024, 1, 1, 10, 0, 0)));
@@ -858,6 +1005,52 @@ void main() {
       expect(restored.startedAt, equals(DateTime(2024, 1, 1, 10, 5, 0)));
       expect(restored.completedAt, equals(DateTime(2024, 1, 1, 11, 0, 0)));
       expect(restored.sourceId, equals('src_1'));
+    });
+
+    test('generateSlideDecks forwards from BulkUploadFile to the '
+        'pipeline (#2741)', () async {
+      final pipeline = FakeContentPipeline();
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: _SyncIdleExecutor(),
+      );
+      final jobs = await service.enqueueBulk(
+        files: const [
+          BulkUploadFile(
+            filePath: '/test/deck.pdf',
+            fileName: 'deck.pdf',
+            title: 'Deck',
+            sourceType: SourceType.pdf,
+            generateSlideDecks: true,
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf-1',
+        summarizationModelId: 'sum-1',
+        generationModelId: 'gen-1',
+      );
+
+      expect(jobs.single.generateSlideDecks, isTrue);
+      expect(pipeline.lastGenerateSlideDecks, isTrue);
+    });
+
+    test('legacy persisted job without generateSlideDecks restores '
+        'as false (#2741)', () {
+      final job = BulkIngestionJob(
+        id: 'bulk_legacy_1',
+        fileName: 'legacy.pdf',
+        title: 'Legacy',
+        filePath: '/docs/legacy.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf-1',
+        summarizationModelId: 'sum-1',
+        generationModelId: 'gen-1',
+      );
+      final json = job.toPersistJson()..remove('generateSlideDecks');
+
+      final restored = BulkIngestionJob.fromPersistJson(json);
+      expect(restored.generateSlideDecks, isFalse);
     });
 
     test(
@@ -1028,6 +1221,152 @@ void main() {
       service2.dispose();
       await service2.persistenceComplete;
       await executor2.persistenceComplete;
+    });
+
+    test(
+        'a job enqueued before the box finishes opening survives init '
+        'and restored jobs are not duplicated (#1899)', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+
+      // One job persisted by a previous process.
+      final persistedJob = BulkIngestionJob(
+        id: 'bulk_persisted_1899',
+        fileName: 'persisted.pdf',
+        title: 'Persisted',
+        filePath: '/test/persisted.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+        createdAt: DateTime(2024, 1, 1, 9, 0, 0),
+      );
+      await box.put(persistedJob.id, persistedJob.toPersistJson());
+
+      final pipeline = FakeContentPipeline();
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      // Simulate the delayed box open: init() is still awaiting the box
+      // when the enqueue below happens (the provider fires init()
+      // unawaited in production).
+      final boxGate = Completer<Box<dynamic>>();
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+        boxOpener: (name) {
+          expect(name, HiveBoxNames.bulkIngestionJobs);
+          return boxGate.future;
+        },
+      );
+
+      final initFuture = service.init();
+
+      final created = await service.enqueueBulk(
+        files: [
+          BulkUploadFile(
+            filePath: '/test/live.pdf',
+            fileName: 'live.pdf',
+            title: 'Live',
+            sourceType: SourceType.pdf,
+            subjectId: 'math',
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      final liveJob = created.first;
+      // Sanity: live job is queued while the box is still opening, and
+      // the deferred executor has not run the pipeline.
+      expect(service.jobs.map((j) => j.id), contains(liveJob.id));
+      expect(pipeline.callCount, 0);
+
+      // The box finishes opening; restored jobs merge by id.
+      boxGate.complete(box);
+      await initFuture;
+      await service.persistenceComplete;
+
+      final ids = service.jobs.map((j) => j.id).toList();
+      expect(ids, contains(persistedJob.id));
+      expect(ids, contains(liveJob.id));
+      expect(ids.toSet().length, ids.length,
+          reason: 'Restored persisted jobs must not be duplicated');
+      expect(service.jobs.length, 2);
+      expect(
+        service.jobs.firstWhere((j) => j.id == liveJob.id).fileName,
+        equals('live.pdf'),
+      );
+      expect(
+        service.jobs.firstWhere((j) => j.id == persistedJob.id).fileName,
+        equals('persisted.pdf'),
+      );
+
+      // The merged list was persisted after load, so the live job (whose
+      // enqueue-time persist was a no-op) reached the box too.
+      expect(box.containsKey(liveJob.id), isTrue);
+      expect(box.containsKey(persistedJob.id), isTrue);
+
+      service.dispose();
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'job state mutated just before dispose reaches the box (#1902)',
+        () async {
+      final pipeline = FakeContentPipeline();
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      final created = await service.enqueueBulk(
+        files: [
+          BulkUploadFile(
+            filePath: '/test/dispose_a.pdf',
+            fileName: 'dispose_a.pdf',
+            title: 'Dispose A',
+            sourceType: SourceType.pdf,
+            subjectId: 'math',
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      final job = created.first;
+
+      // Flush the enqueue-time persist so the box holds the original
+      // state, then mutate the job without any explicit persist.
+      await service.persistenceComplete;
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      final before =
+          Map<String, dynamic>.from(box.get(job.id) as Map);
+      expect(before['description'], isNot('Mutated just before dispose'));
+
+      job.description = 'Mutated just before dispose';
+      job.error = 'mutated-before-dispose';
+
+      service.dispose();
+      await service.persistenceComplete;
+
+      final after = Map<String, dynamic>.from(box.get(job.id) as Map);
+      expect(after['description'], equals('Mutated just before dispose'));
+      expect(after['error'], equals('mutated-before-dispose'));
+      expect(after['status'], equals(BulkJobStatus.pending.name));
+
+      await executor.persistenceComplete;
     });
   });
 }

@@ -237,6 +237,35 @@ int _referenceIsoWeekNumber(DateTime date) {
   return week;
 }
 
+/// Minimal RFC 4180-style row parser: quoted fields keep their content
+/// verbatim, and anything between a closing quote and the next comma is
+/// appended to the field (which is exactly how the stray-space bug
+/// surfaced as `3 ` instead of `3`).
+List<String> _parseCsvRow(String line) {
+  final fields = <String>[];
+  final buffer = StringBuffer();
+  var inQuotes = false;
+  for (var i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (inQuotes) {
+      if (ch == '"') {
+        inQuotes = false;
+      } else {
+        buffer.write(ch);
+      }
+    } else if (ch == '"') {
+      inQuotes = true;
+    } else if (ch == ',') {
+      fields.add(buffer.toString());
+      buffer.clear();
+    } else {
+      buffer.write(ch);
+    }
+  }
+  fields.add(buffer.toString());
+  return fields;
+}
+
 void main() {
   late String hivePath;
 
@@ -976,8 +1005,33 @@ void main() {
         final csv = await tracker.exportProgressCSV('student1');
 
         final weekStart = now.subtract(const Duration(days: 6));
-        final expectedRow = '"student1",${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)},"1"';
-        expect(csv.data, contains(expectedRow));
+        final weekLabel = '${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)}';
+        final trendLine = csv.data!
+            .split('\n')
+            .firstWhere((line) => line.contains(',$weekLabel,'));
+        final fields = _parseCsvRow(trendLine);
+        expect(fields[1], weekLabel);
+        // Regression (#2542): the row used to be built as `"1" ,"80%"`,
+        // so a parser read attempts as `1 ` and accuracy as a string.
+        expect(fields[2], '1');
+        expect(int.tryParse(fields[2]), isNotNull);
+        expect(int.tryParse(fields[3]), isNotNull);
+      });
+
+      test('accuracy cells are numeric, not percent strings', () async {
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = await tracker.exportProgressCSV('student1');
+
+        final accuracyLine = csv.data!
+            .split('\n')
+            .firstWhere((line) => line.startsWith('"student1","accuracy",'));
+        final fields = _parseCsvRow(accuracyLine);
+        expect(fields[2], '100');
+        expect(fields[2], isNot(contains('%')));
       });
     });
 

@@ -940,6 +940,37 @@ class AppLocalizationsEs extends AppLocalizations {
   String get importSuccess => 'Datos restaurados exitosamente';
 
   @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros restaurados',
+      one: '1 registro restaurado',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros omitidos',
+      one: '1 registro omitido',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'No se pudieron borrar los datos de estudio: $error';
+  }
+
+  @override
   String get importFailed => 'Error al restaurar los datos';
 
   @override
@@ -1609,6 +1640,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get sessionDeleted => 'Sesión eliminada';
+
+  @override
+  String get sessionRunningCannotDelete =>
+      'Esta sesión aún está en curso. Detén el temporizador antes de eliminarla.';
 
   @override
   String get undo => 'Deshacer';
@@ -2635,6 +2670,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get mentorReschedulePrompt =>
       '\n¿Le gustaría reprogramar alguna de estas?';
+
+  @override
+  String get mentorPlanningWhichLesson =>
+      '¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:';
 
   @override
   String mentorRecentSessionOnDate(String date) {
@@ -4230,6 +4269,24 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get mentorScheduleFail =>
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
+
+  @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'No pude programar la lección: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'No pude reservar la lección: superaría su límite diario de estudio de $cap minutos ($planned minutos ya están planificados para ese día). Pruebe con una lección más corta u otro día.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Tema de esta lección';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
+  }
 
   @override
   String toolScheduleLessonResult(String topicTitle) {
@@ -6837,7 +6894,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String pipelineErrorDuplicateTitle(String title) {
-    return 'Este contenido ya se había subido como "$title". No se volvió a subir.';
+    return 'Este contenido ya se había subido como \"$title\". No se volvió a subir.';
   }
 
   @override
@@ -7067,6 +7124,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Cree tarjetas de repaso espaciado';
+
+  @override
+  String get generateSlideDecksFromContent =>
+      'Generar presentación de diapositivas desde este contenido';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Crea una presentación de diapositivas capítulo por capítulo desde este material';
 
   @override
   String get aiProvider => 'Proveedor de IA';
