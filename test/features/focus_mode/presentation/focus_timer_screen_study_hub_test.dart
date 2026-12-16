@@ -153,6 +153,8 @@ class _FakeQuestionRepository extends QuestionRepository {
 
 class _FakeFocusPracticeService extends FocusPracticeService {
   final List<Question> _questions;
+  String? lastTopicId;
+  List<String>? lastSubjectIds;
   _FakeFocusPracticeService(this._questions)
       : super(
           srService: _FakeSpacedRepetitionService([]),
@@ -167,8 +169,11 @@ class _FakeFocusPracticeService extends FocusPracticeService {
     List<String>? subjectIds,
     String? topicId,
     int limit = 20,
-  }) async =>
-      Result.success(List.from(_questions));
+  }) async {
+    lastTopicId = topicId;
+    lastSubjectIds = subjectIds;
+    return Result.success(List.from(_questions));
+  }
 }
 
 // ── Fake MutableMasteryGraphService (stateful weak topics) ─────
@@ -946,6 +951,61 @@ void main() {
 
       expect(find.text('Break Time!'), findsOneWidget);
       expect(find.byIcon(Icons.self_improvement), findsOneWidget);
+    });
+  });
+
+  group('FocusTimerScreen - Lesson practice topic (#2638)', () {
+    Future<void> startQuickPractice(WidgetTester tester) async {
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+    }
+
+    testWidgets('inline practice receives the preselected topic when the subject matches',
+        (tester) async {
+      final focusPracticeService = _FakeFocusPracticeService([]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(
+          preselectedSubjectId: 's1',
+          preselectedTopicId: 't1',
+          preselectedTopicTitle: 'Algebra',
+        ),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        focusPracticeService: focusPracticeService,
+      ));
+
+      expect(find.text('Lesson Practice: Algebra'), findsOneWidget);
+      await startQuickPractice(tester);
+
+      // The topic filter is no longer dead: the preselected topic reaches
+      // the service that filters before applying its limit.
+      expect(focusPracticeService.lastTopicId, 't1');
+      expect(focusPracticeService.lastSubjectIds, ['s1']);
+    });
+
+    testWidgets('inline practice does not receive the topic for a different subject',
+        (tester) async {
+      final focusPracticeService = _FakeFocusPracticeService([]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(
+          preselectedSubjectId: 's2',
+          preselectedTopicId: 't2',
+          preselectedTopicTitle: 'Geometry',
+        ),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        focusPracticeService: focusPracticeService,
+      ));
+
+      await startQuickPractice(tester);
+
+      // The topic belongs to the lesson subject, not to the practiced one.
+      expect(focusPracticeService.lastTopicId, isNull);
+      expect(focusPracticeService.lastSubjectIds, ['s1']);
     });
   });
 
