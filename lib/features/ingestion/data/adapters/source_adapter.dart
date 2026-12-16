@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 
@@ -15,7 +16,12 @@ class SourceAdapter extends TypeAdapter<Source> {
     return Source(
       id: fields[0] as String,
       title: fields[1] as String,
-      type: SourceType.values[fields[2] as int],
+      type: AdapterDecodeUtils.enumAt(
+        SourceType.values,
+        fields[2] as int?,
+        fallback: SourceType.pdf,
+        context: 'Source.type',
+      ),
       content: fields[3] as String? ?? '',
       subjectId: fields[4] as String? ?? '',
       topicId: fields[5] as String? ?? '',

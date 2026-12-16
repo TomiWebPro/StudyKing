@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 
 class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
@@ -12,14 +13,33 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     return BadgeModel(
-      id: fields[0] as String,
-      studentId: fields[1] as String,
-      name: fields[2] as String,
-      description: fields[3] as String,
+      id: AdapterDecodeUtils.safeString(
+        fields[0],
+        fallback: '',
+        context: 'Badge.id',
+      ),
+      studentId: AdapterDecodeUtils.safeString(
+        fields[1],
+        fallback: '',
+        context: 'Badge.studentId',
+      ),
+      name: AdapterDecodeUtils.safeString(
+        fields[2],
+        fallback: '',
+        context: 'Badge.name',
+      ),
+      description: AdapterDecodeUtils.safeString(
+        fields[3],
+        fallback: '',
+        context: 'Badge.description',
+      ),
       iconName: fields[4] as String? ?? 'emoji_events',
       category: fields[5] as String? ?? 'general',
       unlockedAt: fields[6] as DateTime?,
-      criteria: (fields[7] as Map?)?.map((k, v) => MapEntry(k as String, v)),
+      criteria: AdapterDecodeUtils.safeStringMap(
+        fields[7],
+        context: 'Badge.criteria',
+      ),
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
 
@@ -15,7 +16,12 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     final rawType = fields[3];
     final LessonBlockType type;
     if (rawType is int) {
-      type = LessonBlockType.values[rawType.clamp(0, LessonBlockType.values.length - 1)];
+      type = AdapterDecodeUtils.enumAt(
+        LessonBlockType.values,
+        rawType,
+        fallback: LessonBlockType.text,
+        context: 'LessonBlock.type',
+      );
     } else if (rawType is LessonBlockType) {
       type = rawType;
     } else {
@@ -24,7 +30,14 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     final rawSlide = fields[11];
     SlideType? slideType;
     if (rawSlide is int) {
-      slideType = SlideType.values[rawSlide.clamp(0, SlideType.values.length - 1)];
+      // An unknown slide index degrades to "no slide type", like a missing
+      // field, rather than guessing an unrelated slide.
+      slideType = AdapterDecodeUtils.enumAt<SlideType?>(
+        SlideType.values,
+        rawSlide,
+        fallback: null,
+        context: 'LessonBlock.slideType',
+      );
     } else if (rawSlide is SlideType) {
       slideType = rawSlide;
     }

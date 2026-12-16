@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 
@@ -21,7 +22,12 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
       subjectId: fields[2] as String,
       topicId: fields[3] as String,
       topicTitle: fields[4] as String,
-      status: SessionStatus.values[fields[5] as int],
+      status: AdapterDecodeUtils.enumAt(
+        SessionStatus.values,
+        fields[5] as int?,
+        fallback: SessionStatus.planned,
+        context: 'TutorSession.status',
+      ),
       startTime: DateTime.fromMillisecondsSinceEpoch(
         fields[6] as int,
         isUtc: fields[18] as bool? ?? false,

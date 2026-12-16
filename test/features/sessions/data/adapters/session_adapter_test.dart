@@ -554,5 +554,26 @@ void main() {
 
       expect(restored.status, SessionStatus.planned);
     });
+
+    test('reading a record with an out-of-range type index falls back', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final now = DateTime(2025, 6, 15);
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(4);
+      writer.writeByte(0); writer.write('bad-type');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(4); writer.write(99); // out-of-range SessionType index
+      writer.writeByte(5); writer.write(now.millisecondsSinceEpoch);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.id, 'bad-type');
+      expect(restored.type, SessionType.practice);
+    });
   });
 }

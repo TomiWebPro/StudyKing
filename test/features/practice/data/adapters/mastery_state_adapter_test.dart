@@ -5,6 +5,7 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('MasteryStateAdapter', () {
@@ -204,6 +205,27 @@ void main() {
       expect(restored.readinessScore, 1.0);
       expect(restored.reviewUrgency, 1.0);
       expect(restored.weakSubtopics, ['a', 'b', 'c']);
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(5); // number of fields
+      writer.writeByte(0);
+      writer.write('s1');
+      writer.writeByte(1);
+      writer.write('t1');
+      writer.writeByte(9);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(10);
+      writer.write(DateTime(2026, 1, 2));
+      writer.writeByte(15);
+      writer.write(999); // out-of-range MasteryLevel index
+
+      final restored = MasteryStateAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.studentId, 's1');
+      expect(restored.masteryLevel, MasteryLevel.novice);
     });
   });
 }
