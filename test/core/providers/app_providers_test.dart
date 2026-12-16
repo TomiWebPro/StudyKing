@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -26,6 +27,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 void main() {
@@ -194,6 +196,112 @@ void main() {
 
       expect(en, isA<BadgeService>());
       expect(es, isNot(same(en)));
+    });
+  });
+
+  group('notificationServiceProvider', () {
+    test('behavioral: shared instance is localized via l10nProvider wiring',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer(
+        overrides: [
+          l10nProvider.overrideWith((ref) => AppLocalizationsEn()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Same instance across reads (provider singleton behavior).
+      final first = container.read(notificationServiceProvider);
+      expect(identical(first, container.read(notificationServiceProvider)),
+          isTrue);
+
+      // The wiring (not the consumer) localizes the service, so a show call
+      // through the shared instance succeeds. Fails on master with
+      // 'l10n not initialized'.
+      final result = await first.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('behavioral: falls back to English when l10nProvider is null',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(notificationServiceProvider)
+          .showNotification(id: 1, title: 'T', body: 'B');
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('behavioral: locale switch re-localizes the shared instance',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final shownArgs = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          shownArgs.add('${methodCall.method}:${methodCall.arguments}');
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // Starts on the English fallback (l10nProvider is null).
+      await container
+          .read(notificationServiceProvider)
+          .showSessionComplete(id: 1, minutes: 30);
+      expect(shownArgs.join('\n'), contains('Session Complete'));
+
+      // Locale switch must reach the shared instance via the provider's
+      // ref.listen wiring, not a rebuild alone.
+      container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+      await container
+          .read(notificationServiceProvider)
+          .showSessionComplete(id: 2, minutes: 30);
+      expect(shownArgs.join('\n'), contains('Sesión completada'));
     });
   });
 

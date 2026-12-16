@@ -26,6 +26,23 @@ class NotificationService {
 
   void setAppLocalizations(AppLocalizations l10n) {
     _l10n = l10n;
+    if (_initialized) {
+      // init() may have run before localizations were available (app startup
+      // wires the scheduler before l10n resolves), which skips channel
+      // creation while still marking init final. Retry now that l10n arrived
+      // so the Android channels actually exist (and pick up the locale).
+      unawaited(_refreshChannels());
+    }
+  }
+
+  /// (Re)creates the Android notification channels, logging instead of
+  /// throwing so late-l10n retries from [setAppLocalizations] stay silent.
+  Future<void> _refreshChannels() async {
+    try {
+      await _createNotificationChannels();
+    } catch (e) {
+      _logger.w('Failed to (re)create notification channels', e);
+    }
   }
 
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {

@@ -113,7 +113,16 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  final service = NotificationService();
+  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+    _appProvidersLogger.w(
+        'l10nProvider returned null for notificationServiceProvider, using English fallback');
+    return lookupAppLocalizations(const Locale('en'));
+  })());
+  ref.listen(l10nProvider, (_, next) {
+    if (next != null) service.setAppLocalizations(next);
+  });
+  return service;
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {
