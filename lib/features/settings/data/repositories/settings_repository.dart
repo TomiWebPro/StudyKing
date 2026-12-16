@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -19,6 +20,15 @@ class SettingsRepository {
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
+
+  /// Test seam mirroring `Repository.attachBox` in the Hive-backed
+  /// repositories: installs fake boxes so write/clear failure paths can
+  /// be forced without closing a real Hive box (#2819).
+  @visibleForTesting
+  void attachBoxes({Box<dynamic>? settingsBox, Box<dynamic>? profileBox}) {
+    if (settingsBox != null) _settingsBox = settingsBox;
+    if (profileBox != null) _profileBox = profileBox;
+  }
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
@@ -214,14 +224,56 @@ class SettingsRepository {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-      if(update.apiKey!=null){
-        final saved=await _keys.saveApiKey(update.apiKey!);
-        if(saved.isFailure) return saved;
+      // Capture the credentials currently in secure storage before any
+      // write, so a later key-save failure can restore them (#2819).
+      var previousApiKey = '';
+      if (update.apiKey != null) {
+        final previous = await _keys.getApiKey();
+        if (previous.isFailure) {
+          _logger.w('Failed to read previous API key', previous.error);
+        }
+        previousApiKey = previous.data ?? '';
       }
-      if(update.backupApiKey!=null){
-        final saved=await _keys.saveBackupApiKey(update.backupApiKey!);
-        if(saved.isFailure) return saved;
+      var previousBackupApiKey = '';
+      if (update.backupApiKey != null) {
+        final previous = await _keys.getBackupApiKey();
+        if (previous.isFailure) {
+          _logger.w('Failed to read previous backup API key', previous.error);
+        }
+        previousBackupApiKey = previous.data ?? '';
       }
+      var apiKeyWritten = false;
+      var backupApiKeyWritten = false;
+      Future<void> rollbackAfterKeyFailure() async {
+        try {
+          await box.put(_settingsKey, currentResult.data!.toJson());
+        } catch (e) {
+          _logger.w(
+            'Failed to roll back settings box after key save failure',
+            e,
+          );
+        }
+        if (apiKeyWritten) {
+          final restored = await _keys.saveApiKey(previousApiKey);
+          if (restored.isFailure) {
+            _logger.w(
+              'Failed to roll back primary API key after key save failure',
+              restored.error,
+            );
+          }
+        }
+        if (backupApiKeyWritten) {
+          final restored =
+              await _keys.saveBackupApiKey(previousBackupApiKey);
+          if (restored.isFailure) {
+            _logger.w(
+              'Failed to roll back backup API key after key save failure',
+              restored.error,
+            );
+          }
+        }
+      }
+
       final updated = currentResult.data!.copyWith(
         apiBaseUrl: update.apiBaseUrl,
         selectedModel: update.selectedModel,
@@ -253,7 +305,29 @@ class SettingsRepository {
         ocrMode: update.ocrMode,
       );
 
+      // Write the recoverable settings box first (#2819): if this put
+      // throws, the outer catch reports failure with every credential
+      // still untouched. Only then replace the secure-storage keys,
+      // rolling the box and any already-written key back if a key
+      // save fails.
       await box.put(_settingsKey, updated.toJson());
+
+      if (update.apiKey != null) {
+        final saved = await _keys.saveApiKey(update.apiKey!);
+        if (saved.isFailure) {
+          await rollbackAfterKeyFailure();
+          return saved;
+        }
+        apiKeyWritten = true;
+      }
+      if (update.backupApiKey != null) {
+        final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
+        if (saved.isFailure) {
+          await rollbackAfterKeyFailure();
+          return saved;
+        }
+        backupApiKeyWritten = true;
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to update settings', e);
@@ -291,9 +365,27 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final cleared=await _keys.clearAll();
-      if(cleared.isFailure) return cleared;
+      // Snapshot the box first so a failed key clear can be rolled
+      // back (#2819). Clear the box before deleting any credential:
+      // if the box clear throws, the outer catch reports failure with
+      // every API key still intact.
+      final snapshot = Map<dynamic, dynamic>.from(box.toMap());
       await box.clear();
+      final cleared = await _keys.clearAll();
+      if (cleared.isFailure) {
+        try {
+          await box.clear();
+          for (final entry in snapshot.entries) {
+            await box.put(entry.key, entry.value);
+          }
+        } catch (e) {
+          _logger.w(
+            'Failed to roll back settings box after key clear failure',
+            e,
+          );
+        }
+        return cleared;
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to clear settings', e);
