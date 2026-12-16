@@ -618,6 +618,18 @@ void main() {
       // chosen rest days and completion state — and the redistribution
       // marker — must survive, matched by calendar date. (vision §83-84:
       // adapt plans as progress changes; track adherence vs intended schedule.)
+      // A real topic/mastery state is required: a syllabus with no loadable
+      // topics now fails instead of producing an all-empty success plan (#1240).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-physics'),
+      );
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
