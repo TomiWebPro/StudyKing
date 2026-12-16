@@ -95,12 +95,14 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 }
 
 /// SR load always throws, driving `_loadDueCounts` into its error
-/// branch (#2708).
+/// branch (#2708). `_loadDueCounts` reads the grouped counts (#2673),
+/// so the failure must be injected there.
 class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _ThrowingSpacedRepetitionService() : super(const []);
 
   @override
-  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
 
