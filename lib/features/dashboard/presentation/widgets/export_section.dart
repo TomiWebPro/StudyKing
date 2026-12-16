@@ -384,7 +384,28 @@ class ExportSection extends ConsumerWidget {
 
     try {
       final backupService = ref.read(dataBackupServiceProvider);
-      var boxData = backupService.collectAllBoxData();
+      final collected = backupService.collectAllBoxData();
+      if (collected.isFailure) {
+        _logger.w('Dashboard backup failed', collected.error);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.backupExportFailedWithError(
+                collected.error ?? l10n.somethingWentWrong,
+              )),
+            ),
+          );
+        }
+        return;
+      }
+      final collection = collected.data!;
+      if (collection.skippedBoxes.isNotEmpty) {
+        _logger.w(
+          'Dashboard backup skipped unavailable boxes: '
+          '${collection.skippedBoxes.join(', ')}',
+        );
+      }
+      var boxData = collection.data;
 
       // Exclude sensitive data if user chose so
       if (includeSensitive == true) {

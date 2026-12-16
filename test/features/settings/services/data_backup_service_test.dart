@@ -335,11 +335,40 @@ void main() {
       });
     });
 
+    group('collectAllBoxData', () {
+      test('reports closed boxes as skipped instead of silently dropping them', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('k', 'v');
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final collection = result.data!;
+        expect(collection.data[HiveBoxNames.sessions], hasLength(1));
+        expect(collection.skippedBoxes, contains(HiveBoxNames.attempts));
+        expect(collection.data.containsKey(HiveBoxNames.attempts), isFalse);
+      });
+
+      test('returns failure instead of throwing for an unserializable record', () async {
+        final box = await Hive.openBox<dynamic>(
+          HiveBoxNames.dashboardLayoutPrefs,
+        );
+        await box.put('bad', <int, String>{1: 'x'});
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains(HiveBoxNames.dashboardLayoutPrefs));
+      });
+    });
+
     group('applying backup records', () {
       test('round trips typed Hive boxes with their original keys', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put(42, '{"id":"session-1","duration":120}');
-        final data = service.collectAllBoxData();
+        final collected = service.collectAllBoxData();
+        expect(collected.isSuccess, isTrue);
+        final data = collected.data!.data;
         expect(data[HiveBoxNames.sessions], hasLength(1));
 
         final exported = await service.exportAllData(boxData: data);
@@ -380,7 +409,9 @@ void main() {
           );
           await metrics.put('m1', metric);
 
-          final data = service.collectAllBoxData();
+          final collected = service.collectAllBoxData();
+        expect(collected.isSuccess, isTrue);
+        final data = collected.data!.data;
           expect(data[HiveBoxNames.masteryImprovementMetrics], hasLength(1));
 
           final exported = await service.exportAllData(boxData: data);
@@ -423,7 +454,9 @@ void main() {
         final timestamp = DateTime.utc(2026, 1, 2, 3, 4, 5);
         await box.put('lastOpened', timestamp);
 
-        final data = service.collectAllBoxData();
+        final collected = service.collectAllBoxData();
+        expect(collected.isSuccess, isTrue);
+        final data = collected.data!.data;
         final record = data[HiveBoxNames.dashboardLayoutPrefs]!.single;
         expect(record['_backupValueType'], 'DateTime');
 
@@ -500,13 +533,45 @@ void main() {
         expect(attempts.toMap(), {'keep': 'original-attempt'});
       });
 
+      test('a failed rollback is surfaced with the box name', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await sessions.put('keep', 'original-session');
+        await attempts.put('keep', 'original-attempt');
+
+        // The throwing target fails both the restore write and the
+        // rollback write, so the returned error must name the box that
+        // could not be rolled back instead of masking it behind the
+        // original write failure.
+        final failing = _FailingRestoreService(HiveBoxNames.attempts);
+        final result = await failing.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'keep', '_backupValue': 'new-session'},
+          ],
+          HiveBoxNames.attempts: [
+            {'_backupKey': 'keep', '_backupValue': 'new-attempt'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('rollback incomplete'));
+        expect(result.error, contains(HiveBoxNames.attempts));
+        // The box that could be rolled back is restored; the box whose
+        // rollback failed keeps its pre-restore contents because its
+        // write never landed.
+        expect(sessions.toMap(), {'keep': 'original-session'});
+        expect(attempts.toMap(), {'keep': 'original-attempt'});
+      });
+
       test('round trips the plan_context box with its student key', () async {
         final planContext = await Hive.openBox<String>(
           HiveBoxNames.planContext,
         );
         await planContext.put('student-1', 'plan-123');
 
-        final data = service.collectAllBoxData();
+        final collected = service.collectAllBoxData();
+        expect(collected.isSuccess, isTrue);
+        final data = collected.data!.data;
         expect(data[HiveBoxNames.planContext], hasLength(1));
 
         final exported = await service.exportAllData(boxData: data);
@@ -696,7 +761,9 @@ void main() {
         }));
         await metrics.put('m2', buildMetric(key: 'm2'));
 
-        final data = service.collectAllBoxData();
+        final collected = service.collectAllBoxData();
+        expect(collected.isSuccess, isTrue, reason: collected.error);
+        final data = collected.data!.data;
         final settingsRecords = data[HiveBoxNames.settings]!;
         expect(
           settingsRecords

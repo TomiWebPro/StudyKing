@@ -197,7 +197,9 @@ class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
+  Result<BackupCollection> collectAllBoxData() => Result.success(
+        const BackupCollection(data: {}, skippedBoxes: []),
+      );
 
   @override
   Future<Result<String>> exportAllData({
