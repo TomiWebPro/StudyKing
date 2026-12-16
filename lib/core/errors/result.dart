@@ -1,6 +1,11 @@
 import '../utils/logger.dart';
 
 sealed class Result<T> {
+  /// Success payload, or null for a failure.
+  ///
+  /// Reading this without first handling [isFailure] silently turns a failed
+  /// read into an empty/default value. Prefer [when] (or [fold]) when the
+  /// failure has no meaningful fallback.
   final T? data;
   final String? error;
 
@@ -19,6 +24,20 @@ sealed class Result<T> {
       return onSuccess(data as T);
     }
     return onFailure(error ?? 'Unknown error');
+  }
+
+  /// Handles both outcomes explicitly.
+  ///
+  /// Unlike reading [data] directly, both branches are required, so a failure
+  /// can never be dropped on the floor and mistaken for an empty success.
+  R when<R>({
+    required R Function(T data) success,
+    required R Function(String error) failure,
+  }) {
+    if (this is SuccessResult<T>) {
+      return success(data as T);
+    }
+    return failure(error ?? 'Unknown error');
   }
 
   Result<S> map<S>(S Function(T data) transform) {
