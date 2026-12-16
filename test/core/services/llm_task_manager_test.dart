@@ -682,6 +682,45 @@ void main() {
       expect(reloaded.tasks, isEmpty);
     });
 
+    // #1929: one malformed persisted record must never abort the restore -
+    // the next save would then wipe every valid record from the box.
+    test(
+        'a corrupt record is skipped without aborting the restore or wiping '
+        'valid tasks', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final valid = LlmTask(
+        id: 'task_1_1000',
+        feature: 'pdf_ingestion',
+        modelId: 'background',
+        startTime: DateTime(2024, 1, 1),
+      );
+      await box.put(valid.id, valid.toJson());
+      // Older schema / partial write: cannot be decoded by LlmTask.fromJson.
+      await box.put('corrupt', {'id': 'task_2_1001', 'startTime': 'nope'});
+
+      final restored = LlmTaskManager();
+      // Production calls init() fire-and-forget; a throw here would be an
+      // unhandled async error.
+      await restored.init();
+
+      expect(restored.tasks.map((t) => t.id), contains(valid.id),
+          reason: 'a corrupt record must never abort the restore');
+      expect(restored.tasks, hasLength(1));
+
+      // The next mutation saves the full list: the valid record must still be
+      // on disk afterwards instead of being wiped by a partial restore.
+      restored.createTask(feature: 'chat', modelId: 'gpt-4');
+      await restored.persistenceComplete;
+
+      final persistedIds =
+          box.values.whereType<Map>().map((e) => e['id']).toList();
+      expect(persistedIds, contains(valid.id),
+          reason: 'valid records must survive the save after a corrupt load');
+      expect(box.containsKey('corrupt'), isFalse,
+          reason: 'the undecodable record is dropped on the next full save');
+    });
+
     // #1039: the 1000-task cap must prune only terminal tasks. An
     // uninitialized manager has no box, so _persist is a no-op and
     // creating >1000 tasks stays cheap (no full-list Hive writes).

@@ -915,6 +915,35 @@ void main() {
         realExecutor.dispose();
       });
     });
+
+    group('executor ownership (#1983)', () {
+      test('dispose never disposes the shared IdleExecutor it does not own',
+          () async {
+        final executor = IdleExecutor();
+        final service = BulkIngestionService(
+          pipeline: FakeContentPipeline(),
+          idleExecutor: executor,
+        );
+        await service.init();
+
+        service.dispose();
+
+        // The executor is app-wide state owned by idleExecutorProvider (one
+        // per container lifetime, #574); disposing the service must leave it
+        // fully usable so queued prep jobs keep running.
+        var ran = false;
+        await executor.enqueue('after service dispose', () async {
+          ran = true;
+        });
+        await Future<void>.delayed(Duration.zero);
+
+        expect(ran, isTrue,
+            reason: 'the shared executor must survive a service rebuild');
+        expect(executor.queue.single.isCompleted, isTrue);
+
+        executor.dispose();
+      });
+    });
   });
 
   // ------------------------------------------------------------------
