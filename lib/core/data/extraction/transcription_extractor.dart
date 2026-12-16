@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -104,7 +105,7 @@ class TranscriptionExtractor {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -283,11 +284,11 @@ class TranscriptionExtractor {
     final uri = Uri.tryParse(url);
     if (uri == null) return null;
 
-    if (uri.host.contains('youtu.be')) {
+    if (isYouTubeShortUrl(url)) {
       return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
     }
 
-    if (uri.host.contains('youtube.com')) {
+    if (isYouTubeUrl(url)) {
       return uri.queryParameters['v'];
     }
 
