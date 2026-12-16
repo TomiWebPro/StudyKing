@@ -18,6 +18,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -156,7 +157,7 @@ class _FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -228,7 +229,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -281,7 +282,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -337,7 +338,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,

@@ -752,7 +752,7 @@ class PlannerService {
           }
         } else {
           try {
-            final lesson = await lessonAgentService!.generateLesson(
+            final lessonResult = await lessonAgentService!.generateLesson(
               subjectId: subjectId,
               topicId: topicId,
               topicTitle: topicTitle,
@@ -764,6 +764,13 @@ class PlannerService {
               feature: PrepCategory.lessonPrep.taskTypeKey,
               taskType: PrepCategory.lessonPrep.taskTypeKey,
             );
+            if (lessonResult.isFailure) {
+              _logger.w(
+                'Lesson generation failed',
+                lessonResult.error,
+              );
+            }
+            final lesson = lessonResult.data;
             finalSession = lesson != null
                 ? session.copyWith(
                     lessonIds: [lesson.id],
@@ -863,7 +870,7 @@ class PlannerService {
       if (booked == null || booked.completed || booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
-      final lesson = await lessonAgentService!.generateLesson(
+      final lessonResult = await lessonAgentService!.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
         topicTitle: topicTitle,
@@ -871,12 +878,13 @@ class PlannerService {
         feature: PrepCategory.lessonPrep.taskTypeKey,
         taskType: PrepCategory.lessonPrep.taskTypeKey,
       );
-      if (lesson == null) {
+      if (lessonResult.isFailure || lessonResult.data == null) {
         return {
           'success': false,
-          'error': 'Lesson generation returned no lesson',
+          'error': lessonResult.error ?? 'Lesson generation returned no lesson',
         };
       }
+      final lesson = lessonResult.data!;
 
       final currentResult = await sessionRepo.get(session.id);
       final current = currentResult.data;

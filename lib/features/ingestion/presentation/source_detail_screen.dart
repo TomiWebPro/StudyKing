@@ -688,6 +688,39 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     ),
                   ),
 
+                // #2742: non-failed sources can still carry a warning in
+                // errorMessage (e.g. extraction truncation). Surface it
+                // instead of showing a normally completed source.
+                if (status != ProcessingStatus.failed &&
+                    source.errorMessage.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_outlined,
+                          color: theme.colorScheme.onTertiaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            source.errorMessage,
+                            style: TextStyle(
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
                 _SectionHeader(title: l10n.topicClassification),
                 Card(
                   child: Padding(
