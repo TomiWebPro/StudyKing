@@ -82,6 +82,16 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     return Result.success(List.from(_dueQuestions));
   }
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    return Result.success({
+      for (final subjectId in subjectIds)
+        subjectId:
+            _dueQuestions.where((q) => q.subjectId == subjectId).length,
+    });
+  }
 }
 
 /// SR load always throws, driving `_loadDueCounts` into its error
@@ -188,7 +198,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async => Result.success([]);
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
     'totalMs': 0, 'totalSeconds': 0, 'completedSessions': 0, 'totalSessions': 0,
   });
 }
@@ -237,7 +247,7 @@ class _FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getRemainingDailyCapMinutes() async => Result.success(_remainingCap);
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
     'totalMs': 0, 'totalSeconds': 0, 'completedSessions': 0, 'totalSessions': 0,
   });
 

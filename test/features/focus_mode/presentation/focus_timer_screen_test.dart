@@ -83,7 +83,7 @@ class FakeSessionRepository extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success(List.from(_sessions));
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
     'totalMs': 0,
     'totalSeconds': 0,
     'completedSessions': 0,
@@ -131,7 +131,7 @@ class FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getDailyCapMinutes() async => Result.success(0);
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
     'totalMs': 0,
     'totalSeconds': 0,
     'completedSessions': 0,
@@ -144,7 +144,7 @@ class FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async => Result.success(0);
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(0);
 
   @override
   Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async => Result.success([]);
@@ -405,7 +405,7 @@ class _FakeStartErrorService extends FakeStudyTimerService {
 
 class _FakeStatsService extends FakeStudyTimerService {
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     return Result.success({
       'totalMs': 3600000,
       'totalSeconds': 3600,
@@ -420,7 +420,7 @@ class _FakeStatsService extends FakeStudyTimerService {
   Future<Result<int>> getTodayDurationMs() async => Result.success(7200000);
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async => Result.success(9000000);
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(9000000);
 
   @override
   Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async {
@@ -620,6 +620,8 @@ Widget _buildTestApp(
   SubjectRepository? subjectRepo,
   MasteryGraphService? masteryOverride,
   SettingsRepository? settingsRepo,
+  MediaQueryData? mediaQueryData,
+  Locale? locale,
 }) {
   return ProviderScope(
     overrides: [
@@ -635,8 +637,9 @@ Widget _buildTestApp(
       studentIdValueProvider.overrideWithValue('test-student'),
     ],
     child: MediaQuery(
-      data: const MediaQueryData(size: Size(800, 2000)),
+      data: mediaQueryData ?? const MediaQueryData(size: Size(800, 2000)),
       child: MaterialApp(
+        locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
@@ -755,6 +758,76 @@ void main() {
       );
 
       expect(find.text('Focus for 60 minutes'), findsOneWidget);
+    });
+
+    testWidgets('route duration above 180 is clamped to the slider max (#2672)',
+        (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(defaultDurationMinutes: 240),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Focus for 180 minutes'), findsOneWidget);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, 180);
+      expect(slider.max, 180);
+    });
+
+    testWidgets('restored duration above 180 is clamped to the slider max (#2672)',
+        (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(),
+        settingsRepo: _FakeSettingsRepository(
+          box: SettingsBox(sessionDurationMinutes: 240, firstFocusVisit: false),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Focus for 180 minutes'), findsOneWidget);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, 180);
+    });
+
+    testWidgets('setup header wraps at 2x text scale on 360dp, en and es (#2707)',
+        (tester) async {
+      const expectations = {
+        'en': 'New Focus Session',
+        'es': 'Nueva sesión de enfoque',
+      };
+      for (final entry in expectations.entries) {
+        // Reset the tree so the next locale starts from the study hub
+        // (pumpWidget would otherwise preserve the setup-mode state and
+        // the Switch tap below would toggle back to the hub).
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          _buildTestApp(
+            const FocusTimerScreen(),
+            locale: Locale(entry.key),
+            mediaQueryData: const MediaQueryData(
+              size: Size(360, 1200),
+              textScaler: TextScaler.linear(2.0),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(tester.takeException(), isNull,
+            reason: 'header overflowed for locale ${entry.key}');
+        expect(find.text(entry.value), findsOneWidget);
+        expect(
+          find.ancestor(
+            of: find.text(entry.value),
+            matching: find.byType(Expanded),
+          ),
+          findsOneWidget,
+        );
+      }
     });
 
     testWidgets('changes selected duration when chip is tapped', (tester) async {
