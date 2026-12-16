@@ -177,11 +177,11 @@ Future<void> _runAutoBackupCheck() async {
   try {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
     final box = Hive.box(HiveBoxNames.settings);
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    final intervalRaw = box.get('autoBackupIntervalDays', defaultValue: 0);
+    final intervalDays = intervalRaw is int ? intervalRaw : 0;
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
+    final lastBackupRaw = box.get('lastAutoBackupDate', defaultValue: '');
+    final lastBackupStr = lastBackupRaw is String ? lastBackupRaw : '';
     if (lastBackupStr.isEmpty) return;
     final lastBackup = DateTime.tryParse(lastBackupStr);
     if (lastBackup == null) return;

@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +11,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -129,12 +131,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             action: SnackBarAction(
               label: l10n.share,
               onPressed: () async {
-                await SharePlus.instance.share(
-                  ShareParams(
-                    files: [XFile(filePath)],
-                    text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
-                  ),
-                );
+                try {
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      files: [XFile(filePath)],
+                      text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
+                    ),
+                  );
+                } catch (e) {
+                  _logger.w('Failed to share auto backup', e);
+                }
               },
             ),
           ),
@@ -830,7 +836,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  void _showAutoBackupDialog() {
+  Future<void> _showAutoBackupDialog() async {
     final l10n = AppLocalizations.of(context)!;
     final options = [
       {'label': l10n.backupIntervalNever, 'value': 0},
@@ -840,9 +846,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final current = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
-      final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
-      final lastBackupPath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+      // Stored values may come from a restored backup: read them with type
+      // checks instead of raw casts so a wrong-typed value falls back to a
+      // default instead of throwing.
+      final currentRaw = box.get('autoBackupIntervalDays', defaultValue: 0);
+      final current = currentRaw is int ? currentRaw : 0;
+      final lastBackupRaw = box.get('lastAutoBackupDate', defaultValue: '');
+      final lastBackupStr = lastBackupRaw is String ? lastBackupRaw : '';
+      final lastBackupDate = DateTime.tryParse(lastBackupStr);
+      final lastBackupPathRaw = box.get('lastAutoBackupPath', defaultValue: '');
+      // Never trust the persisted absolute path (it can be restored from an
+      // edited/foreign backup): re-derive it from the file name inside the
+      // app documents directory and only offer sharing when that file
+      // actually exists.
+      String? trustedBackupPath;
+      if (lastBackupPathRaw is String && lastBackupPathRaw.isNotEmpty) {
+        final documentsDir = await getApplicationDocumentsDirectory();
+        if (!mounted) return;
+        final resolved = DataBackupService.resolveTrustedBackupPath(
+          lastBackupPathRaw,
+          documentsDir.path,
+        );
+        if (resolved != null && File(resolved).existsSync()) {
+          trustedBackupPath = resolved;
+        }
+      }
+      if (!mounted) return;
+      final sharePath = trustedBackupPath;
 
       showModalBottomSheet(
         context: context,
@@ -860,28 +890,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ),
             const Divider(),
-            if (lastBackupStr.isNotEmpty)
+            if (lastBackupDate != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 8),
                 child: Text(
-                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(DateTime.parse(lastBackupStr))}',
+                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(lastBackupDate)}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
-            if (lastBackupPath.isNotEmpty)
+            if (sharePath != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 16, top: 0, end: 16, bottom: 8),
                 child: TextButton.icon(
                   onPressed: () async {
                     Navigator.pop(ctx);
-                    await SharePlus.instance.share(
-                      ShareParams(
-                        files: [XFile(lastBackupPath)],
-                        text: l10n.backupShareText(lastBackupStr.substring(0, 10)),
-                      ),
-                    );
+                    try {
+                      await SharePlus.instance.share(
+                        ShareParams(
+                          files: [XFile(sharePath)],
+                          text: l10n.backupShareText(
+                            lastBackupDate?.toIso8601String().substring(0, 10) ?? '',
+                          ),
+                        ),
+                      );
+                    } catch (e) {
+                      _logger.w('Failed to share last backup', e);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              l10n.backupExportFailedWithError(l10n.somethingWentWrong),
+                            ),
+                          ),
+                        );
+                      }
+                    }
                   },
                   icon: const Icon(Icons.share, size: 16),
                   label: Text(l10n.shareLastBackup, style: Theme.of(context).textTheme.bodySmall),
@@ -1524,17 +1569,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
       if (restoreMethod == null || !mounted) return;
 
-      // Check for studentId mismatch (M2)
-      String? backupStudentId;
-      for (final records in filteredData.values) {
-        for (final record in records) {
-          if (record.containsKey('studentId') && record['studentId'] is String) {
-            backupStudentId = record['studentId'] as String;
-            break;
-          }
-        }
-        if (backupStudentId != null) break;
-      }
+      // Check for studentId mismatch (M2). Deriving from storage keys as
+      // well as `studentId` fields covers selective restores of only
+      // plan_context/agent_memory, whose records carry no studentId field
+      // but whose keys embed the previous id.
+      final backupStudentId =
+          DataBackupService.deriveBackupStudentId(filteredData);
       final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
 
@@ -1556,7 +1596,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             content: Text(
               '${l10n.importPreview(1, 1)}\n\n'
               '${l10n.studentIdMismatchTitle}\n'
-              '${l10n.studentIdMismatchBody(currentStudentId, backupStudentId!)}\n\n'
+              '${l10n.studentIdMismatchBody(currentStudentId, backupStudentId)}\n\n'
               '${l10n.studentIdMismatchAction}',
             ),
             actions: [

@@ -33,6 +33,8 @@ import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
     show Flashcard;
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
     show StudyGuide;
+import 'package:studyking/features/lessons/data/models/lesson_block_model.dart'
+    show LessonBlock;
 import 'package:studyking/features/lessons/data/models/lesson_model.dart'
     show Lesson;
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart'
@@ -49,10 +51,14 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart'
     show RoadmapModel;
 import 'package:studyking/features/planner/data/models/student_availability_model.dart'
     show StudentAvailabilityModel;
+import 'package:studyking/features/planner/data/models/task_model.dart'
+    show TaskModel;
 import 'package:studyking/features/settings/data/models/settings_box.dart'
     show SettingsBox;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
+import 'package:studyking/features/settings/data/models/user_profile_model.dart'
+    show UserProfile;
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart'
     show TopicDependency;
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart'
@@ -223,6 +229,14 @@ class DataBackupService {
               (key is int && (key < 0 || key > 0xffffffff))) {
             return Result.failure('Invalid backup key in ${entry.key}');
           }
+          if (entry.key == HiveBoxNames.settings &&
+              key == 'lastAutoBackupPath') {
+            // Device-specific filesystem path from an untrusted backup:
+            // never restore it; the share action re-derives a trusted path
+            // inside the app documents directory instead.
+            _logger.w('Dropped restored lastAutoBackupPath (device-specific)');
+            continue;
+          }
           if (merge && target.containsKey(key)) continue;
           if (records.containsKey(key)) {
             return Result.failure('Duplicate backup key in ${entry.key}');
@@ -230,7 +244,8 @@ class DataBackupService {
           final value = record.containsKey('_backupValue')
               ? _decodeBackupValue(record)
               : deserialize(entry.key, record);
-          if (!target.accepts(value)) {
+          if (!target.accepts(value) ||
+              !_acceptsRestoreValue(entry.key, key, value)) {
             return Result.failure('Invalid backup record in ${entry.key}');
           }
           records[key] = value;
@@ -282,6 +297,194 @@ class DataBackupService {
       }
     }
     return key;
+  }
+
+  /// Flat settings-box keys that consumers read with an `as int` cast
+  /// (e.g. `main.dart` auto-backup check, SR config). A restored value of
+  /// any other type would crash those readers, so restore rejects it.
+  static const _settingsIntKeys = {
+    'autoBackupIntervalDays',
+    'dailyCapMinutes',
+    'themeMode',
+    'totalSessionCount',
+    'totalStudyTimeMs',
+    'totalQuestions',
+    'requestTimeoutSeconds',
+    'sessionDurationMinutes',
+    'breakDurationSeconds',
+    'dailyReminderHour',
+    'dailyReminderMinute',
+    'lastConnectionTestMs',
+    'srMinIntervalDays',
+    'srMaxIntervalDays',
+    'srDailyReviewLimit',
+  };
+
+  static const _settingsNumKeys = {'fontSize', 'srMinEaseFactor'};
+
+  static const _settingsBoolKeys = {
+    'studyRemindersEnabled',
+    'highContrastEnabled',
+    'largeTouchTargets',
+    'reduceMotion',
+    'boldText',
+    'revisionRemindersEnabled',
+    'lessonNotificationsEnabled',
+    'overworkAlertsEnabled',
+    'planAdjustmentNotificationsEnabled',
+    'firstFocusVisit',
+    'dailyReminderEnabled',
+    'weeklyDigestEnabled',
+  };
+
+  static const _settingsStringKeys = {
+    'lastAutoBackupDate',
+    'lastAutoBackupPath',
+    'llmProvider',
+    'apiBaseUrl',
+    'selectedModel',
+    'ocrMode',
+    'lastLlmError',
+  };
+
+  /// Real per-box validation for boxes opened as `Box<dynamic>`, where
+  /// [_BackupBox.accepts] (`value is T`) is always true. Each dynamic box
+  /// is checked against the contract its consumers actually assume, so a
+  /// wrong-typed record from another app version or an edited backup file
+  /// is rejected before any write instead of crashing a later cast
+  /// (agent-memory `as String?`, settings `as int` / `as String`, …).
+  /// Typed boxes keep relying on [RestoreTarget.accepts].
+  static bool _acceptsRestoreValue(String boxName, Object? key, Object? value) {
+    switch (boxName) {
+      case HiveBoxNames.agentMemory:
+        // AgentMemoryStore stores facts, summaries, session lists and
+        // profiles exclusively as JSON strings.
+        return value is String;
+      case HiveBoxNames.answers:
+      case HiveBoxNames.planAdherenceMetrics:
+      case HiveBoxNames.progress:
+      case HiveBoxNames.llmTasks:
+      case HiveBoxNames.llmUsageRecords:
+      case HiveBoxNames.examResults:
+      case HiveBoxNames.idleTasks:
+      case HiveBoxNames.bulkIngestionJobs:
+        return value is Map;
+      case HiveBoxNames.lessonBlocks:
+        return value is LessonBlock;
+      case HiveBoxNames.tasks:
+        return value is TaskModel;
+      case HiveBoxNames.dashboardLayoutPrefs:
+        return value is String ||
+            value is num ||
+            value is bool ||
+            value is DateTime ||
+            value is Map;
+      case HiveBoxNames.profile:
+        if (key == 'current_profile' ||
+            (key is String && key.startsWith('agent_'))) {
+          return value is String;
+        }
+        return value is UserProfile;
+      case HiveBoxNames.settings:
+        return _acceptsSettingsValue(key, value);
+      default:
+        return true;
+    }
+  }
+
+  static bool _acceptsSettingsValue(Object? key, Object? value) {
+    if (key == 'settings') return value is Map;
+    if (key is! String) return false;
+    if (_settingsIntKeys.contains(key)) return value is int;
+    if (_settingsNumKeys.contains(key)) return value is num;
+    if (_settingsBoolKeys.contains(key)) return value is bool;
+    if (_settingsStringKeys.contains(key)) return value is String;
+    // Unknown flat keys: scalars and maps only, never collections that no
+    // settings consumer expects.
+    return value is String ||
+        value is num ||
+        value is bool ||
+        value is DateTime ||
+        value is Map;
+  }
+
+  /// Derives the student id a backup was made under.
+  ///
+  /// Prefers an explicit `studentId` record field; falls back to storage
+  /// keys for boxes whose records carry no such field but whose keys embed
+  /// the id (`planContext` is keyed by student id, `agentMemory` keys embed
+  /// it, availability/preference boxes are keyed by it). Selective restore
+  /// of only those boxes previously skipped student-id reconciliation
+  /// entirely, restoring records under the old id where they stayed
+  /// invisible.
+  static String? deriveBackupStudentId(
+    Map<String, List<Map<String, dynamic>>> data,
+  ) {
+    for (final records in data.values) {
+      for (final record in records) {
+        final studentId = record['studentId'];
+        if (studentId is String && studentId.isNotEmpty) return studentId;
+      }
+    }
+    for (final entry in data.entries) {
+      for (final record in entry.value) {
+        final storedKey = record['_backupKey'];
+        if (storedKey is! String || storedKey.isEmpty) continue;
+        if (entry.key == HiveBoxNames.planContext ||
+            entry.key == HiveBoxNames.studentAvailability ||
+            entry.key == HiveBoxNames.learningPreferences) {
+          return storedKey;
+        }
+        if (entry.key == HiveBoxNames.agentMemory) {
+          final id = _studentIdFromAgentMemoryKey(storedKey);
+          if (id != null && id.isNotEmpty) return id;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Extracts the student id embedded in an agent-memory storage key
+  /// (`agent_profile_<id>`, `agent_sessions_<id>`, `agent_fact_<id>_…`,
+  /// `agent_session_<id>_…`). Unknown shapes return null.
+  static String? _studentIdFromAgentMemoryKey(String key) {
+    for (final prefix in ['agent_profile_', 'agent_sessions_']) {
+      if (key.startsWith(prefix)) return key.substring(prefix.length);
+    }
+    for (final prefix in ['agent_fact_', 'agent_session_']) {
+      if (!key.startsWith(prefix)) continue;
+      final rest = key.substring(prefix.length);
+      final separator = rest.indexOf('_');
+      return separator > 0 ? rest.substring(0, separator) : null;
+    }
+    return null;
+  }
+
+  /// Whether [candidatePath] resolves inside [directoryPath] once `.`/`..`
+  /// segments are normalized away. Both paths are made absolute first.
+  static bool isPathInsideDirectory(String candidatePath, String directoryPath) {
+    final directory = path.normalize(path.absolute(directoryPath));
+    final candidate = path.normalize(path.absolute(candidatePath));
+    return path.isWithin(directory, candidate);
+  }
+
+  /// Re-derives a shareable backup path from an untrusted stored value by
+  /// keeping only its file name inside the app documents directory. The
+  /// stored absolute path is never trusted: a restored or edited value
+  /// pointing anywhere else (including `../` traversal) can only ever
+  /// resolve to a file directly inside [documentsDirectoryPath]. Returns
+  /// null for empty or name-less values.
+  static String? resolveTrustedBackupPath(
+    String storedPath,
+    String documentsDirectoryPath,
+  ) {
+    if (storedPath.trim().isEmpty) return null;
+    final fileName =
+        path.basename(storedPath.replaceAll('\\', '/')).trim();
+    if (fileName.isEmpty || fileName == '.' || fileName == '..') return null;
+    // Joining the normalized directory with a bare file name (no
+    // separators, not `.`/`..`) always lands directly inside it.
+    return path.join(path.normalize(documentsDirectoryPath), fileName);
   }
 
   /// Writes all validated records, then removes stale records in overwrite
