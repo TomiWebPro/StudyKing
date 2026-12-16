@@ -6926,6 +6926,12 @@ abstract class AppLocalizations {
   /// **'Extend plan by {days} days'**
   String catchUpExtend(int days);
 
+  /// Confirmation before extending the plan from the catch-up sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Extend your plan by {days} days? This adds {days} days to the end of your schedule.'**
+  String catchUpExtendConfirm(int days);
+
   /// Success message after extending plan
   ///
   /// In en, this message translates to:

@@ -1400,6 +1400,69 @@ void main() {
 
         expect(notifier.currentState.plan, isNull);
       });
+      test('annotates completion from the day mean, not the first record',
+          () async {
+        final day1 = DateTime(2026, 6, 1, 10);
+        final day2 = DateTime(2026, 6, 2, 10);
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: day2,
+          dailyPlans: [
+            DailyPlan(
+              date: day1,
+              dayNumber: 1,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+            DailyPlan(
+              date: day2,
+              dayNumber: 2,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 20,
+            totalMinutes: 120,
+            newTopics: 2,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        ));
+        final adherenceRepo = _FakeAdherenceRepo();
+        PlanAdherenceModel record(String id, DateTime date, double score) =>
+            PlanAdherenceModel(
+              id: id,
+              studentId: 'test-student',
+              date: date,
+              adherenceScore: score,
+            );
+        // Day 1: first record is perfect, the day mean is 0.5 -> completed.
+        adherenceRepo.addRecord(record('d1a', day1, 1.0));
+        adherenceRepo.addRecord(record('d1b', day1, 0.0));
+        // Day 2: first record is perfect, the day mean is 0.333 -> not
+        // completed.
+        adherenceRepo.addRecord(record('d2a', day2, 1.0));
+        adherenceRepo.addRecord(record('d2b', day2, 0.0));
+        adherenceRepo.addRecord(record('d2c', day2, 0.0));
+
+        final localNotifier = PlannerNotifier(
+          _createService(planRepo: planRepo, adherenceRepo: adherenceRepo),
+        );
+        await localNotifier.loadExistingPlan();
+
+        final days = localNotifier.currentState.plan!.dailyPlans;
+        expect(days[0].isCompleted, isTrue);
+        expect(days[1].isCompleted, isFalse);
+      });
     });
 
     group('loadRoadmaps', () {

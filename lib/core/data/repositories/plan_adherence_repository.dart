@@ -9,11 +9,40 @@ import 'package:studyking/features/planner/data/models/plan_adherence_model.dart
 
 class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   static final Logger _logger = const Logger('PlanAdherenceRepository');
+
+  /// Minimum mean adherence score for a calendar day to count as
+  /// completed. Every day-based adherence decision must use this single
+  /// constant instead of repeating the literal.
+  static const double completionThreshold = 0.5;
+
   final Clock _clock;
 
   PlanAdherenceRepository({Clock? clock})
       : _clock = clock ?? SystemClock(),
         super(boxName: HiveBoxNames.planAdherence);
+
+  /// Collapses per-session adherence records to one mean score per
+  /// calendar day. Records are written per finished session, so a day can
+  /// hold several: day-based decisions must aggregate them instead of
+  /// letting a single record decide the whole day.
+  static Map<DateTime, double> meanAdherenceByDay(
+      Iterable<PlanAdherenceModel> records) {
+    final totals = <DateTime, double>{};
+    final counts = <DateTime, int>{};
+    for (final record in records) {
+      final day = record.date.dateOnly;
+      totals[day] = (totals[day] ?? 0.0) + record.adherenceScore;
+      counts[day] = (counts[day] ?? 0) + 1;
+    }
+    return {
+      for (final day in totals.keys) day: totals[day]! / counts[day]!,
+    };
+  }
+
+  /// Whether a day's mean adherence (see [meanAdherenceByDay]) reaches
+  /// [completionThreshold]. A day without records is not completed.
+  static bool isDayCompleted(double? dayScore) =>
+      dayScore != null && dayScore >= completionThreshold;
 
   Future<Result<void>> init() async {
     return Result.capture(() async {
@@ -69,7 +98,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = completionThreshold}) async {
     try {
       final metricsResult = await getByStudent(studentId);
       if (metricsResult.isFailure) {
@@ -85,19 +114,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       if (metrics.isEmpty) return Result.success(0);
 
       // Adherence records are written per finished session (several per
-      // day), so collapse to one mean score per calendar day first:
-      // three bad sessions on one day must count as a single low day.
-      final dayTotals = <DateTime, double>{};
-      final dayCounts = <DateTime, int>{};
-      for (final metric in metrics) {
-        final day = metric.date.dateOnly;
-        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-      }
-      final dayScores = <DateTime, double>{
-        for (final day in dayTotals.keys)
-          day: dayTotals[day]! / dayCounts[day]!,
-      };
+      // day), so collapse to one mean score per calendar day first
+      // (shared rule in [meanAdherenceByDay]): three bad sessions on one
+      // day must count as a single low day.
+      final dayScores = meanAdherenceByDay(metrics);
 
       // Walk back from today one calendar day at a time (construction,
       // not Duration arithmetic, so DST days step correctly). A good

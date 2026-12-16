@@ -637,6 +637,50 @@ void main() {
       expect((await repository.getToday('s1')).data, isNull);
     });
   });
+
+  group('PlanAdherenceRepository.meanAdherenceByDay', () {
+    PlanAdherenceModel record(String id, DateTime date, double score) =>
+        PlanAdherenceModel(
+          id: id,
+          studentId: 's1',
+          date: date,
+          adherenceScore: score,
+        );
+
+    test('averages several records within one calendar day', () {
+      final scores = PlanAdherenceRepository.meanAdherenceByDay([
+        record('a1', DateTime(2026, 3, 1, 8), 1.0),
+        record('a2', DateTime(2026, 3, 1, 20), 0.0),
+      ]);
+      expect(scores, hasLength(1));
+      expect(scores[DateTime(2026, 3, 1)], closeTo(0.5, 0.0001));
+    });
+
+    test('keeps one entry per calendar day ignoring the time of day', () {
+      final scores = PlanAdherenceRepository.meanAdherenceByDay([
+        record('a1', DateTime(2026, 3, 1, 8), 0.9),
+        record('a2', DateTime(2026, 3, 2, 8), 0.2),
+        record('a3', DateTime(2026, 3, 2, 20), 0.4),
+      ]);
+      expect(scores, hasLength(2));
+      expect(scores[DateTime(2026, 3, 1)], closeTo(0.9, 0.0001));
+      expect(scores[DateTime(2026, 3, 2)], closeTo(0.3, 0.0001));
+    });
+
+    test('returns an empty map without records', () {
+      expect(PlanAdherenceRepository.meanAdherenceByDay([]), isEmpty);
+    });
+
+    test('isDayCompleted uses the shared threshold', () {
+      expect(PlanAdherenceRepository.isDayCompleted(null), isFalse);
+      expect(PlanAdherenceRepository.isDayCompleted(0.49), isFalse);
+      expect(
+          PlanAdherenceRepository.isDayCompleted(
+              PlanAdherenceRepository.completionThreshold),
+          isTrue);
+      expect(PlanAdherenceRepository.isDayCompleted(0.9), isTrue);
+    });
+  });
 }
 
 class _ThrowingAdherenceBox implements Box<PlanAdherenceModel> {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -44,6 +45,28 @@ class CatchUpSheet extends StatelessWidget {
   final int daysAway;
   final ValueChanged<String> onStrategy;
 
+  /// Every strategy rewrites the stored plan, so ask first (same invariant
+  /// as the planner app-bar actions) and do nothing on cancel.
+  Future<void> _confirmAndApply(
+    BuildContext context, {
+    required String strategy,
+    required String title,
+    required String message,
+    required String confirmLabel,
+    bool destructive = false,
+  }) async {
+    final confirmed = await showConfirmationDialog(
+      context,
+      title: title,
+      message: message,
+      confirmLabel: confirmLabel,
+      destructive: destructive,
+    );
+    if (!confirmed || !context.mounted) return;
+    Navigator.of(context).pop();
+    onStrategy(strategy);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -69,10 +92,13 @@ class CatchUpSheet extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    onStrategy('redistribute:all');
-                  },
+                  onPressed: () => _confirmAndApply(
+                    context,
+                    strategy: 'redistribute:all',
+                    title: l10n.catchUpRedistribute,
+                    message: l10n.redistributeConfirm,
+                    confirmLabel: l10n.redistribute,
+                  ),
                   icon: const Icon(Icons.refresh),
                   label: Text(l10n.catchUpRedistribute),
                 ),
@@ -81,10 +107,13 @@ class CatchUpSheet extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    onStrategy('extend');
-                  },
+                  onPressed: () => _confirmAndApply(
+                    context,
+                    strategy: 'extend',
+                    title: l10n.catchUpExtend(daysAway),
+                    message: l10n.catchUpExtendConfirm(daysAway),
+                    confirmLabel: l10n.confirm,
+                  ),
                   icon: const Icon(Icons.date_range),
                   label: Text(l10n.catchUpExtend(daysAway)),
                 ),
@@ -99,10 +128,14 @@ class CatchUpSheet extends StatelessWidget {
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    onStrategy('regenerate');
-                  },
+                  onPressed: () => _confirmAndApply(
+                    context,
+                    strategy: 'regenerate',
+                    title: l10n.regeneratePlan,
+                    message: l10n.regeneratePlanConfirm,
+                    confirmLabel: l10n.regeneratePlan,
+                    destructive: true,
+                  ),
                   icon: const Icon(Icons.restart_alt),
                   label: Text(l10n.regeneratePlan),
                 ),

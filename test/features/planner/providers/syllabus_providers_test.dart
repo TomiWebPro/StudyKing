@@ -162,6 +162,83 @@ void main() {
       expect(data.focusAreas.first, 'topic-1');
     });
 
+    test('a day counts only when its mean adherence reaches the threshold',
+        () async {
+      final now = DateTime.now();
+      final yesterday = now.subtract(const Duration(days: 1));
+      PlannedTopic topic(String id) => PlannedTopic(
+            topicId: id,
+            topicTitle: id,
+            priority: 0.9,
+            reason: 'test',
+            readinessScore: 0.5,
+            reviewUrgency: 0.3,
+            estimatedQuestions: 5,
+            estimatedMinutes: 30,
+            reasons: const [],
+            subjectId: 'sub-1',
+          );
+      final plan = PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: now,
+        dailyPlans: [
+          DailyPlan(
+            date: yesterday,
+            dayNumber: 1,
+            priorityTopics: [topic('topic-1')],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+            focus: 'Study',
+          ),
+          DailyPlan(
+            date: now,
+            dayNumber: 2,
+            priorityTopics: [topic('topic-2')],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+            focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 20,
+          totalMinutes: 120,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      );
+
+      final service = _FakePlannerService();
+      service.setPlan(plan);
+      service.setAdherenceRecords([
+        // Yesterday: (0.9 + 0.1 + 0.1) / 3 = 0.3667 -> incomplete.
+        PlanAdherenceModel(id: 'y1', studentId: 'test-student', date: yesterday, adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'y2', studentId: 'test-student', date: yesterday, adherenceScore: 0.1),
+        PlanAdherenceModel(id: 'y3', studentId: 'test-student', date: yesterday, adherenceScore: 0.1),
+        // Today: (0.9 + 0.1) / 2 = 0.5 -> complete.
+        PlanAdherenceModel(id: 't1', studentId: 'test-student', date: now, adherenceScore: 0.9),
+        PlanAdherenceModel(id: 't2', studentId: 'test-student', date: now, adherenceScore: 0.1),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(syllabusProgressProvider('test-student').future);
+      expect(data.totalTopics, 2);
+      expect(data.completedTopics, 1);
+      expect(data.completionPercentage, 0.5);
+    });
+
     test('handles exception gracefully', () async {
       final service = _FakePlannerService();
       service.setThrowOnLoadPlan();

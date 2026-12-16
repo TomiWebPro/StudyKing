@@ -5439,6 +5439,13 @@
       "days": { "type": "int" }
     }
   },
+  "catchUpExtendConfirm": "¿Extender su plan por {days} días? Esto agrega {days} días al final de su cronograma.",
+  "@catchUpExtendConfirm": {
+    "description": "Confirmación antes de extender el plan desde la hoja de ponerse al día",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
   "planExtended": "Plan de estudio extendido por {days} días",
   "@planExtended": {
     "description": "Success message after extending plan",

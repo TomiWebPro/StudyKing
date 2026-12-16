@@ -4156,6 +4156,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String catchUpExtendConfirm(int days) {
+    return 'Extend your plan by $days days? This adds $days days to the end of your schedule.';
+  }
+
+  @override
   String planExtended(int days) {
     return 'Study plan extended by $days days';
   }

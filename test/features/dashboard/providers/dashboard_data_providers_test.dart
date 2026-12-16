@@ -798,6 +798,43 @@ void main() {
       expect(result.averageAdherence, 0.5);
       expect(result.weeklyAdherence, 0.0);
     });
+
+    test('weeklyAdherence weights each calendar day once', () async {
+      final today = DateTime.now();
+      final yesterday = today.subtract(const Duration(days: 1));
+      final adherenceRepo = _FakePlanAdherenceRepo(
+        avgAdherence: 0.5,
+        weeklyRecords: [
+          // Yesterday: one session at 0.9.
+          PlanAdherenceModel(
+            id: 'w1',
+            studentId: 's1',
+            date: yesterday,
+            adherenceScore: 0.9,
+          ),
+          // Today: two sessions averaging 0.1.
+          PlanAdherenceModel(
+            id: 'w2',
+            studentId: 's1',
+            date: today,
+            adherenceScore: 0.1,
+          ),
+          PlanAdherenceModel(
+            id: 'w3',
+            studentId: 's1',
+            date: today,
+            adherenceScore: 0.1,
+          ),
+        ],
+      );
+      final container = _createContainer(adherenceRepo: adherenceRepo);
+      addTearDown(container.dispose);
+
+      final result = await container.read(dashboardAdherenceDataProvider('s1').future);
+      // Day-weighted: (0.9 + 0.1) / 2 = 0.5. Session-weighted would be
+      // (0.9 + 0.1 + 0.1) / 3 = 0.3667.
+      expect(result.weeklyAdherence, closeTo(0.5, 0.001));
+    });
   });
 
   group('dashboardTopicNamesProvider', () {

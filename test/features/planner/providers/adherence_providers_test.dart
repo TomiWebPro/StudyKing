@@ -119,6 +119,32 @@ void main() {
       expect(data.completedDays, 1);
     });
 
+    test('completedDays uses the day mean, not one record', () async {
+      final now = DateTime.now().dateOnly;
+      final service = _FakePlannerService();
+      service.setAdherenceRecords([
+        // Yesterday: (0.9 + 0.1 + 0.1) / 3 = 0.3667 -> incomplete even
+        // though one session was nearly perfect.
+        PlanAdherenceModel(id: 'a1', studentId: 'test-student', date: now.subtract(const Duration(days: 1)), adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'a2', studentId: 'test-student', date: now.subtract(const Duration(days: 1)), adherenceScore: 0.1),
+        PlanAdherenceModel(id: 'a3', studentId: 'test-student', date: now.subtract(const Duration(days: 1)), adherenceScore: 0.1),
+        // Today: (0.9 + 0.1) / 2 = 0.5 -> complete.
+        PlanAdherenceModel(id: 'a4', studentId: 'test-student', date: now, adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'a5', studentId: 'test-student', date: now, adherenceScore: 0.1),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+      expect(data.totalDays, 2);
+      expect(data.completedDays, 1);
+    });
+
     test('handles exceptions gracefully', () async {
       final service = _FakePlannerService();
       service.setThrowOnAdherence();

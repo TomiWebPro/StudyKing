@@ -5466,6 +5466,13 @@
       "days": { "type": "int" }
     }
   },
+  "catchUpExtendConfirm": "Extend your plan by {days} days? This adds {days} days to the end of your schedule.",
+  "@catchUpExtendConfirm": {
+    "description": "Confirmation before extending the plan from the catch-up sheet",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
   "planExtended": "Study plan extended by {days} days",
   "@planExtended": {
     "description": "Success message after extending plan",

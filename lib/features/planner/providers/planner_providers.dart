@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -196,9 +197,15 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (plan != null) {
         final recordsResult = await _service.getAdherenceRecords();
         final records = recordsResult.data ?? [];
+        // A day can hold several per-session records: decide completion on
+        // the day's mean (shared rule in
+        // PlanAdherenceRepository.meanAdherenceByDay), never on the first
+        // record.
+        final dayScores =
+            PlanAdherenceRepository.meanAdherenceByDay(records);
         final annotatedPlans = plan.dailyPlans.map((day) {
-          final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
-          final isCompleted = record != null && record.adherenceScore >= 0.5;
+          final isCompleted = PlanAdherenceRepository.isDayCompleted(
+              dayScores[day.date.dateOnly]);
           return day.copyWith(isCompleted: isCompleted);
         }).toList();
         state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));

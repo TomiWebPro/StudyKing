@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -43,12 +44,14 @@ final syllabusProgressProvider =
 
     final adherenceResult = await service.getAdherenceRecords();
     final adherenceRecords = adherenceResult.data ?? [];
+    // A day can hold several per-session records: a day counts only when its
+    // mean score reaches the shared completion threshold.
+    final dayScores =
+        PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
     final completedTopicIds = <String>{};
     for (final day in plan.dailyPlans) {
-      final matched = adherenceRecords.where(
-        (r) => r.date.dateOnly == day.date.dateOnly && r.adherenceScore >= 0.5,
-      );
-      if (matched.isNotEmpty) {
+      if (PlanAdherenceRepository.isDayCompleted(
+          dayScores[day.date.dateOnly])) {
         completedTopicIds.addAll(day.priorityTopics.map((t) => t.topicId));
       }
     }

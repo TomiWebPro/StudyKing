@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
 
 final _logger = const Logger('AdherenceProviders');
@@ -52,22 +52,15 @@ final adherenceSummaryProvider =
   try {
     // Adherence records are created per finished session, so a day
     // can have several records and inactive days none. Aggregate to
-    // one mean adherence value per calendar day before computing
-    // any day-based stat (matches the weeklyTrend aggregation below).
-    final recordsByDay = <DateTime, List<PlanAdherenceModel>>{};
-    for (final record in records) {
-      recordsByDay.putIfAbsent(record.date.dateOnly, () => []).add(record);
-    }
-    final dayScores = <DateTime, double>{};
-    for (final entry in recordsByDay.entries) {
-      final sum = entry.value
-          .fold<double>(0, (sum, r) => sum + r.adherenceScore);
-      dayScores[entry.key] = sum / entry.value.length;
-    }
+    // one mean adherence value per calendar day (shared rule in
+    // PlanAdherenceRepository.meanAdherenceByDay) before computing
+    // any day-based stat.
+    final dayScores = PlanAdherenceRepository.meanAdherenceByDay(records);
 
     final totalDays = dayScores.length;
-    final completedDays =
-        dayScores.values.where((score) => score >= 0.5).length;
+    final completedDays = dayScores.values
+        .where((score) => PlanAdherenceRepository.isDayCompleted(score))
+        .length;
     final lowAdherenceDays =
         dayScores.values.where((score) => score < 0.3).length;
     final averageAdherence = totalDays > 0
@@ -87,7 +80,8 @@ final adherenceSummaryProvider =
     for (var i = sortedDays.length - 1; i >= 0; i--) {
       final day = sortedDays[i];
       final daysDiff = _calendarDayDiff(now, day);
-      if (dayScores[day]! < 0.5 || daysDiff < 0) {
+      if (!PlanAdherenceRepository.isDayCompleted(dayScores[day]) ||
+          daysDiff < 0) {
         break;
       }
       if (currentStreak == 0) {
@@ -109,7 +103,7 @@ final adherenceSummaryProvider =
     int runStreak = 0;
     DateTime? previousDay;
     for (final day in sortedDays) {
-      if (dayScores[day]! >= 0.5) {
+      if (PlanAdherenceRepository.isDayCompleted(dayScores[day])) {
         if (previousDay != null &&
             _calendarDayDiff(day, previousDay) == 1) {
           runStreak++;
@@ -132,18 +126,7 @@ final adherenceSummaryProvider =
       // can never equal the calendar midnights adherence records are
       // keyed by.
       final day = DateTime(now.year, now.month, now.day - i);
-      final dayRecords = records.where(
-        (r) => r.date.dateOnly == day,
-      );
-      if (dayRecords.isNotEmpty) {
-        final sum = dayRecords.fold<double>(
-          0,
-          (sum, r) => sum + r.adherenceScore,
-        );
-        trend.add(sum / dayRecords.length);
-      } else {
-        trend.add(0.0);
-      }
+      trend.add(dayScores[day] ?? 0.0);
     }
 
     return AdherenceSummaryData(
