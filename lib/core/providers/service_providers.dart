@@ -45,6 +45,10 @@ final visionInterpretationServiceProvider =
     modelId: modelId,
     localeName: locale.languageCode,
   );
+  // The extractor owns an http.Client and connection pool: dispose it when
+  // this provider rebuilds (model/locale/OCR-mode change) or the container
+  // tears down, or every rebuild leaks the previous client (#2636).
+  ref.onDispose(ocrExtractor.dispose);
   return VisionInterpretationService(ocrExtractor: ocrExtractor);
 });
 

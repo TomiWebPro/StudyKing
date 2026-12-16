@@ -85,7 +85,7 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final transcriptionPipeline = ref.watch(transcriptionPipelineProvider);
   final ocrMode = ref.watch(ocrModeProvider);
-  return DocumentExtractor(
+  final extractor = DocumentExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
@@ -93,6 +93,11 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
     asrEngine: asrEngine,
     transcriptionPipeline: transcriptionPipeline,
   );
+  // DocumentExtractor owns OCR/ASR/HTTP resources: dispose it when this
+  // provider rebuilds (locale/model/OCR-mode change) or the container tears
+  // down, matching webScraperProvider below (#2537).
+  ref.onDispose(extractor.dispose);
+  return extractor;
 });
 
 final webScraperProvider = Provider<WebScraper>((ref) {

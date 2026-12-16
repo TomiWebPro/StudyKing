@@ -9,6 +9,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -184,6 +186,32 @@ class _FakeSlideDeckGenerator extends SlideDeckGenerator {
   }
 }
 
+/// Hand-written fake recording disposal so a provider rebuild can be
+/// verified to dispose the [DocumentExtractor] it replaces (#2537).
+class _RecordingTranscriptionPipeline extends TranscriptionPipeline {
+  int disposeCalls = 0;
+
+  _RecordingTranscriptionPipeline()
+      : super(
+          extractor: TranscriptionExtractor(
+            llmService: LlmService(
+              config: const LlmConfiguration(
+                provider: LlmProvider.openRouter,
+                apiKey: 'test-key',
+              ),
+            ),
+            modelId: 'test-model',
+            localeName: 'en',
+          ),
+        );
+
+  @override
+  void dispose() {
+    disposeCalls++;
+    super.dispose();
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box = SettingsBox();
 
@@ -275,6 +303,34 @@ void main() {
 
         final extractor = container.read(documentExtractorProvider);
         expect(extractor.modelId, equals(customModelId));
+      });
+
+      test('behavioral: invalidating the provider disposes the previous extractor (#2537)', () {
+        final fakePipeline = _RecordingTranscriptionPipeline();
+        final container = ProviderContainer(
+          overrides: [
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            transcriptionPipelineProvider.overrideWithValue(fakePipeline),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.read(documentExtractorProvider);
+        expect(fakePipeline.disposeCalls, 0);
+
+        container.invalidate(documentExtractorProvider);
+        container.read(documentExtractorProvider);
+
+        expect(fakePipeline.disposeCalls, 1,
+            reason: 'the replaced DocumentExtractor must dispose the '
+                'pipeline/resources it owned');
       });
     });
 

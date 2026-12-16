@@ -198,13 +198,21 @@ class _TestTimeoutHttpOverride extends HttpOverrides {
 }
 
 class _FakeHttpSuccess extends HttpOverrides {
+  final String responseBody;
+
+  _FakeHttpSuccess({this.responseBody = ''});
+
   @override
   HttpClient createHttpClient(SecurityContext? context) {
-    return _FakeHttpClient();
+    return _FakeHttpClient(responseBody: responseBody);
   }
 }
 
 class _FakeHttpClient implements HttpClient {
+  final String responseBody;
+
+  _FakeHttpClient({this.responseBody = ''});
+
   @override
   bool autoUncompress = true;
 
@@ -231,12 +239,12 @@ class _FakeHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> postUrl(Uri url) async {
-    return _FakeHttpClientRequest();
+    return _FakeHttpClientRequest(responseBody: responseBody);
   }
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    return _FakeHttpClientRequest();
+    return _FakeHttpClientRequest(responseBody: responseBody);
   }
 
   @override
@@ -271,6 +279,10 @@ class _FakeHttpClient implements HttpClient {
 }
 
 class _FakeHttpClientRequest implements HttpClientRequest {
+  final String responseBody;
+
+  _FakeHttpClientRequest({this.responseBody = ''});
+
   @override
   String method = 'POST';
 
@@ -309,7 +321,7 @@ class _FakeHttpClientRequest implements HttpClientRequest {
 
   @override
   Future<HttpClientResponse> close() async {
-    return _FakeHttpClientResponse();
+    return _FakeHttpClientResponse(body: responseBody);
   }
 
   @override
@@ -336,6 +348,10 @@ class _FakeHttpClientRequest implements HttpClientRequest {
 }
 
 class _FakeHttpClientResponse implements HttpClientResponse {
+  final String body;
+
+  _FakeHttpClientResponse({this.body = ''});
+
   @override
   int statusCode = 200;
 
@@ -343,7 +359,7 @@ class _FakeHttpClientResponse implements HttpClientResponse {
   String reasonPhrase = 'OK';
 
   @override
-  int contentLength = 2;
+  int get contentLength => utf8.encode(body).length;
 
   @override
   bool persistentConnection = true;
@@ -359,7 +375,9 @@ class _FakeHttpClientResponse implements HttpClientResponse {
   @override
   StreamSubscription<List<int>> listen(void Function(List<int> event)? onData,
       {Function? onError, void Function()? onDone, bool? cancelOnError}) {
-    return const Stream.empty().cast<List<int>>().listen((_) {});
+    return Stream<List<int>>.fromIterable(
+      body.isEmpty ? const <List<int>>[] : [utf8.encode(body)],
+    ).listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
   }
 
   @override
@@ -1980,6 +1998,52 @@ void main() {
 
         expect(find.textContaining('Connection failed'), findsOneWidget);
       });
+    });
+  });
+
+  group('ApiConfigScreen - Non-chat model filtering (#2580)', () {
+    testWidgets('refreshed model list excludes embedding models', (tester) async {
+      HttpOverrides.global = _FakeHttpSuccess(
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'gpt-4o'},
+            {'id': 'text-embedding-3-small'},
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialApiKey: 'sk-test-key',
+        initialSelectedModel: 'gpt-4o-mini',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      // The model dropdown is the one in the same column as the refresh
+      // button; open it and inspect the offered entries.
+      final modelSelectorColumn =
+          find.ancestor(of: find.byIcon(Icons.refresh), matching: find.byType(Column)).first;
+      final modelDropdown = find.descendant(
+        of: modelSelectorColumn,
+        matching: find.byType(DropdownButtonFormField<String>),
+      );
+      expect(modelDropdown, findsOneWidget);
+      await tester.tap(modelDropdown);
+      await tester.pumpAndSettle();
+
+      expect(find.text('gpt-4o'), findsWidgets);
+      expect(find.text('text-embedding-3-small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
     });
   });
 }
