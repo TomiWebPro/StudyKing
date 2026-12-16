@@ -91,6 +91,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
+  bool _cancelling = false;
   bool _capDialogOpen = false;
 
   @override
@@ -1467,21 +1468,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   );
                 }
               },
-              onCancel: () async {
-                final result = await _service.cancelSession();
-                if (!mounted) return;
-                if (result.isFailure) {
-                  final cancelL10n = AppLocalizations.of(context)!;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(cancelL10n
-                            .failedToSaveSession(result.error ?? ''))),
-                  );
-                  return;
-                }
-                setState(() {});
-                _loadStats();
-              },
+              onCancel: _cancelling
+                  ? null
+                  : () async {
+                      // Synchronous latch: a second tap before the rebuild
+                      // must not re-enter while the cancel save is in
+                      // flight (#2012).
+                      if (_cancelling) return;
+                      setState(() => _cancelling = true);
+                      try {
+                        final result = await _service.cancelSession();
+                        if (!mounted) return;
+                        if (result.isFailure) {
+                          final cancelL10n = AppLocalizations.of(context)!;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content: Text(cancelL10n.failedToSaveSession(
+                                    result.error ?? ''))),
+                          );
+                          return;
+                        }
+                        setState(() {});
+                        _loadStats();
+                      } finally {
+                        _cancelling = false;
+                        if (mounted) setState(() {});
+                      }
+                    },
             ),
           ],
         ),

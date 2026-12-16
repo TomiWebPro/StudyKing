@@ -113,6 +113,24 @@ class _ResultFailureQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Fails the first read with a [Result.failure], then succeeds, counting
+/// calls so a test can prove Retry re-ran the read (#1951).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository(this._questions);
+
+  final List<Question> _questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls == 1) return Result.failure('load failed');
+    return Result.success(
+      _questions.where((q) => q.subjectId == subjectId).toList(),
+    );
+  }
+}
+
 Question _canvasQuestion({String id = 'q1'}) {
   final now = DateTime(2024, 1, 1);
   return Question(
@@ -1281,6 +1299,37 @@ void main() {
           expect(find.text('Unknown error'), findsOneWidget);
           expect(find.text('An error occurred. Please try again.'), findsOneWidget);
           expect(find.text('No Questions Available'), findsNothing);
+        });
+
+        // #1951: a failed read must offer retry, and retrying must re-run
+        // the read instead of leaving the upload hint behind.
+        testWidgets('failed read offers retry that reloads the questions (#1951)',
+            (tester) async {
+          final questions = [_typedQuestion(id: 'q1')];
+          final repo = _FlakyQuestionRepository(questions);
+          await tester.pumpWidget(_buildTestApp(
+            questions: questions,
+            questionRepository: repo,
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+
+          // Dismiss the dialog: the config behind it must offer retry,
+          // not the "no questions" upload hint.
+          await tester.tap(find.widgetWithText(TextButton, 'OK'));
+          await tester.pumpAndSettle();
+          expect(find.text('Retry'), findsOneWidget);
+          expect(find.text('Upload Materials'), findsNothing);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(repo.calls, 2);
+          expect(find.text('Retry'), findsNothing);
+          expect(find.text('Exam Configuration'), findsOneWidget);
         });
       });
 

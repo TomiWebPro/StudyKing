@@ -123,6 +123,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   int _mediumTopicCount = 0;
   int _strongTopicCount = 0;
   List<Session> _recentSessions = [];
+  /// One in-flight launch at a time (#1952): a double tap while a launcher
+  /// is still awaiting its data must not stack a second session route.
+  bool _isStarting = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -314,6 +317,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startPractice(Subject subject) async {
+    if (_isStarting) return;
+    _isStarting = true;
     try {
       final topicIds = await _getSubjectTopicIds(subject.id);
       final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
@@ -357,6 +362,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
       );
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -399,6 +406,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startTopicPractice(String topicId) async {
+    if (_isStarting) return;
+    _isStarting = true;
     try {
       final prereqCheck = PrerequisiteCheckService();
       final prereqResult = await prereqCheck.checkPrerequisites(
@@ -458,6 +467,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           content: Text(AppLocalizations.of(context)!.failedToStartPractice),
         ),
       );
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -465,6 +476,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     MasteryGraphService masteryService,
     Subject subject,
   ) async {
+    if (_isStarting) return;
+    _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
       final studentId = _studentIdService.getStudentId().data ?? '';
@@ -561,6 +574,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           context,
         ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -572,6 +587,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   void _startSpacedRepetitionSession(Subject subject) async {
+    if (_isStarting) return;
+    _isStarting = true;
     try {
       final topicIds = await _getSubjectTopicIds(subject.id);
       final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
@@ -610,6 +627,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
         );
       }
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -627,6 +646,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startAtRiskPractice() async {
+    if (_isStarting) return;
+    _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
       final masteryService = ref.read(masteryGraphServiceProvider);
@@ -690,23 +711,31 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           context,
         ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
+    } finally {
+      _isStarting = false;
     }
   }
 
   Future<void> _navigateToExam(Subject subject) async {
-    final topicIds = await _getSubjectTopicIds(subject.id);
-    final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
-    if (!canProceed) return;
-    if (!mounted) return;
-    await Navigator.pushNamed(
-      context,
-      AppRoutes.examSession,
-      arguments: ExamSessionArgs(
-        subjectId: subject.id,
-        subjectName: subject.name,
-      ),
-    );
-    _loadDueCounts();
+    if (_isStarting) return;
+    _isStarting = true;
+    try {
+      final topicIds = await _getSubjectTopicIds(subject.id);
+      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      if (!canProceed) return;
+      if (!mounted) return;
+      await Navigator.pushNamed(
+        context,
+        AppRoutes.examSession,
+        arguments: ExamSessionArgs(
+          subjectId: subject.id,
+          subjectName: subject.name,
+        ),
+      );
+      _loadDueCounts();
+    } finally {
+      _isStarting = false;
+    }
   }
 
   Future<void> _showExamHistory() async {
@@ -968,6 +997,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startMyQuestionsPractice() async {
+    if (_isStarting) return;
+    _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
       final allQuestionsResult = await _questionRepo.getAll();
@@ -1006,6 +1037,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           context,
         ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
+    } finally {
+      _isStarting = false;
     }
   }
 

@@ -35,6 +35,8 @@ import 'package:studyking/features/sessions/providers/session_providers.dart' sh
 import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import 'package:studyking/features/practice/presentation/widgets/subject_practice_card.dart';
+import 'dart:async';
 
 const _kAddSubjectsAndQuestions = 'Add subjects and questions to start practicing';
 const _kAddSubject = 'Add Subject';
@@ -103,6 +105,23 @@ class _FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    return Result.success(_questions);
+  }
+}
+
+/// Question repository whose [getAll] future can be held open, so a test
+/// can double-tap a launcher while its read is in flight (#1952).
+class _GatedQuestionRepository extends _FakeQuestionRepository {
+  _GatedQuestionRepository(super.questions);
+
+  Completer<void>? gate;
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Question>>> getAll() async {
+    getAllCalls++;
+    final pending = gate;
+    if (pending != null) await pending.future;
     return Result.success(_questions);
   }
 }
@@ -715,6 +734,41 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
 
         expect(pushCount, greaterThan(0));
+      });
+
+      // #1952: a double tap while the launch read is in flight must not
+      // stack two practice-session routes.
+      testWidgets('double-tapping a subject card pushes one practice session route',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Math'));
+        final repo = _FakeSubjectRepository(box);
+        final questionRepo = _GatedQuestionRepository([_makeQuestion()]);
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: repo,
+          questionRepo: questionRepo,
+          navigatorObserver: observer,
+        ));
+        await tester.pumpAndSettle();
+
+        questionRepo.gate = Completer<void>();
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pump();
+        await tester.tap(card);
+        await tester.pump();
+
+        questionRepo.gate!.complete();
+        questionRepo.gate = null;
+        await tester.pumpAndSettle();
+
+        final sessionPushes = observer.pushedRoutes
+            .where((route) => route.settings.name == '/practice-session');
+        expect(sessionPushes, hasLength(1));
+        expect(find.text('Practice Session'), findsOneWidget);
       });
 
       testWidgets('extra modes stack vertically on xs breakpoint', (tester) async {
