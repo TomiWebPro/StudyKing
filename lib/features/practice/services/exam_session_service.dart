@@ -378,7 +378,18 @@ class ExamSessionService {
         wasAutoSubmitted: autoSubmitted,
       );
 
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      // A failed read used to collapse to '' and persist the exam session
+      // under no student, hiding it from every per-student history/export
+      // query. Surface the failure instead of masking it.
+      final studentIdResult = _studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        _logger.w(
+          'Student id unavailable; not saving exam session or result',
+          studentIdResult.error,
+        );
+        return Result.failure(studentIdResult.error ?? 'Student id unavailable');
+      }
       final session = Session(
         id: 'exam_${_examStartTime.millisecondsSinceEpoch}',
         studentId: studentId,

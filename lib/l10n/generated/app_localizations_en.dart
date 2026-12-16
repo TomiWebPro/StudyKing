@@ -534,6 +534,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noReviewsScheduled => 'No reviews scheduled.';
 
   @override
+  String get noDueQuestionsForTopic =>
+      'No due questions for this topic - showing due questions from the whole subject.';
+
+  @override
   String dueQuestionsCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -190,11 +190,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_subjects.isEmpty) return;
     setState(() => _isLoadingDueCounts = true);
     try {
-      final dueCounts = await _dataService.loadDueCounts(_subjects);
+      final result = await _dataService.loadDueCounts(_subjects);
       if (!mounted) return;
       setState(() {
-        _dueCounts = dueCounts;
         _isLoadingDueCounts = false;
+        if (result.isFailure) {
+          // Keep the last known counts: a failed read is "unknown", never 0.
+          _dueCountsLoadFailed = true;
+        } else {
+          _dueCounts = result.data ?? {};
+          _dueCountsLoadFailed = false;
+        }
       });
     } catch (e) {
       _logger.w('Failed to load due counts', e);
@@ -910,7 +916,21 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Future<void> _showTopicSelector() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      final topics = await _dataService.loadTopicsWithNames(_questionRepo);
+      final topicsResult = await _dataService.loadTopicsWithNames(_questionRepo);
+      if (!mounted) return;
+      if (topicsResult.isFailure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.practiceLoadFailed),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _showTopicSelector,
+            ),
+          ),
+        );
+        return;
+      }
+      final topics = topicsResult.data ?? {};
       if (topics.isEmpty) {
         if (!mounted) return;
         showDialog(

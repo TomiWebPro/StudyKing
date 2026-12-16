@@ -85,12 +85,13 @@ void main() {
         subjectRepo: _FakeSubjectRepository(subjects),
         studentIdService: FakeStudentIdService(),
       );
-      final dueCounts = await service.loadDueCounts(subjects);
-      expect(dueCounts['subj-1'], 5);
-      expect(dueCounts['subj-2'], 3);
+      final result = await service.loadDueCounts(subjects);
+      expect(result.isSuccess, isTrue);
+      expect(result.data!['subj-1'], 5);
+      expect(result.data!['subj-2'], 3);
     });
 
-    test('loadDueCounts defaults to 0 on failure', () async {
+    test('loadDueCounts keeps zero for a subject with no due reviews', () async {
       final srService = _FakeSpacedRepetitionService({'subj-1': 5});
       final subjects = [Subject(id: 'missing', name: 'Unknown')];
 
@@ -100,8 +101,24 @@ void main() {
         subjectRepo: _FakeSubjectRepository([]),
         studentIdService: FakeStudentIdService(),
       );
-      final dueCounts = await service.loadDueCounts(subjects);
-      expect(dueCounts['missing'], 0);
+      final result = await service.loadDueCounts(subjects);
+      expect(result.isSuccess, isTrue);
+      expect(result.data!['missing'], 0);
+    });
+
+    test('loadDueCounts propagates a due-count failure instead of 0', () async {
+      final srService = _FailingSpacedRepetitionService();
+      final subjects = [Subject(id: 'subj-1', name: 'Math')];
+
+      final service = PracticeDataService(
+        srService: srService,
+        questionRepo: _FakeQuestionRepository([]),
+        subjectRepo: _FakeSubjectRepository([]),
+        studentIdService: FakeStudentIdService(),
+      );
+      final result = await service.loadDueCounts(subjects);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'due count failed');
     });
 
     test('loadTopicsWithNames extracts unique topic id->name mapping', () async {
@@ -119,13 +136,15 @@ void main() {
         subjectRepo: _FakeSubjectRepository([]),
         studentIdService: FakeStudentIdService(),
       );
-      final topics = await service.loadTopicsWithNames(questionRepo);
+      final result = await service.loadTopicsWithNames(questionRepo);
+      expect(result.isSuccess, isTrue);
+      final topics = result.data!;
       expect(topics, hasLength(2));
       expect(topics['t1'], 'Algebra');
       expect(topics['t2'], 'Geometry');
     });
 
-    test('loadTopicsWithNames returns empty map when getAll fails', () async {
+    test('loadTopicsWithNames propagates getAll failure', () async {
       final questionRepo = _FakeFailingQuestionRepository();
 
       final service = PracticeDataService(
@@ -134,8 +153,9 @@ void main() {
         subjectRepo: _FakeSubjectRepository([]),
         studentIdService: FakeStudentIdService(),
       );
-      final topics = await service.loadTopicsWithNames(questionRepo);
-      expect(topics, isEmpty);
+      final result = await service.loadTopicsWithNames(questionRepo);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Failed to load');
     });
 
     test('loadTopicIds returns topic IDs', () async {
@@ -151,12 +171,14 @@ void main() {
         subjectRepo: _FakeSubjectRepository([]),
         studentIdService: FakeStudentIdService(),
       );
-      final ids = await service.loadTopicIds(questionRepo);
+      final result = await service.loadTopicIds(questionRepo);
+      expect(result.isSuccess, isTrue);
+      final ids = result.data!;
       expect(ids, hasLength(2));
       expect(ids, containsAll(['t1', 't2']));
     });
 
-    test('loadTopicIds returns empty list when getAll fails', () async {
+    test('loadTopicIds propagates getAll failure', () async {
       final failingRepo = _FakeFailingQuestionRepository();
 
       final service = PracticeDataService(
@@ -166,7 +188,8 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final result = await service.loadTopicIds(failingRepo);
-      expect(result, isEmpty);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Failed to load');
     });
 
     test('fetchSubjects returns subjects from repository', () async {
@@ -242,8 +265,9 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final result = await service.loadWeakAreaQuestions(masteryService);
-      expect(result, hasLength(1));
-      expect(result.first.id, 'q1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+      expect(result.data!.first.id, 'q1');
     });
 
     test('loadWeakAreaQuestions returns empty when no weak topics', () async {
@@ -257,10 +281,11 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final result = await service.loadWeakAreaQuestions(masteryService);
-      expect(result, isEmpty);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
     });
 
-    test('loadWeakAreaQuestions returns empty when getWeakTopics fails', () async {
+    test('loadWeakAreaQuestions propagates getWeakTopics failure', () async {
       // Student ID is handled by _FakeStudentIdService
       final masteryService = _FakeMasteryGraphServiceFailure();
 
@@ -271,10 +296,11 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final result = await service.loadWeakAreaQuestions(masteryService);
-      expect(result, isEmpty);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'error');
     });
 
-    test('loadWeakAreaQuestions returns empty when getAll fails', () async {
+    test('loadWeakAreaQuestions propagates getAll failure', () async {
       // Student ID is handled by _FakeStudentIdService
       final now = DateTime.now();
       final masteryService = _FakeMasteryGraphService(Result.success([
@@ -295,7 +321,22 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final result = await service.loadWeakAreaQuestions(masteryService);
-      expect(result, isEmpty);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Failed to load');
+    });
+
+    test('loadWeakAreaQuestions propagates student-id failure', () async {
+      final masteryService = _FakeMasteryGraphService(Result.success([]));
+
+      final service = PracticeDataService(
+        srService: _FakeSpacedRepetitionService({}),
+        questionRepo: _FakeQuestionRepository([]),
+        subjectRepo: _FakeSubjectRepository([]),
+        studentIdService: _FailingStudentIdService(),
+      );
+      final result = await service.loadWeakAreaQuestions(masteryService);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'student id unavailable');
     });
   });
 
@@ -309,8 +350,9 @@ void main() {
       subjectRepo: _FakeSubjectRepo2([]),
       studentIdService: FakeStudentIdService(),
     );
-    final topics = await service.loadTopicsWithNames(questionRepo);
-    expect(topics, isEmpty);
+    final result = await service.loadTopicsWithNames(questionRepo);
+    expect(result.isSuccess, isTrue);
+    expect(result.data, isEmpty);
   });
 
   test('loadTopicsWithNames returns map of topic id to name', () async {
@@ -342,9 +384,10 @@ void main() {
       subjectRepo: _FakeSubjectRepo2([]),
       studentIdService: FakeStudentIdService(),
     );
-    final topics = await service.loadTopicsWithNames(questionRepo);
-    expect(topics, hasLength(1));
-    expect(topics['t2'], 'Algebra');
+    final result = await service.loadTopicsWithNames(questionRepo);
+    expect(result.isSuccess, isTrue);
+    expect(result.data, hasLength(1));
+    expect(result.data!['t2'], 'Algebra');
   });
 
   test('loadDueCounts handles empty subjects list', () async {
@@ -355,8 +398,9 @@ void main() {
       subjectRepo: _FakeSubjectRepo2([]),
       studentIdService: FakeStudentIdService(),
     );
-    final dueCounts = await service.loadDueCounts([]);
-    expect(dueCounts, isEmpty);
+    final result = await service.loadDueCounts([]);
+    expect(result.isSuccess, isTrue);
+    expect(result.data, isEmpty);
   });
 
   test('loadWeakAreaQuestions returns empty when getWeakTopics returns empty list',
@@ -370,7 +414,8 @@ void main() {
       studentIdService: FakeStudentIdService(),
     );
     final result = await service.loadWeakAreaQuestions(masteryService);
-    expect(result, isEmpty);
+    expect(result.isSuccess, isTrue);
+    expect(result.data, isEmpty);
   });
 });
 }
@@ -452,4 +497,21 @@ class _FakeMasteryGraphSvc2 extends MasteryGraphService {
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
     return Result.success(<MasteryState>[]);
   }
+}
+
+class _FailingSpacedRepetitionService extends SpacedRepetitionService {
+  _FailingSpacedRepetitionService()
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  @override
+  Future<Result<int>> getSubjectDueCount(String subjectId) async =>
+      Result.failure('due count failed');
+}
+
+class _FailingStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id unavailable');
 }

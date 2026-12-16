@@ -147,7 +147,15 @@ class MistakeReviewService {
     }
   }
 
-  Future<Result<bool>> isQuestionCorrected(String questionId) async {
+  /// Whether [studentId] has ever answered [questionId] correctly.
+  ///
+  /// Scoped to the student: another student's correct attempt on the same
+  /// question must not mark this student's mistake as corrected (the attempt
+  /// repository filters by question only).
+  Future<Result<bool>> isQuestionCorrected(
+    String questionId, {
+    required String studentId,
+  }) async {
     try {
       final attemptsResult = await _attemptRepo.getByQuestion(questionId);
       if (attemptsResult.isFailure) {
@@ -155,7 +163,9 @@ class MistakeReviewService {
         return Result.failure(attemptsResult.error);
       }
       final attempts = attemptsResult.data ?? [];
-      return Result.success(attempts.any((a) => a.isCorrect));
+      return Result.success(
+        attempts.any((a) => a.studentId == studentId && a.isCorrect),
+      );
     } catch (e) {
       _logger.w('Error checking question corrected status', e);
       return Result.failure(e.toString());
