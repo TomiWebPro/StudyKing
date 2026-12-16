@@ -394,6 +394,106 @@ void main() {
 
         expect(questions, isNotEmpty);
       });
+
+      // #2671: topic must be filtered BEFORE limit is applied, otherwise
+      // a mixed-topic set truncated to `limit` may contain no questions
+      // from the requested topic even when it has plenty.
+      test('quickPractice filters by topic before applying limit (#2671)', () async {
+        final now = DateTime.now();
+        for (var i = 0; i < 8; i++) {
+          fakeQuestionRepo.seed(_q(
+            id: 'other$i', text: 'Other $i', type: QuestionType.typedAnswer,
+            difficulty: 1, subjectId: 'sub-1', topicId: 't-other',
+            nextReview: now,
+          ));
+        }
+        for (var i = 0; i < 3; i++) {
+          fakeQuestionRepo.seed(_q(
+            id: 'target$i', text: 'Target $i', type: QuestionType.typedAnswer,
+            difficulty: 1, subjectId: 'sub-1', topicId: 't-target',
+            nextReview: now,
+          ));
+        }
+
+        final result = await service.getQuestionsForSessionType(
+          sessionType: FocusSessionType.quickPractice,
+          studentId: 'student-1',
+          topicId: 't-target',
+          limit: 2,
+        );
+        expect(result.isSuccess, isTrue);
+        final questions = result.data!;
+
+        expect(questions, hasLength(2));
+        expect(questions.every((q) => q.topicId == 't-target'), isTrue);
+      });
+
+      test('spacedRepetition filters by topic before applying limit (#2671)', () async {
+        final now = DateTime.now();
+        final past = now.subtract(const Duration(hours: 1));
+        for (var i = 0; i < 6; i++) {
+          fakeQuestionRepo.seed(_q(
+            id: 'other$i', text: 'Other $i', type: QuestionType.typedAnswer,
+            difficulty: 1, subjectId: 'sub-1', topicId: 't-other',
+            nextReview: past,
+          ));
+        }
+        for (var i = 0; i < 3; i++) {
+          fakeQuestionRepo.seed(_q(
+            id: 'target$i', text: 'Target $i', type: QuestionType.typedAnswer,
+            difficulty: 1, subjectId: 'sub-1', topicId: 't-target',
+            nextReview: past,
+          ));
+        }
+
+        final result = await service.getQuestionsForSessionType(
+          sessionType: FocusSessionType.spacedRepetition,
+          studentId: 'student-1',
+          topicId: 't-target',
+          limit: 2,
+        );
+        expect(result.isSuccess, isTrue);
+        final questions = result.data!;
+
+        expect(questions, hasLength(2));
+        expect(questions.every((q) => q.topicId == 't-target'), isTrue);
+      });
+
+      test('weakAreaAttack filters by topic before applying limit (#2671)', () async {
+        final now = DateTime.now();
+        fakeMasteryGraphService = _FakeMasteryGraphService(
+          weakTopics: [
+            MasteryState(topicId: 't-target', studentId: 'student-1', lastAttempt: now, lastUpdated: now),
+            MasteryState(topicId: 't-other', studentId: 'student-1', lastAttempt: now, lastUpdated: now),
+          ],
+        );
+        service = FocusPracticeService(
+          srService: _FakeSpacedRepetitionService(questionRepo: fakeQuestionRepo),
+          masteryGraphService: fakeMasteryGraphService,
+          questionRepository: fakeQuestionRepo,
+        );
+        fakeQuestionRepo.seed(_q(
+          id: 'other1', text: 'Other', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-other',
+          nextReview: now,
+        ));
+        fakeQuestionRepo.seed(_q(
+          id: 'target1', text: 'Target', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-target',
+          nextReview: now,
+        ));
+
+        final result = await service.getQuestionsForSessionType(
+          sessionType: FocusSessionType.weakAreaAttack,
+          studentId: 'student-1',
+          topicId: 't-target',
+          limit: 5,
+        );
+        expect(result.isSuccess, isTrue);
+        final questions = result.data!;
+
+        expect(questions.map((q) => q.id).toList(), ['target1']);
+      });
     });
 
   });
