@@ -27,7 +27,9 @@ import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -553,6 +555,54 @@ void main() {
       } catch (_) {}
     });
 
+    // Placed after the Hive-initialising exam test above: this suite runs
+    // tests concurrently, so a Hive.init/deleteFromDisk here must not
+    // close boxes other tests are still using (#2773).
+    test('spacedRepetitionEngineProvider applies Settings SR bounds (#2773)',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync('sr_settings_test_');
+      Hive.init(tempDir.path);
+      final box = await Hive.openBox<dynamic>(HiveBoxNames.settings);
+      await box.put(SrConfig.keyMaxIntervalDays, 30);
+      await box.put(SrConfig.keyMinIntervalDays, 7);
+
+      addTearDown(() async {
+        await box.delete(SrConfig.keyMaxIntervalDays);
+        await box.delete(SrConfig.keyMinIntervalDays);
+        await box.close();
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final engine = container.read(spacedRepetitionEngineProvider);
+      final now = DateTime(2026, 5, 1);
+
+      // Minimum floor: first correct review lands at 7 days, not 1.
+      final first = engine.scheduleReview(
+        questionId: 'q1',
+        grade: 5,
+        now: now,
+      );
+      expect(first.updatedData.previousInterval, const Duration(days: 7));
+
+      // Maximum cap: repeated correct reviews saturate at 30 days.
+      QuestionSRData data = const QuestionSRData();
+      for (var i = 0; i < 30; i++) {
+        data = engine
+            .scheduleReview(
+              questionId: 'q1',
+              grade: 5,
+              currentData: data,
+              now: now,
+            )
+            .updatedData;
+      }
+      expect(data.previousInterval, const Duration(days: 30));
+    });
+
     test('readinessScorerProvider scoreQuestions uses seeded mastery data', () async {
       final now = DateTime(2026, 5, 1);
       final topicMastery = MasteryState.initial(studentId: 'test-student', topicId: 't-1');
@@ -577,7 +627,7 @@ void main() {
       final scorer = container.read(readinessScorerProvider);
       final question = Question(id: 'q1', subjectId: 'sub-1', topicId: 't-1', text: 'q1', type: QuestionType.typedAnswer, difficulty: 2, markscheme: Markscheme(correctAnswer: 'yes'), createdAt: now, updatedAt: now);
 
-      final scored = await scorer.scoreQuestions([question]);
+      final scored = (await scorer.scoreQuestions([question])).data!;
 
       expect(scored.length, 1);
       expect(scored.first.question.id, 'q1');

@@ -30,14 +30,14 @@ void main() {
   group('ReadinessScorer', () {
     test('returns empty list for empty input', () async {
       final scorer = ReadinessScorer();
-      final result = await scorer.scoreQuestions([]);
+      final result = (await scorer.scoreQuestions([])).data!;
       expect(result, isEmpty);
     });
 
     test('scores single question', () async {
       final questions = [_createQuestion()];
       final scorer = ReadinessScorer();
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(1));
       expect(result.first.score, greaterThan(0));
@@ -72,7 +72,7 @@ void main() {
       };
 
       final scorer = ReadinessScorer(topicMasteryMap: topicMasteryMap);
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(2));
       expect(result.first.question.id, 'q1');
@@ -106,7 +106,7 @@ void main() {
       final scorer = ReadinessScorer(
         questionMasteryMap: questionMasteryMap,
       );
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(2));
       expect(result.first.question.id, 'q2');
@@ -137,7 +137,7 @@ void main() {
       final scorer = ReadinessScorer(
         questionMasteryMap: questionMasteryMap,
       );
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(2));
       expect(result.first.question.id, 'q1');
@@ -146,7 +146,7 @@ void main() {
     test('assigns default scores for unknown topics and questions', () async {
       final questions = [_createQuestion()];
       final scorer = ReadinessScorer();
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result.first.score, greaterThan(0));
     });
@@ -180,7 +180,7 @@ void main() {
       };
 
       final scorer = ReadinessScorer(topicMasteryMap: topicMasteryMap);
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(5));
       for (var i = 0; i < result.length - 1; i++) {
@@ -196,7 +196,7 @@ void main() {
       ];
 
       final scorer = ReadinessScorer();
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(3));
     });
@@ -221,7 +221,7 @@ void main() {
         questionMasteryMap: {'q1': questionMastery},
       );
 
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
       expect(result.first.topicMastery, isNotNull);
       expect(result.first.questionMastery, isNotNull);
     });
@@ -232,7 +232,7 @@ void main() {
           _createQuestion(id: 'q1', topicId: 'nonexistent'),
         ];
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result, hasLength(1));
         expect(result.first.score, greaterThanOrEqualTo(0));
       });
@@ -243,7 +243,7 @@ void main() {
           topicMasteryMap: <String, MasteryState>{},
           questionMasteryMap: <String, QuestionMasteryState>{},
         );
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result, hasLength(1));
         expect(result.first.score, greaterThan(0));
       });
@@ -254,7 +254,7 @@ void main() {
           _createQuestion(id: 'q2', difficulty: 999),
         ];
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result, hasLength(2));
         for (final sq in result) {
           expect(sq.score, inInclusiveRange(0.0, 1.0));
@@ -264,7 +264,7 @@ void main() {
       test('scorer handles large question sets without throwing', () async {
         final questions = List.generate(100, (i) => _createQuestion(id: 'q$i'));
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result, hasLength(100));
       });
     });
@@ -284,21 +284,21 @@ void main() {
         final scorer = ReadinessScorer(
           questionMasteryMap: {'q1': qMastery},
         );
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result.first.score, greaterThan(0));
       });
 
       test('no topic mastery uses default urgency', () async {
         final questions = [_createQ(id: 'q1', topicId: 'unknown')];
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result.first.score, greaterThan(0));
       });
 
       test('no question mastery uses default days score', () async {
         final questions = [_createQ(id: 'q1')];
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result.first.score, greaterThan(0));
       });
 
@@ -307,7 +307,7 @@ void main() {
         final hardQ = _createQ(id: 'q2', difficulty: 5);
         final questions = [easyQ, hardQ];
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result[0].question.id, 'q2');
         expect(result[0].score, greaterThan(result[1].score));
       });
@@ -317,7 +317,7 @@ void main() {
         final easyQ = _createQ(id: 'q1', difficulty: 1);
         final hardQ = _createQ(id: 'q2', difficulty: 3);
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions([easyQ, hardQ]);
+        final result = (await scorer.scoreQuestions([easyQ, hardQ])).data!;
 
         final easyScore =
             result.firstWhere((s) => s.question.id == 'q1').score;
@@ -340,7 +340,7 @@ void main() {
         final scorer = ReadinessScorer(
           questionMasteryMap: {'q1': qMastery},
         );
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result.first.score, greaterThan(0.5));
       });
 
@@ -371,7 +371,7 @@ void main() {
           ),
         };
         final scorer = ReadinessScorer(topicMasteryMap: topicMasteryMap);
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
         expect(result.first.question.id, 'q2');
       });
 
@@ -393,7 +393,7 @@ void main() {
           confidenceHistory: const [],
         );
         final scorer = ReadinessScorer(questionMasteryMap: {'q1': qMastery});
-        final result = await scorer.scoreQuestions(questions);
+        final result = (await scorer.scoreQuestions(questions)).data!;
 
         // No topic mastery (0.8*0.4 + 0.5*0.3), one calendar day
         // since last attempt (1/30 * 0.2), default confidence gap
@@ -412,7 +412,7 @@ void main() {
             .copyWith(variantGroupId: 'group-1', variantIds: ['base']);
 
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions([base, variant]);
+        final result = (await scorer.scoreQuestions([base, variant])).data!;
 
         // The two belong to the same family, so only one is surfaced.
         expect(result, hasLength(1));
@@ -425,7 +425,7 @@ void main() {
             .copyWith(variantGroupId: 'g2');
 
         final scorer = ReadinessScorer();
-        final result = await scorer.scoreQuestions([a, b]);
+        final result = (await scorer.scoreQuestions([a, b])).data!;
 
         expect(result, hasLength(2));
       });
@@ -442,7 +442,7 @@ void main() {
           wrongQuestionIds: {'wrong'},
         );
         final result =
-            await scorer.scoreQuestions([wrongBase, variantOfWrong, unrelated]);
+            (await scorer.scoreQuestions([wrongBase, variantOfWrong, unrelated])).data!;
 
         // variantOfWrong is the highest-priority (boosted) member of its family;
         // the deduplicated family representative should be it or the base, and
@@ -480,7 +480,7 @@ void main() {
         studentIdService: _FakeStudentIdService('s1'),
       );
 
-      final first = await scorer.scoreQuestions(questions);
+      final first = (await scorer.scoreQuestions(questions)).data!;
       final firstScore = first.first.score;
       expect(first.first.topicMastery?.readinessScore, 0.9);
 
@@ -497,7 +497,7 @@ void main() {
         ),
       ];
 
-      final second = await scorer.scoreQuestions(questions);
+      final second = (await scorer.scoreQuestions(questions)).data!;
       // The updated mastery must be picked up without an app restart.
       expect(second.first.topicMastery?.readinessScore, 0.1);
       expect(second.first.score, greaterThan(firstScore));
@@ -527,12 +527,12 @@ void main() {
         studentIdService: _FakeStudentIdService('s1'),
       );
 
-      final first = await scorer.scoreQuestions(questions);
+      final first = (await scorer.scoreQuestions(questions)).data!;
       expect(first.first.topicMastery, isNotNull);
 
       // The topic's mastery record is gone on the next read.
       mastery.allMastery = [];
-      final second = await scorer.scoreQuestions(questions);
+      final second = (await scorer.scoreQuestions(questions)).data!;
       expect(second.first.topicMastery, isNull);
     });
 
@@ -555,7 +555,7 @@ void main() {
         studentIdService: _FakeStudentIdService('s1'),
       );
 
-      final first = await scorer.scoreQuestions(questions);
+      final first = (await scorer.scoreQuestions(questions)).data!;
       final firstScore = first.first.score;
       expect(first.first.questionMastery?.confidenceHistory, [5, 5, 5]);
 
@@ -570,7 +570,7 @@ void main() {
         ),
       ];
 
-      final second = await scorer.scoreQuestions(questions);
+      final second = (await scorer.scoreQuestions(questions)).data!;
       expect(second.first.questionMastery?.confidenceHistory, [1, 1, 1]);
       expect(second.first.score, greaterThan(firstScore));
     });
@@ -596,15 +596,73 @@ void main() {
         studentIdService: _FakeStudentIdService('s1'),
       );
 
-      final first = await scorer.scoreQuestions(questions);
+      final first = (await scorer.scoreQuestions(questions)).data!;
       final firstScore = first.first.score;
 
       // The next reload fails (e.g. box not open): scoring still works
       // against the last good snapshot instead of losing all mastery data.
       mastery.failAllMastery = true;
-      final second = await scorer.scoreQuestions(questions);
+      final second = (await scorer.scoreQuestions(questions)).data!;
       expect(second.first.topicMastery?.readinessScore, 0.9);
       expect(second.first.score, closeTo(firstScore, 1e-9));
+    });
+
+    test('surfaces a first-load mastery failure instead of neutral priors '
+        '(#2774)', () async {
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(allMastery: const [])
+        ..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('surfaces a first-load failure from topicReadiness too (#2774)',
+        () async {
+      final mastery = _FakeMasteryGraphService(allMastery: const [])
+        ..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.topicReadiness();
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('propagates a student-id failure instead of scoring as the empty '
+        'student (#2774)', () async {
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(allMastery: const []);
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeFailingStudentIdService(),
+      );
+
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('a successful empty load (new student) still scores with priors '
+        '(#2774)', () async {
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(allMastery: const []);
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+      expect(result.data!.first.score, greaterThan(0));
     });
   });
 }
@@ -650,6 +708,11 @@ class _FakeStudentIdService extends StudentIdService {
 
   @override
   Result<String> getStudentId() => Result.success(_id);
+}
+
+class _FakeFailingStudentIdService extends StudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id box closed');
 }
 
 Question _createQ({

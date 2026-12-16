@@ -64,7 +64,7 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionEngineProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, backupApiKeyProvider, backupModelProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -923,6 +923,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final box = Hive.box(HiveBoxNames.settings);
       box.put(key, value);
       ref.invalidate(settingsProvider);
+      // Rebuild the SR engine (and, through its watchers, the SR
+      // service with its daily limit) so the new bounds apply to the
+      // next scheduling decision instead of only after an app restart
+      // (#2773).
+      ref.invalidate(spacedRepetitionEngineProvider);
     } catch (e) {
       _logger.w('Failed to set SR config: $e');
     }
