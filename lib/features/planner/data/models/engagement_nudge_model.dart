@@ -39,6 +39,33 @@ class EngagementNudgeModel extends HiveObject {
   @HiveField(10)
   final int? dayCount;
 
+  /// Delivery lifecycle (#2880): [NudgeDeliveryState.pending] until the OS
+  /// notification was shown, then [NudgeDeliveryState.delivered], or
+  /// [NudgeDeliveryState.failed] when the show call failed. A failed nudge is
+  /// retryable exactly once, so a delivery failure is never silently final.
+  @HiveField(11)
+  final String deliveryState;
+
+  /// Delivery attempts already spent on this nudge. The repository permits
+  /// exactly one redelivery after a failed show
+  /// ([EngagementNudgeRepository.maxDeliveryAttempts]).
+  @HiveField(12)
+  final int deliveryAttempts;
+
+  /// When the OS notification for this nudge was successfully shown.
+  @HiveField(13)
+  final DateTime? deliveredAt;
+
+  /// Marker written when a run claims this nudge for delivery, so an
+  /// overlapping scheduler run cannot double-deliver it (#2880).
+  @HiveField(14)
+  final DateTime? deliveryClaimedAt;
+
+  /// Canonical spaced-repetition due count this revision nudge was emitted
+  /// for (#2882), so the notification never re-derives it.
+  @HiveField(15)
+  final int? dueCount;
+
   EngagementNudgeModel({
     required this.id,
     required this.studentId,
@@ -51,6 +78,11 @@ class EngagementNudgeModel extends HiveObject {
     this.actedUponAt,
     this.hoursStudied,
     this.dayCount,
+    this.deliveryState = NudgeDeliveryState.pendingName,
+    this.deliveryAttempts = 0,
+    this.deliveredAt,
+    this.deliveryClaimedAt,
+    this.dueCount,
   }) : sentAt = sentAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
@@ -65,6 +97,11 @@ class EngagementNudgeModel extends HiveObject {
     'actedUponAt': actedUponAt?.toIso8601String(),
     'hoursStudied': hoursStudied,
     'dayCount': dayCount,
+    'deliveryState': deliveryState,
+    'deliveryAttempts': deliveryAttempts,
+    'deliveredAt': deliveredAt?.toIso8601String(),
+    'deliveryClaimedAt': deliveryClaimedAt?.toIso8601String(),
+    'dueCount': dueCount,
   };
 
   factory EngagementNudgeModel.fromJson(Map<String, dynamic> json) => EngagementNudgeModel(
@@ -79,6 +116,16 @@ class EngagementNudgeModel extends HiveObject {
     actedUponAt: json['actedUponAt'] != null ? DateTime.parse(json['actedUponAt'] as String) : null,
     hoursStudied: (json['hoursStudied'] as num?)?.toDouble(),
     dayCount: (json['dayCount'] as num?)?.toInt(),
+    deliveryState:
+        json['deliveryState'] as String? ?? NudgeDeliveryState.pendingName,
+    deliveryAttempts: (json['deliveryAttempts'] as num?)?.toInt() ?? 0,
+    deliveredAt: json['deliveredAt'] != null
+        ? DateTime.parse(json['deliveredAt'] as String)
+        : null,
+    deliveryClaimedAt: json['deliveryClaimedAt'] != null
+        ? DateTime.parse(json['deliveryClaimedAt'] as String)
+        : null,
+    dueCount: (json['dueCount'] as num?)?.toInt(),
   );
 
   EngagementNudgeModel copyWith({
@@ -93,6 +140,12 @@ class EngagementNudgeModel extends HiveObject {
     DateTime? actedUponAt,
     double? hoursStudied,
     int? dayCount,
+    String? deliveryState,
+    int? deliveryAttempts,
+    DateTime? deliveredAt,
+    DateTime? deliveryClaimedAt,
+    bool clearDeliveryClaim = false,
+    int? dueCount,
   }) {
     return EngagementNudgeModel(
       id: id ?? this.id,
@@ -106,10 +159,40 @@ class EngagementNudgeModel extends HiveObject {
       actedUponAt: actedUponAt ?? this.actedUponAt,
       hoursStudied: hoursStudied ?? this.hoursStudied,
       dayCount: dayCount ?? this.dayCount,
+      deliveryState: deliveryState ?? this.deliveryState,
+      deliveryAttempts: deliveryAttempts ?? this.deliveryAttempts,
+      deliveredAt: deliveredAt ?? this.deliveredAt,
+      deliveryClaimedAt: clearDeliveryClaim
+          ? null
+          : (deliveryClaimedAt ?? this.deliveryClaimedAt),
+      dueCount: dueCount ?? this.dueCount,
     );
   }
 }
 
-enum NudgeType { overwork, revision, planAdjustment, lessonReminder, autoRegeneration }
+/// Delivery lifecycle of one persisted nudge (#2880/#2881).
+///
+/// A nudge is persisted [pending] and only becomes [delivered] after its OS
+/// notification was shown; a failed show leaves it [failed] so the next check
+/// can retry it exactly once instead of the per-day dedupe suppressing every
+/// retry. Quiet-hours holds keep a nudge [pending] without spending an attempt.
+enum NudgeDeliveryState {
+  pending,
+  delivered,
+  failed;
+
+  /// Const default usable in a const constructor (`.name` is not const).
+  static const String pendingName = 'pending';
+
+  /// Reverse lookup by persisted [Enum.name]; unknown values read as pending.
+  static NudgeDeliveryState fromName(String? name) {
+    for (final state in values) {
+      if (state.name == name) return state;
+    }
+    return pending;
+  }
+}
+
+enum NudgeType { overwork, revision, planAdjustment, lessonReminder }
 
 enum NudgeSeverity { low, medium, high }

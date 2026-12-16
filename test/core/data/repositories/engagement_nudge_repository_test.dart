@@ -608,6 +608,162 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+
+  group('EngagementNudgeRepository delivery state machine (#2880/#2881)', () {
+    EngagementNudgeRepository repoWithBox({_FakeNudgeBox? box}) =>
+        EngagementNudgeRepository()..attachBox(box ?? _FakeNudgeBox());
+
+    test('claim persists a pending nudge with a delivery marker', () async {
+      final repository = repoWithBox();
+      final now = DateTime(2026, 6, 1, 9);
+
+      final result = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_1_s1', sentAt: now),
+        now: now,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.canDeliver, isTrue);
+      final stored = (await repository.get('overwork_1_s1')).data!;
+      expect(stored.deliveryState, NudgeDeliveryState.pending.name);
+      expect(stored.deliveryAttempts, 1);
+      expect(stored.deliveryClaimedAt, now);
+    });
+
+    test('a delivered nudge suppresses the same-day duplicate', () async {
+      final repository = repoWithBox();
+      final now = DateTime(2026, 6, 1, 9);
+      final first = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_1_s1', sentAt: now),
+        now: now,
+      );
+      await repository.markDelivered(first.data!.nudge!.id, now: now);
+
+      final rerun = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_2_s1', sentAt: now),
+        now: now,
+      );
+
+      expect(rerun.data!.status, NudgeClaimStatus.alreadyDelivered);
+      expect(
+        (await repository.getByStudent('student-1')).data,
+        hasLength(1),
+      );
+    });
+
+    test('a failed show permits exactly one redelivery', () async {
+      final repository = repoWithBox();
+      final now = DateTime(2026, 6, 1, 9);
+      final first = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_1_s1', sentAt: now),
+        now: now,
+      );
+      await repository.markDeliveryFailed(first.data!.nudge!.id);
+
+      final retry = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_2_s1', sentAt: now),
+        now: now,
+      );
+      expect(retry.data!.canDeliver, isTrue);
+      expect(
+        retry.data!.nudge!.deliveryAttempts,
+        EngagementNudgeRepository.maxDeliveryAttempts,
+      );
+
+      await repository.markDeliveryFailed(retry.data!.nudge!.id);
+      final third = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_3_s1', sentAt: now),
+        now: now,
+      );
+      expect(third.data!.status, NudgeClaimStatus.retryExhausted);
+    });
+
+    test('an unexpired claim blocks an overlapping run until the lease expires',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime(2026, 6, 1, 9);
+      await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_1_s1', sentAt: now),
+        now: now,
+      );
+
+      final overlap = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_2_s1', sentAt: now),
+        now: now.add(const Duration(seconds: 1)),
+      );
+      expect(overlap.data!.status, NudgeClaimStatus.inProgress);
+
+      final later = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_3_s1', sentAt: now),
+        now: now.add(
+          EngagementNudgeRepository.deliveryClaimLease +
+              const Duration(seconds: 1),
+        ),
+      );
+      expect(later.data!.canDeliver, isTrue);
+    });
+
+    test('quiet-hours hold persists pending without spending an attempt',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime(2026, 6, 1, 2);
+
+      final held = await repository.holdForDelivery(
+        createTestNudge(id: 'overwork_1_s1', sentAt: now),
+        now: now,
+      );
+
+      expect(held.data!.status, NudgeClaimStatus.held);
+      final stored = (await repository.get('overwork_1_s1')).data!;
+      expect(stored.deliveryState, NudgeDeliveryState.pending.name);
+      expect(stored.deliveryAttempts, 0);
+      expect(stored.deliveryClaimedAt, isNull);
+
+      final delivered = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_2_s1', sentAt: now),
+        now: now.add(const Duration(hours: 7)),
+      );
+      expect(delivered.data!.canDeliver, isTrue);
+      expect(delivered.data!.nudge!.id, 'overwork_1_s1');
+      expect(delivered.data!.nudge!.deliveryAttempts, 1);
+    });
+
+    test('holding an already delivered nudge reports it as delivered',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime(2026, 6, 1, 9);
+      final first = await repository.claimForDelivery(
+        createTestNudge(id: 'overwork_1_s1', sentAt: now),
+        now: now,
+      );
+      await repository.markDelivered(first.data!.nudge!.id, now: now);
+
+      final held = await repository.holdForDelivery(
+        createTestNudge(id: 'overwork_2_s1', sentAt: now),
+        now: now,
+      );
+
+      expect(held.data!.status, NudgeClaimStatus.alreadyDelivered);
+    });
+
+    test('the daily cap blocks holds as well as claims', () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        final created = await repository.create(
+          createTestNudge(id: 'capn$i', studentId: 's1', sentAt: now),
+        );
+        expect(created.isSuccess, isTrue);
+      }
+
+      final held = await repository.holdForDelivery(
+        createTestNudge(id: 'held_over_s1', studentId: 's1', sentAt: now),
+        now: now,
+      );
+
+      expect(held.data!.status, NudgeClaimStatus.dailyCapReached);
+    });
+  });
 }
 
 class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {
@@ -630,13 +786,20 @@ class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {
       sentAt: fields[6] as DateTime,
       wasActedUpon: fields[7] as bool? ?? false,
       actedUponAt: fields[8] as DateTime?,
+      hoursStudied: fields[9] as double?,
+      dayCount: fields[10] as int?,
+      deliveryState: fields[11] as String? ?? NudgeDeliveryState.delivered.name,
+      deliveryAttempts: fields[12] as int? ?? 0,
+      deliveredAt: fields[13] as DateTime?,
+      deliveryClaimedAt: fields[14] as DateTime?,
+      dueCount: fields[15] as int?,
     );
   }
 
   @override
   void write(BinaryWriter writer, EngagementNudgeModel obj) {
     writer
-      ..writeByte(9)
+      ..writeByte(16)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -654,7 +817,21 @@ class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {
       ..writeByte(7)
       ..write(obj.wasActedUpon)
       ..writeByte(8)
-      ..write(obj.actedUponAt);
+      ..write(obj.actedUponAt)
+      ..writeByte(9)
+      ..write(obj.hoursStudied)
+      ..writeByte(10)
+      ..write(obj.dayCount)
+      ..writeByte(11)
+      ..write(obj.deliveryState)
+      ..writeByte(12)
+      ..write(obj.deliveryAttempts)
+      ..writeByte(13)
+      ..write(obj.deliveredAt)
+      ..writeByte(14)
+      ..write(obj.deliveryClaimedAt)
+      ..writeByte(15)
+      ..write(obj.dueCount);
   }
 }
 

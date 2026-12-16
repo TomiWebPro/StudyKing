@@ -65,6 +65,21 @@ void main() {
 
         expect(nudge.hoursStudied, isNull);
       });
+
+      test('delivery state defaults to pending with no attempts', () {
+        final nudge = EngagementNudgeModel(
+          id: id,
+          studentId: studentId,
+          nudgeType: nudgeType,
+          message: message,
+        );
+
+        expect(nudge.deliveryState, NudgeDeliveryState.pending.name);
+        expect(nudge.deliveryAttempts, 0);
+        expect(nudge.deliveredAt, isNull);
+        expect(nudge.deliveryClaimedAt, isNull);
+        expect(nudge.dueCount, isNull);
+      });
     });
 
     group('copyWith', () {
@@ -98,6 +113,35 @@ void main() {
         expect(nudge.hoursStudied, 4.5);
       });
 
+      test('clears the delivery claim when asked', () {
+        final nudge = EngagementNudgeModel(
+          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
+          deliveryClaimedAt: now,
+        );
+        expect(nudge.copyWith().deliveryClaimedAt, now);
+        expect(
+          nudge.copyWith(clearDeliveryClaim: true).deliveryClaimedAt,
+          isNull,
+        );
+      });
+
+      test('updates delivery state and due count', () {
+        final nudge = EngagementNudgeModel(
+          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
+        );
+        final copy = nudge.copyWith(
+          deliveryState: NudgeDeliveryState.delivered.name,
+          deliveryAttempts: 2,
+          deliveredAt: now,
+          dueCount: 7,
+        );
+        expect(copy.deliveryState, NudgeDeliveryState.delivered.name);
+        expect(copy.deliveryAttempts, 2);
+        expect(copy.deliveredAt, now);
+        expect(copy.dueCount, 7);
+        expect(nudge.deliveryState, NudgeDeliveryState.pending.name);
+      });
+
       test('updates dayCount', () {
         final nudge = EngagementNudgeModel(
           id: id, studentId: studentId, nudgeType: nudgeType, message: message,
@@ -116,7 +160,6 @@ void main() {
           NudgeType.revision,
           NudgeType.planAdjustment,
           NudgeType.lessonReminder,
-          NudgeType.autoRegeneration,
         ]);
       });
     });

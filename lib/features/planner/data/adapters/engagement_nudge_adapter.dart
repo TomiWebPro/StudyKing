@@ -24,12 +24,21 @@ class EngagementNudgeModelAdapter extends TypeAdapter<EngagementNudgeModel> {
       hoursStudied: fields[9] as double?,
       // Absent in records written before field 10 existed.
       dayCount: fields[10] as int?,
+      // Absent in records written before the delivery-state fields existed.
+      // Read them as already delivered: a legacy record was written by the
+      // old persist-then-notify path, and treating it as pending would let
+      // the retry path re-notify a nudge that may already have been shown.
+      deliveryState: fields[11] as String? ?? NudgeDeliveryState.delivered.name,
+      deliveryAttempts: fields[12] as int? ?? 0,
+      deliveredAt: fields[13] as DateTime?,
+      deliveryClaimedAt: fields[14] as DateTime?,
+      dueCount: fields[15] as int?,
     );
   }
 
   @override
   void write(BinaryWriter writer, EngagementNudgeModel obj) {
-    writer.writeByte(11);
+    writer.writeByte(16);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -52,5 +61,15 @@ class EngagementNudgeModelAdapter extends TypeAdapter<EngagementNudgeModel> {
     writer.write(obj.hoursStudied);
     writer.writeByte(10);
     writer.write(obj.dayCount);
+    writer.writeByte(11);
+    writer.write(obj.deliveryState);
+    writer.writeByte(12);
+    writer.write(obj.deliveryAttempts);
+    writer.writeByte(13);
+    writer.write(obj.deliveredAt);
+    writer.writeByte(14);
+    writer.write(obj.deliveryClaimedAt);
+    writer.writeByte(15);
+    writer.write(obj.dueCount);
   }
 }

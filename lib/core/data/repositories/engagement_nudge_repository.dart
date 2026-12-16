@@ -5,8 +5,61 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 
+/// Outcome of an [EngagementNudgeRepository.claimForDelivery] /
+/// [EngagementNudgeRepository.holdForDelivery] call (#2880/#2881).
+enum NudgeClaimStatus {
+  /// The nudge was persisted/claimed; its notification may be shown now.
+  claimed,
+
+  /// Quiet hours: the nudge was persisted but not claimed, to deliver later.
+  held,
+
+  /// An identical nudge was already delivered today.
+  alreadyDelivered,
+
+  /// The failed nudge already spent its one allowed redelivery.
+  retryExhausted,
+
+  /// Another scheduler run holds an unexpired delivery claim on it.
+  inProgress,
+
+  /// The student's daily nudge budget is already spent.
+  dailyCapReached,
+}
+
+/// Typed claim result so a caller cannot mistake a suppressed delivery for a
+/// successful one. [nudge] is set only when [canDeliver] is true.
+class NudgeDeliveryClaim {
+  final NudgeClaimStatus status;
+  final EngagementNudgeModel? nudge;
+
+  const NudgeDeliveryClaim(this.status, {this.nudge});
+
+  bool get canDeliver => status == NudgeClaimStatus.claimed;
+}
+
 class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   static final Logger _logger = const Logger('EngagementNudgeRepository');
+
+  /// Delivery attempts allowed for one persisted nudge: the first show plus
+  /// exactly one redelivery after a failed show (#2880).
+  static const int maxDeliveryAttempts = 2;
+
+  /// How long a delivery claim blocks an overlapping scheduler run. Long
+  /// enough to cover one OS show call, short enough that a crashed run does
+  /// not suppress the nudge for the rest of the day.
+  static const Duration deliveryClaimLease = Duration(minutes: 5);
+
+  /// Serializes claims across every repository instance in this isolate: two
+  /// overlapping scheduler runs share the Hive box, so an unserialized
+  /// check-then-write would let both claim the same nudge and double-deliver.
+  static Future<void> _claimChain = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final result = _claimChain.then((_) => action());
+    _claimChain = result.then<void>((_) {}, onError: (_, __) {});
+    return result;
+  }
 
   /// Maximum nudges persisted per student per calendar day (#1866). This
   /// repository is the single write path for every nudge writer (mentor
@@ -78,6 +131,201 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
     } catch (e) {
       _logger.w('Failed to create nudge ${nudge.id}', e);
       return Result.failure('Failed to create nudge: $e');
+    }
+  }
+
+  /// Today's nudge that [nudge] would dedupe against, if any.
+  EngagementNudgeModel? _todaysDuplicate(
+    EngagementNudgeModel nudge,
+    DateTime at,
+  ) {
+    final key = _dedupeKey(nudge);
+    for (final existing
+        in filterBy((n) => n.studentId, nudge.studentId)
+            .where((n) => n.sentAt.isSameDay(at))) {
+      if (existing.id == nudge.id || _dedupeKey(existing) == key) {
+        return existing;
+      }
+    }
+    return null;
+  }
+
+  /// Claims the right to deliver [nudge]'s OS notification (#2880).
+  ///
+  /// Persists the nudge as pending with a delivery marker, or reuses today's
+  /// identical row: a delivered row is suppressed, a failed row may be
+  /// redelivered exactly once, and a row claimed by an overlapping run within
+  /// [deliveryClaimLease] is left to that run. The caller must follow a
+  /// [NudgeClaimStatus.claimed] result with [markDelivered] or
+  /// [markDeliveryFailed].
+  Future<Result<NudgeDeliveryClaim>> claimForDelivery(
+    EngagementNudgeModel nudge, {
+    DateTime? now,
+  }) {
+    return _serialized(() async {
+      try {
+        final at = now ?? DateTime.now();
+        final existing = _todaysDuplicate(nudge, at);
+        if (existing != null) {
+          return await _claimExisting(existing, at);
+        }
+        final todaysCount = filterBy((n) => n.studentId, nudge.studentId)
+            .where((n) => n.sentAt.isSameDay(at))
+            .length;
+        if (todaysCount >= maxPerStudentPerDay) {
+          _logger.w(
+            'Skipping nudge ${nudge.id} for student ${nudge.studentId}: '
+            'daily cap of $maxPerStudentPerDay nudges already reached',
+          );
+          return Result.success(
+            const NudgeDeliveryClaim(NudgeClaimStatus.dailyCapReached),
+          );
+        }
+        final row = nudge.copyWith(
+          deliveryState: NudgeDeliveryState.pendingName,
+          deliveryAttempts: 1,
+          deliveryClaimedAt: at,
+        );
+        final putResult = await super.put(row.id, row);
+        if (putResult.isFailure) {
+          return Result.failure(putResult.error);
+        }
+        return Result.success(
+          NudgeDeliveryClaim(NudgeClaimStatus.claimed, nudge: row),
+        );
+      } catch (e) {
+        _logger.w('Failed to claim nudge for delivery', e);
+        return Result.failure('Failed to claim nudge for delivery: $e');
+      }
+    });
+  }
+
+  Future<Result<NudgeDeliveryClaim>> _claimExisting(
+    EngagementNudgeModel existing,
+    DateTime at,
+  ) async {
+    final state = NudgeDeliveryState.fromName(existing.deliveryState);
+    if (state == NudgeDeliveryState.delivered) {
+      return Result.success(
+        const NudgeDeliveryClaim(NudgeClaimStatus.alreadyDelivered),
+      );
+    }
+    if (existing.deliveryAttempts >= maxDeliveryAttempts) {
+      return Result.success(
+        const NudgeDeliveryClaim(NudgeClaimStatus.retryExhausted),
+      );
+    }
+    final claimedAt = existing.deliveryClaimedAt;
+    if (claimedAt != null &&
+        !at.isBefore(claimedAt) &&
+        at.difference(claimedAt) < deliveryClaimLease) {
+      return Result.success(
+        const NudgeDeliveryClaim(NudgeClaimStatus.inProgress),
+      );
+    }
+    final retried = existing.copyWith(
+      deliveryState: NudgeDeliveryState.pendingName,
+      deliveryAttempts: existing.deliveryAttempts + 1,
+      deliveryClaimedAt: at,
+    );
+    final putResult = await super.put(existing.id, retried);
+    if (putResult.isFailure) {
+      return Result.failure(putResult.error);
+    }
+    return Result.success(
+      NudgeDeliveryClaim(NudgeClaimStatus.claimed, nudge: retried),
+    );
+  }
+
+  /// Persists [nudge] for later delivery without showing anything now
+  /// (quiet hours, #2881). An identical row is reused; the daily cap still
+  /// applies. The held row stays visible in the mentor nudge list and is
+  /// claimed normally by the next check outside the quiet window.
+  Future<Result<NudgeDeliveryClaim>> holdForDelivery(
+    EngagementNudgeModel nudge, {
+    DateTime? now,
+  }) {
+    return _serialized(() async {
+      try {
+        final at = now ?? DateTime.now();
+        final existing = _todaysDuplicate(nudge, at);
+        if (existing != null) {
+          if (NudgeDeliveryState.fromName(existing.deliveryState) ==
+              NudgeDeliveryState.delivered) {
+            return Result.success(
+              const NudgeDeliveryClaim(NudgeClaimStatus.alreadyDelivered),
+            );
+          }
+          return Result.success(
+            NudgeDeliveryClaim(NudgeClaimStatus.held, nudge: existing),
+          );
+        }
+        final todaysCount = filterBy((n) => n.studentId, nudge.studentId)
+            .where((n) => n.sentAt.isSameDay(at))
+            .length;
+        if (todaysCount >= maxPerStudentPerDay) {
+          return Result.success(
+            const NudgeDeliveryClaim(NudgeClaimStatus.dailyCapReached),
+          );
+        }
+        final row = nudge.copyWith(
+          deliveryState: NudgeDeliveryState.pendingName,
+          deliveryAttempts: 0,
+        );
+        final putResult = await super.put(row.id, row);
+        if (putResult.isFailure) {
+          return Result.failure(putResult.error);
+        }
+        return Result.success(
+          NudgeDeliveryClaim(NudgeClaimStatus.held, nudge: row),
+        );
+      } catch (e) {
+        _logger.w('Failed to hold nudge for later delivery', e);
+        return Result.failure('Failed to hold nudge for later delivery: $e');
+      }
+    });
+  }
+
+  /// Marks the claimed nudge [id] as successfully delivered, clearing the
+  /// delivery marker so the per-day dedupe suppresses it as a duplicate.
+  Future<Result<void>> markDelivered(String id, {DateTime? now}) async {
+    try {
+      final nudge = box.get(id);
+      if (nudge == null) {
+        return Result.success(null);
+      }
+      return await super.put(
+        id,
+        nudge.copyWith(
+          deliveryState: NudgeDeliveryState.delivered.name,
+          deliveredAt: now ?? DateTime.now(),
+          clearDeliveryClaim: true,
+        ),
+      );
+    } catch (e) {
+      _logger.w('Failed to mark nudge $id delivered', e);
+      return Result.failure('Failed to mark nudge delivered: $e');
+    }
+  }
+
+  /// Marks the claimed nudge [id] as a failed delivery: it stays retryable
+  /// exactly once (see [maxDeliveryAttempts]) and the claim is released.
+  Future<Result<void>> markDeliveryFailed(String id) async {
+    try {
+      final nudge = box.get(id);
+      if (nudge == null) {
+        return Result.success(null);
+      }
+      return await super.put(
+        id,
+        nudge.copyWith(
+          deliveryState: NudgeDeliveryState.failed.name,
+          clearDeliveryClaim: true,
+        ),
+      );
+    } catch (e) {
+      _logger.w('Failed to mark nudge $id delivery failed', e);
+      return Result.failure('Failed to mark nudge delivery failed: $e');
     }
   }
 

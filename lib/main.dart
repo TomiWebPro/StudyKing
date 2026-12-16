@@ -19,6 +19,9 @@ import 'core/services/llm/llm_chat_service.dart';
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/secure_api_key_service.dart';
+import 'core/services/prep_budget.dart';
+import 'core/services/prep_budget_repository.dart';
+import 'features/practice/services/spaced_repetition_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/utils/responsive.dart';
 import 'core/data/data.dart';
@@ -373,6 +376,25 @@ Future<Result<void>> _runAppInitialization() async {
       // (#1127). Instead `_StudyKingAppState.build` pushes the live
       // provider-built mentor (which rebuilds whenever the LLM config
       // changes) into the scheduler after initialization.
+
+      // Canonical quiet-hours predicate (#2881) and spaced-repetition due
+      // count (#2882) for the startup scheduler: the same PrepBudget rule the
+      // prep executor defers on and the same SR due signal the dashboard reads.
+      final prepBudgetRepo = PrepBudgetRepository();
+      var prepBudget = PrepBudget.denyAll;
+      final prepBudgetInit = await prepBudgetRepo.init();
+      if (prepBudgetInit.isSuccess) {
+        prepBudget = prepBudgetRepo.load().data ?? PrepBudget.denyAll;
+      } else {
+        _mainLogger.w(
+          'Failed to init prep budget for scheduler: ${prepBudgetInit.error}',
+        );
+      }
+      final srService = SpacedRepetitionService(
+        questionRepo: mainDb.questionRepository,
+        attemptRepo: mainDb.attemptRepository,
+      );
+
       final schedulerRef = EngagementScheduler(
         tracker: StudyProgressTracker(
           attemptRepo: mainDb.attemptRepository,
@@ -389,6 +411,12 @@ Future<Result<void>> _runAppInitialization() async {
         plannerService: PlannerService(l10n: defaultL10n),
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
+        shouldDeferForQuietHours: (now) =>
+            prepBudget.shouldDeferForQuietHours(now),
+        getDueReviewCount: () => sumSpacedRepetitionDueCounts(
+          subjectRepository: mainDb.subjectRepository,
+          spacedRepetitionService: srService,
+        ),
       );
       final schedulerInitResult = await schedulerRef.init();
       if (schedulerInitResult.isFailure) {

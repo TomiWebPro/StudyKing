@@ -19,6 +19,7 @@ void main() {
       final adapter = EngagementNudgeModelAdapter();
       final now = DateTime(2025, 6, 15, 10, 30);
       final actedAt = DateTime(2025, 6, 15, 14, 0);
+      final claimedAt = DateTime(2025, 6, 15, 10, 31);
       final source = EngagementNudgeModel(
         id: 'nudge-001',
         studentId: 'student-1',
@@ -31,6 +32,11 @@ void main() {
         actedUponAt: actedAt,
         hoursStudied: 4.5,
         dayCount: 5,
+        deliveryState: NudgeDeliveryState.delivered.name,
+        deliveryAttempts: 2,
+        deliveredAt: actedAt,
+        deliveryClaimedAt: claimedAt,
+        dueCount: 7,
       );
 
       final writer = BinaryWriterImpl(registry);
@@ -49,6 +55,13 @@ void main() {
       expect(restored.actedUponAt!.millisecondsSinceEpoch, actedAt.millisecondsSinceEpoch);
       expect(restored.hoursStudied, 4.5);
       expect(restored.dayCount, 5);
+      expect(restored.deliveryState, NudgeDeliveryState.delivered.name);
+      expect(restored.deliveryAttempts, 2);
+      expect(restored.deliveredAt!.millisecondsSinceEpoch,
+          actedAt.millisecondsSinceEpoch);
+      expect(restored.deliveryClaimedAt!.millisecondsSinceEpoch,
+          claimedAt.millisecondsSinceEpoch);
+      expect(restored.dueCount, 7);
     });
 
     test('write/read with null optionals and defaults', () {
@@ -79,6 +92,11 @@ void main() {
       expect(restored.actedUponAt, isNull);
       expect(restored.hoursStudied, isNull);
       expect(restored.dayCount, isNull);
+      expect(restored.deliveryState, NudgeDeliveryState.pending.name);
+      expect(restored.deliveryAttempts, 0);
+      expect(restored.deliveredAt, isNull);
+      expect(restored.deliveryClaimedAt, isNull);
+      expect(restored.dueCount, isNull);
     });
 
     test('write/read with edge values (empty strings, zero-length)', () {

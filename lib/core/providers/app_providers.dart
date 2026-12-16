@@ -2,11 +2,14 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider;
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -79,6 +82,20 @@ final engagementSchedulerConfigProvider =
   );
 });
 
+/// Canonical spaced-repetition due count for the scheduler's revision nudge
+/// (#2882): sums the SR service's per-subject due counts (the same signal the
+/// dashboard reads) instead of re-scanning raw question boxes or inventing a
+/// second due definition from mastery urgency.
+final engagementDueReviewCountProvider =
+    Provider<Future<Result<int>> Function()>((ref) {
+  final subjectRepo = ref.watch(subjectRepositoryProvider);
+  final srService = ref.watch(spacedRepetitionServiceProvider);
+  return () => sumSpacedRepetitionDueCounts(
+        subjectRepository: subjectRepo,
+        spacedRepetitionService: srService,
+      );
+});
+
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
@@ -101,6 +118,12 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     // so every nudge it persists is invisible to the real student.
     config: ref.watch(engagementSchedulerConfigProvider),
     l10n: l10n ?? defaultL10n,
+    // Canonical quiet-hours predicate (#2881): the same PrepBudget rule that
+    // defers background prep holds proactive notifications, read live so a
+    // settings change applies without rebuilding the scheduler.
+    shouldDeferForQuietHours: (now) =>
+        ref.read(prepBudgetSettingsProvider).shouldDeferForQuietHours(now),
+    getDueReviewCount: ref.watch(engagementDueReviewCountProvider),
   );
   if (l10n != null) scheduler.updateLocalization(l10n);
   ref.listen(l10nProvider, (_, next) {

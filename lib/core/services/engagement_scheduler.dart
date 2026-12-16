@@ -22,6 +22,8 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 
 class EngagementSchedulerConfig {
@@ -80,6 +82,43 @@ int _calendarDayDiff(DateTime a, DateTime b) {
   return utcA.difference(utcB).inDays;
 }
 
+/// Canonical due count for revision nudges (#2882): sums
+/// [SpacedRepetitionService.getSubjectDueCount] over every subject. Shared by
+/// the Riverpod provider and the startup bootstrap so both schedulers read the
+/// same due signal the dashboard uses.
+Future<Result<int>> sumSpacedRepetitionDueCounts({
+  required SubjectRepository subjectRepository,
+  required SpacedRepetitionService spacedRepetitionService,
+}) async {
+  final subjectsResult = await subjectRepository.getAll();
+  if (subjectsResult.isFailure) {
+    return Result.failure(subjectsResult.error);
+  }
+  var total = 0;
+  for (final subject in subjectsResult.data ?? []) {
+    final dueResult =
+        await spacedRepetitionService.getSubjectDueCount(subject.id);
+    if (dueResult.isFailure) {
+      return Result.failure(dueResult.error);
+    }
+    total += dueResult.data ?? 0;
+  }
+  return Result.success(total);
+}
+
+/// Typed outcome of one nudge delivery attempt (#2880). Senders receive this
+/// instead of ignoring the show result, so a failed delivery is visible in
+/// the control flow and can be logged/retried deliberately.
+enum NudgeDeliveryOutcome {
+  delivered,
+  heldForQuietHours,
+  suppressedAlreadyDelivered,
+  suppressedInProgress,
+  suppressedRetryExhausted,
+  suppressedDailyCap,
+  failed,
+}
+
 class EngagementScheduler {
   static final Logger _logger = const Logger('EngagementScheduler');
 
@@ -100,6 +139,17 @@ class EngagementScheduler {
   /// same session via [updateMentorService] (#1127).
   MentorService? _mentorService;
   final Clock _clock;
+
+  /// Canonical quiet-hours predicate (delegates to
+  /// `PrepBudget.shouldDeferForQuietHours` in production, #2881). Null means
+  /// quiet hours are not configured and every notification may show.
+  final bool Function(DateTime now)? _shouldDeferForQuietHours;
+
+  /// Canonical spaced-repetition due count (#2882): the single due signal for
+  /// revision nudges. Null in a construction that does not track practice due
+  /// counts, in which case no revision nudge is emitted (mastery urgency is
+  /// never a fallback second mechanism).
+  final Future<Result<int>> Function()? _getDueReviewCount;
 
   Timer? _dailyTimer;
   Timer? _eveningTimer;
@@ -171,6 +221,8 @@ class EngagementScheduler {
     PlannerService? plannerService,
     MentorService? mentorService,
     Clock? clock,
+    bool Function(DateTime now)? shouldDeferForQuietHours,
+    Future<Result<int>> Function()? getDueReviewCount,
   })  :         _tracker = tracker,
         _masteryService = masteryService,
         _notificationService = notificationService ?? NotificationService(),
@@ -183,7 +235,9 @@ class EngagementScheduler {
         _settingsBox = settingsBox,
         _plannerService = plannerService,
         _mentorService = mentorService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock(),
+        _shouldDeferForQuietHours = shouldDeferForQuietHours,
+        _getDueReviewCount = getDueReviewCount;
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
@@ -404,6 +458,7 @@ class EngagementScheduler {
     if (!_isNotificationEnabled('mentor')) return;
     final frequencyDays = _getMentorCheckinFrequency();
     if (frequencyDays == 0) return;
+    if (!_canShowProactiveNotification()) return;
     try {
       final result = await mentorService.checkWellbeingAndGenerateNudges();
       if (result.isFailure) {
@@ -448,7 +503,6 @@ class EngagementScheduler {
       await _sendRevisionNudges(_config.studentId);
       await _sendPlanAdjustmentNudges(_config.studentId);
       await _sendWeakTopicNudges(_config.studentId);
-      await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
       return Result.success(null);
@@ -483,6 +537,91 @@ class EngagementScheduler {
       _logger.w('runDailyChecksNow failed: $e');
       return Result.failure(e.toString());
     }
+  }
+
+  /// Single quiet-hours policy gate for proactive notifications that are not
+  /// persisted through [_deliverNudge] (#2881). It consults the injected
+  /// canonical predicate instead of hand-rolling an hours check. Lesson and
+  /// daily-reminder alarms are explicit commitments and deliberately bypass
+  /// this gate.
+  bool _canShowProactiveNotification() {
+    final shouldDefer = _shouldDeferForQuietHours;
+    if (shouldDefer == null || !shouldDefer(_clock.now())) return true;
+    _logger.d('Quiet hours: holding proactive notification');
+    return false;
+  }
+
+  /// One delivery sequence for every persisted proactive nudge (#2880):
+  /// claim (with quiet-hours hold and per-day dedupe/daily budget enforced by
+  /// the repository), show, then record delivered or failed. A failed show
+  /// leaves the nudge retryable instead of the dedupe suppressing every retry.
+  Future<NudgeDeliveryOutcome> _deliverNudge(
+    EngagementNudgeModel nudge, {
+    required Future<Result<void>> Function() show,
+  }) async {
+    final now = _clock.now();
+    // Stamp the row with the scheduler clock: the per-day dedupe compares
+    // the persisted sentAt against this clock, and a nudge minted just
+    // before midnight must not land on the previous day's dedupe key.
+    final deliveryNudge = nudge.copyWith(sentAt: now);
+    final shouldDefer = _shouldDeferForQuietHours;
+    final isQuietHours = shouldDefer != null && shouldDefer(now);
+    final claimResult = isQuietHours
+        ? await _nudgeRepository.holdForDelivery(deliveryNudge, now: now)
+        : await _nudgeRepository.claimForDelivery(deliveryNudge, now: now);
+    if (claimResult.isFailure) {
+      _logger.w(
+        'Failed to record nudge ${nudge.id} for delivery',
+        claimResult.error,
+      );
+      return NudgeDeliveryOutcome.failed;
+    }
+    final claim = claimResult.data!;
+    switch (claim.status) {
+      case NudgeClaimStatus.held:
+        _logger.d('Quiet hours: held nudge ${nudge.id} for later delivery');
+        return NudgeDeliveryOutcome.heldForQuietHours;
+      case NudgeClaimStatus.alreadyDelivered:
+        return NudgeDeliveryOutcome.suppressedAlreadyDelivered;
+      case NudgeClaimStatus.inProgress:
+        return NudgeDeliveryOutcome.suppressedInProgress;
+      case NudgeClaimStatus.retryExhausted:
+        return NudgeDeliveryOutcome.suppressedRetryExhausted;
+      case NudgeClaimStatus.dailyCapReached:
+        return NudgeDeliveryOutcome.suppressedDailyCap;
+      case NudgeClaimStatus.claimed:
+        break;
+    }
+    final claimed = claim.nudge;
+    if (claimed == null) {
+      _logger.w('Claimed nudge ${nudge.id} without a persisted row');
+      return NudgeDeliveryOutcome.failed;
+    }
+    final showResult = await show();
+    if (showResult.isSuccess) {
+      final marked = await _nudgeRepository.markDelivered(
+        claimed.id,
+        now: _clock.now(),
+      );
+      if (marked.isFailure) {
+        _logger.w(
+          'Failed to record delivered nudge ${claimed.id}',
+          marked.error,
+        );
+      }
+      return NudgeDeliveryOutcome.delivered;
+    }
+    final markedFailed = await _nudgeRepository.markDeliveryFailed(claimed.id);
+    if (markedFailed.isFailure) {
+      _logger.w(
+        'Failed to record failed delivery of nudge ${claimed.id}',
+        markedFailed.error,
+      );
+    }
+    _logger.w(
+      'Failed to show notification for nudge ${claimed.id}: ${showResult.error}',
+    );
+    return NudgeDeliveryOutcome.failed;
   }
 
   bool _isNotificationEnabled(String nudgeType) {
@@ -604,18 +743,13 @@ class EngagementScheduler {
       }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
-        final createResult = await _nudgeRepository.create(nudge);
-        if (createResult.isFailure) {
-          _logger.w('Failed to persist overwork nudge', createResult.error);
-          continue;
-        }
-        final notifResult = await _notificationService.showOverworkWarning(
-          id: _notificationIdCounter++,
-          hoursStudied: nudge.hoursStudied ?? 0.0,
+        await _deliverNudge(
+          nudge,
+          show: () => _notificationService.showOverworkWarning(
+            id: _notificationIdCounter++,
+            hoursStudied: nudge.hoursStudied ?? 0.0,
+          ),
         );
-        if (notifResult.isFailure) {
-          _logger.w('Failed to show overwork warning notification: ${notifResult.error}');
-        }
       }
     } catch (e) {
       _logger.w('Failed to send overwork nudge: $e');
@@ -644,22 +778,13 @@ class EngagementScheduler {
           };
       nudges.sort((a, b) => severityRank(b).compareTo(severityRank(a)));
       for (final nudge in nudges) {
-        final createResult = await _nudgeRepository.create(nudge);
-        if (createResult.isFailure) {
-          _logger.w('Failed to persist revision nudge', createResult.error);
-          continue;
-        }
-        if (nudge.topicId != null) {
-          final days = nudge.dayCount ?? 3;
-          final notifResult = await _notificationService.showRevisionNudge(
+        await _deliverNudge(
+          nudge,
+          show: () => _notificationService.showRevisionDueNudge(
             id: _notificationIdCounter++,
-            topicName: nudge.topicId!,
-            daysSinceLastPractice: days,
-          );
-          if (notifResult.isFailure) {
-            _logger.w('Failed to show revision nudge notification: ${notifResult.error}');
-          }
-        }
+            dueCount: nudge.dueCount ?? 0,
+          ),
+        );
       }
     } catch (e) {
       _logger.w('Failed to send revision nudge: $e');
@@ -679,19 +804,13 @@ class EngagementScheduler {
       }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
-        final createResult = await _nudgeRepository.create(nudge);
-        if (createResult.isFailure) {
-          _logger.w('Failed to persist plan adjustment nudge', createResult.error);
-          continue;
-        }
-        final days = nudge.dayCount ?? 3;
-        final notifResult = await _notificationService.showPlanAdjustmentSuggestion(
-          id: _notificationIdCounter++,
-          consecutiveLowDays: days,
+        await _deliverNudge(
+          nudge,
+          show: () => _notificationService.showPlanAdjustmentSuggestion(
+            id: _notificationIdCounter++,
+            consecutiveLowDays: nudge.dayCount ?? 3,
+          ),
         );
-        if (notifResult.isFailure) {
-          _logger.w('Failed to show plan adjustment notification: ${notifResult.error}');
-        }
       }
     } catch (e) {
       _logger.w('Failed to send plan adjustment nudge: $e');
@@ -703,6 +822,7 @@ class EngagementScheduler {
       _logger.d('Weak topics nudges disabled by user preferences');
       return;
     }
+    if (!_canShowProactiveNotification()) return;
     try {
       final weakResult = await _masteryService.getWeakTopics(studentId);
       if (weakResult.isFailure) {
@@ -720,34 +840,6 @@ class EngagementScheduler {
       }
     } catch (e) {
       _logger.w('Failed to check weak topics for nudge: $e');
-    }
-  }
-
-  Future<void> _sendAdherenceNudges(String studentId) async {
-    final orchestrator = _planOrchestrator;
-    if (orchestrator == null) return;
-    try {
-      final deviation = await orchestrator.checkAdherence(studentId);
-      if (deviation.isFailure) {
-        _logger.w('Failed to check plan adherence: ${deviation.error}');
-        return;
-      }
-      if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
-        final createResult = await _nudgeRepository.create(EngagementNudgeModel(
-          id: 'adp_reg_${DateTime.now().millisecondsSinceEpoch}_$studentId',
-          studentId: studentId,
-          nudgeType: NudgeType.autoRegeneration.name,
-          message: deviation.data!.message,
-          severity: deviation.data!.requiresEscalation
-              ? NudgeSeverity.high.name
-              : NudgeSeverity.medium.name,
-        ));
-        if (createResult.isFailure) {
-          _logger.w('Failed to persist auto-regeneration nudge', createResult.error);
-        }
-      }
-    } catch (e) {
-      _logger.w('Failed to check plan adherence: $e');
     }
   }
 
@@ -834,42 +926,67 @@ class EngagementScheduler {
     }
   }
 
+  /// Revision nudge driven by the canonical spaced-repetition due queue
+  /// (#2882).
+  ///
+  /// The injected due-count provider (the SR service's per-subject due
+  /// counts summed by the caller) is the single due signal: one merged
+  /// "N reviews due" nudge with one stable per-day dedupe key. Mastery
+  /// urgency only annotates its severity and can never fire a second,
+  /// parallel revision nudge.
   Future<Result<List<EngagementNudgeModel>>> getRevisionNudges(String studentId) async {
     try {
-      final nudges = <EngagementNudgeModel>[];
-      final now = _clock.now();
-      final weakResult = await _masteryService.getTopicsNeedingReview(studentId);
-      if (weakResult.isFailure) {
-        _logger.w('Failed to load topics needing review for revision nudges: ${weakResult.error}');
+      final dueCountProvider = _getDueReviewCount;
+      if (dueCountProvider == null) {
+        // No canonical due source wired: emit nothing rather than falling
+        // back to the parallel mastery-urgency mechanism this replaced.
+        return Result.success([]);
+      }
+      final dueResult = await dueCountProvider();
+      if (dueResult.isFailure) {
+        _logger.w('Failed to load spaced-repetition due count for revision nudges: ${dueResult.error}');
         return Result.failure(
-          weakResult.error ?? 'Failed to load topics needing review for revision nudges',
+          dueResult.error ?? 'Failed to load spaced-repetition due count for revision nudges',
         );
       }
-      if (weakResult.isSuccess) {
-        for (var i = 0; i < weakResult.data!.length; i++) {
-          final state = weakResult.data![i];
-          // Calendar-day count: elapsed-time `difference().inDays`
-          // truncates a 23h/25h DST day, so a 3-calendar-day gap
-          // can compute as 2 days and suppress the revision nudge.
-          final daysSince = _calendarDayDiff(now, state.lastAttempt);
-          if (daysSince >= 3) {
-            nudges.add(EngagementNudgeModel(
-              // The topic discriminator (and loop index, in case a topic
-              // repeats) keeps ids distinct within one synchronous run:
-              // millisecond + studentId alone collides, and the Hive
-              // box keyed by id would keep only the last nudge.
-              id: 'revision_${DateTime.now().millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
-              studentId: studentId,
-              nudgeType: NudgeType.revision.name,
-              message: _l10n.nudgeRevision(daysSince, state.topicId),
-              severity: daysSince >= 7 ? NudgeSeverity.high.name : NudgeSeverity.low.name,
-              topicId: state.topicId,
-              dayCount: daysSince,
-            ));
-          }
+      final dueCount = dueResult.data ?? 0;
+      if (dueCount <= 0) return Result.success([]);
+
+      // Mastery urgency ranks/annotates within the single due nudge: the
+      // largest calendar-day gap raises the severity. Calendar-day counting
+      // (not elapsed `difference().inDays`) keeps a 7-calendar-day gap from
+      // reading as 6 across a DST transition.
+      var severity = NudgeSeverity.low.name;
+      final reviewResult = await _masteryService.getTopicsNeedingReview(studentId);
+      if (reviewResult.isFailure) {
+        _logger.w('Failed to load mastery topics to annotate the revision nudge: ${reviewResult.error}');
+      } else {
+        final now = _clock.now();
+        var maxDays = 0;
+        for (final state in reviewResult.data ?? []) {
+          final days = _calendarDayDiff(now, state.lastAttempt);
+          if (days > maxDays) maxDays = days;
+        }
+        if (maxDays >= 7) {
+          severity = NudgeSeverity.high.name;
+        } else if (maxDays >= 3) {
+          severity = NudgeSeverity.medium.name;
         }
       }
-      return Result.success(nudges);
+
+      return Result.success([
+        EngagementNudgeModel(
+          // Cause-only id: the per-day dedupe key is the same no matter how
+          // many times the check re-runs, so a retry cannot stack a second
+          // revision nudge for one day.
+          id: 'revision_${_clock.now().millisecondsSinceEpoch}_${studentId}_due',
+          studentId: studentId,
+          nudgeType: NudgeType.revision.name,
+          message: _l10n.nudgeRevisionNeeded(dueCount),
+          severity: severity,
+          dueCount: dueCount,
+        ),
+      ]);
     } catch (e) {
       _logger.w('getRevisionNudges failed: $e');
       return Result.failure(e.toString());
@@ -971,6 +1088,7 @@ class EngagementScheduler {
       _logger.d('Weekly digest disabled by user preferences');
       return;
     }
+    if (!_canShowProactiveNotification()) return;
     try {
       final now = _clock.now();
       final lastSent = await _readWeeklyDigestLastSent();

@@ -299,7 +299,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
@@ -307,9 +307,32 @@ class NotificationService {
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show revision nudge $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Revision nudge driven by the canonical spaced-repetition due queue
+  /// (#2882): the body is the merged "N reviews due" count, never a topic
+  /// re-derived from mastery urgency.
+  Future<Result<void>> showRevisionDueNudge({
+    required int id,
+    required int dueCount,
+  }) async {
+    try {
+      final l10n = _l10n;
+      if (l10n == null) return Result.failure('l10n not initialized');
+      return await showNotification(
+        id: id,
+        title: l10n.notifTitleTimeToReview,
+        body: l10n.nudgeRevisionNeeded(dueCount),
+        payload: 'open_practice',
+        channelId: NotificationChannelIds.revision,
+        channelName: l10n.notifChannelRevision,
+      );
+    } catch (e) {
+      _logger.w('Failed to show revision due nudge $id', e);
       return Result.failure(e.toString());
     }
   }
@@ -321,7 +344,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleTakeBreak,
         // Keep the fractional part (e.g. 4.5 h) and format it for the
@@ -339,7 +362,6 @@ class NotificationService {
         channelId: NotificationChannelIds.wellbeing,
         channelName: l10n.notifChannelWellbeing,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show overwork warning $id', e);
       return Result.failure(e.toString());
@@ -353,7 +375,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitlePlanAdjustment,
         body: l10n.notifBodyPlanAdjustment(consecutiveLowDays),
@@ -361,7 +383,6 @@ class NotificationService {
         channelId: NotificationChannelIds.planning,
         channelName: l10n.notifChannelPlanning,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show plan adjustment suggestion $id', e);
       return Result.failure(e.toString());
