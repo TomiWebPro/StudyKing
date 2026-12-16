@@ -320,12 +320,17 @@ void main() {
     });
 
     test('aggregates multiple sessions correctly', () async {
+      // Anchor to today/yesterday noon by calendar construction, not
+      // `now - minutes`: in the first 30 minutes after midnight the
+      // old relative starts fell on yesterday and only one session
+      // counted as today's (totalSessions 1 != 2, flaky at day start).
       final now = DateTime.now();
+      final todayNoon = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(minutes: 30)),
+        startTime: todayNoon,
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -334,7 +339,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: now.subtract(const Duration(minutes: 10)),
+        startTime: todayNoon.add(const Duration(minutes: 10)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
@@ -343,7 +348,7 @@ void main() {
         id: 's3',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(days: 1)),
+        startTime: DateTime(now.year, now.month, now.day - 1, 12),
         actualDurationMs: 3600000,
       );
       final fakeRepo = _FakeSessionRepository(seed: [session1, session2, session3]);
