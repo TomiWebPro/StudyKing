@@ -100,9 +100,23 @@ class _FakeAttemptRepository extends AttemptRepository {
 
   @override
   Future<Result<void>> create(StudentAttempt attempt) async {
-    attempts.add(attempt);
+    // Mirror the real repository's put semantics: same id replaces.
+    final index = attempts.indexWhere((a) => a.id == attempt.id);
+    if (index >= 0) {
+      attempts[index] = attempt;
+    } else {
+      attempts.add(attempt);
+    }
     return Result.success(null);
   }
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(
+    String questionId,
+  ) async =>
+      Result.success(
+        attempts.where((a) => a.questionId == questionId).toList(),
+      );
 
   @override
   Future<Result<void>> delete(String key) async {
@@ -206,6 +220,55 @@ void main() {
 
       final updatedQuestion = await fakeQuestionRepo.get('q1');
       expect(updatedQuestion.data?.nextReview, isNotNull);
+    });
+
+    test(
+        'updateAttemptConfidence updates the latest stored attempt '
+        'without re-recording (#2173)', () async {
+      final question = Question(
+        id: 'q1',
+        text: 'Test?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub1',
+        topicId: 't1',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      await fakeQuestionRepo.save('q1', question);
+      final recorded = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 3,
+        userAnswer: 'answer',
+      );
+      expect(recorded.isSuccess, isTrue);
+      expect(fakeAttemptRepo.attempts.single.confidence, 3);
+
+      final updated = await recorder.updateAttemptConfidence(
+        studentId: 's1',
+        questionId: 'q1',
+        confidence: 5,
+      );
+
+      expect(updated.isSuccess, isTrue);
+      expect(fakeAttemptRepo.attempts, hasLength(1));
+      expect(fakeAttemptRepo.attempts.single.confidence, 5);
+      // No second mastery/SM-2 write for the same answer.
+      expect(fakeMasteryGraph.recordAttemptCallCount, 1);
+      expect(fakeEngine.scheduleReviewCallCount, 1);
+    });
+
+    test('updateAttemptConfidence fails when no attempt is stored', () async {
+      final result = await recorder.updateAttemptConfidence(
+        studentId: 's1',
+        questionId: 'missing',
+        confidence: 5,
+      );
+      expect(result.isFailure, isTrue);
     });
 
     test('recordAttempt saves incorrect attempt correctly', () async {

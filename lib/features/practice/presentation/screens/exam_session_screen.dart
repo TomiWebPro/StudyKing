@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -238,6 +240,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _pendingSubmit = null;
       _isFinishingExam = false;
       _isFeedbackVisible = false;
+      _currentConfidence = 3;
       _questionStartTime = DateTime.now();
     });
   }
@@ -296,6 +299,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
+    // Capture the rating selected before Submit (#2173), as in practice
+    // mode, so a tap during the await cannot change the recorded attempt.
+    final confidenceAtSubmit = _currentConfidence;
 
     Result<void> recordResult;
     try {
@@ -306,7 +312,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         topicId: question.topicId,
         isCorrect: isCorrect,
         timeSpentMs: timeSpentMs,
-        confidence: _currentConfidence,
+        confidence: confidenceAtSubmit,
         userAnswer: userAnswer,
       );
     } catch (e) {
@@ -551,7 +557,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  if (!_isSubmitted)
+                  // Confidence is collected before Submit so the rating
+                  // reaches recordAttempt at submit time (#2173); the same
+                  // selector stays visible after submission below.
+                  if (!_isSubmitted) ...[
+                    _buildConfidenceSelector(),
+                    SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                     FilledButton(
                       onPressed: _currentAnswer != null && !_isSubmitting
                           ? _submitAnswer
@@ -559,6 +570,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                  ],
                     if (_isSubmitted)
                     Column(
                       children: [
@@ -857,8 +869,39 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   Widget _buildConfidenceSelector() {
     return ConfidenceSelector(
       value: _currentConfidence,
-      onChanged: (rating) => setState(() => _currentConfidence = rating),
+      onChanged: _onConfidenceRatingChanged,
     );
+  }
+
+  /// Handles a confidence tap both before and after submission (#2173).
+  /// Before Submit the rating is what `_submitAnswer` records. After
+  /// Submit the persisted attempt row is updated in place — the attempt
+  /// is not re-recorded, which would double-count SM-2/mastery for the
+  /// same answer.
+  void _onConfidenceRatingChanged(int rating) {
+    setState(() => _currentConfidence = rating);
+    if (!_isSubmitted) return;
+    if (_questions.isEmpty || _currentIndex >= _questions.length) return;
+    unawaited(
+      _updateStoredAttemptConfidence(_questions[_currentIndex].id, rating),
+    );
+  }
+
+  Future<void> _updateStoredAttemptConfidence(
+    String questionId,
+    int rating,
+  ) async {
+    final result = await _masteryRecorder.updateAttemptConfidence(
+      studentId: _studentIdService.getStudentId().data ?? '',
+      questionId: questionId,
+      confidence: rating,
+    );
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to update stored attempt confidence for $questionId',
+        result.error,
+      );
+    }
   }
 
   Widget _buildResultsScreen(AppLocalizations l10n) {

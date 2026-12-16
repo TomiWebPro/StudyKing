@@ -20,6 +20,7 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -351,7 +352,12 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('4'));
+        // Scope to the question card: the pre-submit confidence selector
+        // (#2173) also renders a "4" button.
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('4'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -377,7 +383,12 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('3'));
+        // Scope to the question card: the pre-submit confidence selector
+        // (#2173) also renders a "3" button.
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('3'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));

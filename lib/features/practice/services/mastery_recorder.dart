@@ -69,6 +69,53 @@ class MasteryRecorder {
     );
   }
 
+  /// Updates the confidence stored on the student's most recent attempt
+  /// for [questionId] in place. Used when the student changes their
+  /// confidence rating after submitting (#2173): the attempt row is
+  /// corrected without re-recording, so SM-2 scheduling and mastery
+  /// counters are not advanced a second time for the same answer.
+  Future<Result<void>> updateAttemptConfidence({
+    required String studentId,
+    required String questionId,
+    required int confidence,
+  }) async {
+    try {
+      final attemptsResult = await _attemptRepo.getByQuestion(questionId);
+      if (attemptsResult.isFailure) {
+        _logger.w(
+          'Failed to load attempts to update confidence for question $questionId',
+          attemptsResult.error,
+        );
+        return Result.failure(attemptsResult.error);
+      }
+      final candidates = (attemptsResult.data ?? [])
+          .where((attempt) => attempt.studentId == studentId)
+          .toList()
+        ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      if (candidates.isEmpty) {
+        return Result.failure(
+          'No stored attempt to update for question $questionId',
+        );
+      }
+      final latest = candidates.first;
+      if (latest.confidence == confidence) return Result.success(null);
+      final saveResult = await _attemptRepo.create(
+        latest.copyWith(confidence: confidence),
+      );
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to update stored attempt confidence for question $questionId',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to update attempt confidence', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Records an attempt for a rich question type (graph drawing, file upload,
   /// audio recording). The answer is graded by the injected [LlmAnswerEvaluator]
   /// when available. When the evaluator is unavailable or returns a low-confidence

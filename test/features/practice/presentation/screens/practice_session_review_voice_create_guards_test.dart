@@ -60,6 +60,7 @@ class _CapturedAttempt {
 
 class _CapturingMasteryRecorder extends FakeMasteryRecorder {
   final List<_CapturedAttempt> attempts = [];
+  final List<int> confidenceUpdates = [];
 
   @override
   Future<Result<void>> recordAttempt({
@@ -76,6 +77,16 @@ class _CapturingMasteryRecorder extends FakeMasteryRecorder {
     attempts.add(
       _CapturedAttempt(timeSpentMs: timeSpentMs, confidence: confidence),
     );
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> updateAttemptConfidence({
+    required String studentId,
+    required String questionId,
+    required int confidence,
+  }) async {
+    confidenceUpdates.add(confidence);
     return Result.success(null);
   }
 }
@@ -675,6 +686,64 @@ void main() {
       expect(recorder.attempts, hasLength(2));
       expect(recorder.attempts.last.timeSpentMs, 2000);
       expect(recorder.attempts.last.confidence, 3);
+    });
+  });
+
+  group('confidence collected before submit (#2173)', () {
+    testWidgets(
+        'rating selected before Submit reaches recordAttempt; '
+        'changing it after Submit updates the stored attempt', (tester) async {
+      final recorder = _CapturingMasteryRecorder();
+      final q1 = question(
+        id: 'q1',
+        text: 'Only question',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      );
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          masteryRecorder: recorder,
+          planOrchestrator: _FakePlanOrchestrator(),
+        ),
+      );
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'a');
+      await tester.pump();
+
+      // Select confidence 5 BEFORE submitting.
+      final fiveBeforeSubmit = find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      );
+      await tester.ensureVisible(fiveBeforeSubmit);
+      await tester.pumpAndSettle();
+      await tester.tap(fiveBeforeSubmit);
+      await tester.pump();
+
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+
+      expect(recorder.attempts, hasLength(1));
+      expect(recorder.attempts.single.confidence, 5);
+
+      // Changing the rating after Submit updates the stored attempt
+      // instead of being dropped, without recording a second attempt.
+      final twoAfterSubmit = find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('2'),
+      );
+      await tester.ensureVisible(twoAfterSubmit);
+      await tester.pumpAndSettle();
+      await tester.tap(twoAfterSubmit);
+      await tester.pumpAndSettle();
+
+      expect(recorder.confidenceUpdates, [2]);
+      expect(recorder.attempts, hasLength(1));
     });
   });
 }

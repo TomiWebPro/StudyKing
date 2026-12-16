@@ -112,6 +112,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   final Map<String, _SubmittedAnswer> _submittedByQuestionId = {};
   /// Unsubmitted draft answer per question id, preserved across Back/Next.
   final Map<String, String?> _draftAnswerByQuestionId = {};
+  /// Pre-submit confidence rating per question id, preserved across
+  /// Back/Next alongside the draft answer so the rating selected before
+  /// Submit is the one captured by `_submitAnswer` (#2173).
+  final Map<String, int> _draftConfidenceByQuestionId = {};
   final List<String> _mistakeQuestionIds = [];
   final Set<String> _queuedVariantIds = {};
   bool _isCorrect = false;
@@ -319,6 +323,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _hasRecordedAdherence = false;
     _submittedByQuestionId.clear();
     _draftAnswerByQuestionId.clear();
+    _draftConfidenceByQuestionId.clear();
     if (mounted) setState(() {});
   }
 
@@ -415,6 +420,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
     final userAnswer = _currentAnswer!;
+    // Capture the rating selected before Submit (#2173): the selector is
+    // shown pre-submit, and the snapshot keeps the recorded attempt
+    // consistent even if the rating is tapped again during the await.
+    final confidenceAtSubmit = _currentConfidence;
 
     final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
@@ -423,7 +432,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       topicId: question.topicId,
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
-      confidence: _currentConfidence,
+      confidence: confidenceAtSubmit,
       userAnswer: userAnswer,
     );
 
@@ -463,9 +472,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _submittedByQuestionId[question.id] = _SubmittedAnswer(
       answer: userAnswer,
       isCorrect: isCorrect,
-      confidence: _currentConfidence,
+      confidence: confidenceAtSubmit,
     );
     _draftAnswerByQuestionId.remove(question.id);
+    _draftConfidenceByQuestionId.remove(question.id);
 
     _difficultyAdapter.recordResult(isCorrect);
     _difficultyAdapter.suggestNextDifficulty();
@@ -520,7 +530,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   void _saveDraftAnswer() {
     if (_questions.isEmpty || _currentIndex >= _questions.length) return;
     if (!_isSubmitted) {
-      _draftAnswerByQuestionId[_questions[_currentIndex].id] = _currentAnswer;
+      final questionId = _questions[_currentIndex].id;
+      _draftAnswerByQuestionId[questionId] = _currentAnswer;
+      _draftConfidenceByQuestionId[questionId] = _currentConfidence;
     }
   }
 
@@ -541,7 +553,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSubmitted = false;
       _isFeedbackVisible = false;
       _isCorrect = false;
-      _currentConfidence = 3;
+      _currentConfidence = _draftConfidenceByQuestionId[question.id] ?? 3;
     }
     _isSubmitting = false;
     _questionStartTime = _clock.now();
@@ -723,6 +735,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _answerRecords.clear();
       _submittedByQuestionId.clear();
       _draftAnswerByQuestionId.clear();
+      _draftConfidenceByQuestionId.clear();
       _isSessionComplete = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
@@ -749,6 +762,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _answerRecords.clear();
       _submittedByQuestionId.clear();
       _draftAnswerByQuestionId.clear();
+      _draftConfidenceByQuestionId.clear();
       _isSessionComplete = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
@@ -872,6 +886,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _mistakeQuestionIds.clear();
       _submittedByQuestionId.clear();
       _draftAnswerByQuestionId.clear();
+      _draftConfidenceByQuestionId.clear();
       _isSessionComplete = false;
       _currentAnswer = null;
       _isSubmitted = false;
@@ -1091,6 +1106,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                 ),
                               ),
                               SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+                              // Confidence is collected before Submit so the
+                              // rating reaches recordAttempt at submit time
+                              // (#2173); the same selector stays visible after
+                              // submission in the feedback column below.
+                              if (!_isSubmitted) ...[
+                                _buildConfidenceSelector(),
+                                SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+                              ],
                               if (!_isSubmitted)
                                 FocusTraversalOrder(
                                   order: const NumericFocusOrder(3),
@@ -1199,8 +1222,50 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Widget _buildConfidenceSelector() {
     return ConfidenceSelector(
       value: _currentConfidence,
-      onChanged: (rating) => setState(() => _currentConfidence = rating),
+      onChanged: _onConfidenceRatingChanged,
     );
+  }
+
+  /// Handles a confidence tap both before and after submission (#2173).
+  /// Before Submit the rating is kept as this question's draft so
+  /// `_submitAnswer` records exactly what the student selected. After
+  /// Submit the stored submitted-answer and the persisted attempt row
+  /// are updated in place — the attempt is not re-recorded, which would
+  /// double-count SM-2/mastery for the same answer.
+  void _onConfidenceRatingChanged(int rating) {
+    setState(() => _currentConfidence = rating);
+    if (_questions.isEmpty || _currentIndex >= _questions.length) return;
+    final questionId = _questions[_currentIndex].id;
+    if (!_isSubmitted) {
+      _draftConfidenceByQuestionId[questionId] = rating;
+      return;
+    }
+    final submitted = _submittedByQuestionId[questionId];
+    if (submitted != null && submitted.confidence != rating) {
+      _submittedByQuestionId[questionId] = _SubmittedAnswer(
+        answer: submitted.answer,
+        isCorrect: submitted.isCorrect,
+        confidence: rating,
+      );
+    }
+    unawaited(_updateStoredAttemptConfidence(questionId, rating));
+  }
+
+  Future<void> _updateStoredAttemptConfidence(
+    String questionId,
+    int rating,
+  ) async {
+    final result = await _masteryRecorder.updateAttemptConfidence(
+      studentId: _studentIdService.getStudentId().data ?? '',
+      questionId: questionId,
+      confidence: rating,
+    );
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to update stored attempt confidence for $questionId',
+        result.error,
+      );
+    }
   }
 
   /// One-tap handoff to the AI tutor carrying the current question +

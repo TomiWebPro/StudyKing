@@ -6,6 +6,8 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -847,6 +849,66 @@ void main() {
       expect(failureResult.isSuccess, isFalse);
       expect(successEmpty.isFailure, isFalse);
       await box.clear();
+    });
+
+    test('saved exam result survives box close/reopen (#2090)', () async {
+      final box = await Hive.openBox<dynamic>('exam_results');
+      await box.clear();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 2,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+      final finish = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q1'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q2'),
+            isCorrect: false,
+            timeSpentMs: 200,
+          ),
+        ],
+      );
+      service.dispose();
+      expect(finish.isSuccess, isTrue);
+
+      // Simulate an app restart: values re-read from disk come back as
+      // Map<dynamic, dynamic>, which must not fail the read. Reopen
+      // through HiveInitializer (the production path) because earlier
+      // finishExam tests may have opened the box encrypted.
+      await box.close();
+      await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
+
+      final result = await ExamSessionService.getSavedExamResults();
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data, hasLength(1));
+      final entry = result.data!.single;
+      final savedResult = entry['result'] as Map<String, dynamic>;
+      expect(savedResult['accuracy'], 0.5);
+      expect(savedResult['totalCorrect'], 1);
+      expect(savedResult['totalIncorrect'], 1);
+      expect(savedResult['startTime'], '2024-06-15T12:00:00.000');
+      final questionResults = entry['questionResults'] as List<dynamic>;
+      expect(questionResults, hasLength(2));
+      expect(
+        (questionResults.first as Map<String, dynamic>)['questionId'],
+        'q1',
+      );
+
+      final reopened =
+          await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
+      await reopened.clear();
     });
 
     test('finishExam propagates the original session failure', () async {

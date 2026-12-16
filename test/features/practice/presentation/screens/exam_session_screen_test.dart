@@ -14,6 +14,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
@@ -201,6 +202,45 @@ class _PendingMasteryRecorder extends MasteryRecorder {
   }) async {
     attempts++;
     return completer.future;
+  }
+}
+
+class _CapturingMasteryRecorderForConfidence extends MasteryRecorder {
+  _CapturingMasteryRecorderForConfidence()
+      : super(
+          attemptRepo: AttemptRepository(),
+          masteryGraphService: MasteryGraphService(),
+          srEngine: SpacedRepetitionEngine(),
+          questionRepo: QuestionRepository(),
+        );
+
+  final List<int> recordedConfidences = [];
+  final List<int> confidenceUpdates = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    recordedConfidences.add(confidence);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> updateAttemptConfidence({
+    required String studentId,
+    required String questionId,
+    required int confidence,
+  }) async {
+    confidenceUpdates.add(confidence);
+    return Result.success(null);
   }
 }
 
@@ -1150,6 +1190,56 @@ void main() {
           await _answerQuestion(tester, 'Answer q1');
 
           expect(find.text('How confident are you?'), findsOneWidget);
+        });
+
+        testWidgets(
+            'rating selected before Submit reaches recordAttempt (#2173)',
+            (tester) async {
+          final recorder = _CapturingMasteryRecorderForConfidence();
+          await tester.pumpWidget(
+            _buildTestApp(
+              questions: [_typedQuestion()],
+              masteryRecorder: recorder,
+            ),
+          );
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.byType(TextField));
+          await tester.enterText(find.byType(TextField), 'Answer q1');
+          await tester.pump();
+
+          // Select confidence 5 before submitting.
+          final fiveBeforeSubmit = find.descendant(
+            of: find.byType(ConfidenceSelector),
+            matching: find.text('5'),
+          );
+          await tester.ensureVisible(fiveBeforeSubmit);
+          await tester.pumpAndSettle();
+          await tester.tap(fiveBeforeSubmit);
+          await tester.pump();
+
+          await tester.ensureVisible(find.text('Submit Answer'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Submit Answer'));
+          await tester.pumpAndSettle();
+
+          expect(recorder.recordedConfidences, [5]);
+
+          // Changing the rating after Submit updates the stored attempt
+          // without recording a second attempt.
+          final twoAfterSubmit = find.descendant(
+            of: find.byType(ConfidenceSelector),
+            matching: find.text('2'),
+          );
+          await tester.ensureVisible(twoAfterSubmit);
+          await tester.pumpAndSettle();
+          await tester.tap(twoAfterSubmit);
+          await tester.pumpAndSettle();
+
+          expect(recorder.confidenceUpdates, [2]);
+          expect(recorder.recordedConfidences, [5]);
         });
       });
 

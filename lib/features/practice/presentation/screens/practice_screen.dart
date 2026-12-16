@@ -741,7 +741,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             child: ListView(
               shrinkWrap: true,
               children: allResults.take(20).map((entry) {
-                final result = entry['result'] as Map<String, dynamic>?;
+                // Hive returns Map<dynamic, dynamic> after a restart, so
+                // normalize instead of casting the nested result map (#2090).
+                final rawResult = entry['result'];
+                final Map<String, dynamic>? result = rawResult is Map
+                    ? rawResult.map(
+                        (key, value) => MapEntry(key.toString(), value),
+                      )
+                    : null;
                 if (result == null) return const SizedBox.shrink();
                 final accuracy =
                     (result['accuracy'] as num?)?.toDouble() ?? 0.0;
@@ -753,7 +760,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                     (result['totalSkipped'] as num?)?.toInt() ?? 0;
                 final totalQuestions =
                     totalCorrect + totalIncorrect + totalSkipped;
-                final startTime = result['startTime'] as String? ?? '';
+                final startTime = result['startTime']?.toString() ?? '';
                 final date = startTime.length >= 10
                     ? startTime.substring(0, 10)
                     : startTime;

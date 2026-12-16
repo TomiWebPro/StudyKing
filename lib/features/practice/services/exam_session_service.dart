@@ -414,17 +414,48 @@ class ExamSessionService {
   static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
-      final list = box.values.cast<Map<String, dynamic>>().toList()
-        ..sort((a, b) {
-          final aTime = a['result']?['startTime'] as String? ?? '';
-          final bTime = b['result']?['startTime'] as String? ?? '';
-          return bTime.compareTo(aTime);
-        });
+      // Hive does not persist map generics: after a restart the binary
+      // reader returns Map<dynamic, dynamic> for every stored map, so a
+      // cast to Map<String, dynamic> throws on the first entry (#2090).
+      // Normalize every entry (including nested `result` /
+      // `questionResults` maps) to Map<String, dynamic> instead.
+      final list = box.values.map(_normalizeSavedEntry).toList()
+        ..sort((a, b) => _savedEntryStartTime(b).compareTo(_savedEntryStartTime(a)));
       return Result.success(list);
     } catch (e) {
       _logger.w('Failed to load saved exam results', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Converts one stored exam-history entry to `Map<String, dynamic>`,
+  /// recursively normalizing nested maps/lists. Throws a
+  /// [FormatException] for a non-map entry so corrupted boxes still
+  /// surface as a [Result.failure] rather than silently dropping rows.
+  static Map<String, dynamic> _normalizeSavedEntry(dynamic value) {
+    if (value is! Map) {
+      throw FormatException(
+        'Saved exam result is not a map: ${value.runtimeType}',
+      );
+    }
+    return _normalizeSavedMap(value);
+  }
+
+  static Map<String, dynamic> _normalizeSavedMap(Map<dynamic, dynamic> map) =>
+      map.map(
+        (key, value) => MapEntry(key.toString(), _normalizeSavedValue(value)),
+      );
+
+  static dynamic _normalizeSavedValue(dynamic value) {
+    if (value is Map<dynamic, dynamic>) return _normalizeSavedMap(value);
+    if (value is List) return value.map(_normalizeSavedValue).toList();
+    return value;
+  }
+
+  static String _savedEntryStartTime(Map<String, dynamic> entry) {
+    final result = entry['result'];
+    if (result is Map) return result['startTime']?.toString() ?? '';
+    return '';
   }
 
   Future<Result<void>> _saveExamResult(ExamResult result) async {
