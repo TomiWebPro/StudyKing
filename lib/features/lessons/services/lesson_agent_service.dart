@@ -13,6 +13,7 @@ import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class LessonAgentService {
@@ -331,7 +332,8 @@ class LessonAgentService {
   }
 
   String _lessonSystemPrompt(String localeName) {
-    return '${lookupAppLocalizations(Locale(localeName)).lessonSystemPrompt(localeName)}\n$studyVisualGuide';
+    return '${lookupAppLocalizations(Locale(localeName)).lessonSystemPrompt(localeName)}\n'
+        '$studyVisualGuide\n$untrustedContentDirective';
   }
 
   /// Generates a lesson grounded in [sourceContent] (#2743).
@@ -349,8 +351,15 @@ class LessonAgentService {
     String? taskType,
   }) async {
     try {
+      // Source text is untrusted document content: fence it as reference
+      // data so instructions embedded in the document cannot redirect the
+      // generation (#2597).
       final prompt = lookupAppLocalizations(Locale(localeName))
-          .lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
+          .lessonBuildPromptFromSource(
+            untrustedContentBlock('source material', sourceContent),
+            topicTitle,
+            localeName,
+          );
 
       final result = await _llmService.chat(
         message: prompt,

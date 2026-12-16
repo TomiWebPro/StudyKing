@@ -2533,6 +2533,57 @@ void main() {
     });
   });
 
+  group('invalid endpoint is a Result.failure (#2624)', () {
+    test('chat returns failure for an insecure endpoint without calling it',
+        () async {
+      final client = _FakeHttpClient();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+        baseUrl: 'http://insecure.example.com',
+      );
+      final service = LlmService(config: config, httpClient: client);
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Insecure or invalid provider endpoint'));
+      expect(client.callCount, 0);
+    });
+
+    test('chat returns failure for a malformed endpoint without calling it',
+        () async {
+      final client = _FakeHttpClient();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+        baseUrl: 'not a url',
+      );
+      final service = LlmService(config: config, httpClient: client);
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Insecure or invalid provider endpoint'));
+      expect(client.callCount, 0);
+    });
+
+    test('chat accepts a valid https endpoint', () async {
+      final client = _FakeHttpClient();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+        baseUrl: 'https://api.example.com/v1',
+      );
+      final service = LlmService(config: config, httpClient: client);
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isSuccess, isTrue);
+      expect(client.callCount, 1);
+    });
+  });
+
   group('unterminated stream is not success (#1136)', () {
     test('OpenRouter stream without [DONE] fails, is not cached, task failed',
         () async {

@@ -1909,6 +1909,19 @@
   "@apiBaseUrlDescription": {
     "description": "Description text for API base URL"
   },
+  "apiBaseUrlRejected": "API Base URL uses \"{scheme}\", which is not allowed. Use https, or http only for a local Ollama endpoint.",
+  "@apiBaseUrlRejected": {
+    "description": "Error message when the API base URL uses a scheme that is not permitted",
+    "placeholders": {
+      "scheme": {
+        "type": "String"
+      }
+    }
+  },
+  "apiBaseUrlMalformed": "API Base URL is not a valid URL. Enter a full address such as https://api.example.com/v1.",
+  "@apiBaseUrlMalformed": {
+    "description": "Error message when the API base URL cannot be parsed"
+  },
   "saveApiKeys": "Save API Keys",
   "@saveApiKeys": {
     "description": "Button label to save API keys"

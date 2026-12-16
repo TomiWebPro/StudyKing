@@ -300,10 +300,40 @@ class LlmService {
     _httpClient.close();
   }
 
+  /// The provider's default endpoint when no base URL is configured.
+  static String _defaultBaseUrlFor(LlmProvider provider) {
+    switch (provider) {
+      case LlmProvider.openRouter:
+        return ApiConfig.forEnvironment(BuildConfig.environment)
+            .openRouterBaseUrl
+            .toString();
+      case LlmProvider.ollama:
+        return ApiConfig.ollamaDefaultUrl;
+      case LlmProvider.openAI:
+      case LlmProvider.custom:
+        return ApiConfig.openAIDefaultUrl;
+    }
+  }
+
+  /// Returns a failure message when [baseUrl] (or the provider default when
+  /// empty) is not an allowed endpoint, or `null` when it is safe to use.
+  ///
+  /// Public entry points call this before any network work so an insecure or
+  /// malformed endpoint surfaces as `Result.failure`, never as a thrown
+  /// `FormatException` across the `Future<Result<String>>` contract (#2624).
+  static String? endpointFailureFor(String baseUrl, LlmProvider provider) {
+    final url = baseUrl.isEmpty ? _defaultBaseUrlFor(provider) : baseUrl;
+    if (!isAllowedEndpoint(url, ollama: provider == LlmProvider.ollama)) {
+      return 'Insecure or invalid provider endpoint';
+    }
+    return null;
+  }
+
   String _baseUrl(String defaultUrl) {
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
-      throw const FormatException('Insecure or invalid provider endpoint');
+    final failure = endpointFailureFor(url, config.provider);
+    if(failure != null){
+      throw FormatException(failure);
     }
     return url.replaceFirst(RegExp(r'/+$'),'');
   }
@@ -795,6 +825,15 @@ class LlmService {
       return Result.failure(
         'No model selected. Please go to Settings and select an AI model.',
       );
+    }
+
+    final endpointFailure = endpointFailureFor(config.baseUrl, config.provider);
+    if (endpointFailure != null) {
+      _logger.w(
+        'Rejected insecure or invalid provider endpoint for '
+        '${config.provider.name}',
+      );
+      return Result.failure(endpointFailure);
     }
 
     final effectiveSystemPrompt =

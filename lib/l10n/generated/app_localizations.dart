@@ -2654,6 +2654,18 @@ abstract class AppLocalizations {
   /// **'The endpoint URL for the AI service'**
   String get apiBaseUrlDescription;
 
+  /// Error message when the API base URL uses a scheme that is not permitted
+  ///
+  /// In en, this message translates to:
+  /// **'API Base URL uses \"{scheme}\", which is not allowed. Use https, or http only for a local Ollama endpoint.'**
+  String apiBaseUrlRejected(String scheme);
+
+  /// Error message when the API base URL cannot be parsed
+  ///
+  /// In en, this message translates to:
+  /// **'API Base URL is not a valid URL. Enter a full address such as https://api.example.com/v1.'**
+  String get apiBaseUrlMalformed;
+
   /// Button label to save API keys
   ///
   /// In en, this message translates to:

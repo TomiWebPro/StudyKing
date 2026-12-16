@@ -124,6 +124,22 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     return url.isEmpty ? 'https://your-endpoint/v1' : url;
   }
 
+  /// Returns a user-facing rejection when [url] is not a safe endpoint for
+  /// [provider], or `null` when it is. An empty URL means "use the provider
+  /// default" and is always accepted; the same [isAllowedEndpoint] policy
+  /// that guards every runtime call is applied here so an insecure or
+  /// malformed URL can never be persisted as success (#2624).
+  String? _baseUrlRejection(String url, LlmProvider provider, AppLocalizations l10n) {
+    if (url.isEmpty) return null;
+    if (isAllowedEndpoint(url, ollama: provider == LlmProvider.ollama)) {
+      return null;
+    }
+    final scheme = Uri.tryParse(url)?.scheme ?? '';
+    return scheme.isEmpty
+        ? l10n.apiBaseUrlMalformed
+        : l10n.apiBaseUrlRejected(scheme);
+  }
+
   String _setupGuideFor(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
@@ -243,6 +259,31 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
+      // Validate before mutating any provider or persisting anything: a
+      // rejected URL must leave the stored configuration untouched.
+      final baseUrlError = _baseUrlRejection(baseUrl, _selectedProvider, l10n);
+      if (baseUrlError != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(baseUrlError), backgroundColor: errorColor),
+          );
+        }
+        return;
+      }
+      final backupBaseUrlError =
+          _baseUrlRejection(backupBaseUrl, _selectedBackupProvider, l10n);
+      if (backupBaseUrlError != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(backupBaseUrlError),
+              backgroundColor: errorColor,
+            ),
+          );
+        }
+        return;
+      }
+
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
@@ -317,6 +358,15 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     if (apiKey.isEmpty && _requiresApiKey(provider)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
+      );
+      return;
+    }
+
+    // Never send the API key to an endpoint that runtime calls would reject.
+    final baseUrlError = _baseUrlRejection(baseUrl, provider, l10n);
+    if (baseUrlError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(baseUrlError), backgroundColor: errorColor),
       );
       return;
     }

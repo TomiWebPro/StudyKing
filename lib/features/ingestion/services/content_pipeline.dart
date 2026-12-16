@@ -24,6 +24,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 import 'package:studyking/features/questions/services/question_validator.dart';
 typedef ProcessingProgressCallback = void Function(ProcessingStatus status, String stageDescription);
@@ -1430,12 +1431,15 @@ class ContentPipeline {
     if (possibleTopics.isEmpty) return '';
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), content);
+      final prompt = l10n.classifyUserPrompt(
+        possibleTopics.join(', '),
+        untrustedContentBlock('content to classify', content),
+      );
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: classificationModelId,
-        systemPrompt: l10n.classifySystemPrompt,
+        systemPrompt: '${l10n.classifySystemPrompt} $untrustedContentDirective',
         feature: _feature,
         taskType: _feature,
       );
@@ -1465,12 +1469,14 @@ class ContentPipeline {
     try {
       final prompt = 'Extract a list of topic names from the following syllabus content. '
           'Return ONLY a JSON array of strings, one per topic. No explanation, no extra text.'
-          '\n\nContent:\n$content';
+          '\n\nContent:\n${untrustedContentBlock('syllabus content', content)}';
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: classificationModelId,
-        systemPrompt: 'You are a syllabus parser. Extract topic names as a JSON array of strings.',
+        systemPrompt:
+            'You are a syllabus parser. Extract topic names as a JSON array of strings. '
+            '$untrustedContentDirective',
         feature: _feature,
         taskType: _feature,
       );
@@ -1590,12 +1596,14 @@ class ContentPipeline {
   ) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.summarizeUserPrompt(content);
+      final prompt = l10n.summarizeUserPrompt(
+        untrustedContentBlock('content to summarize', content),
+      );
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: summarizationModelId,
-        systemPrompt: l10n.summarizeSystemPrompt,
+        systemPrompt: '${l10n.summarizeSystemPrompt} $untrustedContentDirective',
         feature: _feature,
         taskType: _feature,
       );
@@ -1628,12 +1636,14 @@ class ContentPipeline {
     final questionIds = <String>[];
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.generateQuestionUserPrompt(content);
+      final prompt = l10n.generateQuestionUserPrompt(
+        untrustedContentBlock('content to generate questions from', content),
+      );
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: generationModelId,
-        systemPrompt: l10n.generateQuestionSystemPrompt,
+        systemPrompt: '${l10n.generateQuestionSystemPrompt} $untrustedContentDirective',
         feature: _feature,
         taskType: _feature,
       );

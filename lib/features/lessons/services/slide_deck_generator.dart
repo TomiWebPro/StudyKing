@@ -4,6 +4,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -707,7 +708,8 @@ class SlideDeckGenerator {
   String _buildStructureAnalysisPrompt(String sourceContent, String topicTitle) {
     return 'Analyze the following source material and identify its chapter/section structure.\n\n'
         'Topic: $topicTitle\n\n'
-        'Source content (may be truncated):\n${_truncate(sourceContent, 8000)}\n\n'
+        'Source content (may be truncated):\n'
+        '${untrustedContentBlock('source content', _truncate(sourceContent, 8000))}\n\n'
         'Return a JSON object with a "chapters" array. Each chapter should have:\n'
         '- "title": the chapter/section title\n'
         '- "sections": an array of subsection titles within the chapter\n'
@@ -720,7 +722,7 @@ class SlideDeckGenerator {
 
   String _structureAnalysisSystemPrompt() {
     return 'You are a document structure analyzer. Identify chapter and section boundaries '
-        'in educational content. Return valid JSON only.';
+        'in educational content. Return valid JSON only. $untrustedContentDirective';
   }
 
   String _buildChapterSlidePrompt({
@@ -748,7 +750,8 @@ class SlideDeckGenerator {
         'Topic: $topicTitle\n'
         'Chapter: $chapterTitle$sectionInfo$partInfo\n'
         'Style: $style\n\n'
-        'Chapter content:\n$chapterContent\n\n'
+        'Chapter content:\n'
+        '${untrustedContentBlock('chapter content', chapterContent)}\n\n'
         'Create slides that progressively build understanding:\n'
         '1. Start with a title slide for the chapter\n'
         '2. Concept slides explaining key ideas\n'
@@ -768,7 +771,8 @@ class SlideDeckGenerator {
 
   String _chapterSlideSystemPrompt(String localeName) {
     return 'You are an educational content designer. Generate structured slide decks '
-        'for textbook chapters in $localeName. Return valid JSON only.';
+        'for textbook chapters in $localeName. Return valid JSON only. '
+        '$untrustedContentDirective';
   }
 
   String _truncate(String text, int maxLength) {

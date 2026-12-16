@@ -1524,6 +1524,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiBaseUrlDescription => 'The endpoint URL for the AI service';
 
   @override
+  String apiBaseUrlRejected(String scheme) {
+    return 'API Base URL uses \"$scheme\", which is not allowed. Use https, or http only for a local Ollama endpoint.';
+  }
+
+  @override
+  String get apiBaseUrlMalformed =>
+      'API Base URL is not a valid URL. Enter a full address such as https://api.example.com/v1.';
+
+  @override
   String get saveApiKeys => 'Save API Keys';
 
   @override

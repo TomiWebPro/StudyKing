@@ -1522,6 +1522,219 @@ void main() {
         expect(navigatorObserver.poppedRoutes, isNotEmpty);
       });
     });
+
+    group('Base URL validation (#2624)', () {
+      testWidgets('rejects plaintext http base URL and keeps stored value',
+          (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        fakeApiRepo._settings =
+            SettingsBox(apiBaseUrl: 'https://stored.url');
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test',
+          initialBaseUrl: 'https://old.url',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        await tester.enterText(
+          find.byType(TextField).at(1),
+          'http://192.168.1.5:8080',
+        );
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(ElevatedButton, 'Save API Keys'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('"http"'), findsOneWidget);
+        expect(find.byType(ApiConfigScreen), findsOneWidget,
+            reason: 'a rejected save must keep the screen open');
+        expect(scope.read(apiBaseUrlProvider), 'https://old.url');
+        expect(fakeApiRepo._settings.apiBaseUrl, 'https://stored.url');
+      });
+
+      testWidgets('rejects malformed base URL', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test',
+          initialBaseUrl: 'https://old.url',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        await tester.enterText(find.byType(TextField).at(1), 'not a url');
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(ElevatedButton, 'Save API Keys'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('not a valid URL'), findsOneWidget);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(scope.read(apiBaseUrlProvider), 'https://old.url');
+      });
+
+      testWidgets('rejects base URL with userinfo', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test',
+          initialBaseUrl: 'https://old.url',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        await tester.enterText(
+          find.byType(TextField).at(1),
+          'https://api.openai.com@evil.example',
+        );
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(ElevatedButton, 'Save API Keys'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('"https"'), findsOneWidget);
+        expect(scope.read(apiBaseUrlProvider), 'https://old.url');
+      });
+
+      testWidgets('saves a valid https base URL', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test',
+          initialBaseUrl: 'https://old.url',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        await tester.enterText(
+          find.byType(TextField).at(1),
+          'https://new.example/v1',
+        );
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(ElevatedButton, 'Save API Keys'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('API keys saved successfully'), findsOneWidget);
+        expect(scope.read(apiBaseUrlProvider), 'https://new.example/v1');
+      });
+
+      testWidgets('saves local Ollama plaintext http base URL', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: '',
+          initialProvider: LlmProvider.ollama,
+          initialBaseUrl: 'http://localhost:11434',
+          initialSelectedModel: 'llama3',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(ElevatedButton, 'Save API Keys'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('API keys saved successfully'), findsOneWidget);
+      });
+
+      testWidgets('rejects insecure backup base URL', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test',
+          initialBaseUrl: 'https://old.url',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+          listen: false,
+        );
+
+        await tester.enterText(
+          find.byType(TextField).at(3),
+          'http://insecure.example.com',
+        );
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(ElevatedButton, 'Save API Keys'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('"http"'), findsOneWidget);
+        expect(scope.read(backupBaseUrlProvider), isEmpty);
+      });
+
+      testWidgets('test connection rejects insecure base URL before sending',
+          (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test',
+          initialBaseUrl: 'https://old.url',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextField).at(1),
+          'http://insecure.example.com',
+        );
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+          tester,
+          find.widgetWithText(OutlinedButton, 'Test Connection'),
+        );
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('"http"'), findsOneWidget);
+        expect(find.textContaining('Connection failed'), findsNothing);
+      });
+    });
   });
 
   group('behavioral coverage', () {
