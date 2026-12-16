@@ -2,6 +2,47 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+/// Normalizes an import [importUri] written in [importingFile] (both in
+/// `lib/...` form, using forward slashes) to a lib-relative path.
+///
+/// `package:studyking/...` URIs map to `lib/...`; relative URIs (`./`, `../`)
+/// resolve against the importing file's directory. Returns null for
+/// `dart:` and foreign-package imports, which can never target `lib/`.
+/// (#2729: the guards previously matched only `package:studyking/` strings,
+/// so relative cross-boundary imports passed silently.)
+String? normalizeImportToLibPath(String importingFile, String importUri) {
+  final uri = importUri.replaceAll(r'\', '/');
+  if (uri.startsWith('package:studyking/')) {
+    return 'lib/${uri.substring('package:studyking/'.length)}';
+  }
+  if (uri.startsWith('package:') || uri.startsWith('dart:')) {
+    return null;
+  }
+  final importingSegments = importingFile.replaceAll(r'\', '/').split('/');
+  final resolved = <String>[];
+  for (final segment in <String>[
+    ...importingSegments.sublist(0, importingSegments.length - 1),
+    ...uri.split('/'),
+  ]) {
+    if (segment.isEmpty || segment == '.') continue;
+    if (segment == '..') {
+      if (resolved.isNotEmpty) resolved.removeLast();
+    } else {
+      resolved.add(segment);
+    }
+  }
+  return resolved.join('/');
+}
+
+/// Returns the feature name targeted by [importUri] from [importingFile]
+/// (e.g. `teaching` for a normalized `lib/features/teaching/...` path), or
+/// null when the import does not target a feature. (#2729)
+String? importedFeatureOf(String importingFile, String importUri) {
+  final target = normalizeImportToLibPath(importingFile, importUri);
+  if (target == null) return null;
+  return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
+}
+
 void main() {
   group('Architectural constraints', () {
     final projectRoot = Directory.current.path.replaceAll(r'\', '/');
@@ -97,6 +138,13 @@ void main() {
         'lib/features/planner/presentation/planner_screen.dart',
         'lib/features/dashboard/providers/dashboard_data_providers.dart',
         'lib/features/dashboard/providers/dashboard_providers.dart',
+        // Lessons screens/providers read teaching-owned tutor sessions and
+        // lesson recaps and the sessions-owned session repository to show
+        // session status and recaps per lesson (#2729: surfaced when the
+        // guard learned to resolve relative imports; explicitly accepted).
+        'lib/features/lessons/providers/lesson_providers.dart',
+        'lib/features/lessons/presentation/lesson_list_screen.dart',
+        'lib/features/lessons/presentation/lesson_detail_screen.dart',
       ];
 
       test('no feature imports from other features', () {
@@ -122,17 +170,19 @@ void main() {
           if (allowlist.any((a) => file.startsWith(a))) continue;
 
           final content = File('$projectRoot/$file').readAsStringSync();
-          final featureImports = RegExp(
-            r"""import ['"]package:studyking/features/(\w+)/""",
-          ).allMatches(content);
-
-          if (featureImports.isEmpty) continue;
+          // #2729: match every import URI, then normalize package: and
+          // relative (`./`, `../`) forms to a lib-relative path before
+          // comparing features — relative cross-feature imports must not
+          // slip past the guard.
+          final importUris = RegExp(
+            r"""import\s+['\"]([^'\"]+)['\"]""",
+          ).allMatches(content).map((m) => m.group(1)!);
 
           final currentFeature = file.split('/')[2]; // lib/features/{feature}/...
 
-          for (final match in featureImports) {
-            final importedFeature = match.group(1)!;
-            if (importedFeature != currentFeature) {
+          for (final uri in importUris) {
+            final importedFeature = importedFeatureOf(file, uri);
+            if (importedFeature != null && importedFeature != currentFeature) {
               violations.add('$file → $importedFeature');
             }
           }
@@ -178,6 +228,9 @@ void main() {
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
         'lib/core/data/repositories/engagement_nudge_repository.dart',
+        // LLM chat service prices usage via the settings-owned UsageRecord
+        // cost helper, same rationale as llm_usage_meter.dart above (#2729).
+        'lib/core/services/llm/llm_chat_service.dart',
       ];
 
       test('no core imports from feature modules', () {
@@ -203,18 +256,176 @@ void main() {
           if (allowlist.any((a) => file == a)) continue;
 
           final content = File('$projectRoot/$file').readAsStringSync();
-          final featureImports = RegExp(
-            r"""import ['"]package:studyking/features/""",
-          ).allMatches(content);
+          // #2729: same normalization as the feature→feature guard —
+          // relative core→feature imports are violations too.
+          final importUris = RegExp(
+            r"""import\s+['\"]([^'\"]+)['\"]""",
+          ).allMatches(content).map((m) => m.group(1)!);
 
-          if (featureImports.isNotEmpty) {
-            violations.add('$file (${featureImports.length} import(s))');
+          final featureImportCount = importUris
+              .where((uri) => importedFeatureOf(file, uri) != null)
+              .length;
+
+          if (featureImportCount > 0) {
+            violations.add('$file ($featureImportCount import(s))');
           }
         }
 
         if (violations.isNotEmpty) {
           fail('Core-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
+        }
+      });
+    });
+
+    group('Relative import normalization (#2729)', () {
+      test('relative cross-feature imports resolve to the target feature', () {
+        expect(
+          importedFeatureOf(
+            'lib/features/lessons/providers/lesson_providers.dart',
+            '../../../features/teaching/data/repositories/tutor_session_repository.dart',
+          ),
+          'teaching',
+        );
+        expect(
+          importedFeatureOf(
+            'lib/features/lessons/presentation/lesson_list_screen.dart',
+            '../../sessions/providers/session_providers.dart',
+          ),
+          'sessions',
+        );
+        expect(
+          importedFeatureOf(
+            'lib/features/lessons/presentation/lesson_detail_screen.dart',
+            '../../teaching/data/models/lesson_recap_model.dart',
+          ),
+          'teaching',
+        );
+      });
+
+      test('package and relative forms normalize equivalently', () {
+        const file = 'lib/features/lessons/providers/lesson_providers.dart';
+        expect(
+          normalizeImportToLibPath(
+            file,
+            'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart',
+          ),
+          normalizeImportToLibPath(
+            file,
+            '../../../features/teaching/data/repositories/tutor_session_repository.dart',
+          ),
+        );
+        expect(
+          importedFeatureOf(
+            file,
+            'package:studyking/features/teaching/providers/teaching_providers.dart',
+          ),
+          'teaching',
+        );
+      });
+
+      test('legitimate same-feature relative imports are not cross-feature', () {
+        expect(
+          importedFeatureOf(
+            'lib/features/lessons/presentation/lesson_list_screen.dart',
+            '../../lessons/providers/lesson_providers.dart',
+          ),
+          'lessons',
+        );
+        expect(
+          importedFeatureOf(
+            'lib/features/lessons/presentation/lesson_list_screen.dart',
+            'widgets/lesson_list_item.dart',
+          ),
+          'lessons',
+        );
+        expect(
+          importedFeatureOf(
+            'lib/features/lessons/providers/lesson_providers.dart',
+            '../services/lesson_agent_service.dart',
+          ),
+          'lessons',
+        );
+      });
+
+      test('relative core-to-feature imports resolve to the feature', () {
+        expect(
+          importedFeatureOf(
+            'lib/core/services/llm/llm_chat_service.dart',
+            '../../../features/settings/data/models/settings_model.dart',
+          ),
+          'settings',
+        );
+        expect(
+          importedFeatureOf(
+            'lib/core/services/log_service.dart',
+            'package:studyking/features/settings/data/models/settings_model.dart',
+          ),
+          'settings',
+        );
+      });
+
+      test('core-internal and external imports never target a feature', () {
+        expect(
+          importedFeatureOf('lib/core/services/llm/llm_chat_service.dart', '../../errors/result.dart'),
+          isNull,
+        );
+        expect(
+          importedFeatureOf('lib/core/services/llm/llm_chat_service.dart', '../conversation_memory.dart'),
+          isNull,
+        );
+        expect(
+          normalizeImportToLibPath('lib/core/services/x.dart', 'dart:async'),
+          isNull,
+        );
+        expect(
+          normalizeImportToLibPath('lib/features/lessons/x.dart', 'package:flutter/material.dart'),
+          isNull,
+        );
+      });
+
+      test('seeded relative cross-feature fixture fails detection', () {
+        // Regression fixture (#2729): a real file with a relative
+        // cross-feature import must be flagged by the same detection the
+        // feature→feature guard above runs; a same-feature relative import
+        // in the same file must not be.
+        final fixture = File('$libDir/features/lessons/providers/arch_guard_fixture_2729.dart');
+        try {
+          fixture.writeAsStringSync(
+            "import '../../teaching/providers/teaching_providers.dart';\n"
+            "import '../services/lesson_agent_service.dart';\n",
+          );
+          final content = fixture.readAsStringSync();
+          final importingFile =
+              'lib/features/lessons/providers/arch_guard_fixture_2729.dart';
+          final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
+              .allMatches(content)
+              .map((m) => importedFeatureOf(importingFile, m.group(1)!))
+              .where((f) => f != null && f != 'lessons')
+              .toList();
+          expect(flagged, ['teaching']);
+        } finally {
+          if (fixture.existsSync()) fixture.deleteSync();
+        }
+      });
+
+      test('seeded relative core-to-feature fixture fails detection', () {
+        final fixture = File('$libDir/core/services/arch_guard_fixture_2729.dart');
+        try {
+          fixture.writeAsStringSync(
+            "import '../../features/settings/data/models/settings_model.dart';\n"
+            "import '../errors/result.dart';\n",
+          );
+          final content = fixture.readAsStringSync();
+          final importingFile = 'lib/core/services/arch_guard_fixture_2729.dart';
+          final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
+              .allMatches(content)
+              .map((m) => importedFeatureOf(importingFile, m.group(1)!))
+              .where((f) => f != null)
+              .toList();
+          expect(flagged, ['settings']);
+        } finally {
+          if (fixture.existsSync()) fixture.deleteSync();
         }
       });
     });
