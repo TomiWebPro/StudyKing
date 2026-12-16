@@ -162,8 +162,17 @@ class LlmTaskManager {
     if (box == null || !box.isOpen) return;
     _tasks.clear();
     for (final entry in box.values) {
-      if (entry is Map) {
+      if (entry is! Map) continue;
+      // Decode each record independently: one malformed entry (older schema,
+      // partial write) must never abort the restore. Aborting here left
+      // `_tasks` partially filled, and the next save cleared the box and
+      // wrote only that partial list - permanently deleting every valid
+      // record after the corrupt one (#1929). Mirrors
+      // `IdleExecutor._loadFromBox`, which already guards per entry.
+      try {
         _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+      } catch (e) {
+        _logger.w('Failed to restore an LLM task from box; skipping it', e);
       }
     }
     if (_tasks.isNotEmpty) {

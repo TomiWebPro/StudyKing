@@ -2013,6 +2013,56 @@ void main() {
       executor.dispose();
       await executor.persistenceComplete;
     });
+
+    test(
+        'listener registered before init is notified of restored tasks '
+        '(#1928)', () async {
+      // A task persisted by a previous process.
+      final seeded = IdleTask(
+        id: 'idle_9_1000',
+        description: 'restored portal task',
+        createdAt: DateTime(2024, 1, 1),
+        requiresHeavy: true,
+        taskType: 'pdf_ingestion',
+        feature: 'pdf_ingestion',
+        jobId: 'portal_job',
+      );
+      await Hive.box(HiveBoxNames.idleTasks)
+          .put(seeded.id, seeded.toPersistJson());
+
+      final executor = IdleExecutor(
+        // Defer so no execution notification can mask the restore one.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      var notifications = 0;
+      // Registered BEFORE the box opens/restores, exactly like the prep
+      // portal does against the provider's fire-and-forget init().
+      executor.addListener(() => notifications++);
+
+      await executor.init();
+
+      expect(executor.queue.any((t) => t.id == seeded.id), isTrue);
+      expect(notifications, greaterThanOrEqualTo(1),
+          reason: 'restored tasks must reach listeners registered before init');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('init does not notify when nothing was restored (#1928)', () async {
+      final executor = IdleExecutor();
+      var notifications = 0;
+      executor.addListener(() => notifications++);
+
+      await executor.init();
+
+      expect(executor.queue, isEmpty);
+      expect(notifications, 0,
+          reason: 'an empty restore must not re-render portal listeners');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
   });
 
   group('IdleExecutor deferred-task visibility (portal bridge)', () {
@@ -2361,18 +2411,16 @@ void main() {
       await executor.enqueue('second task', () async {});
       await executor.enqueue('third task', () async {});
 
-      // Only the FIRST enqueued task reaches _tryExecuteNext per poll cycle
-      // (gates mark exactly one task as deferred and return). So only the
-      // head of the queue carries a deferredReason; others are still waiting.
+      // Every queued task is evaluated on each poll cycle now that the scan
+      // keeps going past deferred tasks (#2133), so all of them carry the
+      // deferral reason while their order stays oldest-first.
       final queued = executor.queuedTasks;
       expect(queued.length, 3, reason: 'all three tasks remain in the queue');
       expect(queued[0].createdAt.compareTo(queued[1].createdAt), lessThanOrEqualTo(0));
       expect(queued[1].createdAt.compareTo(queued[2].createdAt), lessThanOrEqualTo(0));
-      expect(queued[0].deferredReason, PrepDeferralReason.quietHours,
-          reason: 'the head task was picked up by _tryExecuteNext');
-      // Later tasks have not yet been polled — they will be deferred on the next timer tick.
-      expect(queued[1].deferredReason, isNull);
-      expect(queued[2].deferredReason, isNull);
+      expect(queued.map((t) => t.deferredReason),
+          everyElement(PrepDeferralReason.quietHours),
+          reason: 'every deferred task surfaces its reason');
 
       executor.dispose();
     });
@@ -2596,6 +2644,201 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor gate/reconstructor exception containment (#1931)', () {
+    test(
+        'a throwing reconstructor does not escape and leaves the executor '
+        'usable', () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      var ran = false;
+      await executor.enqueue('restored job', () async {
+        ran = true;
+      });
+      executor.queue.first.taskFn = null;
+      executor.addTaskReconstructor(
+        (_) => throw StateError('hive lookup failed'),
+      );
+
+      defer = false;
+      // Must complete normally instead of surfacing the reconstructor error
+      // as an unhandled async error from the fire-and-forget entry point.
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a throwing reconstructor must leave the task queued');
+      expect(executor.hasPendingTasks, isTrue);
+
+      // Still usable: a working reconstructor resumes the same task.
+      executor.addTaskReconstructor((_) => () async {
+            ran = true;
+            return Result.success(null);
+          });
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a throwing gate does not escape and leaves the task queued',
+        () async {
+      var gateThrows = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) {
+          if (gateThrows) throw StateError('clock unavailable');
+          return false;
+        },
+      );
+
+      var ran = false;
+      // enqueue fires _tryExecuteNext unawaited: before the fix the gate
+      // exception escaped as an unhandled async error.
+      await executor.enqueue('gated job', () async {
+        ran = true;
+      });
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isFalse,
+          reason: 'a throwing gate must leave the task queued');
+
+      gateThrows = false;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a throwing budget predicate does not escape and leaves the task queued',
+        () async {
+      final budget = MutableFakePrepBudgetService(meter: LlmUsageMeter())
+        ..throwOnCanSpend = true;
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'pdf prep over budget',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isFalse,
+          reason: 'a throwing budget predicate must leave the task queued');
+
+      budget.throwOnCanSpend = false;
+      budget.canSpendValue = true;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor queue scan / head-of-queue starvation (#2133)', () {
+    test(
+        'a permanently deferred head task does not block a runnable task '
+        'behind it', () async {
+      final executor = IdleExecutor(
+        isPrepEnabledForSubject: (subjectId) => subjectId != 'chemistry',
+      );
+
+      var blockedRan = false;
+      await executor.enqueuePrepTool(
+        'chemistry prep',
+        () async {
+          blockedRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+        subjectId: 'chemistry',
+      );
+      expect(blockedRan, isFalse);
+      expect(
+        executor.queue.single.deferredReason,
+        PrepDeferralReason.subjectDisabled,
+      );
+
+      var runnableRan = false;
+      await executor.enqueuePrepTool(
+        'math prep',
+        () async {
+          runnableRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+        subjectId: 'math',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(runnableRan, isTrue,
+          reason: 'a deferred head must not starve the runnable task behind it');
+      expect(
+        executor.queue
+            .firstWhere((t) => t.subjectId == 'chemistry')
+            .isCompleted,
+        isFalse,
+        reason: 'the deferred task stays queued with its reason',
+      );
+      expect(
+        executor.queue.firstWhere((t) => t.subjectId == 'math').isCompleted,
+        isTrue,
+      );
+
+      executor.dispose();
+    });
+
+    test('every deferred task still surfaces its deferral reason', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+
+      await executor.enqueuePrepTool(
+        'prep one',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await executor.enqueuePrepTool(
+        'prep two',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+
+      expect(executor.queuedTasks, hasLength(2));
+      expect(
+        executor.queuedTasks
+            .every((t) => t.deferredReason == PrepDeferralReason.quietHours),
+        isTrue,
+        reason: 'scanning must not drop the reason of tasks behind the head',
+      );
+
+      executor.dispose();
+    });
+  });
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
@@ -2651,6 +2894,11 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   bool canSpendValue;
   int remainingForValue;
 
+  /// When true, [canSpend] throws so tests can prove the IdleExecutor
+  /// contains gate exceptions instead of letting them escape as unhandled
+  /// async errors (#1931).
+  bool throwOnCanSpend = false;
+
   MutableFakePrepBudgetService({
     this.canSpendValue = true,
     this.remainingForValue = 0,
@@ -2658,7 +2906,10 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   });
 
   @override
-  bool canSpend(PrepCategory category, int tokens) => canSpendValue;
+  bool canSpend(PrepCategory category, int tokens) {
+    if (throwOnCanSpend) throw StateError('budget backend unavailable');
+    return canSpendValue;
+  }
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;

@@ -691,7 +691,11 @@ class BulkIngestionService extends ChangeNotifier {
     // made just before dispose are captured.
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
     _disposed = true;
-    _idleExecutor.dispose();
+    // The IdleExecutor is app-wide state owned by `idleExecutorProvider`
+    // (one per container lifetime, issue #574); this service only enqueues
+    // into it. Disposing it here killed every prep task for the rest of the
+    // session whenever this service was rebuilt (#1983), so ownership stays
+    // with the provider that created it.
     super.dispose();
   }
 }
