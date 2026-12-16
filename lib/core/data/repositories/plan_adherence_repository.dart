@@ -209,7 +209,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // let a day with three sessions weigh three times a day with one.
       final aggregator = AdherenceDayAggregator(clock: _clock);
       final days = aggregator.aggregate(
-        sessions: metrics.map(
+        sessions: metrics.where((m) => m.countsForAdherenceStats).map(
           (m) => AdherenceSession(
             date: m.date,
             score: m.adherenceScore,
@@ -244,7 +244,9 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      final metrics = metricsResult.data ?? [];
+      // Off-plan rows carry no adherence and must neither extend nor break
+      // the low-adherence chain: they are simply not part of it.
+      final metrics = (metricsResult.data ?? []).where((m) => m.countsForAdherenceStats).toList();
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 

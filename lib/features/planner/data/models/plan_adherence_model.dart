@@ -56,6 +56,30 @@ class PlanAdherenceModel extends HiveObject {
   /// falling back to both.
   Set<AdherenceDimension> get effectiveReportedDimensions =>
       reportedDimensions ?? AdherenceDimension.values.toSet();
+  /// True when the record was written for a day with no planned workload
+  /// (outside the plan's dates, or a rest day). Off-plan records are kept for
+  /// audit, but they carry no adherence: they must never contribute to
+  /// averages, streaks or the regeneration factor (#2629).
+  ///
+  /// Field 11: field 10 is [reportedDimensions] (#1938).
+  @HiveField(11)
+  final bool isOffPlan;
+
+  /// Whether this record represents real planned work and may be counted.
+  bool get countsTowardAdherence => !isOffPlan;
+
+  /// Whether this record may feed an adherence average or streak.
+  ///
+  /// [countsTowardAdherence] drops off-plan rows. The pre-#520 scorer also
+  /// rated a day with no planned work as perfectly adhered (1.0), and rows
+  /// written before [isOffPlan] existed cannot be flagged: that 0/0 row
+  /// scored 1.0 is the legacy artifact #2629 inflated averages and streaks
+  /// with. No current writer can produce it - 0/0 is flagged off-plan before
+  /// write - while a 0/0 row carrying a real (low) score stays an evaluated
+  /// day for streak semantics (#351/#1338).
+  bool get countsForAdherenceStats =>
+      countsTowardAdherence &&
+      !(plannedQuestions == 0 && plannedMinutes == 0 && adherenceScore >= 1.0);
 
   PlanAdherenceModel({
     required this.id,
@@ -69,7 +93,11 @@ class PlanAdherenceModel extends HiveObject {
     this.planId,
     this.metadata,
     this.reportedDimensions,
+    this.isOffPlan = false,
   });
+
+  /// Whether this record represents real planned work and may be counted.
+  bool get countsTowardAdherence => !isOffPlan;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -83,6 +111,7 @@ class PlanAdherenceModel extends HiveObject {
     'planId': planId,
     'metadata': metadata,
     'reportedDimensions': reportedDimensions?.map((d) => d.name).toList(),
+    'isOffPlan': isOffPlan,
   };
 
   factory PlanAdherenceModel.fromJson(Map<String, dynamic> json) => PlanAdherenceModel(
@@ -103,6 +132,7 @@ class PlanAdherenceModel extends HiveObject {
                 if (dimension.name == name.toString()) dimension,
           }
         : null,
+    isOffPlan: json['isOffPlan'] ?? false,
   );
 
   PlanAdherenceModel copyWith({
@@ -117,6 +147,7 @@ class PlanAdherenceModel extends HiveObject {
     String? planId,
     Map<String, dynamic>? metadata,
     Set<AdherenceDimension>? reportedDimensions,
+    bool? isOffPlan,
   }) {
     return PlanAdherenceModel(
       id: id ?? this.id,
@@ -130,6 +161,7 @@ class PlanAdherenceModel extends HiveObject {
       planId: planId ?? this.planId,
       metadata: metadata ?? this.metadata,
       reportedDimensions: reportedDimensions ?? this.reportedDimensions,
+      isOffPlan: isOffPlan ?? this.isOffPlan,
     );
   }
 }

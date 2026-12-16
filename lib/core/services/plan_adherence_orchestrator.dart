@@ -336,7 +336,10 @@ class PlanAdherenceOrchestrator {
       final records = recordsResult.data ?? [];
       if (records.isEmpty) return Result.success(0);
 
-      final inputs = MissedMinutesCalculator.collapse(records);
+      // Off-plan rows carry no adherence (#2629): excluded from the missed-minutes walk.
+      final inputs = MissedMinutesCalculator.collapse(
+        records.where((m) => m.countsTowardAdherence),
+      );
       final planTargetByDay = <DateTime, int>{
         for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
           day.date.dateOnly: day.targetMinutes,
@@ -589,7 +592,7 @@ class PlanAdherenceOrchestrator {
           metricsResult.error ?? 'Failed to read adherence records',
         );
       }
-      final metrics = metricsResult.data ?? [];
+      final metrics = (metricsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       if (metrics.isEmpty) {
         return Result.success({
           'totalDays': 0,
@@ -624,7 +627,7 @@ class PlanAdherenceOrchestrator {
           weeklyResult.error ?? 'Failed to read weekly adherence',
         );
       }
-      final weekly = weeklyResult.data ?? [];
+      final weekly = (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
       return Result.success({

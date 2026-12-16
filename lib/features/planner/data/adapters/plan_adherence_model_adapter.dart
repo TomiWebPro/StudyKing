@@ -35,12 +35,13 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
           },
         _ => null,
       },
+      isOffPlan: fields[11] as bool? ?? false,
     );
   }
 
   @override
   void write(BinaryWriter writer, PlanAdherenceModel obj) {
-    writer.writeByte(11);
+    writer.writeByte(12);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -63,5 +64,7 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
     writer.write(obj.metadata);
     writer.writeByte(10);
     writer.write(obj.reportedDimensions?.map((d) => d.name).toList());
+    writer.writeByte(11);
+    writer.write(obj.isOffPlan);
   }
 }

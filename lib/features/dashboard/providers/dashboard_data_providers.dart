@@ -24,7 +24,7 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 
@@ -190,7 +190,17 @@ final dashboardFocusStatsProvider =
   await ref.watch(dashboardInitProvider.future);
   try {
     final sessionRepo = ref.watch(sessionRepositoryProvider);
-    final todayResult = await sessionRepo.getByDate(studentId, DateTime.now());
+    // "Today" must come from the injected clock, and the query must be scoped
+    // to this student: the family key is the student identity, never ambient
+    // state, or a restored backup/fixed test id leaks focus time across cards.
+    final clock = ref.watch(clockProvider);
+    final todayResult = await sessionRepo.getByDate(studentId, clock.now());
+    if (todayResult.isFailure) {
+      _dashboardLogger.w(
+        'Failed to get focus sessions for $studentId: ${todayResult.error}',
+      );
+      return null;
+    }
     final todaySessions = todayResult.data ?? [];
     final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
     if (focusToday.isEmpty) return null;
@@ -281,7 +291,7 @@ final dashboardAdherenceDataProvider =
     // PlanAdherenceRepository.meanAdherenceByDay) instead of weighting a day
     // by how many sessions it happened to record.
     final weeklyDayScores =
-        PlanAdherenceRepository.meanAdherenceByDay(weeklyResult.data ?? []);
+        PlanAdherenceRepository.meanAdherenceByDay((weeklyResult.data ?? []).where((m) => m.countsTowardAdherence));
     final weeklyAdherence = weeklyDayScores.isEmpty
         ? 0.0
         : weeklyDayScores.values.fold<double>(0.0, (sum, s) => sum + s) /
@@ -439,6 +449,10 @@ final dashboardDueReviewsProvider =
 });
 
 final dashboardSourceCountProvider = FutureProvider.family<int, String>((ref, studentId) async {
+  // Pull-to-refresh invalidates dashboardInitProvider; awaiting it here makes
+  // the sources card recompute with the refresh instead of keeping the value
+  // it loaded first for the life of the kept-alive dashboard tab.
+  await ref.watch(dashboardInitProvider.future);
   try {
     final repo = ref.watch(sourceRepositoryProvider);
     final sourcesResult = await repo.getByStudent(studentId);
@@ -481,6 +495,9 @@ Future<bool> _hasQuestions(Ref ref) async {
 }
 
 final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgress, String>((ref, studentId) async {
+  // Same refresh contract as the sources card: the onboarding checklist must
+  // re-read after pull-to-refresh, not stay stale until an app restart.
+  await ref.watch(dashboardInitProvider.future);
   try {
     final subjectRepo = ref.watch(subjectRepositoryProvider);
     final subjectsResult = await subjectRepo.getAll();

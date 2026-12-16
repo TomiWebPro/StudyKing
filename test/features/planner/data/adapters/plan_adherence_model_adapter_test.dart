@@ -34,6 +34,7 @@ void main() {
           'tags': ['exam-prep'],
         },
         reportedDimensions: {AdherenceDimension.questions},
+        isOffPlan: true,
       );
 
       final writer = BinaryWriterImpl(registry);
@@ -54,6 +55,8 @@ void main() {
       expect((restored.metadata?['tags'] as List).first, 'exam-prep');
       expect(restored.reportedDimensions, {AdherenceDimension.questions});
       expect(restored.reportsMinutes, isFalse);
+      expect(restored.isOffPlan, isTrue);
+      expect(restored.countsTowardAdherence, isFalse);
     });
 
     test('write/read round-trips with null planId and metadata', () {

@@ -265,12 +265,14 @@ void main() {
       // Each calendar day's adherence is re-derived from its summed
       // actuals against the day's plan targets, then days are
       // averaged once each.
-      final dayScores = records.map((m) => calculateAdherenceScore(
-            plannedQuestions: m.plannedQuestions,
-            actualQuestions: m.actualQuestions,
-            plannedMinutes: m.plannedMinutes,
-            actualMinutes: m.actualMinutes,
-          ));
+      final dayScores = records
+          .map((m) => calculateAdherenceScore(
+                plannedQuestions: m.plannedQuestions,
+                actualQuestions: m.actualQuestions,
+                plannedMinutes: m.plannedMinutes,
+                actualMinutes: m.actualMinutes,
+              ))
+          .whereType<double>();
       final trueAvg = dayScores.reduce((a, b) => a + b) / dayScores.length;
       // The average covers the whole 14-day window: studied days are
       // diluted by the unstudied days instead of being averaged alone.
@@ -314,12 +316,13 @@ void main() {
       final buckets = result['weeklyAdherence'] as List<double>;
       expect(buckets.length, equals(2));
 
+      // These records all carry plan targets, so the score is applicable.
       double dayScore(PlanAdherenceModel m) => calculateAdherenceScore(
             plannedQuestions: m.plannedQuestions,
             actualQuestions: m.actualQuestions,
             plannedMinutes: m.plannedMinutes,
             actualMinutes: m.actualMinutes,
-          );
+          )!;
 
       final expectedFirst = double.parse(
         ((dayScore(records[0]) + dayScore(records[1])) / 2)

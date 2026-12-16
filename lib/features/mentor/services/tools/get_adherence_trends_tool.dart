@@ -140,7 +140,8 @@ class GetAdherenceTrendsTool extends AgentTool {
             'student they had no activity; retry or report the failure.',
       };
     }
-    final records = recordsResult.data ?? [];
+    // Off-plan records carry no adherence (#2629).
+    final records = (recordsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
 
     if (records.isEmpty) {
       return {
@@ -248,7 +249,7 @@ class GetAdherenceTrendsTool extends AgentTool {
       byDay.putIfAbsent(day, () => []).add(record);
     }
 
-    final days = byDay.entries.map((entry) {
+    final days = byDay.entries.expand((entry) {
       // The repository returns records newest-first, but the plan target is
       // NOT constant within a day (regeneration or a pace adjustment can
       // change it mid-day). Sort explicitly so the latest record always
@@ -271,23 +272,29 @@ class GetAdherenceTrendsTool extends AgentTool {
       final reportedDimensions = <AdherenceDimension>{
         for (final record in dayRecords) ...record.reportedDimensions,
       };
-      return _DayAdherence(
-        date: entry.key,
+      final adherence = calculateAdherenceScore(
         plannedQuestions: plannedQuestions,
         actualQuestions: actualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: actualMinutes,
-        adherence: calculateAdherenceScore(
+        questionsReported:
+            reportedDimensions.contains(AdherenceDimension.questions),
+        minutesReported:
+            reportedDimensions.contains(AdherenceDimension.minutes),
+      );
+      // No planned workload: no adherence to report (#2629). Excluded from
+      // the per-day summary and every aggregate derived from it.
+      if (adherence == null) return const <_DayAdherence>[];
+      return [
+        _DayAdherence(
+          date: entry.key,
           plannedQuestions: plannedQuestions,
           actualQuestions: actualQuestions,
           plannedMinutes: plannedMinutes,
           actualMinutes: actualMinutes,
-          questionsReported:
-              reportedDimensions.contains(AdherenceDimension.questions),
-          minutesReported:
-              reportedDimensions.contains(AdherenceDimension.minutes),
+          adherence: adherence,
         ),
-      );
+      ];
     }).toList();
 
     days.sort((a, b) => a.date.compareTo(b.date));

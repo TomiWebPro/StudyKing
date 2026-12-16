@@ -172,7 +172,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   // deciding completion, so a single good record cannot mask several bad
   // ones on the same day.
   final scoresByDay =
-      PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
+      PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords.where((m) => m.countsTowardAdherence));
   final completedDays = plan.dailyPlans.where((d) {
     // A rest day counts once it has arrived; a future rest day has not
     // been "completed" yet (#670).
