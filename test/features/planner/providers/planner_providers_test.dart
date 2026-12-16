@@ -247,6 +247,7 @@ class _FakePlanService extends PersonalLearningPlanService {
 class _FakeSessionRepo extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool _throwOnGetSessions = false;
+  bool returnFailureOnGetAll = false;
 
   void setThrowOnGetSessions() => _throwOnGetSessions = true;
   void addSession(Session s) => _sessions[s.id] = s;
@@ -265,6 +266,7 @@ class _FakeSessionRepo extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getAll() async {
+    if (returnFailureOnGetAll) return Result.failure('get all failure');
     if (_throwOnGetSessions) throw Exception('get sessions error');
     return Result.success(_sessions.values.toList());
   }
@@ -1623,6 +1625,28 @@ void main() {
         );
         expect(success, false);
         expect(notifier.currentState.error, 'Time conflict with existing scheduled lesson');
+      });
+
+      test('blocks booking when the conflict check fails to read sessions '
+          '(#2033/#2048)', () async {
+        final failingRepo = _FakeSessionRepo()..returnFailureOnGetAll = true;
+        final failingService = _createService(sessionRepo: failingRepo);
+        final failingNotifier = PlannerNotifier(failingService);
+
+        final success = await failingNotifier.scheduleLessonWithConflictCheck(
+          topicId: 'topic-1',
+          topicTitle: 'Kinematics',
+          subjectId: 'sub_physics',
+          scheduledTime: DateTime.now().add(const Duration(days: 1)),
+          l10n: l10n,
+        );
+
+        expect(success, false);
+        expect(failingNotifier.currentState.error,
+            'Failed to schedule lesson');
+        failingRepo.returnFailureOnGetAll = false;
+        expect((await failingRepo.getAll()).data, isEmpty,
+            reason: 'a failed conflict read must never book as no-conflict');
       });
 
       test('sets error when service throws', () async {

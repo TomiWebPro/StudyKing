@@ -169,14 +169,20 @@ class PlannerService {
   /// starting that calendar day (booked lessons). Completed/ended sessions
   /// are excluded: their actual minutes count separately and must not be
   /// double-counted against the cap.
-  Future<int> _plannedMinutesOn(DateTime day, {String? excludeSessionId}) async {
+  ///
+  /// A failed session read is a failure, never 0 minutes: reporting an
+  /// unreadable day as empty would let the daily-cap gate book on top of
+  /// an unknown schedule (#2048).
+  Future<Result<int>> _plannedMinutesOn(DateTime day,
+      {String? excludeSessionId}) async {
     final result = await sessionRepo.getAll();
     if (result.isFailure) {
       _logger.w(
-        'Failed to load sessions while checking planned minutes for ${day.dateOnly}',
+        'Failed to load sessions while checking planned minutes for '
+        '${day.dateOnly} (read failure, not an empty day)',
         result.error,
       );
-      return 0;
+      return Result.failure(result.error);
     }
     final target = day.dateOnly;
     var total = 0;
@@ -186,7 +192,7 @@ class PlannerService {
       if (s.startTime.dateOnly != target) continue;
       total += s.plannedDurationMinutes ?? 0;
     }
-    return total;
+    return Result.success(total);
   }
 
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -702,7 +708,20 @@ class PlannerService {
       // already-planned minutes past the student's configured cap.
       final capMinutes = _resolveDailyCapMinutes();
       if (capMinutes > 0) {
-        final alreadyPlanned = await _plannedMinutesOn(scheduledTime);
+        final plannedResult = await _plannedMinutesOn(scheduledTime);
+        if (plannedResult.isFailure) {
+          _logger.w(
+            'scheduleLesson refused: could not read planned minutes for '
+            '${scheduledTime.dateOnly}',
+            plannedResult.error,
+          );
+          return Result.failure(
+            'Failed to load sessions while checking planned minutes; '
+            'booking refused: '
+            '${plannedResult.error ?? 'session read failed'}',
+          );
+        }
+        final alreadyPlanned = plannedResult.data ?? 0;
         if (alreadyPlanned + durationMinutes > capMinutes) {
           _logger.w(
             'scheduleLesson blocked by daily cap: ${alreadyPlanned}min already '
@@ -729,7 +748,11 @@ class PlannerService {
       );
       final result = await sessionRepo.save(session.id, session);
       if (!result.isSuccess) {
-        return Result.success(false);
+        _logger.w(
+          'Failed to save scheduled session ${session.id}',
+          result.error,
+        );
+        return Result.failure(result.error ?? 'Failed to save session');
       }
       savedSessionId = session.id;
       var lessonStateSaved = true;
@@ -1001,10 +1024,23 @@ class PlannerService {
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
       if (capMinutes > 0) {
-        final alreadyPlanned = await _plannedMinutesOn(
+        final plannedResult = await _plannedMinutesOn(
           newStartTime,
           excludeSessionId: sessionId,
         );
+        if (plannedResult.isFailure) {
+          _logger.w(
+            'rescheduleLesson refused: could not read planned minutes for '
+            '${newStartTime.dateOnly}',
+            plannedResult.error,
+          );
+          return Result.failure(
+            'Failed to load sessions while checking planned minutes; '
+            'reschedule refused: '
+            '${plannedResult.error ?? 'session read failed'}',
+          );
+        }
+        final alreadyPlanned = plannedResult.data ?? 0;
         if (alreadyPlanned + durationMinutes > capMinutes) {
           _logger.w(
             'rescheduleLesson blocked by daily cap: ${alreadyPlanned}min '
@@ -1139,6 +1175,15 @@ class PlannerService {
       }
       final action = actionResult.data;
       if (action == null) return Result.success(false);
+      if (action.studentId != studentId) {
+        _logger.w(
+          'Pending action $actionId belongs to another student; '
+          'refusing to execute it for $studentId',
+        );
+        return Result.failure(
+          'Pending action $actionId does not belong to the current student',
+        );
+      }
       if (action.status != 'pending') {
         _logger.w(
             'Pending action $actionId is ${action.status}, not pending; refusing to execute again');
@@ -1203,6 +1248,24 @@ class PlannerService {
   Future<Result<bool>> dismissPendingAction(String actionId) async {
     try {
       await pendingActionRepo.init();
+      final actionResult = await pendingActionRepo.get(actionId);
+      if (actionResult.isFailure) {
+        _logger.w(
+          'Failed to load pending action $actionId before dismissing it',
+          actionResult.error,
+        );
+        return Result.failure(actionResult.error);
+      }
+      final action = actionResult.data;
+      if (action != null && action.studentId != studentId) {
+        _logger.w(
+          'Pending action $actionId belongs to another student; '
+          'refusing to dismiss it for $studentId',
+        );
+        return Result.failure(
+          'Pending action $actionId does not belong to the current student',
+        );
+      }
       final rejectedResult = await pendingActionRepo.markRejected(actionId);
       if (rejectedResult.isFailure) {
         _logger.w(
@@ -1226,7 +1289,14 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to load sessions while checking scheduling conflicts; '
+          'refusing to report the slot as free',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       for (final session in sessions) {

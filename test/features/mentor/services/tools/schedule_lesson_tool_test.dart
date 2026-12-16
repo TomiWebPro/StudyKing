@@ -187,6 +187,40 @@ void main() {
       },
     );
 
+    test(
+      'surfaces the planner failure reason (daily cap) to the model (#2025)',
+      () async {
+        const capReason =
+            'Booking 120 minutes would exceed the daily study cap of '
+            '180 minutes (90 minutes already planned that day)';
+        planner.scheduleFailure = capReason;
+        final tool = ScheduleLessonTool(
+          plannerService: planner,
+          localeName: 'en',
+        );
+        final scheduledTime = DateTime.now();
+
+        final proposal = await tool.execute(
+          request(scheduledTime: scheduledTime, durationMinutes: 120),
+        );
+        final token = proposal['confirmationToken'] as String;
+
+        final result = await tool.execute(
+          request(
+            scheduledTime: scheduledTime,
+            durationMinutes: 120,
+            confirmationToken: token,
+          ),
+        );
+
+        expect(result['success'], isFalse);
+        expect(result['message'], contains(capReason),
+            reason: 'the model must see why booking was refused so it can '
+                'propose a shorter lesson or another day');
+        expect(planner.scheduleLessonCallCount, 1);
+      },
+    );
+
     test('parses a stringified durationMinutes without throwing', () async {
       planner.scheduleResult = true;
       final tool = ScheduleLessonTool(

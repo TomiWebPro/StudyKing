@@ -384,6 +384,53 @@ void main() {
           'pending');
     });
 
+    test('acceptPendingAction rejects another student\'s action and '
+        'mutates nothing (#2044)', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-other-student',
+        studentId: 'other-student',
+        actionType: 'schedule',
+        status: 'pending',
+        topicTitle: 'Other Student Topic',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'subject-1',
+          'scheduledTime':
+              DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+          'durationMinutes': 30,
+        },
+      ));
+
+      final result = await service.acceptPendingAction('action-other-student');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('does not belong'));
+      expect((await pendingActionRepo.get('action-other-student')).data?.status,
+          'pending',
+          reason: 'a cross-student accept must not claim or execute the action');
+      expect((await sessionRepo.getAll()).data, isEmpty,
+          reason: 'a cross-student accept must not book a session');
+    });
+
+    test('dismissPendingAction rejects another student\'s action and '
+        'mutates nothing (#2044)', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-other-dismiss',
+        studentId: 'other-student',
+        actionType: 'schedule',
+        status: 'pending',
+      ));
+
+      final result = await service.dismissPendingAction('action-other-dismiss');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('does not belong'));
+      expect((await pendingActionRepo.get('action-other-dismiss')).data?.status,
+          'pending',
+          reason: 'a cross-student dismiss must not reject the other '
+              'student\'s action');
+    });
+
     test('dismissPendingAction returns failure when markRejected fails',
         () async {
       pendingActionRepo.addAction(PendingActionModel(

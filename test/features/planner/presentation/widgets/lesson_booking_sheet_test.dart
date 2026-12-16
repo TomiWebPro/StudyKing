@@ -412,6 +412,68 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
+    testWidgets(
+        'failed conflict check blocks booking instead of booking as '
+        'no-conflict (#2033/#2048)',
+        (tester) async {
+      bool onScheduleCalled = false;
+      final failingService = _FakeConflictPlannerService(
+        conflictResult: false,
+        conflictShouldFail: true,
+      );
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        home: Scaffold(
+          body: Center(
+            child: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => MediaQuery(
+                    data: const MediaQueryData(size: Size(400, 800)),
+                    child: LessonBookingSheet(
+                      topicId: 'topic-1',
+                      topicTitle: 'Algebra Basics',
+                      subjectId: 'subj-1',
+                      plannerService: failingService,
+                      onSchedule: (time, duration) async {
+                        onScheduleCalled = true;
+                      },
+                    ),
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Trigger the conflict check; it fails to read the sessions.
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget,
+          reason: 'a failed conflict check must surface an error, not '
+              'silently look like a free slot');
+
+      await tester.tap(find.text('Schedule Lesson').last);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(onScheduleCalled, isFalse,
+          reason: 'booking must be blocked when the conflict check failed');
+      expect(find.byType(SnackBar), findsOneWidget);
+    });
+
     testWidgets('no conflict warning when plannerService is null',
         (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
@@ -818,9 +880,12 @@ Future<void> _fakeSchedule(DateTime time, int duration) async {}
 
 class _FakeConflictPlannerService extends PlannerService {
   final bool conflictResult;
+  final bool conflictShouldFail;
 
-  _FakeConflictPlannerService({this.conflictResult = false})
-      : super(fixedStudentId: 'test');
+  _FakeConflictPlannerService({
+    this.conflictResult = false,
+    this.conflictShouldFail = false,
+  }) : super(fixedStudentId: 'test');
 
   @override
   Future<Result<bool>> hasSchedulingConflict({
@@ -828,6 +893,7 @@ class _FakeConflictPlannerService extends PlannerService {
     required int durationMinutes,
     String? excludeSessionId,
   }) async {
+    if (conflictShouldFail) return Result.failure('get all failure');
     return Result.success(conflictResult);
   }
 }
