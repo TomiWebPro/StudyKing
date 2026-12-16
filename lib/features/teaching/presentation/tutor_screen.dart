@@ -165,6 +165,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (_manager != null) {
         await _tutorService.cancelActiveSession();
         _timer?.cancel();
+        _cancelClosingGraceTimer();
         if (!mounted) return;
         setState(() {
           _manager = null;
@@ -182,7 +183,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
-      final manager = await _tutorService.startLesson(
+      final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,
         topicId: widget.topicId,
@@ -193,6 +194,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       );
 
       if (!mounted) return;
+      if (startResult.isFailure) {
+        _logger.w('Failed to start tutor lesson: ${startResult.error}');
+        setState(() {
+          _initError = true;
+        });
+        return;
+      }
+      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
@@ -730,8 +739,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _startClosingGraceTimer() {
-    _closingTimer?.cancel();
+    // Idempotent: the periodic timer calls this every minute once the
+    // duration has elapsed, so re-arming here would cancel the pending
+    // grace timer each tick and it could never fire.
+    if (_closingTimer != null) return;
     _closingTimer = Timer(const Duration(minutes: 3), () {
+      _closingTimer = null;
       if (!mounted || _manager == null) return;
       _logger.i('Closing grace period expired, auto-ending lesson');
       unawaited(
