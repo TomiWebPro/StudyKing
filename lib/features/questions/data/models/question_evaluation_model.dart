@@ -63,17 +63,61 @@ class QuestionEvaluation extends HiveObject {
     'version': version,
   };
 
-  factory QuestionEvaluation.fromJson(Map<String, dynamic> json) => QuestionEvaluation(
-    questionId: json['questionId'],
-    correctAnswer: json['correctAnswer'],
-    acceptableAnswers: List<String>.from(json['acceptableAnswers'] ?? []),
-    evaluationType: EvaluationType.values[json['evaluationType'] ?? 0],
-    explanation: json['explanation'],
-    steps: (json['steps'] as List?)?.map((s) => EvaluationStep.fromJson(s)).toList(),
-    maxPoints: json['maxPoints']?.toDouble(),
-    metadata: json['metadata'] != null ? Map<String, dynamic>.from(json['metadata']) : null,
-    version: json['version'] ?? 1,
-  );
+  /// Lenient restore parsing, mirroring `Question.fromJson`: every field is
+  /// type- and range-checked with a safe fallback so one malformed record in
+  /// a backup (out-of-range/string enum index, null ids, mistyped numbers)
+  /// degrades to defaults instead of throwing and aborting the whole restore.
+  factory QuestionEvaluation.fromJson(Map<String, dynamic> json) {
+    final rawType = json['evaluationType'];
+    final evaluationType = rawType is int &&
+            rawType >= 0 &&
+            rawType < EvaluationType.values.length
+        ? EvaluationType.values[rawType]
+        : EvaluationType.exactMatch;
+
+    final rawSteps = json['steps'];
+    final steps = rawSteps is List
+        ? [
+            for (final s in rawSteps)
+              if (s is Map)
+                EvaluationStep.fromJson({
+                  for (final e in s.entries) e.key.toString(): e.value,
+                }),
+          ]
+        : null;
+
+    final rawMetadata = json['metadata'];
+    final metadata = rawMetadata is Map
+        ? {
+            for (final e in rawMetadata.entries) e.key.toString(): e.value,
+          }
+        : null;
+
+    final rawVersion = json['version'];
+
+    return QuestionEvaluation(
+      questionId: json['questionId'] is String ? json['questionId'] as String : '',
+      correctAnswer:
+          json['correctAnswer'] is String ? json['correctAnswer'] as String : '',
+      acceptableAnswers: _stringList(json['acceptableAnswers']),
+      evaluationType: evaluationType,
+      explanation:
+          json['explanation'] is String ? json['explanation'] as String : null,
+      steps: steps,
+      maxPoints:
+          json['maxPoints'] is num ? (json['maxPoints'] as num).toDouble() : null,
+      metadata: metadata,
+      version: rawVersion is num ? rawVersion.toInt() : 1,
+    );
+  }
+
+  static List<String> _stringList(dynamic raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final e in raw)
+        if (e is String) e,
+    ];
+  }
 
   factory QuestionEvaluation.fromLegacy({
     required String questionId,
@@ -201,11 +245,15 @@ class EvaluationStep {
     'partialCredit': partialCredit,
   };
 
+  /// Lenient restore parsing (see `QuestionEvaluation.fromJson`): mistyped
+  /// fields fall back to defaults instead of throwing during backup restore.
   factory EvaluationStep.fromJson(Map<String, dynamic> json) => EvaluationStep(
-    stepNumber: json['stepNumber'],
-    requiredAnswer: json['requiredAnswer'],
-    points: (json['points'] ?? 1.0).toDouble(),
-    description: json['description'],
-    partialCredit: json['partialCredit']?.toDouble(),
+    stepNumber: json['stepNumber'] is String ? json['stepNumber'] as String : '',
+    requiredAnswer:
+        json['requiredAnswer'] is String ? json['requiredAnswer'] as String : '',
+    points: json['points'] is num ? (json['points'] as num).toDouble() : 1.0,
+    description: json['description'] is String ? json['description'] as String : null,
+    partialCredit:
+        json['partialCredit'] is num ? (json['partialCredit'] as num).toDouble() : null,
   );
 }

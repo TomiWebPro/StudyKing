@@ -134,6 +134,71 @@ void main() {
         final eval = QuestionEvaluation.fromJson(json);
         expect(eval.metadata, isNull);
       });
+
+      test('out-of-range evaluationType falls back to exactMatch (#2769)', () {
+        final eval = QuestionEvaluation.fromJson({
+          'questionId': 'q',
+          'correctAnswer': 'a',
+          'evaluationType': 999,
+        });
+        expect(eval.questionId, 'q');
+        expect(eval.correctAnswer, 'a');
+        expect(eval.evaluationType, EvaluationType.exactMatch);
+      });
+
+      test('malformed fields fall back instead of throwing (#2769)', () {
+        final eval = QuestionEvaluation.fromJson({
+          'questionId': null,
+          'correctAnswer': 42,
+          'acceptableAnswers': 'not-a-list',
+          'evaluationType': 'fuzzy',
+          'explanation': 7,
+          'steps': 'not-a-list',
+          'maxPoints': 'five',
+          'metadata': 'not-a-map',
+          'version': 'two',
+        });
+        expect(eval.questionId, '');
+        expect(eval.correctAnswer, '');
+        expect(eval.acceptableAnswers, isEmpty);
+        expect(eval.evaluationType, EvaluationType.exactMatch);
+        expect(eval.explanation, isNull);
+        expect(eval.steps, isNull);
+        expect(eval.maxPoints, isNull);
+        expect(eval.metadata, isNull);
+        expect(eval.version, 1);
+      });
+
+      test('negative evaluationType falls back and bad steps are skipped (#2769)',
+          () {
+        final eval = QuestionEvaluation.fromJson({
+          'questionId': questionId,
+          'correctAnswer': correctAnswer,
+          'evaluationType': -1,
+          'acceptableAnswers': ['alt', 3, null],
+          'steps': [
+            {'stepNumber': '1', 'requiredAnswer': 'Step1', 'points': 1.0},
+            'not-a-map',
+            42,
+          ],
+        });
+        expect(eval.evaluationType, EvaluationType.exactMatch);
+        expect(eval.acceptableAnswers, ['alt']);
+        expect(eval.steps, hasLength(1));
+        expect(eval.steps!.first.requiredAnswer, 'Step1');
+      });
+
+      test('malformed record does not abort decoding sibling records (#2769)',
+          () {
+        final records = [
+          {'questionId': 'bad', 'correctAnswer': 'a', 'evaluationType': 999},
+          {'questionId': 'good', 'correctAnswer': 'b'},
+        ];
+        final decoded = records.map(QuestionEvaluation.fromJson).toList();
+        expect(decoded, hasLength(2));
+        expect(decoded[0].evaluationType, EvaluationType.exactMatch);
+        expect(decoded[1].questionId, 'good');
+      });
     });
 
     group('serialization roundtrip', () {
@@ -575,6 +640,21 @@ void main() {
         };
         final step = EvaluationStep.fromJson(json);
         expect(step.partialCredit, 1.0);
+      });
+
+      test('malformed fields fall back instead of throwing (#2769)', () {
+        final step = EvaluationStep.fromJson({
+          'stepNumber': 1,
+          'requiredAnswer': null,
+          'points': 'many',
+          'description': 9,
+          'partialCredit': 'half',
+        });
+        expect(step.stepNumber, '');
+        expect(step.requiredAnswer, '');
+        expect(step.points, 1.0);
+        expect(step.description, isNull);
+        expect(step.partialCredit, isNull);
       });
     });
   });
