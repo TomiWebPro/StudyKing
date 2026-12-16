@@ -136,6 +136,28 @@ class _ClosedBoxQuestionRepository extends QuestionRepository {
       );
 }
 
+/// Repository whose reads fail like a closed or corrupt Hive box:
+/// `Result.failure` with null data, the shape #2466 confused with notFound.
+class _FailingReadQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<Question?>> get(String key) async {
+    return Result.failure('questions box read failed');
+  }
+
+  @override
+  Box<Question> get box => _FakeBox<Question>();
+
+  @override
+  bool get isOpen => true;
+}
+
+class _FailingReadAttemptRepository extends AttemptRepository {
+  @override
+  Future<Result<StudentAttempt?>> get(String key) async {
+    return Result.failure('attempts box read failed');
+  }
+}
+
 class FakeAttemptRepository extends AttemptRepository {
   final _FakeBox<StudentAttempt> _box = _FakeBox<StudentAttempt>();
 
@@ -237,6 +259,20 @@ void main() {
       final result = await service.updateNextReviewDate('missing', 0.9);
       expect(result.isFailure, isTrue);
       expect(result.error, contains('notFound'));
+    });
+
+    test('propagates a storage read failure instead of reporting notFound',
+        () async {
+      final failingService = SpacedRepetitionService(
+        questionRepo: _FailingReadQuestionRepository(),
+        attemptRepo: attemptRepo,
+      );
+
+      final result = await failingService.updateNextReviewDate('q1', 0.9);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'questions box read failed');
+      expect(result.error, isNot(contains('notFound')));
     });
   });
 
@@ -482,6 +518,21 @@ void main() {
     test('returns a failure when no attempt exists', () async {
       final result = await service.getQuestionDueTimes('q1');
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('notFound'));
+    });
+
+    test('propagates a storage read failure instead of reporting notFound',
+        () async {
+      final failingService = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: _FailingReadAttemptRepository(),
+      );
+
+      final result = await failingService.getQuestionDueTimes('q1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'attempts box read failed');
+      expect(result.error, isNot(contains('notFound')));
     });
   });
 

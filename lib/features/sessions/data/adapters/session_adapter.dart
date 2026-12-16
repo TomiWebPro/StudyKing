@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/hive_type_ids.dart';
 
@@ -17,7 +18,12 @@ class SessionAdapter extends TypeAdapter<Session> {
       studentId: fields[1] as String,
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
-      type: SessionType.values[fields[4] as int],
+      type: AdapterDecodeUtils.enumAt(
+        SessionType.values,
+        fields[4] as int?,
+        fallback: SessionType.practice,
+        context: 'Session.type',
+      ),
       startTime: DateTime.fromMillisecondsSinceEpoch(fields[5] as int),
       endTime: fields[6] != null
           ? DateTime.fromMillisecondsSinceEpoch(fields[6] as int)
@@ -45,18 +51,14 @@ class SessionAdapter extends TypeAdapter<Session> {
           : null,
       lessonReady: fields[18] as bool? ?? true,
       tutorSessionId: fields[19] as String?,
-      status: _readStatus(fields[20] as int?),
+      status: AdapterDecodeUtils.enumAt(
+        SessionStatus.values,
+        fields[20] as int?,
+        fallback: SessionStatus.planned,
+        context: 'Session.status',
+      ),
       reminderScheduled: fields[21] as bool? ?? false,
     );
-  }
-
-  SessionStatus _readStatus(int? index) {
-    if (index == null ||
-        index < 0 ||
-        index >= SessionStatus.values.length) {
-      return SessionStatus.planned;
-    }
-    return SessionStatus.values[index];
   }
 
   TutorMetadata _readTutorMetadata(Map fields) {

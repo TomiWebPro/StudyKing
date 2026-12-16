@@ -99,6 +99,14 @@ class SpacedRepetitionService {
       String questionId, double masteryLevel) async {
     try {
       final questionResult = await _questionRepo.get(questionId);
+      // A Hive read failure also yields null data: keep it distinguishable
+      // from a genuinely missing question instead of reporting notFound.
+      if (questionResult.isFailure) {
+        _logger.w(
+            'Failed to read question $questionId from storage',
+            questionResult.error);
+        return Result.failure(questionResult.error);
+      }
       final question = questionResult.data;
       if (question == null) {
         return Result.failure(SpacedRepetitionErrorCode.notFound.name);
@@ -160,6 +168,14 @@ class SpacedRepetitionService {
       String questionId) async {
     try {
       final attemptResult = await _attemptRepo.get(questionId);
+      // Same distinction as updateNextReviewDate: a storage failure must not
+      // be reported as a missing attempt.
+      if (attemptResult.isFailure) {
+        _logger.w(
+            'Failed to read attempt for $questionId from storage',
+            attemptResult.error);
+        return Result.failure(attemptResult.error);
+      }
       final attempt = attemptResult.data;
       if (attempt == null) {
         return Result.failure(SpacedRepetitionErrorCode.notFound.name);

@@ -281,5 +281,33 @@ void main() {
         }
       });
     });
+
+    group('Adapter enum decode guards (#2578)', () {
+      test('no raw Enum.values[index] in Hive adapters', () {
+        final rawEnumIndex = RegExp(r'\.values\[');
+        final offenders = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final normalized = entity.path.replaceAll(r'\', '/');
+          if (!normalized.contains('/adapters/')) continue;
+          final lines = entity.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (rawEnumIndex.hasMatch(lines[i])) {
+              offenders.add(
+                '${normalized.replaceAll('$projectRoot/', '')}:${i + 1}: '
+                '${lines[i].trim()}',
+              );
+            }
+          }
+        }
+        expect(
+          offenders,
+          isEmpty,
+          reason: 'Raw enum indexing throws a RangeError out of the whole box '
+              'read; use AdapterDecodeUtils.enumAt with a documented '
+              'fallback. Offenders:\n${offenders.join('\n')}',
+        );
+      });
+    });
   });
 }

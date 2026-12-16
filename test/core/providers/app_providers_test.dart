@@ -44,12 +44,6 @@ void main() {
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
     });
 
-    test('fontSizeProvider defaults to 16', () {
-      final container = ProviderContainer();
-      addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(16.0));
-    });
-
     test('apiKeyProvider defaults to empty', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
@@ -87,11 +81,11 @@ void main() {
     test('override wiring does not affect other providers', () {
       final container = ProviderContainer(
         overrides: [
-          fontSizeProvider.overrideWith((ref) => 20.0),
+          localeProvider.overrideWith((ref) => const Locale('es')),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(20.0));
+      expect(container.read(localeProvider), equals(const Locale('es')));
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
     });
 
