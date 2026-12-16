@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -541,7 +542,7 @@ void main() {
       expect(agentCalled, isFalse);
     });
 
-    test('reports failure when the lesson-ready save fails', () async {
+    test('reports booked when the lesson-ready save fails (#1861)', () async {
       final lesson = Lesson(
         id: 'lesson-1',
         subjectId: 'sub_physics',
@@ -567,13 +568,17 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      // The primary session save already landed, so the failed secondary
+      // lesson-state write must not report the booking as failed (#1861):
+      // a false here would restore the pending action and a retry would
+      // book a second session.
+      expect(result.data, isTrue);
       final saved = (await sessionRepo2.getAll()).data!;
       expect(saved, hasLength(1));
       expect(saved.first.lessonIds, isEmpty);
     });
 
-    test('reports failure when the no-lesson state save fails', () async {
+    test('reports booked when the no-lesson state save fails (#1861)', () async {
       sessionRepo2.failSaveFromCall = 2;
       svcWithAgent = createPlannerService(
         repository: masteryRepo,
@@ -592,10 +597,11 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.data, isTrue);
+      expect((await sessionRepo2.getAll()).data, hasLength(1));
     });
 
-    test('reports failure when the catch-path save fails after generation throws', () async {
+    test('reports booked when the catch-path save fails after generation throws (#1861)', () async {
       sessionRepo2.failSaveFromCall = 2;
       svcWithAgent = createPlannerService(
         repository: masteryRepo,
@@ -616,7 +622,60 @@ void main() {
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
-      expect(result.data, isFalse);
+      expect(result.data, isTrue);
+      expect((await sessionRepo2.getAll()).data, hasLength(1));
+    });
+
+    test('accepting a pending schedule action whose secondary save fails '
+        'completes it once and never books a duplicate (#1861)', () async {
+      final lesson = Lesson(
+        id: 'lesson-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics Lesson',
+        topicId: 'topic-1',
+        createdAt: DateTime.now(),
+      );
+      sessionRepo2.failSaveFromCall = 2;
+      svcWithAgent = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo2,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        adherenceRepo: fakeAdherenceRepo,
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+      );
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-partial',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+        topicTitle: 'Kinematics',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'sub_physics',
+          'scheduledTime':
+              DateTime.now().add(const Duration(days: 1)).toIso8601String(),
+          'durationMinutes': 30,
+        },
+      ));
+
+      final accepted = await svcWithAgent.acceptPendingAction('action-partial');
+
+      expect(accepted.data, isTrue);
+      expect((await pendingActionRepo.get('action-partial')).data?.status,
+          'completed',
+          reason: 'a partially-failed booking must not restore the '
+              'pending action for replay');
+      expect((await sessionRepo2.getAll()).data, hasLength(1));
+
+      final retried = await svcWithAgent.acceptPendingAction('action-partial');
+      expect(retried.data, isFalse);
+      expect((await sessionRepo2.getAll()).data, hasLength(1),
+          reason: 'a retry after the partial failure must not create a '
+              'second session');
     });
   });
 

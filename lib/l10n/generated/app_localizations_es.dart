@@ -4232,6 +4232,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
 
   @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lección programada: $topicTitle';
   }
@@ -6830,6 +6835,15 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pipelineErrorUnreadableFile =>
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
+
+  @override
+  String get pipelineErrorDuplicate =>
+      'Este contenido ya se había subido. No se volvió a subir.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'Este contenido ya se había subido como "$title". No se volvió a subir.';
+  }
 
   @override
   String get pipelineStageExtracting => 'Extrayendo texto del contenido...';

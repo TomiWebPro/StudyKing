@@ -555,6 +555,116 @@ void main() {
     });
   });
 
+  // #945: filter sheets must scroll on a short (640 dp) screen instead of
+  // overflowing as unscrollable Columns capped at 9/16 of the height.
+  group('ContentLibraryScreen filter sheets (#945)', () {
+    Future<void> pumpAt640Height(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(400, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    testWidgets('type filter sheet scrolls without overflow at 640dp and '
+        'last type is tappable', (tester) async {
+      await pumpAt640Height(tester);
+
+      await tester.ensureVisible(find.text('All types').first);
+      await tester.tap(find.text('All types').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListView),
+      );
+      expect(sheetList, findsOneWidget);
+
+      // The 10th type (Document) starts below the fold (ListView's cache
+      // extent may already build it off-screen, so assert geometry, not
+      // presence); scrolling the sheet must bring it into reach.
+      final documentBefore =
+          find.widgetWithText(CheckboxListTile, 'Document');
+      expect(documentBefore, findsOneWidget);
+      expect(
+        tester.getCenter(documentBefore).dy,
+        greaterThan(tester.getCenter(find.byType(BottomSheet)).dy),
+      );
+      await tester.drag(sheetList, const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final lastType = find.widgetWithText(CheckboxListTile, 'Document');
+      expect(lastType, findsOneWidget);
+      await tester.ensureVisible(lastType);
+      await tester.tap(lastType);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('subject filter sheet scrolls without overflow at 640dp',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final manySubjects = [
+        for (var i = 1; i <= 30; i++)
+          Subject(id: 'sub$i', name: 'Subject $i', color: 'blue', topicIds: []),
+      ];
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(manySubjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.ensureVisible(find.text('All subjects').first);
+      await tester.tap(find.text('All subjects').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListView),
+      );
+      expect(sheetList, findsOneWidget);
+      expect(find.text('Subject 30'), findsNothing);
+
+      await tester.drag(sheetList, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Subject 30'), findsOneWidget);
+    });
+
+    testWidgets('status filter sheet opens without overflow at 640dp',
+        (tester) async {
+      await pumpAt640Height(tester);
+
+      await tester.ensureVisible(find.text('All statuses').first);
+      await tester.tap(find.text('All statuses').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(ListView),
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(CheckboxListTile, 'Failed'), findsOneWidget);
+    });
+  });
+
   group('ContentLibraryScreen - locale switch', () {
     testWidgets('error message follows locale switch', (tester) async {
       final sourceRepo = _FakeSourceRepo([]);

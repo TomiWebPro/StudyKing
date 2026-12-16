@@ -238,6 +238,60 @@ class _FailingPipeline extends _FakeContentPipeline {
   }
 }
 
+/// Pipeline fake that fails both entry points with a configurable raw
+/// error, so tests can assert the screen maps it to a friendly message
+/// (#944) instead of rendering the raw text.
+class _ErrorPipeline extends _FakeContentPipeline {
+  final String errorToReturn;
+
+  _ErrorPipeline(this.errorToReturn);
+
+  @override
+  Future<Result<Source>> processUpload({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+  }) async {
+    processUploadCalled = true;
+    return Result.failure(errorToReturn);
+  }
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) async {
+    processUploadCalled = true;
+    return Result.failure(errorToReturn);
+  }
+}
+
 class _DelayedPipeline extends _FakeContentPipeline {
   final Completer<void> completer = Completer<void>();
 
@@ -491,6 +545,102 @@ void main() {
         ]);
       });
     }
+
+    testWidgets(
+        'failed subject read shows an error, preserves preselection, '
+        'and offers retry (#1847)', (tester) async {
+      final repo = _Subjects();
+      await tester.pumpWidget(_buildWidget(
+        subjects: repo,
+        preselectedSubjectId: 's1',
+      ));
+      await tester.pump();
+
+      repo.response.complete(Result.failure('Hive read failed'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      // Inline error + retry, not a silent empty picker.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // Preselection preserved (not reset to None).
+      final dropdown =
+          tester.widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first);
+      expect(dropdown.value, 's1');
+    });
+  });
+
+  group('UploadScreen - snackbar action after leaving (#1695)', () {
+    testWidgets(
+        'tapping the success action after leaving the screen does not '
+        'throw and navigates', (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final subjects = _Subjects()
+        ..response.complete(Result.success(<Subject>[]));
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectRepositoryProvider.overrideWithValue(subjects),
+          whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+          ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          routes: {
+            '/content-library': (_) => const Scaffold(
+                  body: Center(child: Text('LibraryDestination')),
+                ),
+          },
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => UploadScreen(
+                      pipeline: pipeline,
+                      fixedModelId: 'test-model',
+                      fixedStudentId: 'test-student',
+                    ),
+                  ),
+                ),
+                child: const Text('open-upload'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open-upload'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.enterText(find.byType(TextField).first, 'Title');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).last, 'Content');
+      await tester.pump();
+      final uploadButton =
+          find.widgetWithText(FilledButton, 'Upload & Analyze');
+      await tester.ensureVisible(uploadButton);
+      await tester.pump();
+      await tester.tap(uploadButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Content Library'), findsOneWidget);
+
+      // Leave the upload screen while the snackbar is still showing.
+      Navigator.of(tester.element(find.byType(UploadScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(UploadScreen), findsNothing);
+
+      // The delayed action must not use the defunct State context.
+      await tester.tap(find.text('Content Library'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('LibraryDestination'), findsOneWidget);
+    });
   });
 
   group('UploadScreen', () {
@@ -693,6 +843,63 @@ void main() {
 
         expect(find.textContaining('Upload failed'), findsOneWidget);
         expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      });
+
+      // #944: a duplicate-upload failure must show the friendly localized
+      // message naming the existing title, never the raw
+      // `DUPLICATE:<id>:<title>` code.
+      testWidgets('duplicate upload shows friendly message, not raw code',
+          (tester) async {
+        await tester.pumpWidget(_buildWidget(
+            pipeline: _ErrorPipeline('DUPLICATE:src_1734:Chapter 5')));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining(
+              'already uploaded as "Chapter 5"'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('DUPLICATE'), findsNothing);
+        expect(find.textContaining('src_1734'), findsNothing);
+      });
+
+      // #944: the plain-upload branch maps raw pipeline errors through
+      // `userFriendlyError` too (timeout here), not just duplicates.
+      testWidgets('plain upload failure shows friendly timeout message',
+          (tester) async {
+        await tester.pumpWidget(_buildWidget(
+            pipeline: _ErrorPipeline('TimeoutException: request timed out')));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Title');
+        await tester.enterText(find.byType(TextField).last, 'Content');
+        await tester.pump();
+
+        // Turn off the generate toggles so submission takes the plain
+        // processUpload branch.
+        await tester.ensureVisible(
+            find.text('Generate questions from this content'));
+        await tester.tap(find.text('Generate questions from this content'));
+        await tester.ensureVisible(
+            find.text('Generate flashcards from content'));
+        await tester.tap(find.text('Generate flashcards from content'));
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('The AI service timed out'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('TimeoutException'), findsNothing);
       });
 
       testWidgets('shows uploading state with spinner', (tester) async {

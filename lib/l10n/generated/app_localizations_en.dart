@@ -4187,6 +4187,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'I was unable to schedule the lesson. Please try again or check your planner.';
 
   @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lesson scheduled: $topicTitle';
   }
@@ -6757,6 +6762,15 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorUnreadableFile =>
       'Could not read this file. Make sure it\'s a valid PDF or document.';
+
+  @override
+  String get pipelineErrorDuplicate =>
+      'This content was already uploaded. It was not uploaded again.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'This content was already uploaded as "$title". It was not uploaded again.';
+  }
 
   @override
   String get pipelineStageExtracting => 'Extracting text from content...';
