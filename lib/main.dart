@@ -82,6 +82,34 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
+/// Whether [provider] needs a user-supplied API key.
+///
+/// Ollama runs locally and is explicitly allowed an empty key (see
+/// `LlmService`), so it is the keyless provider; every other provider is
+/// cloud-hosted and needs a key. Mirrors the rule already applied in
+/// `_buildLlmConfigFromSettings` and the API-config screen.
+bool providerRequiresApiKey(LlmProvider provider) =>
+    provider != LlmProvider.ollama;
+
+/// Whether the "API key needed" banner should show (#2668).
+///
+/// The banner only makes sense when the active provider actually needs a
+/// key: a keyless local (Ollama) user must never be asked for a key they
+/// do not need, while a cloud user without a key still gets the banner.
+/// The permanent-dismiss and one-week snooze rules are unchanged.
+bool shouldShowApiKeyBanner({
+  required LlmProvider provider,
+  required bool hasApiKey,
+  required bool permanentlyDismissed,
+  required int? dismissedTimeMs,
+  required int nowMs,
+}) {
+  if (!providerRequiresApiKey(provider)) return false;
+  if (hasApiKey || permanentlyDismissed) return false;
+  if (dismissedTimeMs == null) return true;
+  return nowMs - dismissedTimeMs > Timeouts.week.inMilliseconds;
+}
+
 Future<void> _runAutoBackupCheck() async {
   try {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
@@ -277,62 +305,70 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
           ? _buildLlmConfigFromSettings(settings)
           : null;
       // Both the proactive MentorService and the EngagementScheduler must
-      // address the persisted student; falling back to the scheduler's
-      // `'default'` id silently attributes every nudge to a student that
-      // never exists.
-      final schedulerStudentId =
-          studentIdService.getStudentId().data ??
-          EngagementSchedulerConfig.fallbackStudentId;
-      MentorService? mentorService;
-      if (config != null) {
-        final provider = config.provider;
-        final modelId = config.model.isNotEmpty
-            ? config.model
-            : defaultModelForProvider(provider);
-        final llmService = LlmService(config: config)
-          ..setStudentId(schedulerStudentId);
-        mentorService = MentorService(
-          database: mainDb,
-          llmService: llmService,
-          masteryService: masteryService,
-          progressTracker: StudyProgressTracker(
+      // address the persisted student. On a failed/empty id read (or the
+      // legacy fabricated `'default'` id) skip their creation entirely and
+      // log at `.w`: falling back to `'default'` silently attributes every
+      // nudge to a student that never exists (#2669).
+      final studentIdResult = studentIdService.getStudentId();
+      final schedulerStudentId = studentIdResult.data ?? '';
+      if (!isUsableSchedulerStudentId(schedulerStudentId)) {
+        _mainLogger.w(
+          'Skipping EngagementScheduler/MentorService creation: no usable '
+          'persisted student id (error: ${studentIdResult.error ?? 'empty id'}); '
+          'refusing to mint a fallback student id',
+        );
+      } else {
+        MentorService? mentorService;
+        if (config != null) {
+          final provider = config.provider;
+          final modelId = config.model.isNotEmpty
+              ? config.model
+              : defaultModelForProvider(provider);
+          final llmService = LlmService(config: config)
+            ..setStudentId(schedulerStudentId);
+          mentorService = MentorService(
+            database: mainDb,
+            llmService: llmService,
+            masteryService: masteryService,
+            progressTracker: StudyProgressTracker(
+              attemptRepo: mainDb.attemptRepository,
+              masteryService: masteryService,
+              sessionRepo: mainDb.sessionRepository,
+              questionRepo: mainDb.questionRepository,
+              l10n: defaultL10n,
+            ),
+            modelId: modelId,
+            studentId: schedulerStudentId,
+            plannerService: PlannerService(l10n: defaultL10n),
+            nudgeRepo: EngagementNudgeRepository(),
+            sessionRepository: mainDb.sessionRepository,
+            localeName: 'en',
+          );
+        }
+
+        final schedulerRef = EngagementScheduler(
+          tracker: StudyProgressTracker(
             attemptRepo: mainDb.attemptRepository,
             masteryService: masteryService,
             sessionRepo: mainDb.sessionRepository,
             questionRepo: mainDb.questionRepository,
             l10n: defaultL10n,
           ),
-          modelId: modelId,
-          studentId: schedulerStudentId,
-          plannerService: PlannerService(l10n: defaultL10n),
-          nudgeRepo: EngagementNudgeRepository(),
-          sessionRepository: mainDb.sessionRepository,
-          localeName: 'en',
-        );
-      }
-
-      final schedulerRef = EngagementScheduler(
-        tracker: StudyProgressTracker(
-          attemptRepo: mainDb.attemptRepository,
           masteryService: masteryService,
-          sessionRepo: mainDb.sessionRepository,
-          questionRepo: mainDb.questionRepository,
+          nudgeRepository: EngagementNudgeRepository(),
+          adherenceRepository: PlanAdherenceRepository(),
+          planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
+          sessionRepository: mainDb.sessionRepository,
+          plannerService: PlannerService(l10n: defaultL10n),
+          mentorService: mentorService,
+          config: EngagementSchedulerConfig(studentId: schedulerStudentId),
           l10n: defaultL10n,
-        ),
-        masteryService: masteryService,
-        nudgeRepository: EngagementNudgeRepository(),
-        adherenceRepository: PlanAdherenceRepository(),
-        planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
-        sessionRepository: mainDb.sessionRepository,
-        plannerService: PlannerService(l10n: defaultL10n),
-        mentorService: mentorService,
-        config: EngagementSchedulerConfig(studentId: schedulerStudentId),
-        l10n: defaultL10n,
-      );
-      await schedulerRef.init();
-      _engagementScheduler = schedulerRef;
-      if (settings != null) {
-        schedulerRef.updateSettings(settings);
+        );
+        await schedulerRef.init();
+        _engagementScheduler = schedulerRef;
+        if (settings != null) {
+          schedulerRef.updateSettings(settings);
+        }
       }
     } catch (e) {
       _mainLogger.w('Failed to init EngagementScheduler: $e');
@@ -687,12 +723,18 @@ class _MainScreenState extends ConsumerState<MainScreen> {
             settingsBox.get(_bannerPermanentlyDismissedKey, defaultValue: false)
                 as bool;
         final dismissedTime = settingsBox.get(_bannerDismissedTimeKey) as int?;
-        final shouldShow =
-            apiKey.isEmpty &&
-            !permanentlyDismissed &&
-            (dismissedTime == null ||
-                DateTime.now().millisecondsSinceEpoch - dismissedTime >
-                    Timeouts.week.inMilliseconds);
+        // Keyless local providers (Ollama) never need a key, so the banner
+        // must not ask their users for one (#2668). The active provider is
+        // synced from persisted settings into llmProviderProvider by
+        // StudyKingApp before this post-frame callback runs.
+        final provider = ref.read(llmProviderProvider);
+        final shouldShow = shouldShowApiKeyBanner(
+          provider: provider,
+          hasApiKey: apiKey.isNotEmpty,
+          permanentlyDismissed: permanentlyDismissed,
+          dismissedTimeMs: dismissedTime,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
         if (shouldShow) {
           setState(() => _showApiKeyBanner = true);
         }
@@ -915,8 +957,18 @@ class StudyKingShell extends StatelessWidget {
     return Semantics(
       explicitChildNodes: true,
       child: Scaffold(
-        body: Column(
-          children: [
+        // With the banner visible it is the first child of the body, so it
+        // must consume the top inset itself; SafeArea also removes that
+        // inset from the subtree, so the tab AppBars below do not add the
+        // status-bar height a second time (#2667). Without a banner the
+        // inset is left for each tab's AppBar, as before.
+        body: SafeArea(
+          top: banner != null,
+          bottom: false,
+          left: false,
+          right: false,
+          child: Column(
+            children: [
             if (banner != null) banner!,
             Expanded(
               child: isWideScreen
@@ -967,9 +1019,10 @@ class StudyKingShell extends StatelessWidget {
                         ),
                       ],
                     )
-                  : bodyContent,
-            ),
-          ],
+                    : bodyContent,
+              ),
+            ],
+          ),
         ),
         bottomNavigationBar: isWideScreen
             ? null
