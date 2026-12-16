@@ -107,8 +107,21 @@ void main() {
         }
       });
 
-      test('non-int masteryLevel restores as novice', () {
-        for (final raw in <Object?>['expert', 2.5, true, null]) {
+      test('masteryLevel name decodes to the exact level', () {
+        for (final level in MasteryLevel.values) {
+          final json = baseJson()..['masteryLevel'] = level.name;
+          expect(
+            MasteryState.fromJson(json).masteryLevel,
+            level,
+            reason: 'name=${level.name}',
+          );
+        }
+        final padded = baseJson()..['masteryLevel'] = '  Expert ';
+        expect(MasteryState.fromJson(padded).masteryLevel, MasteryLevel.expert);
+      });
+
+      test('unsupported masteryLevel types restore as novice', () {
+        for (final raw in <Object?>[2.5, true, 'not-a-level']) {
           final json = baseJson()..['masteryLevel'] = raw;
           expect(
             MasteryState.fromJson(json).masteryLevel,
@@ -116,6 +129,11 @@ void main() {
             reason: 'raw=$raw',
           );
         }
+        final nullLevel = baseJson()..['masteryLevel'] = null;
+        expect(
+          MasteryState.fromJson(nullLevel).masteryLevel,
+          MasteryLevel.novice,
+        );
         final missing = baseJson()..remove('masteryLevel');
         expect(
           MasteryState.fromJson(missing).masteryLevel,

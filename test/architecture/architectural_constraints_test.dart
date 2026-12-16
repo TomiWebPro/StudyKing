@@ -281,5 +281,57 @@ void main() {
         }
       });
     });
+
+    group('Adapter enum decode convention', () {
+      // Adapters that still index enum `.values[...]` directly instead of
+      // going through decodeEnumValue (lib/core/utils/enum_decode.dart).
+      // Every entry is tracked by an open issue; drop the entry when that
+      // issue lands. New offenders are not allowed.
+      final allowlist = <String, String>{
+        'lib/features/teaching/data/adapters/tutor_session_adapter.dart': '#2578',
+        'lib/features/teaching/data/adapters/conversation_message_adapter.dart': '#2578',
+        'lib/features/sessions/data/adapters/session_adapter.dart': '#2578',
+        'lib/features/questions/data/adapters/question_evaluation_adapter.dart': '#2578',
+        'lib/features/questions/data/adapters/question_adapter.dart': '#2578',
+        'lib/features/practice/data/adapters/mastery_improvement_adapter.dart': '#2578',
+        'lib/features/ingestion/data/adapters/source_adapter.dart': '#2578',
+        'lib/features/lessons/data/adapters/lesson_block_adapter.dart': '#2037, #2825',
+      };
+
+      test('adapters never index enum values directly', () {
+        final adapterFiles = <String>[];
+        void collectAdapters(Directory dir) {
+          for (final entity in dir.listSync()) {
+            if (entity is Directory) {
+              if (entity.path.split('/').last == 'adapters') {
+                for (final file in entity.listSync()) {
+                  if (file is File && file.path.endsWith('.dart')) {
+                    adapterFiles.add(
+                      file.path.replaceAll(r'\', '/').substring(projectRoot.length + 1),
+                    );
+                  }
+                }
+              }
+              collectAdapters(entity);
+            }
+          }
+        }
+        collectAdapters(Directory(libDir));
+
+        final violations = <String>[];
+        for (final file in adapterFiles) {
+          final content = File('$projectRoot/$file').readAsStringSync();
+          final directIndexes = RegExp(r'\.values\[').allMatches(content).length;
+          if (directIndexes == 0) continue;
+          if (allowlist.containsKey(file)) continue;
+          violations.add('$file: $directIndexes direct enum index(es) - use decodeEnumValue');
+        }
+
+        if (violations.isNotEmpty) {
+          fail('Adapter enum decode violations (${violations.length}):\n'
+               '${violations.join('\n')}');
+        }
+      });
+    });
   });
 }

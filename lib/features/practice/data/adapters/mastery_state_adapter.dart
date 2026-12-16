@@ -1,7 +1,11 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/utils/enum_decode.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class MasteryStateAdapter extends TypeAdapter<MasteryState> {
+  static final Logger _logger = Logger('MasteryStateAdapter');
+
   @override
   final int typeId = 16;
 
@@ -27,7 +31,13 @@ class MasteryStateAdapter extends TypeAdapter<MasteryState> {
       bestStreak: fields[12] as int? ?? 0,
       recentConfidence: (fields[13] as List?)?.cast<int>() ?? [],
       recentAccuracy: (fields[14] as List?)?.map((e) => (e as num).toDouble()).toList() ?? [],
-      masteryLevel: MasteryLevel.values[fields[15] as int? ?? 0],
+      masteryLevel: decodeEnumValue(
+        MasteryLevel.values,
+        fields[15],
+        fallback: MasteryLevel.novice,
+        context: 'MasteryStateAdapter.masteryLevel',
+        logger: _logger,
+      ),
       readinessScore: fields[16] as double? ?? 0.0,
       reviewUrgency: fields[17] as double? ?? 0.0,
       weakSubtopics: (fields[18] as List?)?.cast<String>() ?? [],

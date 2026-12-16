@@ -187,6 +187,47 @@ void main() {
       expect(result.options, ['Alpha', 'Beta', 'Gamma']);
     });
 
+    test('fromJson throws FormatException eagerly for non-string options', () {
+      expect(
+        () => EvaluationResult.fromJson({
+          'score': 0.9,
+          'options': ['Alpha', 42, 'Gamma'],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => EvaluationResult.fromJson({
+          'score': 0.9,
+          'options': [null],
+        }),
+        throwsFormatException,
+      );
+    });
+
+    test('fromJson throws FormatException for malformed conceptBreakdown', () {
+      expect(
+        () => EvaluationResult.fromJson({
+          'score': 0.9,
+          'conceptBreakdown': 'not a map',
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => EvaluationResult.fromJson({
+          'score': 0.9,
+          'conceptBreakdown': {1: 0.5},
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => EvaluationResult.fromJson({
+          'score': 0.9,
+          'conceptBreakdown': {'Algebra': 'high'},
+        }),
+        throwsFormatException,
+      );
+    });
+
     test('fromJson parses exerciseType from type key', () {
       final result = EvaluationResult.fromJson({
         'score': 0.7,

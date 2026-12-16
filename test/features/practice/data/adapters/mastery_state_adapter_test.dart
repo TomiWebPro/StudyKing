@@ -5,6 +5,7 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('MasteryStateAdapter', () {
@@ -60,8 +61,14 @@ void main() {
       expect(restored.totalAttempts, 20);
       expect(restored.correctAttempts, 17);
       expect(restored.averageTimeMs, 45000.0);
-      expect(restored.lastAttempt.millisecondsSinceEpoch, now.millisecondsSinceEpoch);
-      expect(restored.lastUpdated.millisecondsSinceEpoch, now.millisecondsSinceEpoch);
+      expect(
+        restored.lastAttempt.millisecondsSinceEpoch,
+        now.millisecondsSinceEpoch,
+      );
+      expect(
+        restored.lastUpdated.millisecondsSinceEpoch,
+        now.millisecondsSinceEpoch,
+      );
       expect(restored.currentStreak, 5);
       expect(restored.bestStreak, 8);
       expect(restored.recentConfidence, [3, 4, 5]);
@@ -79,7 +86,12 @@ void main() {
         ..registerAdapter(MasteryStateAdapter());
       final adapter = MasteryStateAdapter();
       final now = DateTime.now();
-      final source = MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now);
+      final source = MasteryState(
+        studentId: 's1',
+        topicId: 't1',
+        lastAttempt: now,
+        lastUpdated: now,
+      );
 
       final writer = BinaryWriterImpl(registry);
       adapter.write(writer, source);
@@ -204,6 +216,44 @@ void main() {
       expect(restored.readinessScore, 1.0);
       expect(restored.reviewUrgency, 1.0);
       expect(restored.weakSubtopics, ['a', 'b', 'c']);
+    });
+
+    group('corrupt masteryLevel field', () {
+      MasteryState readWithLevel(Object? rawLevel) {
+        final now = DateTime.utc(2026, 1, 1);
+        final cache = <int, dynamic>{};
+        final writer = TestBinaryWriter(cache);
+        writer.writeByte(5);
+        writer.writeByte(0);
+        writer.write('s1');
+        writer.writeByte(1);
+        writer.write('t1');
+        writer.writeByte(9);
+        writer.write(now);
+        writer.writeByte(10);
+        writer.write(now);
+        writer.writeByte(15);
+        writer.write(rawLevel);
+        return MasteryStateAdapter().read(TestBinaryReader(cache));
+      }
+
+      test('out-of-range index falls back to novice instead of throwing', () {
+        expect(readWithLevel(999).masteryLevel, MasteryLevel.novice);
+        expect(readWithLevel(-1).masteryLevel, MasteryLevel.novice);
+      });
+
+      test('enum name decodes the same way as the JSON path', () {
+        expect(readWithLevel('expert').masteryLevel, MasteryLevel.expert);
+      });
+
+      test('unsupported type falls back to novice instead of throwing', () {
+        expect(readWithLevel(2.5).masteryLevel, MasteryLevel.novice);
+        expect(readWithLevel(true).masteryLevel, MasteryLevel.novice);
+      });
+
+      test('valid index still decodes exactly', () {
+        expect(readWithLevel(3).masteryLevel, MasteryLevel.proficient);
+      });
     });
   });
 }

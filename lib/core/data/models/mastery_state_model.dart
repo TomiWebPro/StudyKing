@@ -1,4 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/enum_decode.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 enum MasteryLevel {
   novice,
@@ -10,6 +12,8 @@ enum MasteryLevel {
 
 @HiveType(typeId: 16)
 class MasteryState extends HiveObject {
+  static final Logger _logger = Logger('MasteryState');
+
   @HiveField(0)
   final String studentId;
 
@@ -134,12 +138,6 @@ class MasteryState extends HiveObject {
   };
 
   factory MasteryState.fromJson(Map<String, dynamic> json) {
-    final rawLevel = json['masteryLevel'];
-    final masteryLevel = rawLevel is int &&
-            rawLevel >= 0 &&
-            rawLevel < MasteryLevel.values.length
-        ? MasteryLevel.values[rawLevel]
-        : MasteryLevel.novice;
     return MasteryState(
       studentId: json['studentId'],
       topicId: json['topicId'],
@@ -156,7 +154,15 @@ class MasteryState extends HiveObject {
       bestStreak: json['bestStreak'] ?? 0,
       recentConfidence: List<int>.from(json['recentConfidence'] ?? []),
       recentAccuracy: (json['recentAccuracy'] as List?)?.map((e) => (e as num).toDouble()).toList() ?? [],
-      masteryLevel: masteryLevel,
+      // One shared decoder with the Hive adapter: bounds-checked index,
+      // accepted enum name, logged fallback - never a silent reset.
+      masteryLevel: decodeEnumValue(
+        MasteryLevel.values,
+        json['masteryLevel'],
+        fallback: MasteryLevel.novice,
+        context: 'MasteryState.fromJson.masteryLevel',
+        logger: _logger,
+      ),
       readinessScore: (json['readinessScore'] ?? 0.0).toDouble(),
       reviewUrgency: (json['reviewUrgency'] ?? 0.0).toDouble(),
       weakSubtopics: List<String>.from(json['weakSubtopics'] ?? []),

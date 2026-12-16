@@ -31,7 +31,41 @@ class EvaluationResult {
     final optionsRaw = json['options'];
     List<String>? parsedOptions;
     if (optionsRaw is List) {
-      parsedOptions = optionsRaw.cast<String>();
+      // Validate eagerly: a lazy cast would throw TypeError only when the
+      // list is first iterated, outside the caller's FormatException handler.
+      parsedOptions = <String>[];
+      for (final option in optionsRaw) {
+        if (option is! String) {
+          throw FormatException(
+            'EvaluationResult options must be strings',
+            json,
+          );
+        }
+        parsedOptions.add(option);
+      }
+    }
+
+    final conceptBreakdownRaw = json['conceptBreakdown'];
+    Map<String, double>? parsedConceptBreakdown;
+    if (conceptBreakdownRaw != null) {
+      if (conceptBreakdownRaw is! Map) {
+        throw FormatException(
+          'EvaluationResult conceptBreakdown must be a map',
+          json,
+        );
+      }
+      parsedConceptBreakdown = <String, double>{};
+      for (final entry in conceptBreakdownRaw.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is! String || value is! num) {
+          throw FormatException(
+            'EvaluationResult conceptBreakdown entries must be String -> num',
+            json,
+          );
+        }
+        parsedConceptBreakdown[key] = value.toDouble();
+      }
     }
 
     // A missing or non-numeric score is a parse failure, not a genuine
@@ -47,13 +81,7 @@ class EvaluationResult {
       score: scoreRaw.toDouble(),
       explanation: json['explanation'] as String? ?? '',
       partialCredit: (json['partialCredit'] as num?)?.toDouble(),
-      conceptBreakdown: json['conceptBreakdown'] != null
-          ? Map<String, double>.from(
-              (json['conceptBreakdown'] as Map).map(
-                (k, v) => MapEntry(k as String, (v as num).toDouble()),
-              ),
-            )
-          : null,
+      conceptBreakdown: parsedConceptBreakdown,
       correctAnswer: json['correctAnswer'] as String?,
       options: parsedOptions,
       exerciseType: (json['type'] as String?) ?? (json['exerciseType'] as String?),

@@ -2,8 +2,12 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/enum_decode.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class LessonAdapter extends TypeAdapter<Lesson> {
+  static final Logger _logger = Logger('LessonAdapter');
+
   @override
   final int typeId = 7;
 
@@ -14,14 +18,13 @@ class LessonAdapter extends TypeAdapter<Lesson> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     final rawGen = fields[6];
-    final GeneratedBy gen;
-    if (rawGen is int) {
-      gen = GeneratedBy.values[rawGen.clamp(0, GeneratedBy.values.length - 1)];
-    } else if (rawGen is GeneratedBy) {
-      gen = rawGen;
-    } else {
-      gen = GeneratedBy.manual;
-    }
+    final gen = decodeEnumValue(
+      GeneratedBy.values,
+      rawGen,
+      fallback: GeneratedBy.manual,
+      context: 'LessonAdapter.generatedBy',
+      logger: _logger,
+    );
     return Lesson(
       id: fields[0] as String,
       subjectId: fields[1] as String,
@@ -37,14 +40,17 @@ class LessonAdapter extends TypeAdapter<Lesson> {
     );
   }
 
-  static ValidationStatus _parseValidationStatus(dynamic raw) {
-    if (raw is int && raw >= 0 && raw < ValidationStatus.values.length) {
-      return ValidationStatus.values[raw];
-    }
+  static ValidationStatus _parseValidationStatus(Object? raw) {
     // Fall back to pending for legacy data written before the field existed,
     // so older AI-generated lessons are flagged for review rather than
     // silently trusted (vision_next_term.md §4.3).
-    return ValidationStatus.pending;
+    return decodeEnumValue(
+      ValidationStatus.values,
+      raw,
+      fallback: ValidationStatus.pending,
+      context: 'LessonAdapter.validationStatus',
+      logger: _logger,
+    );
   }
 
   @override

@@ -7,6 +7,7 @@ import 'package:studyking/features/lessons/data/adapters/lesson_adapter.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _LessonBlockTypeAdapter extends TypeAdapter<LessonBlockType> {
   @override
@@ -39,7 +40,8 @@ class _ValidationStatusAdapter extends TypeAdapter<ValidationStatus> {
   @override
   final int typeId = 204;
   @override
-  ValidationStatus read(BinaryReader r) => ValidationStatus.values[r.readByte()];
+  ValidationStatus read(BinaryReader r) =>
+      ValidationStatus.values[r.readByte()];
   @override
   void write(BinaryWriter w, ValidationStatus v) => w.writeByte(v.index);
 }
@@ -162,6 +164,67 @@ void main() {
       final restored = box.get('l4')!;
       expect(restored.validationStatus, ValidationStatus.pending);
       await box.close();
+    });
+
+    group('corrupt enum fields', () {
+      Lesson readWith({Object? generatedBy, Object? validationStatus}) {
+        final created = DateTime.utc(2026, 1, 1);
+        final cache = <int, dynamic>{};
+        final writer = TestBinaryWriter(cache);
+        writer.writeByte(7);
+        writer.writeByte(0);
+        writer.write('l1');
+        writer.writeByte(1);
+        writer.write('sub1');
+        writer.writeByte(2);
+        writer.write('Title');
+        writer.writeByte(3);
+        writer.write('t1');
+        writer.writeByte(6);
+        writer.write(generatedBy);
+        writer.writeByte(7);
+        writer.write(created);
+        writer.writeByte(10);
+        writer.write(validationStatus);
+        return LessonAdapter().read(TestBinaryReader(cache));
+      }
+
+      test(
+        'out-of-range generatedBy falls back to manual, never the last member',
+        () {
+          for (final raw in [99, -1]) {
+            final restored = readWith(generatedBy: raw);
+            expect(
+              restored.generatedBy,
+              GeneratedBy.manual,
+              reason: 'raw=$raw',
+            );
+            expect(restored.generatedBy, isNot(GeneratedBy.hybrid));
+          }
+        },
+      );
+
+      test('valid generatedBy index still decodes exactly', () {
+        expect(readWith(generatedBy: 2).generatedBy, GeneratedBy.hybrid);
+      });
+
+      test('generatedBy name decodes', () {
+        expect(readWith(generatedBy: 'hybrid').generatedBy, GeneratedBy.hybrid);
+      });
+
+      test('out-of-range validationStatus falls back to pending', () {
+        expect(
+          readWith(validationStatus: 99).validationStatus,
+          ValidationStatus.pending,
+        );
+      });
+
+      test('valid validationStatus index still decodes exactly', () {
+        expect(
+          readWith(validationStatus: 2).validationStatus,
+          ValidationStatus.needsReview,
+        );
+      });
     });
   });
 }
