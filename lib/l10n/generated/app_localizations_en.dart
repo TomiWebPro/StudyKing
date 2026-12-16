@@ -5032,6 +5032,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get allSessions => 'All sessions';
 
   @override
+  String get sessionUsageTitle => 'Session Usage';
+
+  @override
+  String get sessionUsageEmpty =>
+      'No metered usage recorded for this session yet.';
+
+  @override
   String get allSources => 'All sources';
 
   @override

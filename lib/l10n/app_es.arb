@@ -6546,6 +6546,14 @@
   "@allSessions": {
     "description": "Filter label showing all sessions"
   },
+  "sessionUsageTitle": "Uso de la sesión",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "Todavía no hay uso medido registrado para esta sesión.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
+  },
   "allSources": "Todas las fuentes",
   "@allSources": {
     "description": "Filter label showing all sources"

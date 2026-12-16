@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/string_extensions.dart';
 import 'llm_chat_service.dart';
 
 class AiModel {
@@ -12,13 +13,54 @@ class AiModel {
   final String? contextLength;
   final String? pricing;
 
+  /// Whether this model can serve chat/completion calls.
+  ///
+  /// Provider listings also contain non-chat models (embeddings, TTS,
+  /// whisper, image generation, moderation). Offering one of those as the
+  /// app's chat model makes every tutor/mentor/lesson completion fail, so
+  /// the settings pickers filter on this flag (#2580).
+  final bool isChatCapable;
+
   const AiModel({
     required this.id,
     required this.name,
     required this.provider,
     this.contextLength,
     this.pricing,
+    this.isChatCapable = true,
   });
+
+  /// Model-id prefixes that never serve chat completions (OpenAI-style
+  /// listings: embeddings, speech, transcription, image generation,
+  /// moderation).
+  static const List<String> _nonChatIdPrefixes = [
+    'text-embedding',
+    'tts-',
+    'whisper-',
+    'dall-e',
+    'omni-moderation',
+    'text-moderation',
+  ];
+
+  /// Model-id fragments that identify non-chat families regardless of the
+  /// provider (Ollama embeddings such as `nomic-embed-text`,
+  /// `mxbai-embed-large`, `all-minilm`, `bge-m3`, and OpenRouter embedding
+  /// entries like `openai/text-embedding-3-small`).
+  static const List<String> _nonChatIdFragments = [
+    'embed',
+    'all-minilm',
+    'bge-',
+    'bge_',
+  ];
+
+  /// Whether [id] names a chat-capable model. Used to populate
+  /// [isChatCapable] in every listing factory.
+  static bool isChatCapableId(String id) {
+    final normalizedId = id.normalized;
+    if (_nonChatIdPrefixes.any(normalizedId.startsWith)) return false;
+    if (_nonChatIdFragments.any(normalizedId.contains)) return false;
+    return true;
+  }
 
   factory AiModel.fromOpenRouter(dynamic data) {
     String? id = data['id'] as String?;
@@ -47,6 +89,7 @@ class AiModel {
       provider: provider,
       contextLength: contextLength,
       pricing: pricing,
+      isChatCapable: isChatCapableId(id),
     );
   }
 
@@ -69,7 +112,12 @@ class AiModel {
     String name = id.split('/').last.replaceAll(':', '').replaceAll('-', ' ');
     String provider = 'Unknown';
 
-    return AiModel(id: id, name: name, provider: provider);
+    return AiModel(
+      id: id,
+      name: name,
+      provider: provider,
+      isChatCapable: isChatCapableId(id),
+    );
   }
 
   factory AiModel.fromOllama(dynamic data) {
@@ -78,6 +126,7 @@ class AiModel {
       id: name,
       name: name.replaceAll(':', ' ').replaceAll('-', ' '),
       provider: 'Ollama',
+      isChatCapable: isChatCapableId(name),
     );
   }
 
@@ -87,6 +136,7 @@ class AiModel {
       id: id,
       name: id.replaceAll('-', ' ').replaceAll('_', ' '),
       provider: 'OpenAI',
+      isChatCapable: isChatCapableId(id),
     );
   }
 }
