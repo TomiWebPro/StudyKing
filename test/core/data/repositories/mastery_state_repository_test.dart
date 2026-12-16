@@ -5,110 +5,64 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/errors/result.dart';
 
-class _FakeMasteryStateRepository extends MasteryStateRepository {
-  final Map<String, MasteryState> _storage = {};
+/// Hand-written box stub so the real [MasteryStateRepository] logic (not a
+/// reimplementing subclass) is exercised against a controllable store.
+class _FakeMasteryStateBox implements Box<MasteryState> {
+  final Map<String, MasteryState> storage = {};
+  bool failWrites = false;
+  bool failReads = false;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Iterable<MasteryState> get values => storage.values;
 
   @override
-  Future<Result<MasteryState>> getMasteryState(
-    String studentId,
-    String topicId, {
-    String? subjectId,
-  }) async {
-    final key = '${studentId}_$topicId';
-    final state = _storage[key];
-    if (state != null) {
-      return Result.success(state);
-    }
-    final newState = MasteryState.initial(
-      studentId: studentId,
-      topicId: topicId,
-      subjectId: subjectId ?? '',
-    );
-    _storage[key] = newState;
-    return Result.success(newState);
+  MasteryState? get(dynamic key, {MasteryState? defaultValue}) {
+    if (failReads) throw StateError('box closed');
+    return storage[key] ?? defaultValue;
   }
 
   @override
-  Future<Result<void>> updateMasteryState(MasteryState state) async {
-    final key = '${state.studentId}_${state.topicId}';
-    _storage[key] = state;
-    return Result.success(null);
+  Future<void> put(dynamic key, MasteryState value) async {
+    if (failWrites) throw StateError('disk full');
+    storage[key.toString()] = value;
   }
 
   @override
-  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId)
-        .toList();
-    return Result.success(states);
+  Future<void> delete(dynamic key) async {
+    storage.remove(key.toString());
   }
 
   @override
-  Future<Result<List<MasteryState>>> getTopicsNeedingReview(
-      String studentId) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId && s.reviewUrgency > 0.5)
-        .toList();
-    states.sort((a, b) => b.reviewUrgency.compareTo(a.reviewUrgency));
-    return Result.success(states);
+  Future<int> clear() async {
+    final count = storage.length;
+    storage.clear();
+    return count;
   }
 
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(
-    String studentId, {
-    String? subjectId,
-  }) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId && s.accuracy < 0.7)
-        .where((s) => subjectId == null || s.subjectId == subjectId)
-        .toList();
-    states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
-    return Result.success(states);
-  }
+  int get length => storage.length;
 
   @override
-  Future<Result<Map<String, dynamic>>> getMasterySnapshot(
-      String studentId) async {
-    final statesResult = await getAllMasteryStates(studentId);
-    if (statesResult.isFailure) return Result.failure(statesResult.error);
+  bool get isOpen => true;
 
-    final topicStates = statesResult.data!;
-    final avgAccuracy = topicStates.isEmpty
-        ? 0.0
-        : topicStates.map((s) => s.accuracy).reduce((a, b) => a + b) /
-            topicStates.length;
+  @override
+  String get name => 'mastery_states';
 
-    final masteredTopics =
-        topicStates.where((s) => s.masteryLevel.index >= 3).length;
-    final weakTopics = topicStates.where((s) => s.accuracy < 0.6).length;
-    final totalAttempts =
-        topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
+  @override
+  bool get isNotEmpty => storage.isNotEmpty;
 
-    return Result.success({
-      'totalTopics': topicStates.length,
-      'masteredTopics': masteredTopics,
-      'weakTopics': weakTopics,
-      'averageAccuracy': avgAccuracy,
-      'totalAttempts': totalAttempts,
-      'avgReadiness': topicStates.isEmpty
-          ? 0.0
-          : topicStates
-                  .map((s) => s.readinessScore)
-                  .reduce((a, b) => a + b) /
-              topicStates.length,
-      'avgReviewUrgency': topicStates.isEmpty
-          ? 0.0
-          : topicStates
-                  .map((s) => s.reviewUrgency)
-                  .reduce((a, b) => a + b) /
-              topicStates.length,
-    });
-  }
+  @override
+  bool get isEmpty => storage.isEmpty;
+
+  @override
+  bool containsKey(dynamic key) => storage.containsKey(key.toString());
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 MasteryState _createState({
@@ -138,10 +92,12 @@ MasteryState _createState({
 
 void main() {
   group('MasteryStateRepository', () {
-    late _FakeMasteryStateRepository repository;
+    late _FakeMasteryStateBox box;
+    late MasteryStateRepository repository;
 
     setUp(() {
-      repository = _FakeMasteryStateRepository();
+      box = _FakeMasteryStateBox();
+      repository = MasteryStateRepository()..attachBox(box);
     });
 
     group('getMasteryState', () {
@@ -162,6 +118,45 @@ void main() {
         expect(result.data?.accuracy, 0.0);
       });
 
+      test('a miss returns an initial state without writing to the box',
+          () async {
+        final result = await repository.getMasteryState('s1', 't1');
+        expect(result.isSuccess, isTrue);
+        expect(box.storage, isEmpty);
+      });
+
+      test('a concurrent update between read and return is not lost',
+          () async {
+        final read = repository.getMasteryState('s1', 't1');
+        // Runs while the getter is suspended at its first await.
+        await repository.updateMasteryState(
+          _createState(accuracy: 0.9, totalAttempts: 7),
+        );
+
+        final readResult = await read;
+        expect(readResult.isSuccess, isTrue);
+        // The getter returned the in-memory initial value, never a write...
+        expect(readResult.data?.accuracy, 0.0);
+        // ...so the concurrent update survives and is what the next read sees.
+        expect(box.storage['s1_t1']!.accuracy, 0.9);
+        final reloaded = await repository.getMasteryState('s1', 't1');
+        expect(reloaded.data?.accuracy, 0.9);
+        expect(reloaded.data?.totalAttempts, 7);
+      });
+
+      test('read-only lookups do not fabricate weak or due topics', () async {
+        await repository.getMasteryState('s1', 't1');
+
+        final weak = await repository.getWeakTopics('s1');
+        final review = await repository.getTopicsNeedingReview('s1');
+        final snapshot = await repository.getMasterySnapshot('s1');
+
+        expect(weak.data, isEmpty);
+        expect(review.data, isEmpty);
+        expect(snapshot.data?['totalTopics'], 0);
+        expect(box.storage, isEmpty);
+      });
+
       test('returns distinct states for different student-topic pairs', () async {
         final result1 = await repository.getMasteryState('s1', 't1');
         final result2 = await repository.getMasteryState('s2', 't2');
@@ -170,6 +165,15 @@ void main() {
         expect(result1.data?.topicId, 't1');
         expect(result2.data?.studentId, 's2');
         expect(result2.data?.topicId, 't2');
+      });
+
+      test('surfaces a failed read instead of a fresh state', () async {
+        box.failReads = true;
+
+        final result = await repository.getMasteryState('s1', 't1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('box closed'));
       });
     });
 
@@ -191,6 +195,15 @@ void main() {
 
         final result = await repository.getMasteryState('s1', 't1');
         expect(result.data?.accuracy, 0.9);
+      });
+
+      test('surfaces a failed write', () async {
+        box.failWrites = true;
+
+        final result = await repository.updateMasteryState(_createState());
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('disk full'));
       });
     });
 
@@ -381,6 +394,12 @@ void main() {
       expect(result.data?.topicId, 't1');
     });
 
+    test('a miss on a real box leaves it empty', () async {
+      final result = await repository.getMasteryState('s1', 't1');
+      expect(result.isSuccess, isTrue);
+      expect(repository.box.isEmpty, isTrue);
+    });
+
     test('getAllMasteryStates works after init', () async {
       await repository.updateMasteryState(MasteryState.initial(studentId: 's1', topicId: 't1'));
       await repository.updateMasteryState(MasteryState.initial(studentId: 's1', topicId: 't2'));
@@ -398,60 +417,4 @@ void main() {
       expect(result.data?['totalAttempts'], 15);
     });
   });
-
-  group('MasteryStateRepository save-failure propagation', () {
-    test('updateMasteryState surfaces a failed write', () async {
-      final repository = _FailingBoxMasteryStateRepository(
-        getResult: Result.success(null),
-        saveResult: Result.failure('Failed to put: disk full'),
-      );
-
-      final result =
-          await repository.updateMasteryState(_createState());
-
-      expect(result.isFailure, isTrue);
-      expect(result.error, contains('disk full'));
-    });
-
-    test('getMasteryState surfaces a failed write for a missing key', () async {
-      final repository = _FailingBoxMasteryStateRepository(
-        getResult: Result.success(null),
-        saveResult: Result.failure('Failed to put: disk full'),
-      );
-
-      final result = await repository.getMasteryState('s1', 't1');
-
-      expect(result.isFailure, isTrue);
-      expect(result.error, contains('disk full'));
-    });
-
-    test('getMasteryState surfaces a failed read instead of a fresh state',
-        () async {
-      final repository = _FailingBoxMasteryStateRepository(
-        getResult: Result.failure('Failed to get: box closed'),
-        saveResult: Result.success(null),
-      );
-
-      final result = await repository.getMasteryState('s1', 't1');
-
-      expect(result.isFailure, isTrue);
-      expect(result.error, contains('box closed'));
-    });
-  });
-}
-
-class _FailingBoxMasteryStateRepository extends MasteryStateRepository {
-  _FailingBoxMasteryStateRepository({
-    required this.getResult,
-    required this.saveResult,
-  });
-
-  final Result<MasteryState?> getResult;
-  final Result<void> saveResult;
-
-  @override
-  Future<Result<MasteryState?>> get(String key) async => getResult;
-
-  @override
-  Future<Result<void>> save(String key, MasteryState item) async => saveResult;
 }

@@ -84,6 +84,13 @@ class DataBackupService {
   /// typed; without this tag restore cannot tell them apart.
   static const backupRecordTypeKey = '_backupRecordType';
 
+  /// Envelope keys wrapping a record's payload and storage key. A stored map
+  /// containing any of these names is escaped under [_backupValueKey] on
+  /// export, so restore can never mistake real data for the envelope.
+  static const _backupKeyKey = '_backupKey';
+  static const _backupValueKey = '_backupValue';
+  static const _backupValueTypeKey = '_backupValueType';
+
   /// Tag value for records holding a [SettingsBox] payload.
   static const settingsBoxRecordType = 'SettingsBox';
 
@@ -124,7 +131,12 @@ class DataBackupService {
             backupRecordTypeKey: masteryMetricRecordType,
           };
         } else if (value is Map) {
-          record = Map<String, dynamic>.from(value);
+          final map = Map<String, dynamic>.from(value);
+          // A stored map may contain the envelope's own field names. Escape it
+          // under the value key so restore cannot strip or misdecode its data.
+          record = _containsReservedEnvelopeKey(map)
+              ? {_backupValueKey: map}
+              : map;
         } else if (value is LearningPreference) {
           record = value.toMap();
         } else if (value is DateTime) {
@@ -132,19 +144,19 @@ class DataBackupService {
           // marker so restoring a box does not silently turn timestamps into
           // strings.
           record = {
-            '_backupValue': value.toIso8601String(),
-            '_backupValueType': 'DateTime',
+            _backupValueKey: value.toIso8601String(),
+            _backupValueTypeKey: 'DateTime',
           };
         } else if (value is String ||
             value is num ||
             value is bool ||
             value == null ||
             value is List) {
-          record = {'_backupValue': value};
+          record = {_backupValueKey: value};
         } else {
           record = value.toJson() as Map<String, dynamic>;
         }
-        records.add({...record, '_backupKey': entry.key});
+        records.add({...record, _backupKeyKey: entry.key});
       }
       if (records.isNotEmpty) data[boxName] = records;
     }
@@ -189,7 +201,7 @@ class DataBackupService {
         final records = <dynamic, dynamic>{};
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
-          final storedKey = record.remove('_backupKey');
+          final storedKey = record.remove(_backupKeyKey);
           Object? key = switch ((
             entry.key,
             record['studentId'],
@@ -227,7 +239,7 @@ class DataBackupService {
           if (records.containsKey(key)) {
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
-          final value = record.containsKey('_backupValue')
+          final value = record.containsKey(_backupValueKey)
               ? _decodeBackupValue(record)
               : deserialize(entry.key, record);
           if (!target.accepts(value)) {
@@ -643,9 +655,16 @@ class DataBackupService {
     }
   }
 
+  /// True when [map] contains one of the envelope's reserved names, so
+  /// storing it verbatim would let restore mistake real data for the envelope.
+  static bool _containsReservedEnvelopeKey(Map<String, dynamic> map) =>
+      map.containsKey(_backupKeyKey) ||
+      map.containsKey(_backupValueKey) ||
+      map.containsKey(_backupValueTypeKey);
+
   static Object? _decodeBackupValue(Map<String, dynamic> record) {
-    final value = record['_backupValue'];
-    if (record['_backupValueType'] == 'DateTime' && value is String) {
+    final value = record[_backupValueKey];
+    if (record[_backupValueTypeKey] == 'DateTime' && value is String) {
       return DateTime.tryParse(value) ?? value;
     }
     return value;

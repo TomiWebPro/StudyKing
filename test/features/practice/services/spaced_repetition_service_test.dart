@@ -150,7 +150,12 @@ class FakeAttemptRepository extends AttemptRepository {
     return Result.success(_box.get(key));
   }
 
-  Map<dynamic, StudentAttempt> get _storage => _box._storage;
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async {
+    return Result.success(
+      _box._storage.values.where((a) => a.questionId == questionId).toList(),
+    );
+  }
 }
 
 /// Spy engine that records whether the service delegated to it.
@@ -465,23 +470,46 @@ void main() {
       );
     });
 
-    test('returns the attempt due time when the attempt exists', () async {
-      attemptRepo._storage['q1'] = StudentAttempt(
-        id: 'a1',
+    test('finds an attempt stored through AttemptRepository.create', () async {
+      await attemptRepo.create(StudentAttempt(
+        id: 'q1_1000',
         studentId: 's1',
         questionId: 'q1',
         subjectId: 'math',
         timestamp: DateTime(2026, 1, 1),
         lastDueDate: DateTime(2026, 1, 2),
-      );
+      ));
       final result = await service.getQuestionDueTimes('q1');
       expect(result.isSuccess, isTrue);
       expect(result.data!, [DateTime(2026, 1, 2)]);
     });
 
-    test('returns a failure when no attempt exists', () async {
+    test('uses the newest attempt by timestamp', () async {
+      await attemptRepo.create(StudentAttempt(
+        id: 'q1_1000',
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'math',
+        timestamp: DateTime(2026, 1, 1),
+        lastDueDate: DateTime(2026, 1, 2),
+      ));
+      await attemptRepo.create(StudentAttempt(
+        id: 'q1_2000',
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'math',
+        timestamp: DateTime(2026, 2, 1),
+        lastDueDate: DateTime(2026, 2, 2),
+      ));
       final result = await service.getQuestionDueTimes('q1');
-      expect(result.isFailure, isTrue);
+      expect(result.isSuccess, isTrue);
+      expect(result.data!, [DateTime(2026, 2, 2)]);
+    });
+
+    test('returns an empty success when no attempt exists', () async {
+      final result = await service.getQuestionDueTimes('q1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
     });
   });
 

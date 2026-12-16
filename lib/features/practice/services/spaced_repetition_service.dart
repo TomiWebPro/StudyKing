@@ -155,18 +155,28 @@ class SpacedRepetitionService {
   String _serializeSrData(QuestionSRData data) =>
       jsonEncode(data.toJson());
 
-  /// Get question due history
+  /// Get question due history.
+  ///
+  /// Attempts are stored under their attempt id, so they are looked up by
+  /// question id via [AttemptRepository.getByQuestion]. The newest attempt by
+  /// timestamp supplies the due time; a question with no attempts returns an
+  /// empty success, because "no history yet" is not an error.
   Future<Result<List<DateTime>>> getQuestionDueTimes(
       String questionId) async {
     try {
-      final attemptResult = await _attemptRepo.get(questionId);
-      final attempt = attemptResult.data;
-      if (attempt == null) {
-        return Result.failure(SpacedRepetitionErrorCode.notFound.name);
+      final attemptsResult = await _attemptRepo.getByQuestion(questionId);
+      if (attemptsResult.isFailure) {
+        return Result.failure(attemptsResult.error);
       }
+      final attempts = attemptsResult.data;
+      if (attempts == null || attempts.isEmpty) {
+        return Result.success(const <DateTime>[]);
+      }
+      final newest = attempts.reduce(
+          (a, b) => a.timestamp.isAfter(b.timestamp) ? a : b);
 
-      final timestamps = attempt.lastDueDate != null
-          ? [attempt.lastDueDate!]
+      final timestamps = newest.lastDueDate != null
+          ? [newest.lastDueDate!]
           : <DateTime>[];
 
       return Result.success(timestamps);

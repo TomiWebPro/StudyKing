@@ -20,14 +20,20 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
   ) async {
     try {
       final key = '${studentId}_$questionId';
-      final state = box.get(key);
+      final stateResult = await get(key);
+      if (stateResult.isFailure) {
+        return Result.failure(stateResult.error);
+      }
+      final state = stateResult.data;
       if (state != null) {
         return Result.success(state);
       }
-      final newState = QuestionMasteryState.initial(
-          studentId: studentId, questionId: questionId, now: DateTime.now());
-      await box.put(key, newState);
-      return Result.success(newState);
+      // Read-only: a getter must never persist. `QuestionMasteryState.initial`
+      // has `nextReview == now`, so a saved initial row would immediately count
+      // as due, and the put could clobber a concurrent update. Callers persist
+      // through updateQuestionMasteryState instead.
+      return Result.success(QuestionMasteryState.initial(
+          studentId: studentId, questionId: questionId, now: DateTime.now()));
     } catch (e) {
       _logger.w('Error getting question mastery state', e);
       return Result.failure(e.toString());
@@ -36,14 +42,14 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
 
   Future<Result<void>> updateQuestionMasteryState(
       QuestionMasteryState state) async {
-    try {
-      final key = '${state.studentId}_${state.questionId}';
-      await box.put(key, state);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Error updating question mastery state', e);
-      return Result.failure(e.toString());
+    final key = '${state.studentId}_${state.questionId}';
+    // Same write path as MasteryStateRepository.updateMasteryState so both
+    // repositories surface box failures as Result failures identically.
+    final result = await save(key, state);
+    if (result.isFailure) {
+      _logger.w('Error updating question mastery state', result.error);
     }
+    return result;
   }
 
   Future<Result<List<QuestionMasteryState>>> getAllForStudent(

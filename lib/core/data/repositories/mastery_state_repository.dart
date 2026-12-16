@@ -29,16 +29,15 @@ class MasteryStateRepository extends Repository<MasteryState> {
       if (state != null) {
         return Result.success(state);
       }
-      final newState = MasteryState.initial(
+      // Read-only: a getter must never persist. A fabricated initial row
+      // pollutes aggregates (it counts as weak/due) and can clobber a
+      // concurrent update written between the read and the put. Callers
+      // persist through updateMasteryState instead.
+      return Result.success(MasteryState.initial(
         studentId: studentId,
         topicId: topicId,
         subjectId: subjectId ?? '',
-      );
-      final saved = await save(key, newState);
-      if (saved.isFailure) {
-        return Result.failure(saved.error);
-      }
-      return Result.success(newState);
+      ));
     } catch (e) {
       _logger.w('Error getting mastery state', e);
       return Result.failure(e.toString());

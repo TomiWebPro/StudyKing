@@ -5,6 +5,12 @@ class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
   @override
   final int typeId = 5;
 
+  /// Stable fallback for legacy records persisted before `createdAt` existed.
+  /// A fixed epoch (never `DateTime.now()`) keeps deserialization idempotent,
+  /// so pending-action ordering cannot change between reads.
+  static final DateTime _missingCreatedAt =
+      DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   @override
   PendingActionModel read(BinaryReader reader) {
     final numOfFields = reader.readByte();
@@ -18,7 +24,7 @@ class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
       topicTitle: fields[3] as String? ?? '',
       sessionId: fields[4] as String?,
       payload: (fields[5] as Map?)?.map((k, v) => MapEntry(k as String, v)) ?? {},
-      createdAt: fields[6] as DateTime?,
+      createdAt: fields[6] as DateTime? ?? _missingCreatedAt,
       status: fields[7] as String? ?? 'pending',
     );
   }

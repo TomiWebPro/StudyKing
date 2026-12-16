@@ -1,9 +1,33 @@
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/features/planner/data/adapters/pending_action_adapter.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+
+/// Hand-written [BinaryReader] that replays a scripted byte/value sequence.
+/// Lets the adapter be fed a legacy record shape (missing field 6) without
+/// depending on Hive's private binary writer.
+class _ScriptedBinaryReader implements BinaryReader {
+  _ScriptedBinaryReader({
+    required List<int> bytes,
+    required List<Object?> values,
+  })  : _bytes = ListQueue.of(bytes),
+        _values = ListQueue.of(values);
+
+  final ListQueue<int> _bytes;
+  final ListQueue<Object?> _values;
+
+  @override
+  int readByte() => _bytes.removeFirst();
+
+  @override
+  dynamic read([int? length]) => _values.removeFirst();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 late String _hivePath;
 
@@ -54,6 +78,25 @@ void main() {
       expect(restored.payload['oldTime'], '10:00');
       expect(restored.status, 'pending');
       await box.close();
+    });
+
+    test('a legacy record without createdAt decodes identically on every read',
+        () {
+      final adapter = PendingActionModelAdapter();
+      // Same bytes replayed twice: fields 0-2 only, field 6 (createdAt) absent.
+      PendingActionModel readLegacyRecord() => adapter.read(
+            _ScriptedBinaryReader(
+              bytes: [3, 0, 1, 2],
+              values: ['pa3', 'stu1', 'schedule'],
+            ),
+          );
+
+      final first = readLegacyRecord();
+      final second = readLegacyRecord();
+
+      expect(first.createdAt, second.createdAt);
+      expect(first.createdAt,
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true));
     });
 
     test('write/read with defaults', () async {

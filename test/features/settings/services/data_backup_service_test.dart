@@ -394,6 +394,46 @@ void main() {
         );
       });
 
+      test(
+        'a stored map containing reserved envelope names round trips unchanged',
+        () async {
+          final box = await Hive.openBox(HiveBoxNames.dashboardLayoutPrefs);
+          final original = <String, dynamic>{
+            'fontSize': 16,
+            '_backupKey': 'real-key',
+            '_backupValue': 'real-value',
+            '_backupValueType': 'DateTime',
+          };
+          await box.put('prefs', original);
+
+          final data = service.collectAllBoxData();
+          final record = data[HiveBoxNames.dashboardLayoutPrefs]!.single;
+
+          for (final merge in [true, false]) {
+            await box.clear();
+            if (merge) await box.put('existing', {'keep': true});
+
+            final applied = await service.applyRestore(
+              {
+                HiveBoxNames.dashboardLayoutPrefs: [
+                  Map<String, dynamic>.of(record),
+                ],
+              },
+              merge: merge,
+              deserialize: (_, value) => value,
+            );
+
+            expect(applied.error, isNull, reason: 'merge=$merge');
+            expect(box.get('prefs'), original, reason: 'merge=$merge');
+            if (merge) {
+              expect(box.get('existing'), {'keep': true});
+            } else {
+              expect(box.get('existing'), isNull);
+            }
+          }
+        },
+      );
+
       test('uses the reconciled student key for restored learning preferences', () async {
         if (!Hive.isAdapterRegistered(43)) {
           Hive.registerAdapter(LearningPreferenceAdapter());
