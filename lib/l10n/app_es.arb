@@ -6011,6 +6011,18 @@
       }
     }
   },
+  "lessonDateTime": "{date}, {time}",
+  "@lessonDateTime": {
+    "description": "Date and time of a lesson row, shared by upcoming and missed lessons",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "practiceModeWithSubject": "{mode} - {subject}",
   "@practiceModeWithSubject": {
     "description": "AppBar title combining practice mode and subject name",

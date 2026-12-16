@@ -4601,6 +4601,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String lessonDateTime(String date, String time) {
+    return '$date, $time';
+  }
+
+  @override
   String practiceModeWithSubject(String mode, String subject) {
     return '$mode - $subject';
   }
