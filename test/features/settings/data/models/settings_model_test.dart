@@ -189,15 +189,47 @@ void main() {
           usage: {
             'prompt_tokens': 1200,
             'completion_tokens': 300,
-            'cached_tokens': 100,
+            'prompt_tokens_details': {'cached_tokens': 100},
           },
         );
         expect(record.totalTokens, 1500);
         expect(record.promptTokens, 1200);
         expect(record.completionTokens, 300);
         expect(record.totalCost, greaterThan(0));
+        expect(record.cachedTokensCost, 100 * UsageRecord.pricingConfig.cachedInputCostPerToken);
         expect(record.priceDisplayWithLocale('en'), startsWith('USD0.'));
         expect(record.tokenDisplay, '(1200 in / 300 out)');
+      });
+
+      test('bills zero cached tokens at the full input rate', () {
+        final record = UsageRecord.fromResponse(
+          id: 'u1', timestamp: DateTime(2026, 5, 11),
+          provider: 'openrouter', modelId: 'm1',
+          usage: {'prompt_tokens': 1000, 'completion_tokens': 500},
+        );
+        expect(record.totalCost, closeTo(0.0072, 1e-12));
+        expect(record.cachedTokensCost, 0);
+      });
+
+      test('bills partial cached tokens once at each rate', () {
+        final record = UsageRecord.fromResponse(
+          id: 'u1', timestamp: DateTime(2026, 5, 11),
+          provider: 'openrouter', modelId: 'm1',
+          usage: {'prompt_tokens': 1000, 'completion_tokens': 500},
+          promptTokensDetails: {'cached_tokens': 100},
+        );
+        // 900*0.000006 + 100*0.000005 + 500*0.0000024 = 0.0071, not 0.0077.
+        expect(record.totalCost, closeTo(0.0071, 1e-12));
+      });
+
+      test('bills an all-cached prompt only at the cached rate', () {
+        final record = UsageRecord.fromResponse(
+          id: 'u1', timestamp: DateTime(2026, 5, 11),
+          provider: 'openrouter', modelId: 'm1',
+          usage: {'prompt_tokens': 1000, 'completion_tokens': 0},
+          promptTokensDetails: {'cached_tokens': 1000},
+        );
+        expect(record.totalCost, closeTo(0.005, 1e-12));
       });
 
       test('handles null usage', () {

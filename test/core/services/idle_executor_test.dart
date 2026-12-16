@@ -134,6 +134,7 @@ class _FakeMeter extends LlmUsageMeter {
       required String modelId,
       required int inputTokens,
       required int outputTokens,
+      int cachedTokens = 0,
       bool success = true,
       String? taskType,
       String? sessionId,

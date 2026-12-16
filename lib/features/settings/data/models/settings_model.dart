@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/services/llm/token_usage.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -85,24 +86,34 @@ class UsageRecord {
     Map<String, dynamic>? promptTokensDetails,
     Map<String, dynamic>? completionTokensDetails,
   }) {
-    final inputTokens = usage?['prompt_tokens']?.toInt() ?? 0;
-    final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
-    final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
+    // Canonical parse: `prompt_tokens` includes the cached tokens reported in
+    // `prompt_tokens_details`, so billing must split the two rates instead of
+    // adding a cached charge on top of the full prompt total.
+    final tokenUsage = TokenUsage.fromUsage(
+      usage,
+      promptTokensDetails: promptTokensDetails,
+    );
 
-    final totalCost = UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
+    final totalCost = UsageRecord.calculateTotalCost(
+      tokenUsage.inputTokens,
+      tokenUsage.outputTokens,
+      tokenUsage.cachedTokens,
+    );
 
     return UsageRecord(
       id: id,
       timestamp: timestamp,
       provider: provider,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: tokenUsage.inputTokens,
+      outputTokens: tokenUsage.outputTokens,
       totalCost: totalCost,
+      cachedTokensCost:
+          tokenUsage.cachedTokens * pricingConfig.cachedInputCostPerToken,
       promptTokensDetails: promptTokensDetails,
       completionTokensDetails: completionTokensDetails,
-      promptTokens: inputTokens,
-      completionTokens: outputTokens,
+      promptTokens: tokenUsage.inputTokens,
+      completionTokens: tokenUsage.outputTokens,
     );
   }
 

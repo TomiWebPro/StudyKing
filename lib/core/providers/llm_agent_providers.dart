@@ -13,7 +13,8 @@ import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
-import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -75,7 +76,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final planOrchestrator = ref.watch(planOrchestratorProvider);
-  final studentIdService = StudentIdService.shared;
+  final studentIdService = ref.watch(studentIdServiceProvider);
   final lessonAgentService = ref.watch(lessonAgentServiceProvider);
   final lessonRepository = ref.watch(lessonRepositoryProvider);
   final tutorSessionRepository = ref.watch(tutorSessionRepositoryProvider);

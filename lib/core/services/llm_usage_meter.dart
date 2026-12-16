@@ -149,13 +149,15 @@ class LlmUsageMeter extends ChangeNotifier {
     required String modelId,
     required int inputTokens,
     required int outputTokens,
+    int cachedTokens = 0,
     bool success = true,
     String? taskType,
     String? sessionId,
     DateTime? timestamp,
   }) {
     final pricing = UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    final cost =
+        pricing.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,

@@ -12,6 +12,8 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -155,6 +157,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   final Result<void> initResult;
   final Result<List<MasteryState>> weakResult;
   int weakTopicsCalls = 0;
+  String? lastWeakTopicsStudentId;
 
   @override
   Future<Result<void>> init() async => initResult;
@@ -165,8 +168,24 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     String? subjectId,
   }) async {
     weakTopicsCalls++;
+    lastWeakTopicsStudentId = studentId;
     return weakResult;
   }
+}
+
+/// Hand-written [StudentIdService] returning a fixed id so tests can prove
+/// the agent tools honour the injectable [studentIdServiceProvider] seam
+/// (#2678) without any Hive I/O.
+class _FixedStudentIdService extends StudentIdService {
+  _FixedStudentIdService(this.fixedId);
+
+  final String fixedId;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Result<String> getStudentId() => Result.success(fixedId);
 }
 
 /// Hand-written fake question repository returning a canned getBySubject
@@ -208,11 +227,15 @@ ProviderContainer _createContainer({
   LlmProvider provider = LlmProvider.openRouter,
   MasteryGraphService? masteryService,
   QuestionRepository? questionRepository,
+  StudentIdService? studentIdService,
 }) {
   final mastery = masteryService ?? _buildMasteryGraphService();
   final questions = questionRepository ?? QuestionRepository();
   return ProviderContainer(
     overrides: [
+      studentIdServiceProvider.overrideWith(
+        (ref) => studentIdService ?? StudentIdService.shared,
+      ),
       plannerServiceProvider.overrideWith((ref) => _buildPlannerService(mastery)),
       questionRepositoryProvider.overrideWith((ref) => questions),
       mentorProgressTrackerProvider.overrideWith(
@@ -494,6 +517,29 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['recommendedTopicId'], 'fractions');
       expect(result['questionIds'], contains('q1'));
+    });
+
+    test('tools use the id from an overridden studentIdServiceProvider',
+        () async {
+      // #2678: the tool factory resolved every dependency through
+      // ref.watch except student identity, which came from the global
+      // singleton. An override of studentIdServiceProvider must reach the
+      // tool callbacks or they stay Hive-backed and cross-student under test.
+      final mastery = _FakeMasteryGraphService(
+        initResult: Result.success(null),
+        weakResult: Result.success(<MasteryState>[]),
+      );
+      final container = _createContainer(
+        masteryService: mastery,
+        studentIdService: _FixedStudentIdService('fixed-student-id'),
+      );
+      addTearDown(() => container.dispose());
+
+      final result =
+          await suggestTool(container).execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isTrue);
+      expect(mastery.lastWeakTopicsStudentId, 'fixed-student-id');
     });
   });
 

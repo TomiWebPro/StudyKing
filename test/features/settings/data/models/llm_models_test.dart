@@ -363,26 +363,57 @@ void main() {
   });
 
   group('OpenRouterResponse', () {
-    test('fromJson parses full response correctly', () {
-      final response = OpenRouterResponse.fromJson({
-        'id': 'r1',
-        'object': 'chat.completion',
-        'created': 123456,
-        'choices': [
-          {'role': 'assistant', 'content': 'Answer'}
-        ],
-        'usage': {'prompt_tokens': 100, 'completion_tokens': 50, 'total_tokens': 150},
-        'effective_duration_ms': 1234,
+    // Real OpenRouter/OpenAI wire payload (trimmed): each choice is
+    // `{index, message, finish_reason}` and cached prompt tokens live inside
+    // `usage.prompt_tokens_details`, never at the response top level.
+    final wirePayload = <String, dynamic>{
+      'id': 'gen-123',
+      'object': 'chat.completion',
+      'created': 1234567890,
+      'model': 'openai/gpt-4o',
+      'choices': [
+        {
+          'index': 0,
+          'message': {
+            'role': 'assistant',
+            'content': 'Hello!',
+            'tool_calls': [
+              {
+                'id': 'call_1',
+                'type': 'function',
+                'function': {'name': 'search', 'arguments': '{}'},
+              },
+            ],
+          },
+          'finish_reason': 'tool_calls',
+        },
+      ],
+      'usage': {
+        'prompt_tokens': 100,
+        'completion_tokens': 50,
+        'total_tokens': 150,
         'prompt_tokens_details': {'cached_tokens': 20},
-      });
+      },
+      'effective_duration_ms': 1234,
+    };
 
-      expect(response.id, 'r1');
+    test('parses a real wire payload without a TypeError', () {
+      final response = OpenRouterResponse.fromJson(wirePayload);
+
+      expect(response.id, 'gen-123');
       expect(response.object, 'chat.completion');
-      expect(response.created, 123456);
+      expect(response.created, 1234567890);
       expect(response.usage['prompt_tokens'], 100);
-      expect(response.effectiveDurationMs, 1234);
       expect(response.promptTokensDetails['cached_tokens'], 20);
-      expect(response.choices.length, 1);
+      expect(response.effectiveDurationMs, 1234);
+
+      final assistant = response.getAssistantResponse();
+      expect(assistant, isNotNull);
+      expect(assistant!.role, 'assistant');
+      expect(assistant.content, 'Hello!');
+      expect(assistant.index, 0);
+      expect(assistant.finishReason, 'tool_calls');
+      expect(assistant.toolCalls, hasLength(1));
     });
 
     test('fromJson handles minimal response with defaults', () {
@@ -411,8 +442,16 @@ void main() {
       final response = OpenRouterResponse.fromJson({
         'id': 'r4',
         'choices': [
-          {'role': 'assistant', 'content': 'First response'},
-          {'role': 'assistant', 'content': 'Second response'},
+          {
+            'index': 0,
+            'message': {'role': 'assistant', 'content': 'First response'},
+            'finish_reason': 'stop',
+          },
+          {
+            'index': 1,
+            'message': {'role': 'assistant', 'content': 'Second response'},
+            'finish_reason': 'stop',
+          },
         ],
       });
 
@@ -434,8 +473,16 @@ void main() {
       final response = OpenRouterResponse.fromJson({
         'id': 'test-id-123',
         'choices': [
-          {'role': 'assistant', 'content': 'A'},
-          {'role': 'assistant', 'content': 'B'},
+          {
+            'index': 0,
+            'message': {'role': 'assistant', 'content': 'A'},
+            'finish_reason': 'stop',
+          },
+          {
+            'index': 1,
+            'message': {'role': 'assistant', 'content': 'B'},
+            'finish_reason': 'stop',
+          },
         ],
       });
 
@@ -451,27 +498,29 @@ void main() {
       expect(message.role, '');
       expect(message.content, '');
       expect(message.reasoning, isNull);
-      expect(message.tool, isNull);
+      expect(message.toolCalls, isNull);
       expect(message.index, isNull);
-      expect(message.finish, isNull);
+      expect(message.finishReason, isNull);
     });
 
     test('fromJson parses message with all fields', () {
       final message = Message.fromJson({
-        'role': 'user',
+        'role': 'assistant',
         'content': 'Hello, world!',
-        'reasoning': {'thinking': 'I should respond politely'},
-        'tool': {'name': 'calculator', 'input': {}},
-        'index': {'position': 0},
-        'finish': {'reason': 'stop'},
+        'reasoning': 'I should respond politely',
+        'tool_calls': [
+          {'id': 'call_1', 'type': 'function'},
+        ],
+        'index': 0,
+        'finish_reason': 'tool_calls',
       });
 
-      expect(message.role, 'user');
+      expect(message.role, 'assistant');
       expect(message.content, 'Hello, world!');
-      expect(message.reasoning, isNotNull);
-      expect(message.tool, isNotNull);
-      expect(message.index, isNotNull);
-      expect(message.finish, isNotNull);
+      expect(message.reasoning, 'I should respond politely');
+      expect(message.toolCalls, hasLength(1));
+      expect(message.index, 0);
+      expect(message.finishReason, 'tool_calls');
     });
 
     test('fromJson handles empty json with defaults', () {
@@ -480,9 +529,9 @@ void main() {
       expect(message.role, 'unknown');
       expect(message.content, '');
       expect(message.reasoning, isNull);
-      expect(message.tool, isNull);
+      expect(message.toolCalls, isNull);
       expect(message.index, isNull);
-      expect(message.finish, isNull);
+      expect(message.finishReason, isNull);
     });
 
     test('fromJson handles null fields', () {
@@ -490,9 +539,9 @@ void main() {
         'role': null,
         'content': null,
         'reasoning': null,
-        'tool': null,
+        'tool_calls': null,
         'index': null,
-        'finish': null,
+        'finish_reason': null,
       });
 
       expect(message.role, 'unknown');

@@ -12,6 +12,7 @@ import '../conversation_memory.dart';
 export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
 import '../llm_usage_meter.dart' show LlmUsageMeter;
+import 'token_usage.dart';
 import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
@@ -1180,13 +1181,14 @@ class LlmService {
     int tokensUsed = 0,
     int inputTokens = 0,
     int outputTokens = 0,
+    int cachedTokens = 0,
     double estimatedCost = 0.0,
   }) {
     if (taskId.isEmpty) return;
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
     _taskManager?.completeTask(
       taskId,
       tokensUsed: totalTokens,
@@ -1202,6 +1204,7 @@ class LlmService {
     required String modelId,
     required int inputTokens,
     required int outputTokens,
+    int cachedTokens = 0,
     int? tokensUsed,
     String? taskType,
     String? sessionId,
@@ -1212,6 +1215,7 @@ class LlmService {
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedTokens: cachedTokens,
     );
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
@@ -1221,6 +1225,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedTokens: cachedTokens,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -1262,20 +1267,19 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) {
-    final inputTokens =
-        (usage?['prompt_tokens'] as int?) ??
-        promptEvalCount ??
-        _estimateInputTokens(message, systemPrompt);
-    final outputTokens =
-        (usage?['completion_tokens'] as int?) ??
-        evalCount ??
-        partialContent.length ~/ 4;
+    final tokenUsage = TokenUsage.fromUsage(
+      usage,
+      fallbackInputTokens:
+          promptEvalCount ?? _estimateInputTokens(message, systemPrompt),
+      fallbackOutputTokens: evalCount ?? partialContent.length ~/ 4,
+    );
     _recordCompletion(
       taskId: taskId,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: tokenUsage.inputTokens,
+      outputTokens: tokenUsage.outputTokens,
+      cachedTokens: tokenUsage.cachedTokens,
       taskType: taskType,
       sessionId: sessionId,
       success: false,
@@ -1483,21 +1487,18 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
-      }
+      final tokenUsage = TokenUsage.fromUsage(
+        lastUsage,
+        fallbackInputTokens: _estimateInputTokens(message, systemPrompt),
+        fallbackOutputTokens: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
         modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
+        inputTokens: tokenUsage.inputTokens,
+        outputTokens: tokenUsage.outputTokens,
+        cachedTokens: tokenUsage.cachedTokens,
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -1754,22 +1755,19 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens =
-            promptEvalCount ?? _estimateInputTokens(message, systemPrompt);
-        outputTokens = evalCount ?? fullContent.length ~/ 4;
-      }
+      final tokenUsage = TokenUsage.fromUsage(
+        lastUsage,
+        fallbackInputTokens:
+            promptEvalCount ?? _estimateInputTokens(message, systemPrompt),
+        fallbackOutputTokens: evalCount ?? fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
         modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
+        inputTokens: tokenUsage.inputTokens,
+        outputTokens: tokenUsage.outputTokens,
+        cachedTokens: tokenUsage.cachedTokens,
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -2017,21 +2015,18 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
-      }
+      final tokenUsage = TokenUsage.fromUsage(
+        lastUsage,
+        fallbackInputTokens: _estimateInputTokens(message, systemPrompt),
+        fallbackOutputTokens: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
         modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
+        inputTokens: tokenUsage.inputTokens,
+        outputTokens: tokenUsage.outputTokens,
+        cachedTokens: tokenUsage.cachedTokens,
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -2092,8 +2087,7 @@ class LlmService {
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
     if (usage != null) {
-      final inputTokens = usage['prompt_tokens'] as int? ?? 0;
-      final outputTokens = usage['completion_tokens'] as int? ?? 0;
+      final tokenUsage = TokenUsage.fromUsage(usage);
       // _recordCompletion now invokes onTokenUsage internally, so we no
       // longer call config.onTokenUsage here — that would double-count on the
       // non-streaming OpenRouter/OpenAI paths.
@@ -2101,8 +2095,9 @@ class LlmService {
         taskId: taskId,
         feature: feature,
         modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
+        inputTokens: tokenUsage.inputTokens,
+        outputTokens: tokenUsage.outputTokens,
+        cachedTokens: tokenUsage.cachedTokens,
         taskType: taskType,
         sessionId: sessionId,
       );

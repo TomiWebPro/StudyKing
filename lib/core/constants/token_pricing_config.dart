@@ -9,10 +9,17 @@ class TokenPricingConfig {
     this.outputCostPerToken = 0.0000024,
   });
 
+  /// Cost of one request.
+  ///
+  /// [inputTokens] is the provider's `prompt_tokens` total, which already
+  /// includes [cachedTokens]: only the uncached remainder is billed at
+  /// [inputCostPerToken], cached tokens at [cachedInputCostPerToken]. Charging
+  /// the full prompt total plus the cached tokens double-bills them.
   double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokens) {
-    final cachedInputCost = cachedTokens * cachedInputCostPerToken;
-    final inputCost = inputTokens * inputCostPerToken;
+    final cached = cachedTokens.clamp(0, inputTokens);
+    final uncachedInputCost = (inputTokens - cached) * inputCostPerToken;
+    final cachedInputCost = cached * cachedInputCostPerToken;
     final outputCost = outputTokens * outputCostPerToken;
-    return cachedInputCost + inputCost + outputCost;
+    return uncachedInputCost + cachedInputCost + outputCost;
   }
 }

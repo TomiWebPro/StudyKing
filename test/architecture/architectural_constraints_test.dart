@@ -219,6 +219,56 @@ void main() {
       });
     });
 
+    group('StudentIdService.shared call sites', () {
+      // The singleton stays reachable from every service, so the injectable
+      // studentIdServiceProvider seam erodes one call site at a time (#2678).
+      // This is a ratchet over the counts still on master: fixing a site must
+      // lower its entry, and a new file or an extra call site in a listed file
+      // fails. lib/core/providers/service_providers.dart is the seam itself.
+      final allowedCounts = <String, int>{
+        'lib/core/providers/service_providers.dart': 1,
+        'lib/core/routes/app_router.dart': 1,
+        'lib/core/services/plan_adherence_orchestrator.dart': 1,
+        'lib/core/services/study_progress_tracker.dart': 3,
+        'lib/features/dashboard/presentation/dashboard_screen.dart': 1,
+        'lib/features/mentor/services/mentor_context_builder.dart': 1,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 2,
+        'lib/features/planner/services/planner_service.dart': 1,
+        'lib/features/sessions/presentation/session_history_screen.dart': 1,
+        'lib/features/subjects/presentation/widgets/subject_stats_tab.dart': 1,
+        'lib/main.dart': 4,
+      };
+
+      test('no new StudentIdService.shared call sites outside the seam', () {
+        final libDirectory = Directory(libDir);
+        if (!libDirectory.existsSync()) {
+          fail('lib directory not found at $libDir');
+        }
+
+        final violations = <String>[];
+        for (final entity in libDirectory.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final content = entity.readAsStringSync();
+          final count =
+              RegExp(r'StudentIdService\.shared').allMatches(content).length;
+          if (count == 0) continue;
+          final allowed = allowedCounts[relative] ?? 0;
+          if (count > allowed) {
+            violations.add('$relative: $count call(s), allowed $allowed');
+          }
+        }
+
+        if (violations.isNotEmpty) {
+          fail('StudentIdService.shared ratchet violations '
+              '(${violations.length}) - inject studentIdServiceProvider '
+              'instead:\n${violations.join('\n')}');
+        }
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Allowlist: known raw `throw` sites that are intentionally retained
       // (config validation, unrecoverable parse errors, or startup guards).

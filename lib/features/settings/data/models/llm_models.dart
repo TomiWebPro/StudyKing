@@ -155,18 +155,43 @@ class OpenRouterResponse {
   });
 
   factory OpenRouterResponse.fromJson(Map<String, dynamic> json) {
-    final List<Message> choices = (json['choices'] as List?)
-        ?.map((item) => Message.fromJson(item as Map<String, dynamic>))
-        .toList() ?? [];
+    // OpenAI-compatible wire shape: each entry is a choice
+    // `{index, message: {role, content, ...}, finish_reason}`, so the message
+    // body lives one level down and the choice-level fields must be merged
+    // back in for [Message]. Parsing the choice itself as a message used to
+    // read role/content from the wrong level and cast the integer `index` to
+    // a Map (TypeError on every real response).
+    final rawChoices = json['choices'];
+    final List<Message> choices = rawChoices is List
+        ? rawChoices.whereType<Map>().map((item) {
+            final choice = Map<String, dynamic>.from(item);
+            final message = choice['message'];
+            return Message.fromJson({
+              if (message is Map) ...Map<String, dynamic>.from(message),
+              'index': choice['index'],
+              'finish_reason': choice['finish_reason'],
+            });
+          }).toList()
+        : [];
+
+    final rawUsage = json['usage'];
+    final usage = rawUsage is Map
+        ? Map<String, dynamic>.from(rawUsage)
+        : <String, dynamic>{};
+    // Cached prompt tokens are nested in the usage block on the wire; the
+    // response top level never carries them.
+    final rawPromptTokensDetails = usage['prompt_tokens_details'];
 
     return OpenRouterResponse(
-      id: json['id'],
-      object: json['object'] ?? 'chat.completion',
-      created: json['created']?.toInt() ?? 0,
+      id: json['id'] as String? ?? '',
+      object: json['object'] as String? ?? 'chat.completion',
+      created: (json['created'] as num?)?.toInt() ?? 0,
       choices: choices,
-      usage: json['usage'] ?? {},
-      effectiveDurationMs: json['effective_duration_ms'] ?? 0,
-      promptTokensDetails: json['prompt_tokens_details'] ?? {},
+      usage: usage,
+      effectiveDurationMs: (json['effective_duration_ms'] as num?)?.toInt() ?? 0,
+      promptTokensDetails: rawPromptTokensDetails is Map
+          ? Map<String, dynamic>.from(rawPromptTokensDetails)
+          : <String, dynamic>{},
     );
   }
 
@@ -185,28 +210,38 @@ class OpenRouterResponse {
 class Message {
   final String role;
   final String content;
-  final Map<String, dynamic>? reasoning;
-  final Map<String, dynamic>? tool;
-  final Map<String, dynamic>? index;
-  final Map<String, dynamic>? finish;
+
+  /// Provider-specific reasoning payload, kept opaque because providers
+  /// disagree on its shape (plain string, map, or list of details).
+  final Object? reasoning;
+
+  /// Tool calls requested by the model, in the OpenAI `tool_calls` shape.
+  final List<dynamic>? toolCalls;
+
+  /// Position of this choice in the response's `choices` array.
+  final int? index;
+
+  /// Why the model stopped (`stop`, `length`, `tool_calls`, ...).
+  final String? finishReason;
 
   const Message({
     this.role = '',
     this.content = '',
     this.reasoning,
-    this.tool,
+    this.toolCalls,
     this.index,
-    this.finish,
+    this.finishReason,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
+    final rawIndex = json['index'];
     return Message(
-      role: json['role'] ?? 'unknown',
-      content: json['content'] ?? '',
-      reasoning: json['reasoning'] as Map<String, dynamic>?,
-      tool: json['tool'] as Map<String, dynamic>?,
-      index: json['index'] as Map<String, dynamic>?,
-      finish: json['finish'] as Map<String, dynamic>?,
+      role: json['role'] as String? ?? 'unknown',
+      content: json['content'] as String? ?? '',
+      reasoning: json['reasoning'],
+      toolCalls: json['tool_calls'] as List?,
+      index: rawIndex is int ? rawIndex : null,
+      finishReason: json['finish_reason'] as String?,
     );
   }
 
