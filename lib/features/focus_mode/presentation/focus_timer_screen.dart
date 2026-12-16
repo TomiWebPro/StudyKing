@@ -1482,6 +1482,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Widget _buildInlinePracticeView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
     final subject = _inlinePracticeSubject;
+    // Lesson practice (#2638): the preselected topic only narrows the
+    // practice when the practiced subject is the one the lesson
+    // preselected. Passing it for any other subject would silently serve
+    // questions from an unrelated topic.
+    final topicId = widget.preselectedTopicId != null &&
+            subject != null &&
+            subject.id == widget.preselectedSubjectId
+        ? widget.preselectedTopicId
+        : null;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1517,6 +1526,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: InlinePracticeWidget(
                   subjectId: subject?.id,
+                  topicId: topicId,
                   questionCount: _inlinePracticeQuestionCount,
                   sessionType: _sessionType,
                   onComplete: _onInlinePracticeComplete,
