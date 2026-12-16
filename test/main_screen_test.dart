@@ -14,7 +14,11 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart'
-    show mentorProgressTrackerProvider, mentorModelIdProvider;
+    show mentorProgressTrackerProvider, mentorModelIdProvider, mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -31,7 +35,7 @@ import 'dart:io';
 
 import 'package:hive/hive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/main.dart' show MainScreen, StudyKingShell;
+import 'package:studyking/main.dart' show MainScreen, StudyKingShell, StudyKingApp;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -146,11 +150,11 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 }
 
 class _FakeLlmService extends LlmService {
-  _FakeLlmService()
+  _FakeLlmService({String apiKey = ''})
     : super(
-        config: const LlmConfiguration(
+        config: LlmConfiguration(
           provider: LlmProvider.openRouter,
-          apiKey: '',
+          apiKey: apiKey,
         ),
       );
 
@@ -818,6 +822,71 @@ void main() {
             const ApiCredential('');
         await tester.pump();
         expect(find.byType(ApiKeyBanner), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'initialized root app builds the shell and resolves the live mentor (#1127)',
+      (tester) async {
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(apiKey: 'test-key'),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              // The live mentor source the root app watches.
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student')
+                  .overrideWithValue(mentor),
+              // Shell dependencies (same stubs as _buildTestApp).
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(SettingsRepository()),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async => Result<void>.success(null),
+            ),
+          ),
+        );
+        // Splash frame, then the successful startup callback, then the
+        // initialized shell (which schedules the live-mentor sync).
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        expect(find.byType(MainScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });

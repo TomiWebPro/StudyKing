@@ -730,14 +730,17 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final MentorService? liveMentorService = liveStudentId.isNotEmpty
         ? ref.watch(mentorServiceProvider(liveStudentId))
         : null;
+    // Only hand a mentor that can actually reach the LLM to the
+    // scheduler; without a usable key the proactive nudges must fall
+    // back to their non-LLM checks instead of failing every call.
+    final MentorService? schedulerMentor =
+        liveMentorService != null && liveMentorService.hasApiKey
+            ? liveMentorService
+            : null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _engagementScheduler?.updateSettings(settings);
       if (liveStudentId.isNotEmpty) {
-        _engagementScheduler?.updateMentorService(
-          liveMentorService != null && liveMentorService.hasApiKey
-              ? liveMentorService
-              : null,
-        );
+        _engagementScheduler?.updateMentorService(schedulerMentor);
       }
       if (!_providersInited) {
         _providersInited = true;
