@@ -281,5 +281,64 @@ void main() {
         }
       });
     });
+
+    group('StudentIdService.shared call sites', () {
+      // Student identity must be an explicit parameter (or come from
+      // studentIdServiceProvider), never the singleton reached for ambiently:
+      // a provider that takes a studentId family key but ignores it leaks one
+      // student's data into another's surface (#2631).
+      //
+      // Baseline: the call sites that existed when the guard was added,
+      // frozen per file. The ratchet only allows removals - adding a new
+      // `StudentIdService.shared` reference anywhere (or more in a file)
+      // fails, so the remaining debt can shrink but never grow.
+      final baseline = <String, int>{
+        'lib/main.dart': 4,
+        'lib/core/providers/llm_agent_providers.dart': 1,
+        'lib/core/providers/service_providers.dart': 1,
+        'lib/core/routes/app_router.dart': 1,
+        'lib/core/services/plan_adherence_orchestrator.dart': 1,
+        'lib/core/services/study_progress_tracker.dart': 3,
+        'lib/features/dashboard/presentation/dashboard_screen.dart': 1,
+        'lib/features/mentor/services/mentor_context_builder.dart': 1,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 2,
+        'lib/features/planner/services/planner_service.dart': 1,
+        'lib/features/sessions/presentation/session_history_screen.dart': 1,
+        'lib/features/subjects/presentation/widgets/subject_stats_tab.dart': 1,
+      };
+
+      test('no new StudentIdService.shared call sites', () {
+        final libFiles = <String>[];
+        void collectFiles(Directory dir) {
+          for (final entity in dir.listSync()) {
+            if (entity is File && entity.path.endsWith('.dart')) {
+              libFiles.add(
+                  entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1));
+            } else if (entity is Directory) {
+              collectFiles(entity);
+            }
+          }
+        }
+
+        collectFiles(Directory(libDir));
+
+        final violations = <String>[];
+        for (final file in libFiles) {
+          final content = File('$projectRoot/$file').readAsStringSync();
+          final count =
+              RegExp(r'StudentIdService\.shared').allMatches(content).length;
+          final allowed = baseline[file] ?? 0;
+          if (count > allowed) {
+            violations.add('$file: $count (baseline $allowed)');
+          }
+        }
+
+        if (violations.isNotEmpty) {
+          fail('New StudentIdService.shared call sites (${violations.length}):\n'
+               '${violations.join('\n')}\n'
+               'Pass the studentId explicitly or use studentIdServiceProvider.');
+        }
+      });
+    });
   });
 }

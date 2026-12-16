@@ -300,6 +300,12 @@ class FakeSessionRepository extends SessionRepository {
   Future<Result<List<Session>>> getByDate(DateTime date) async {
     return Result.success([]);
   }
+
+  @override
+  Future<Result<List<Session>>> getByStudentAndDate(
+      String studentId, DateTime date) async {
+    return Result.success([]);
+  }
 }
 
 class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {

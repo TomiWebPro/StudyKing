@@ -61,7 +61,9 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     return Result.capture(() async {
       final metricsResult = await getByStudent(studentId);
       if (metricsResult.isFailure) return 0.0;
-      final metrics = metricsResult.data!;
+      // Off-plan rows (see PlanAdherenceModel.isOffPlan) carry no adherence:
+      // counting them would average in days the plan never covered.
+      final metrics = metricsResult.data!.where((m) => m.countsTowardAdherence).toList();
       if (metrics.isEmpty) return 0.0;
       return metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
           metrics.length;
@@ -81,7 +83,9 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      final metrics = metricsResult.data ?? [];
+      // Off-plan rows carry no adherence and must neither extend nor break
+      // the low-adherence chain: they are simply not part of it.
+      final metrics = (metricsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       if (metrics.isEmpty) return Result.success(0);
 
       // Adherence records are written per finished session (several per

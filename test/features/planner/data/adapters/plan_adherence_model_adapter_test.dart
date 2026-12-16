@@ -12,7 +12,7 @@ void main() {
       expect(PlanAdherenceModelAdapter().typeId, 33);
     });
 
-    test('write/read round-trips all 10 fields', () {
+    test('write/read round-trips all 11 fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
         ..registerAdapter(PlanAdherenceModelAdapter());
@@ -32,6 +32,7 @@ void main() {
           'source': 'manual',
           'tags': ['exam-prep'],
         },
+        isOffPlan: true,
       );
 
       final writer = BinaryWriterImpl(registry);
@@ -50,6 +51,8 @@ void main() {
       expect(restored.planId, 'plan-abc');
       expect(restored.metadata?['source'], 'manual');
       expect((restored.metadata?['tags'] as List).first, 'exam-prep');
+      expect(restored.isOffPlan, isTrue);
+      expect(restored.countsTowardAdherence, isFalse);
     });
 
     test('write/read round-trips with null planId and metadata', () {

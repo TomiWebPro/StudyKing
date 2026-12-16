@@ -72,14 +72,9 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<double>> getAverageAdherence(String studentId) async {
-    final result = await getByStudent(studentId);
-    if (result.isFailure) return Result.success(0.0);
-    final metrics = result.data!;
-    if (metrics.isEmpty) return Result.success(0.0);
-    return Result.success(metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-        metrics.length);
-  }
+  // getAverageAdherence is intentionally NOT overridden: the inherited
+  // production implementation runs against this fake's storage, so the
+  // off-plan exclusion below is the real logic under test.
 
   @override
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
@@ -124,6 +119,7 @@ PlanAdherenceModel createTestAdherence({
   double adherenceScore = 0.8,
   String? planId,
   Map<String, dynamic>? metadata,
+  bool isOffPlan = false,
 }) {
   return PlanAdherenceModel(
     id: id,
@@ -136,6 +132,7 @@ PlanAdherenceModel createTestAdherence({
     adherenceScore: adherenceScore,
     planId: planId,
     metadata: metadata,
+    isOffPlan: isOffPlan,
   );
 }
 
@@ -257,6 +254,26 @@ void main() {
 
       test('returns 0.0 when no records', () async {
         expect((await repository.getAverageAdherence('none')).data, 0.0);
+      });
+
+      test('excludes off-plan records from the average', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', adherenceScore: 0.8));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', adherenceScore: 0.4));
+        await repository.create(createTestAdherence(
+          id: 'off', studentId: 's1', adherenceScore: 0.0, isOffPlan: true));
+        // (0.8 + 0.4) / 2, the off-plan row must not pull the average down
+        // (nor, before the fix, up as a perfect day).
+        expect(
+            (await repository.getAverageAdherence('s1')).data,
+            closeTo(0.6, 0.001));
+      });
+
+      test('returns 0.0 when every record is off-plan', () async {
+        await repository.create(createTestAdherence(
+          id: 'off', studentId: 's1', adherenceScore: 0.0, isOffPlan: true));
+        expect((await repository.getAverageAdherence('s1')).data, 0.0);
       });
     });
 

@@ -22,12 +22,13 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
       adherenceScore: fields[7] as double,
       planId: fields[8] as String?,
       metadata: fields[9] != null ? Map<String, dynamic>.from(fields[9]) : null,
+      isOffPlan: fields[10] as bool? ?? false,
     );
   }
 
   @override
   void write(BinaryWriter writer, PlanAdherenceModel obj) {
-    writer.writeByte(10);
+    writer.writeByte(11);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -48,5 +49,7 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
     writer.write(obj.planId);
     writer.writeByte(9);
     writer.write(obj.metadata);
+    writer.writeByte(10);
+    writer.write(obj.isOffPlan);
   }
 }

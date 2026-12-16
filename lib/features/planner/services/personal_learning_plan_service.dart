@@ -680,6 +680,10 @@ class PersonalLearningPlanService {
         plannedMinutes: plannedMinutes,
         actualMinutes: totalActualMinutes,
       );
+      // No planned workload for today (outside the plan's dates or a rest
+      // day): the row is recorded explicitly as off-plan with no score
+      // instead of being persisted as a perfect 1.0 day.
+      final isOffPlan = adherenceScore == null;
 
       final model = PlanAdherenceModel(
         id: recordId ?? 'adh_${today.millisecondsSinceEpoch}_$studentId',
@@ -689,8 +693,9 @@ class PersonalLearningPlanService {
         actualQuestions: totalActualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: totalActualMinutes,
-        adherenceScore: adherenceScore,
+        adherenceScore: adherenceScore ?? 0.0,
         planId: planId ?? plan.planId,
+        isOffPlan: isOffPlan,
       );
 
       final createResult = await _adherenceRepository.create(model);
@@ -733,7 +738,8 @@ class PersonalLearningPlanService {
           ? null
           : DateTime.tryParse(lastRedistributionRaw)?.dateOnly;
       final finalizedByDate = <DateTime, List<PlanAdherenceModel>>{};
-      for (final record in existingResult.data ?? const <PlanAdherenceModel>[]) {
+      for (final record in (existingResult.data ?? const <PlanAdherenceModel>[])
+          .where((m) => m.countsTowardAdherence)) {
         final recordDate = record.date.dateOnly;
         if (!recordDate.isBefore(todayStart)) continue;
         if (lastRedistributionDate != null &&
@@ -768,7 +774,7 @@ class PersonalLearningPlanService {
           actualMinutes: dayActualMinutes,
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
-        if (dayScore < 0.3 && missed > 0) {
+        if (dayScore != null && dayScore < 0.3 && missed > 0) {
           finalizedMissedMinutes += missed;
         }
       }
@@ -780,7 +786,8 @@ class PersonalLearningPlanService {
         }
       }
 
-      if (adherenceScore >= 0.5 && todayPlan != null) {
+      final score = adherenceScore;
+      if (score != null && score >= 0.5 && todayPlan != null) {
         final completedTopicIds = todayPlan.priorityTopics
             .map((t) => t.topicId)
             .toList();

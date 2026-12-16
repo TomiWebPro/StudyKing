@@ -89,7 +89,9 @@ class GetAdherenceTrendsTool extends AgentTool {
     final now = DateTime.now();
     final start = now.subtract(Duration(days: days));
     final recordsResult = await repo.getByDateRange(studentId, start, now);
-    final records = recordsResult.data ?? [];
+    // Off-plan records carry no adherence and would otherwise appear as
+    // perfect or missed days the plan never covered.
+    final records = (recordsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
 
     if (records.isEmpty) {
       return {
@@ -115,6 +117,20 @@ class GetAdherenceTrendsTool extends AgentTool {
         ),
       ).toList(),
     );
+
+    // Every record was off-plan (no planned workload): nothing to score.
+    if (dailySummaries.isEmpty) {
+      return {
+        'averageAdherence': 0.0,
+        'trend': 'insufficient_data',
+        'lowAdherenceDays': <String>[],
+        'missedDays': 0,
+        'totalDays': 0,
+        'perDayBreakdown': <Map<String, dynamic>>[],
+        'weeklyAdherence': <double>[],
+        'recommendation': 'No adherence data available for the past $days days.',
+      };
+    }
 
     final avgAdherence = dailySummaries.fold<double>(0.0, (s, d) => s + d.adherence) /
         dailySummaries.length;
@@ -163,7 +179,7 @@ class GetAdherenceTrendsTool extends AgentTool {
       byDay.putIfAbsent(day, () => []).add(record);
     }
 
-    final days = byDay.entries.map((entry) {
+    final days = byDay.entries.expand((entry) {
       final dayRecords = entry.value;
       // Plan targets are constant within a day; the latest record
       // carries the day's final snapshot. Actuals are summed across
@@ -178,19 +194,26 @@ class GetAdherenceTrendsTool extends AgentTool {
         0,
         (sum, m) => sum + m.actualMinutes,
       );
-      return _DayAdherence(
-        date: entry.key,
+      final adherence = calculateAdherenceScore(
         plannedQuestions: plannedQuestions,
         actualQuestions: actualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: actualMinutes,
-        adherence: calculateAdherenceScore(
+      );
+      // A day with no planned workload has no adherence to report: it is
+      // excluded from the per-day summary and every aggregate derived
+      // from it instead of counting as a perfect day.
+      if (adherence == null) return const <_DayAdherence>[];
+      return [
+        _DayAdherence(
+          date: entry.key,
           plannedQuestions: plannedQuestions,
           actualQuestions: actualQuestions,
           plannedMinutes: plannedMinutes,
           actualMinutes: actualMinutes,
+          adherence: adherence,
         ),
-      );
+      ];
     }).toList();
 
     days.sort((a, b) => a.date.compareTo(b.date));

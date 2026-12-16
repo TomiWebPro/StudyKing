@@ -42,7 +42,7 @@ final syllabusProgressProvider =
         .length;
 
     final adherenceResult = await service.getAdherenceRecords();
-    final adherenceRecords = adherenceResult.data ?? [];
+    final adherenceRecords = (adherenceResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
     final completedTopicIds = <String>{};
     for (final day in plan.dailyPlans) {
       final matched = adherenceRecords.where(

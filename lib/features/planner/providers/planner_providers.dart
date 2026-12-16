@@ -195,7 +195,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final plan = planResult.data;
       if (plan != null) {
         final recordsResult = await _service.getAdherenceRecords();
-        final records = recordsResult.data ?? [];
+        final records = (recordsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
         final annotatedPlans = plan.dailyPlans.map((day) {
           final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
           final isCompleted = record != null && record.adherenceScore >= 0.5;

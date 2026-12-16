@@ -99,9 +99,12 @@ class DashboardService {
     }
   }
 
-  Future<Result<FocusTodayStats?>> getFocusStats() async {
+  Future<Result<FocusTodayStats?>> getFocusStats(String studentId) async {
     try {
-      final todayResult = await _sessionRepo.getByDate(DateTime.now());
+      // Scoped to the student: a day query alone folds every student's
+      // sessions into this student's focus card.
+      final todayResult =
+          await _sessionRepo.getByStudentAndDate(studentId, DateTime.now());
       final todaySessions = todayResult.data ?? [];
       final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
       if (focusToday.isEmpty) return Result.success(null);
@@ -123,7 +126,7 @@ class DashboardService {
       final avgResult = await _adherenceRepo.getAverageAdherence(studentId);
       final averageAdherence = avgResult.data ?? 0.0;
       final weeklyResult = await _adherenceRepo.getWeekly(studentId);
-      final weeklyRecords = weeklyResult.data ?? [];
+      final weeklyRecords = (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       final weeklyAdherence = weeklyRecords.isEmpty
           ? 0.0
           : weeklyRecords.fold<double>(0.0, (sum, r) => sum + r.adherenceScore) /
