@@ -248,6 +248,26 @@ class _DelayedCancelService extends FakeStudyTimerService {
   Future<Result<Session>> cancelSession() => cancelCompleter.future;
 }
 
+/// Counts cancel attempts and can simulate the ticker auto-completing
+/// the session (clearing the active session) while the exit dialog is
+/// open (#2670). Cancelling with no active session fails exactly like
+/// the real service.
+class _AutoCompletingCancelService extends FakeStudyTimerService {
+  int cancelCallCount = 0;
+
+  void simulateAutoComplete() {
+    _hasActiveSession = false;
+    _fakeCurrentSession = null;
+  }
+
+  @override
+  Future<Result<Session>> cancelSession() async {
+    cancelCallCount++;
+    if (!_hasActiveSession) return Result.failure('No_active_session');
+    return super.cancelSession();
+  }
+}
+
 class _FakeCapReachedService extends FakeStudyTimerService {
   @override
   Future<Result<int>> getDailyCapMinutes() async => Result.success(30);
@@ -552,6 +572,43 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
         supportedLocales: AppLocalizations.supportedLocales,
         navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
         home: widget,
+      ),
+    ),
+  );
+}
+
+/// Like [_wrapApp], but hosts the screen inside a per-tab nested
+/// [Navigator] (as in production, `lib/core/routes/tab_navigator.dart`),
+/// so nearest-navigator pops differ from root-navigator pops (#2691).
+Widget _wrapNestedApp({StudyTimerService? serviceOverride}) {
+  return ProviderScope(
+    overrides: [
+      sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
+      if (serviceOverride != null)
+        studyTimerServiceProvider.overrideWithValue(serviceOverride)
+      else
+        studyTimerServiceProvider.overrideWithValue(FakeStudyTimerService()),
+      subjectsRepositoryProvider.overrideWith(() => _TestSubjectsNotifier(_FakeSubjectRepo())),
+      focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
+      badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
+      settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
+      masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
+      planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+      studentIdValueProvider.overrideWithValue('test-student'),
+    ],
+    child: MediaQuery(
+      data: const MediaQueryData(size: Size(800, 2000)),
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Navigator(
+          onGenerateInitialRoutes: (navigator, initialRoute) => [
+            MaterialPageRoute<void>(
+              builder: (_) => const FocusTimerScreen(),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -946,6 +1003,77 @@ void main() {
 
       expect(find.text('New Focus Session'), findsOneWidget);
       expect(find.byType(FocusTimerWidget), findsNothing);
+    });
+
+    testWidgets('exit dialog End after auto-complete exits without error (#2670)',
+        (tester) async {
+      final service = _AutoCompletingCancelService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('End focus session?'), findsOneWidget);
+
+      // Timer auto-completes while the exit dialog is open.
+      service.simulateAutoComplete();
+      await tester.pump();
+
+      await _scrollTap(tester, find.widgetWithText(TextButton, 'End Session'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(SnackBar), findsNothing);
+      // No active session means no cancel is attempted at all.
+      expect(service.cancelCallCount, 0);
+      expect(find.text('New Focus Session'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('help dialog Got it closes only dialog in nested navigator (#2691)',
+        (tester) async {
+      await tester.pumpWidget(_wrapNestedApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(FocusTimerScreen), findsOneWidget);
+      expect(find.byIcon(Icons.help_outline), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.help_outline));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(AlertDialog), findsOneWidget);
+      // The onboarding card also has a 'Got it' button; scope to dialog.
+      final gotIt = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Got it'),
+      );
+      expect(gotIt, findsOneWidget);
+
+      await tester.tap(gotIt);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(gotIt, findsNothing);
+      // The Focus route under the (root-pushed) dialog must survive.
+      expect(find.byType(FocusTimerScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('cancel session returns to setup view', (tester) async {
