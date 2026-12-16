@@ -1947,7 +1947,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<void> _showOnboardingTour(BuildContext context) async {
     await ref.read(onboardingServiceProvider).resetOnboarding();
     if (!context.mounted) return;
-    await showDialog(
+    // Onboarding pops with `true` on completion, returning here to
+    // Settings instead of pushing a Dashboard route.
+    await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const OnboardingDialog(),
