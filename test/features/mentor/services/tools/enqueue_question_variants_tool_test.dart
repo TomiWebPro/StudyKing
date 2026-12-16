@@ -352,6 +352,38 @@ void main() {
         expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
       });
 
+      test(
+          'fails the task, books no tokens, and surfaces the error when '
+          'generation fails (#2039)', () async {
+        final question = _buildTestQuestion('q1');
+        final repo = _FakeQuestionRepoWithGet({'q1': question});
+        fakeVariantService.onGenerate =
+            (source, {count = 3, String? taskType}) async {
+          return Result<List<Question>>.failure('No model selected');
+        };
+
+        final tm = LlmTaskManager();
+        final tool = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: repo,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({'questionId': 'q1'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('No model selected'));
+        expect(result['variantCount'], 0);
+        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.failed), isTrue,
+            reason: 'failed generation must end the task failed');
+        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isFalse);
+        expect(
+          tm.tasks.every((t) => t.tokensUsed == 0),
+          isTrue,
+          reason: 'no estimated tokens may be booked on failure',
+        );
+      });
+
       test('does not create a task when question is not found', () async {
         // The question is fetched before task creation so that a
         // not-found question returns a failure without registering a

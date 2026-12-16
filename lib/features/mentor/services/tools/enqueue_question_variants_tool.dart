@@ -137,6 +137,23 @@ class EnqueueQuestionVariantsTool extends PrepTool {
     try {
       final variantResult = await _generateVariants(question, count);
 
+      if (variantResult.isFailure) {
+        // A failed generation must fail the task and surface the error;
+        // booking estimated tokens on a completed task would fabricate
+        // spend (e.g. the no-model-selected case made no LLM call at all).
+        final error =
+            variantResult.error ?? 'Question variant generation failed';
+        _logger.w('Question variant generation failed: $error');
+        if (taskId.isNotEmpty) _taskManager?.failTask(taskId, error);
+        return {
+          'success': false,
+          'error': error,
+          'variantCount': 0,
+          'variantIds': <String>[],
+          'sourceQuestionId': questionId,
+        };
+      }
+
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
@@ -147,7 +164,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       final variants = variantResult.data ?? [];
 
       return {
-        'success': variantResult.isSuccess,
+        'success': true,
         'variantCount': variants.length,
         'variantIds': variants.map((v) => v.id).toList(),
         'sourceQuestionId': questionId,

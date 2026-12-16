@@ -388,6 +388,36 @@ void main() {
         expect(meter.getTotalTokens(), equals(0));
       });
 
+      test(
+          'padded/cased subjectId is normalized before the pause gate '
+          '(#2041)', () async {
+        final llm = FakeLlmService(
+          Result.success('[{"heading":"A","content":"B"}]'),
+          meter: meter,
+        );
+        final budget = PrepBudgetService(
+          meter: meter,
+          budget: PrepBudget.defaults.copyWith(disabledSubjects: {'math'}),
+        );
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          budgetService: budget,
+          usageMeter: meter,
+        );
+        final result = await tool.execute({
+          'textContent': 'some maths textbook content',
+          'subjectId': ' Math ',
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['deferrable'], isTrue);
+        expect(result['error'], contains('disabled by student'));
+        expect(llm.lastFeature, isNull,
+            reason: 'LLM must not be called for a paused subject');
+        expect(meter.getTotalTokens(), equals(0));
+      });
+
       test('proceeds for an enabled subject within budget', () async {
         final llm = FakeLlmService(
           Result.success('[{"heading":"A","content":"B"}]'),
@@ -537,6 +567,24 @@ void main() {
         // `SourceRepository.searchChunks` matches chunk text by substring, so
         // this proves the persisted material is retrievable by the mentor.
         expect(chunks.first.text, contains('Content of section 1'));
+      });
+
+      test('persists a normalized subjectId (#2041)', () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': ' CHEM ',
+        });
+
+        expect(result['success'], isTrue);
+        expect(result['subjectId'], 'chem');
+        expect(repo.saved.single.subjectId, 'chem');
       });
 
       test('derives the title from the first heading when none is supplied',

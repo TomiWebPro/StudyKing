@@ -275,6 +275,93 @@ void main() {
       expect(result.containsKey('mastery'), isFalse);
     });
 
+    test(
+        'list and tree report the same progress for the same subject '
+        'by readiness (#2040)', () async {
+      final subject = Subject(
+        id: 's1',
+        name: 'Math',
+        topicIds: ['t1', 't2'],
+      );
+      Topic topic(String id) => Topic(
+            id: id,
+            subjectId: 's1',
+            title: id,
+            description: '',
+            syllabusText: '',
+          );
+      // t1 is ready (>=0.8) but still novice-level: the readiness
+      // criterion must count it in both calls, unlike masteryLevel.
+      mastery.allMastery = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't1')
+            .copyWith(readinessScore: 0.9, masteryLevel: MasteryLevel.novice),
+        MasteryState.initial(studentId: 'student-1', topicId: 't2')
+            .copyWith(readinessScore: 0.5),
+      ];
+      subjectRepo = FakeSubjectRepository([subject]);
+      topicRepo = FakeTopicRepository([topic('t1'), topic('t2')]);
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: studentIdService,
+      );
+
+      final list = await tool.execute({});
+      final listEntry =
+          (list['subjects'] as List).first as Map<String, dynamic>;
+      final tree = await tool.execute({'subjectId': 's1'});
+
+      expect(tree['completedTopics'], equals(listEntry['completedTopics']));
+      expect(tree['overallProgress'], equals(listEntry['overallProgress']));
+      expect(tree['completedTopics'], equals(1));
+      expect(tree['overallProgress'], equals(0.5));
+    });
+
+    test(
+        'includeProgress:false omits the progress summary instead of '
+        'reporting zeroed progress (#2040)', () async {
+      final subject = Subject(
+        id: 's1',
+        name: 'Math',
+        topicIds: ['t1'],
+      );
+      final topic = Topic(
+        id: 't1',
+        subjectId: 's1',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      );
+      mastery.allMastery = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't1')
+            .copyWith(readinessScore: 0.9),
+      ];
+      subjectRepo = FakeSubjectRepository([subject]);
+      topicRepo = FakeTopicRepository([topic]);
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+      });
+
+      expect(result.containsKey('completedTopics'), isFalse);
+      expect(result.containsKey('overallProgress'), isFalse);
+      expect(result['topicCount'], equals(1));
+    });
+
     test('returns an error entry for an unknown subject', () async {
       subjectRepo = FakeSubjectRepository();
       topicRepo = FakeTopicRepository();

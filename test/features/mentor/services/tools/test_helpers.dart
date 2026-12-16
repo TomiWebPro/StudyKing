@@ -336,15 +336,68 @@ class FakePlannerService extends PlannerService {
       Result.success(plan);
 
   @override
-  Future<Result<void>> extendPlan(int extraDays) async =>
-      Result.success(null);
+  Future<Result<void>> extendPlan(int extraDays) async {
+    // Mirror the real service: append exactly extraDays daily plans and
+    // persist them on the stored plan, so read-back verification sees them.
+    final current = plan;
+    if (current == null) return Result.failure('No plan found');
+    if (current.dailyPlans.isEmpty) {
+      return Result.failure('No daily plans to extend');
+    }
+    final lastDay = current.dailyPlans.last.date;
+    final added = [
+      for (var i = 1; i <= extraDays; i++)
+        DailyPlan(
+          date: lastDay.add(Duration(days: i)),
+          dayNumber: current.dailyPlans.length + i,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: current.targetQuestionsPerDay,
+          targetMinutes: current.targetMinutesPerDay.round(),
+          focus: 'Extended study day',
+        ),
+    ];
+    plan = current.copyWith(
+      dailyPlans: [...current.dailyPlans, ...added],
+      planDurationDays: current.planDurationDays + extraDays,
+    );
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> redistributeMissedWorkload(
     int missedMinutes, {
     String strategy = 'days:3',
-  }) async =>
-      Result.success(null);
+  }) async {
+    // Mirror the real service's observable write: missed minutes land on
+    // upcoming daily targets and the redistribution marker is stamped.
+    final current = plan;
+    if (current == null) return Result.failure('No plan found');
+    if (current.dailyPlans.isEmpty) return Result.success(null);
+    final updatedDays = [
+      current.dailyPlans.first.copyWith(
+        targetMinutes: current.dailyPlans.first.targetMinutes + missedMinutes,
+      ),
+      ...current.dailyPlans.skip(1),
+    ];
+    plan = current.copyWith(
+      dailyPlans: updatedDays,
+      summary: PlanSummary(
+        totalQuestions: current.summary.totalQuestions,
+        totalMinutes: current.summary.totalMinutes + missedMinutes,
+        newTopics: current.summary.newTopics,
+        reviewTopics: current.summary.reviewTopics,
+        estimatedCoverage: current.summary.estimatedCoverage,
+        focusAreas: current.summary.focusAreas,
+      ),
+      metadata: {
+        ...?current.metadata,
+        'lastRedistributionDate': DateTime.now().toIso8601String(),
+      },
+    );
+    return Result.success(null);
+  }
 
   @override
   Future<Result<bool>> scheduleLesson({

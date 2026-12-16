@@ -34,6 +34,9 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 class AddSubjectToPlanTool extends AgentTool {
   static final Logger _logger = const Logger('AddSubjectToPlanTool');
 
+  static const int minTargetHoursPerDay = 1;
+  static const int maxTargetHoursPerDay = 24;
+
   /// Callback that merges [newGoal] into the active plan. In production this
   /// loads the existing plan via `PlannerService.loadExistingPlan` and calls
   /// `PlannerService.addSubjectToPlan`; in tests it is a recording stub or a
@@ -94,8 +97,10 @@ class AddSubjectToPlanTool extends AgentTool {
           'targetHoursPerDay': {
             'type': 'integer',
             'description':
-                'Study hours per day for the new subject. '
+                'Study hours per day for the new subject (1-24). '
                 'Defaults to 1 when omitted.',
+            'minimum': minTargetHoursPerDay,
+            'maximum': maxTargetHoursPerDay,
             'default': 1,
           },
           'syllabusCode': {
@@ -149,6 +154,19 @@ class AddSubjectToPlanTool extends AgentTool {
         'success': false,
         'error':
             'targetHoursPerDay must be a positive integer when provided',
+        'subjectId': subjectId,
+      };
+    }
+    if (targetHoursPerDay > maxTargetHoursPerDay) {
+      _logger.w(
+        'add_subject_to_plan received targetHoursPerDay above the daily '
+        'cap: $targetHoursPerDay (max $maxTargetHoursPerDay)',
+      );
+      return {
+        'success': false,
+        'error': 'targetHoursPerDay must be between '
+            '$minTargetHoursPerDay and $maxTargetHoursPerDay hours per day '
+            '(got $targetHoursPerDay)',
         'subjectId': subjectId,
       };
     }

@@ -464,21 +464,59 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    final previousDays = plan.dailyPlans.length;
     final result = await _plannerService.extendPlan(extendDays);
     if (!result.isSuccess) {
+      _logger.w('modify_plan extendPlan failed: ${result.error}');
       return {
         'success': false,
         'message': l10n.toolModifyPlanError,
+        'error': result.error ?? l10n.toolModifyPlanError,
+        'planId': plan.planId,
       };
     }
 
-    final newTotalDays = plan.dailyPlans.length + extendDays;
+    // Only claim success against the plan actually persisted, read back
+    // from the reloaded plan — a success Result alone proves nothing was
+    // written (extendPlan returns success(null) for no-ops).
+    final reloadedResult = await _plannerService.loadExistingPlan();
+    final reloaded = reloadedResult.data;
+    if (reloadedResult.isFailure || reloaded == null) {
+      _logger.w(
+        'modify_plan extend could not reload plan after extension: '
+        '${reloadedResult.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': reloadedResult.error ?? l10n.toolModifyPlanNoPlan,
+        'planId': plan.planId,
+      };
+    }
+    final newTotalDays = reloaded.dailyPlans.length;
+    final expectedDays = previousDays + extendDays;
+    if (newTotalDays != expectedDays) {
+      final message =
+          'Plan extension was not persisted: active plan '
+          '"${reloaded.planId}" still has $newTotalDays days '
+          '(expected $expectedDays after extending by $extendDays).';
+      _logger.w(message);
+      return {
+        'success': false,
+        'message': message,
+        'error': message,
+        'planId': reloaded.planId,
+        'previousDays': previousDays,
+        'addedDays': newTotalDays - previousDays,
+        'newTotalDays': newTotalDays,
+      };
+    }
 
     return {
       'success': true,
-      'planId': plan.planId,
-      'previousDays': plan.dailyPlans.length,
-      'addedDays': extendDays,
+      'planId': reloaded.planId,
+      'previousDays': previousDays,
+      'addedDays': newTotalDays - previousDays,
       'newTotalDays': newTotalDays,
       'message': l10n.toolModifyPlanExtended(extendDays, newTotalDays),
     };
@@ -516,6 +554,9 @@ class ModifyPlanTool extends AgentTool {
       strategy: strategy,
     );
     if (!result.isSuccess) {
+      _logger.w(
+        'modify_plan redistributeMissedWorkload failed: ${result.error}',
+      );
       return {
         'success': false,
         'message': l10n.toolModifyPlanError,
@@ -524,13 +565,62 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    // Only claim success when the redistribution was actually persisted,
+    // read back from the reloaded plan — the service returns success on
+    // no-op paths (no plan, no remaining days, already redistributed today)
+    // and discards its save Result.
+    final reloadedResult = await _plannerService.loadExistingPlan();
+    final reloaded = reloadedResult.data;
+    if (reloadedResult.isFailure || reloaded == null) {
+      _logger.w(
+        'modify_plan redistribute could not reload plan after '
+        'redistribution: ${reloadedResult.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': reloadedResult.error ?? l10n.toolModifyPlanNoPlan,
+        'planId': plan.planId,
+      };
+    }
+    if (_redistributionFingerprint(reloaded) ==
+        _redistributionFingerprint(plan)) {
+      final message =
+          'Redistribution was not persisted: active plan '
+          '"${reloaded.planId}" is unchanged after redistributing '
+          '$missedMinutes missed minutes.';
+      _logger.w(message);
+      return {
+        'success': false,
+        'message': message,
+        'error': message,
+        'planId': reloaded.planId,
+        'missedMinutes': missedMinutes,
+        'strategy': strategyStr,
+      };
+    }
+
     return {
       'success': true,
-      'planId': plan.planId,
+      'planId': reloaded.planId,
       'missedMinutes': missedMinutes,
       'strategy': strategyStr,
       'message': l10n.toolModifyPlanRedistributed(missedMinutes, strategyStr),
     };
+  }
+
+  /// Observable footprint of a redistribution: day count, total daily
+  /// target minutes, summary total, and the last-redistribution marker the
+  /// service stamps on a real write.
+  ({int days, int targetMinutes, int summaryMinutes, Object? lastRedistribution})
+      _redistributionFingerprint(PersonalLearningPlan plan) {
+    return (
+      days: plan.dailyPlans.length,
+      targetMinutes:
+          plan.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      summaryMinutes: plan.summary.totalMinutes,
+      lastRedistribution: plan.metadata?['lastRedistributionDate'],
+    );
   }
 
   Future<Map<String, dynamic>> _changeTargets(

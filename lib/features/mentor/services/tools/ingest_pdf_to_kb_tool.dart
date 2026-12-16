@@ -12,6 +12,7 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
@@ -113,7 +114,10 @@ class IngestPdfToKbTool extends PrepTool {
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     final textContent = args['textContent'] as String? ?? '';
-    final subjectId = args['subjectId'] as String? ?? '';
+    // Normalize before the per-subject pause gate and persistence: padded /
+    // cased variants (" Math ") must not bypass a paused "math", nor be
+    // persisted under an id exact-match chunk search can never retrieve.
+    final subjectId = (args['subjectId'] as String? ?? '').normalized;
     final topicId = args['topicId'] as String? ?? '';
     final localeName = args['localeName'] as String? ?? 'en';
     final title = (args['title'] as String?)?.trim() ?? '';

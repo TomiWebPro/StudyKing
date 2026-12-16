@@ -295,6 +295,38 @@ void main() {
       expect(fake.recordedAddSubjectGoals, isEmpty);
     });
 
+    for (final hours in [25, 1000]) {
+      test(
+          'returns failure when targetHoursPerDay=$hours exceeds the '
+          'daily cap and never invokes onAddSubject (#2042)', () async {
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'subjectId': 'bio',
+          'targetHoursPerDay': hours,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('targetHoursPerDay'));
+        expect(result['error'], contains('24'));
+        expect(result['requiresConfirmation'], isNot(isTrue),
+            reason: 'an over-cap request must not create a proposal');
+        expect(fake.recordedAddSubjectGoals, isEmpty);
+      });
+    }
+
+    test('accepts boundary targetHoursPerDay=24 (#2042)', () async {
+      final tool = buildTool();
+
+      final result = await proposeAndConfirm(tool, {
+        'subjectId': 'bio',
+        'targetHoursPerDay': 24,
+      });
+
+      expect(result['success'], isTrue);
+      expect(fake.recordedAddSubjectGoals.single.targetHoursPerDay, 24);
+    });
+
     test('reports failure when planner returns Result.success(null)', () async {
       final tool = buildTool();
       fake.addSubjectToPlanReturnNull = true;

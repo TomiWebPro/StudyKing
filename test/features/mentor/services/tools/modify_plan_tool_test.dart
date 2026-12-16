@@ -37,6 +37,28 @@ class _NoPersistQuestionsPlannerService extends FakePlannerService {
       Result.success(null);
 }
 
+/// Fake whose extendPlan claims success but persists nothing (#2038).
+class _NoPersistExtendPlannerService extends FakePlannerService {
+  _NoPersistExtendPlannerService(super.plan);
+
+  @override
+  Future<Result<void>> extendPlan(int extraDays) async =>
+      Result.success(null);
+}
+
+/// Fake whose redistributeMissedWorkload claims success but persists
+/// nothing (#2038).
+class _NoPersistRedistributePlannerService extends FakePlannerService {
+  _NoPersistRedistributePlannerService(super.plan);
+
+  @override
+  Future<Result<void>> redistributeMissedWorkload(
+    int missedMinutes, {
+    String strategy = 'days:3',
+  }) async =>
+      Result.success(null);
+}
+
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
 /// proposal phase never touches the plan.
 class _NoMutationPlannerService extends FakePlannerService {
@@ -54,7 +76,8 @@ class _NoMutationPlannerService extends FakePlannerService {
   @override
   Future<Result<void>> extendPlan(int extraDays) async {
     mutatingCalls++;
-    return Result.success(null);
+    // Delegate so a confirmed call really persists (read-back verified).
+    return super.extendPlan(extraDays);
   }
 
   @override
@@ -63,7 +86,10 @@ class _NoMutationPlannerService extends FakePlannerService {
     String strategy = 'days:3',
   }) async {
     mutatingCalls++;
-    return Result.success(null);
+    return super.redistributeMissedWorkload(
+      missedMinutes,
+      strategy: strategy,
+    );
   }
 
   @override
@@ -151,6 +177,60 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['missedMinutes'], equals(120));
       expect(result['strategy'], equals('all_remaining'));
+      expect(planner.plan!.dailyPlans.length, equals(2));
+      expect(
+        planner.plan!.dailyPlans
+            .fold<int>(0, (sum, d) => sum + d.targetMinutes),
+        equals(120 + 120),
+        reason: 'missed minutes must be persisted on daily targets',
+      );
+    });
+
+    test('extend reports failure when success was not persisted (#2038)',
+        () async {
+      final noPersist = _NoPersistExtendPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 3,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('not persisted'));
+      expect(result['newTotalDays'], equals(2),
+          reason: 'newTotalDays must equal the reloaded plan length');
+      expect(noPersist.plan!.dailyPlans.length, equals(2));
+    });
+
+    test('extend newTotalDays equals reloaded plan length (#2038)', () async {
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 3,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['newTotalDays'],
+          equals(planner.plan!.dailyPlans.length));
+      expect(result['newTotalDays'], equals(5));
+    });
+
+    test(
+        'redistribute reports failure when success was not persisted (#2038)',
+        () async {
+      final noPersist =
+          _NoPersistRedistributePlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'redistribute',
+        'missedMinutes': 120,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('not persisted'));
     });
 
     test('change_targets updates daily targets after confirmation', () async {
