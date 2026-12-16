@@ -1635,6 +1635,127 @@ void main() {
       });
     });
 
+    group('ApiConfigScreen - Invalid endpoint on save (#2750)', () {
+      testWidgets('rejects plaintext http backup URL for non-Ollama backup '
+          'and persists nothing', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        final backupBefore = fakeApiRepo._settings.backupBaseUrl;
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test',
+          initialSelectedModel: 'gpt-4o-mini',
+          initialBackupBaseUrl: 'http://192.168.1.5:8080',
+        );
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text('Unable to save API configuration. Please try again.'), findsOneWidget);
+        expect(find.text('API keys saved successfully'), findsNothing);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(fakeApiRepo._settings.backupBaseUrl, backupBefore);
+      });
+
+      testWidgets('rejects malformed backup URL with user-info', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        final backupBefore = fakeApiRepo._settings.backupBaseUrl;
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test',
+          initialSelectedModel: 'gpt-4o-mini',
+          initialBackupBaseUrl: 'https://api.openai.com@evil.example',
+        );
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text('API keys saved successfully'), findsNothing);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(fakeApiRepo._settings.backupBaseUrl, backupBefore);
+      });
+
+      testWidgets('rejects plaintext http primary URL for non-Ollama '
+          'provider and persists nothing', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        final baseUrlBefore = fakeApiRepo._settings.apiBaseUrl;
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test',
+          initialSelectedModel: 'gpt-4o-mini',
+          initialBaseUrl: 'http://192.168.1.5:8080',
+        );
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text('API keys saved successfully'), findsNothing);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(fakeApiRepo._settings.apiBaseUrl, baseUrlBefore);
+      });
+
+      testWidgets('saves a valid https backup URL', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test',
+          initialSelectedModel: 'gpt-4o-mini',
+          initialBackupBaseUrl: 'https://backup.example.com/v1',
+        );
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('API keys saved successfully'), findsOneWidget);
+        expect(fakeApiRepo._settings.backupBaseUrl, 'https://backup.example.com/v1');
+      });
+
+      testWidgets('saves http://localhost backup URL for Ollama backup',
+          (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test',
+          initialSelectedModel: 'gpt-4o-mini',
+          initialBackupProvider: LlmProvider.ollama,
+          initialBackupBaseUrl: 'http://localhost:11434',
+        );
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('API keys saved successfully'), findsOneWidget);
+        expect(fakeApiRepo._settings.backupBaseUrl, 'http://localhost:11434');
+      });
+    });
+
     group('ApiConfigScreen - Connection Test', () {
       testWidgets('test connection button shows loading while testing', (tester) async {
         HttpOverrides.global = _TestTimeoutHttpOverride();

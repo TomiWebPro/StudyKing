@@ -405,6 +405,65 @@ class LlmService {
     return config.model;
   }
 
+  /// Single backup-service builder shared by the streaming and
+  /// non-streaming failover paths (#2750 redirect): both paths must
+  /// construct the backup client identically, and an invalid backup
+  /// endpoint is rejected here — before any HTTP call — instead of
+  /// being discovered inconsistently by each provider implementation.
+  /// Callers on the non-streaming path run this inside [_runCaptured]
+  /// so the [FormatException] becomes a `Result.failure`; on the
+  /// streaming path it surfaces as a stream error to the listener.
+  LlmService _buildBackupService(String backupModelId) {
+    final backupBaseUrl = config.normalizedBackupBaseUrl;
+    if (backupBaseUrl != null &&
+        backupBaseUrl.isNotEmpty &&
+        !isAllowedEndpoint(
+          backupBaseUrl,
+          ollama: config.backupProvider == LlmProvider.ollama,
+        )) {
+      throw const FormatException('Insecure or invalid provider endpoint');
+    }
+    final backupConfig = LlmConfiguration(
+      provider: config.backupProvider!,
+      apiKey: config.backupApiKey ?? '',
+      baseUrl: backupBaseUrl ?? '',
+      model: backupModelId,
+      requestTimeout: config.requestTimeout,
+      onTokenUsage: config.onTokenUsage,
+    );
+    final backupService = LlmService(
+      config: backupConfig,
+      httpClient: _httpClient,
+      taskManager: _taskManager,
+      usageMeter: _usageMeter,
+      cache: _cache,
+      retryConfig: _retryConfig,
+    );
+    // Propagate the per-session token-usage callback so fallback calls
+    // are also reflected in ConversationManager.totalTokensUsed.
+    backupService.onTokenUsage = onTokenUsage;
+    backupService.setStudentId(_studentId);
+    return backupService;
+  }
+
+  /// Unified non-streaming runner (#2750 redirect): every provider
+  /// invocation — primary or backup, `chat` or `chatWithImage` — goes
+  /// through [Result.capture] so endpoint [FormatException]s and other
+  /// throws become `Result.failure` instead of escaping the public
+  /// `Future<Result<String>>` contract. Flattened from
+  /// `Result<Result<String>>` because providers already return `Result`.
+  Future<Result<String>> _runCaptured(
+    Future<Result<String>> Function() call, {
+    required String context,
+  }) async {
+    final captured = await Result.capture<Result<String>>(
+      call,
+      context: context,
+    );
+    if (captured.isSuccess) return captured.data!;
+    return Result.failure(captured.error);
+  }
+
   /// Attempt streaming with a backup provider if primary fails (B4)
   /// Also retries the primary with exponential backoff on transient errors (B5).
   Stream<String> _streamWithFallback({
@@ -532,26 +591,10 @@ class LlmService {
         'No model selected. Please go to Settings and select an AI model.',
       );
     }
-    final backupConfig = LlmConfiguration(
-      provider: config.backupProvider!,
-      apiKey: config.backupApiKey ?? '',
-      baseUrl: config.normalizedBackupBaseUrl ?? '',
-      model: resolvedModelId,
-      requestTimeout: config.requestTimeout,
-      onTokenUsage: config.onTokenUsage,
-    );
-    final backupService = LlmService(
-      config: backupConfig,
-      httpClient: _httpClient,
-      taskManager: _taskManager,
-      usageMeter: _usageMeter,
-      cache: _cache,
-      retryConfig: _retryConfig,
-    );
-    // Propagate the per-session token-usage callback so fallback calls are
-    // also reflected in ConversationManager.totalTokensUsed.
-    backupService.onTokenUsage = onTokenUsage;
-    backupService.setStudentId(_studentId);
+    // Shared builder (#2750): validates the backup endpoint and wires
+    // the backup client exactly like the non-streaming failover path.
+    // An invalid endpoint throws here and surfaces as a stream error.
+    final backupService = _buildBackupService(resolvedModelId);
     yield* backupService.chatStream(
       message: message,
       modelId: resolvedModelId,
@@ -599,8 +642,11 @@ class LlmService {
 
     // Retry loop: attempt the primary call, retry on transient errors.
     while (true) {
-      try {
-        result = await primaryCall(
+      // Unified captured runner (#2750): thrown exceptions (endpoint
+      // FormatException, TimeoutException, SocketException, ...) become
+      // Result.failure for uniform retry / failover handling.
+      result = await _runCaptured(
+        () => primaryCall(
           message: message,
           modelId: modelId,
           systemPrompt: systemPrompt,
@@ -610,15 +656,15 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
           imageDataUrl: imageDataUrl,
-        );
-      } catch (e) {
-        // Portal cancel (#728): never retry or fail over to backup.
-        if (e is _LlmTaskCancelled) {
-          return Result.failure(e.toString());
-        }
-        // Convert thrown exceptions (e.g. TimeoutException, SocketException)
-        // to Result.failure for uniform retry / failover handling.
-        result = Result.failure(e.toString());
+        ),
+        context: 'primary LLM call',
+      );
+
+      // Portal cancel (#728): never retry or fail over to backup.
+      // [_runCaptured] converts the private _LlmTaskCancelled throw via
+      // Result.capture, so match on its stable message prefix.
+      if (result.error?.contains('LLM task cancelled by user') == true) {
+        return result;
       }
 
       // Success — return immediately.
@@ -657,47 +703,39 @@ class LlmService {
               'No model selected. Please go to Settings and select an AI model.',
             );
           }
-          final backupConfig = LlmConfiguration(
-            provider: config.backupProvider!,
-            apiKey: config.backupApiKey ?? '',
-            baseUrl: config.normalizedBackupBaseUrl ?? '',
-            model: backupModelId,
-            requestTimeout: config.requestTimeout,
-            onTokenUsage: config.onTokenUsage,
-          );
-          final backupService = LlmService(
-            config: backupConfig,
-            httpClient: _httpClient,
-            taskManager: _taskManager,
-            usageMeter: _usageMeter,
-            cache: _cache,
-            retryConfig: _retryConfig,
-          );
-          // Propagate the per-session token-usage callback for the fallback call.
-          backupService.onTokenUsage = onTokenUsage;
-          backupService.setStudentId(_studentId);
-          if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
-            return await backupService.chatWithImage(
-              message: message,
-              modelId: backupModelId,
-              imageDataUrl: imageDataUrl,
-              systemPrompt: systemPrompt,
-              memory: memory,
-              history: history,
-              feature: '$feature (fallback)',
-              taskType: taskType,
-              sessionId: sessionId,
-            );
-          }
-          return await backupService.chat(
-            message: message,
-            modelId: backupModelId,
-            systemPrompt: systemPrompt,
-            memory: memory,
-            history: history,
-            feature: '$feature (fallback)',
-            taskType: taskType,
-            sessionId: sessionId,
+          // Same captured runner as the primary call (#2750): building
+          // the backup service (endpoint validation) and awaiting its
+          // chat/chatWithImage both stay inside [_runCaptured], so an
+          // invalid backup endpoint returns Result.failure instead of
+          // throwing out of chat()/chatWithImage().
+          return await _runCaptured(
+            () async {
+              final backupService = _buildBackupService(backupModelId);
+              if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
+                return backupService.chatWithImage(
+                  message: message,
+                  modelId: backupModelId,
+                  imageDataUrl: imageDataUrl,
+                  systemPrompt: systemPrompt,
+                  memory: memory,
+                  history: history,
+                  feature: '$feature (fallback)',
+                  taskType: taskType,
+                  sessionId: sessionId,
+                );
+              }
+              return backupService.chat(
+                message: message,
+                modelId: backupModelId,
+                systemPrompt: systemPrompt,
+                memory: memory,
+                history: history,
+                feature: '$feature (fallback)',
+                taskType: taskType,
+                sessionId: sessionId,
+              );
+            },
+            context: 'backup LLM call',
           );
         }
         // No backup — return the failure.

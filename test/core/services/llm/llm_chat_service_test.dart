@@ -2790,4 +2790,93 @@ void main() {
       expect(seenModels, ['primary-model', 'primary-model']);
     });
   });
+
+  group('invalid endpoint failover (#2750)', () {
+    LlmService serviceWithInvalidBackup(_FakeHttpClient client) {
+      client.handler = (_) async => http.Response('Server Error', 500);
+      return LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'primary-key',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          backupProvider: LlmProvider.openAI,
+          backupApiKey: 'backup-key',
+          backupBaseUrl: 'http://192.168.1.5:8080',
+          backupModel: 'gpt-4',
+        ),
+        httpClient: client,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+    }
+
+    test('chat failover to invalid backup URL returns Result.failure, '
+        'does not throw', () async {
+      final client = _FakeHttpClient();
+      final service = serviceWithInvalidBackup(client);
+
+      final result = await service.chat(
+        message: 'Hi',
+        modelId: 'primary-model',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Insecure or invalid'));
+      // The invalid backup endpoint is rejected before any backup HTTP call.
+      expect(client.callCount, 1);
+    });
+
+    test('chatWithImage failover to invalid backup URL returns '
+        'Result.failure, does not throw', () async {
+      final client = _FakeHttpClient();
+      final service = serviceWithInvalidBackup(client);
+
+      final result = await service.chatWithImage(
+        message: 'Hi',
+        modelId: 'primary-model',
+        imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Insecure or invalid'));
+      expect(client.callCount, 1);
+    });
+
+    test('stream failover to invalid backup URL emits a stream error, '
+        'does not throw synchronously', () async {
+      final client = _FakeHttpClient();
+      final service = serviceWithInvalidBackup(client);
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'primary-model'),
+        emitsInOrder([
+          '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
+          emitsError(
+            predicate(
+              (Object e) => e.toString().contains('Insecure or invalid'),
+            ),
+          ),
+        ]),
+      );
+      expect(client.callCount, 1);
+    });
+
+    test('chat with invalid primary URL returns Result.failure, '
+        'does not throw', () async {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example.com',
+        ),
+        httpClient: client,
+      );
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Insecure or invalid'));
+      expect(client.callCount, 0);
+    });
+  });
 }

@@ -235,12 +235,41 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Validate every non-empty endpoint before mutating providers or
+    // persisting anything (#2750): an insecure/malformed URL must be
+    // rejected here, not saved as success and only discovered when the
+    // provider is later called. Empty means "use the provider default".
+    final baseUrl = _baseUrlController.text.trim();
+    final backupBaseUrl = _backupBaseUrlController.text.trim();
+    final hasInvalidPrimaryUrl = baseUrl.isNotEmpty &&
+        !isAllowedEndpoint(
+          baseUrl,
+          ollama: _selectedProvider == LlmProvider.ollama,
+        );
+    final hasInvalidBackupUrl = backupBaseUrl.isNotEmpty &&
+        !isAllowedEndpoint(
+          backupBaseUrl,
+          ollama: _selectedBackupProvider == LlmProvider.ollama,
+        );
+    if (hasInvalidPrimaryUrl || hasInvalidBackupUrl) {
+      _logger.w(
+        'Rejected API config save: invalid provider endpoint '
+        '(primaryInvalid: $hasInvalidPrimaryUrl, '
+        'backupInvalid: $hasInvalidBackupUrl)',
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.unableToSaveApiConfig),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
     try {
       final apiKey = _apiKeyController.text.trim();
-      final baseUrl = _baseUrlController.text.trim();
       final backupApiKey = _backupApiKeyController.text.trim();
-      final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
