@@ -2058,13 +2058,13 @@ void main() {
           'outcome instead of averaging their 0.5 placeholder (#1010)',
           () async {
         exerciseEvaluator.score = 0.9;
-        final manager = await tutorService.startLesson(
+        final manager = (await tutorService.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
           topicId: 'topic-1',
           topicTitle: 'Algebra',
           localeName: 'en',
-        );
+        )).data!;
         manager.transitionToExercise();
         await manager.sendMessage('2x = 4').toList();
         // Second answer cannot be evaluated: the manager records it with a
@@ -2096,13 +2096,13 @@ void main() {
           'falls back to session accuracy when no exercise is evaluable '
           'for the learning-method outcome (#1010)', () async {
         exerciseEvaluator.shouldFail = true;
-        final manager = await tutorService.startLesson(
+        final manager = (await tutorService.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
           topicId: 'topic-1',
           topicTitle: 'Algebra',
           localeName: 'en',
-        );
+        )).data!;
         manager.transitionToExercise();
         await manager.sendMessage('2x = 4').toList();
 

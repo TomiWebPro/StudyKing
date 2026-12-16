@@ -214,6 +214,7 @@ void main() {
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider
                 .overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider
                 .overrideWithValue(ThrowingTopicRepository()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
