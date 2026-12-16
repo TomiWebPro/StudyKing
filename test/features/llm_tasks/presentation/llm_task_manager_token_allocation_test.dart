@@ -25,8 +25,16 @@ class _FakeMeter extends LlmUsageMeter {
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskType;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) => _perTaskType;
+
   @override
   Map<String, double> getTotalCostPerTaskType() => _perTaskTypeCost;
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeCost;
 }
 
 /// Minimal hand-written task manager fake exposing a pre-seeded task list.

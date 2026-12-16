@@ -20,7 +20,6 @@ final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
   return FocusPracticeService(
     srService: ref.watch(spacedRepetitionServiceProvider),
     masteryGraphService: ref.watch(masteryGraphServiceProvider),
-    sessionRepository: ref.watch(sessionRepositoryProvider),
     questionRepository: ref.watch(questionRepositoryProvider),
   );
 });

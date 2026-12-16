@@ -675,6 +675,36 @@ void main() {
     });
   });
 
+  test('off switch thumb has at least 3:1 contrast against its track (#852)', () {
+    for (final theme in [
+      AppTheme.lightTheme(),
+      AppTheme.darkTheme(),
+      AppTheme.highContrastLightTheme(),
+      AppTheme.highContrastDarkTheme(),
+    ]) {
+      final switchTheme = theme.switchTheme;
+      final track = switchTheme.trackColor!.resolve({})!;
+      final thumb = switchTheme.thumbColor!.resolve({})!;
+      final levels = [track.computeLuminance(), thumb.computeLuminance()]
+        ..sort();
+      expect(
+        (levels.last + .05) / (levels.first + .05),
+        greaterThanOrEqualTo(3),
+        reason: '${theme.brightness} off-state thumb vs track',
+      );
+
+      // Selected state unchanged: onPrimary thumb on the primary track.
+      expect(
+        switchTheme.thumbColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.onPrimary,
+      );
+      expect(
+        switchTheme.trackColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('off switch tracks have at least 3:1 contrast against the surface', () {
     for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
       final track = theme.switchTheme.trackColor!.resolve({})!;

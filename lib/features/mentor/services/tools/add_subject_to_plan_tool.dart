@@ -153,21 +153,29 @@ class AddSubjectToPlanTool extends AgentTool {
       };
     }
 
+    // The normalized proposal actually executed below: normalized subjectId,
+    // parsed integers, and defaults made explicit. The confirmation token is
+    // bound to THIS map (proposed and consumed alike), not the raw LLM args,
+    // so confirming succeeds even when the model re-sends numbers as strings,
+    // omits a field the proposal showed with its default, or echoes the
+    // normalized subjectId instead of the raw spelling.
+    final proposalArgs = <String, dynamic>{
+      'subjectId': subjectId,
+      'subjectTitle': subjectTitle ?? subjectId,
+      'targetDays': targetDays,
+      'targetHoursPerDay': targetHoursPerDay,
+      if (syllabusCode != null && syllabusCode.isNotEmpty)
+        'syllabusCode': syllabusCode,
+    };
+
     final token = args['confirmationToken']?.toString().trim() ?? '';
     if (token.isEmpty) {
-      final newToken = _gate.propose(args);
+      final newToken = _gate.propose(proposalArgs);
       return {
         'success': false,
         'requiresConfirmation': true,
         'confirmationToken': newToken,
-        'proposal': {
-          'subjectId': subjectId,
-          'subjectTitle': subjectTitle ?? subjectId,
-          'targetDays': targetDays,
-          'targetHoursPerDay': targetHoursPerDay,
-          if (syllabusCode != null && syllabusCode.isNotEmpty)
-            'syllabusCode': syllabusCode,
-        },
+        'proposal': proposalArgs,
         // LLM-facing invariant English per AGENTS.md; the model paraphrases
         // this for the student.
         'message':
@@ -180,7 +188,7 @@ class AddSubjectToPlanTool extends AgentTool {
       };
     }
 
-    if (!_gate.consume(token, args)) {
+    if (!_gate.consume(token, proposalArgs)) {
       return {
         'success': false,
         'requiresConfirmation': true,

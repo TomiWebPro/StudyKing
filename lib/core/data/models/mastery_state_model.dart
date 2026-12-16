@@ -133,28 +133,36 @@ class MasteryState extends HiveObject {
     'subjectId': subjectId,
   };
 
-  factory MasteryState.fromJson(Map<String, dynamic> json) => MasteryState(
-    studentId: json['studentId'],
-    topicId: json['topicId'],
-    accuracy: (json['accuracy'] ?? 0.0).toDouble(),
-    confidenceTrend: (json['confidenceTrend'] ?? 0.5).toDouble(),
-    speedTrend: (json['speedTrend'] ?? 0.5).toDouble(),
-    forgettingRisk: (json['forgettingRisk'] ?? 0.0).toDouble(),
-    totalAttempts: json['totalAttempts'] ?? 0,
-    correctAttempts: json['correctAttempts'] ?? 0,
-    averageTimeMs: (json['averageTimeMs'] ?? 0.0).toDouble(),
-    lastAttempt: DateTime.parse(json['lastAttempt']),
-    lastUpdated: DateTime.parse(json['lastUpdated']),
-    currentStreak: json['currentStreak'] ?? 0,
-    bestStreak: json['bestStreak'] ?? 0,
-    recentConfidence: List<int>.from(json['recentConfidence'] ?? []),
-    recentAccuracy: (json['recentAccuracy'] as List?)?.map((e) => (e as num).toDouble()).toList() ?? [],
-    masteryLevel: MasteryLevel.values[json['masteryLevel'] ?? 0],
-    readinessScore: (json['readinessScore'] ?? 0.0).toDouble(),
-    reviewUrgency: (json['reviewUrgency'] ?? 0.0).toDouble(),
-    weakSubtopics: List<String>.from(json['weakSubtopics'] ?? []),
-    subjectId: json['subjectId'] ?? '',
-  );
+  factory MasteryState.fromJson(Map<String, dynamic> json) {
+    final rawLevel = json['masteryLevel'];
+    final masteryLevel = rawLevel is int &&
+            rawLevel >= 0 &&
+            rawLevel < MasteryLevel.values.length
+        ? MasteryLevel.values[rawLevel]
+        : MasteryLevel.novice;
+    return MasteryState(
+      studentId: json['studentId'],
+      topicId: json['topicId'],
+      accuracy: (json['accuracy'] ?? 0.0).toDouble(),
+      confidenceTrend: (json['confidenceTrend'] ?? 0.5).toDouble(),
+      speedTrend: (json['speedTrend'] ?? 0.5).toDouble(),
+      forgettingRisk: (json['forgettingRisk'] ?? 0.0).toDouble(),
+      totalAttempts: json['totalAttempts'] ?? 0,
+      correctAttempts: json['correctAttempts'] ?? 0,
+      averageTimeMs: (json['averageTimeMs'] ?? 0.0).toDouble(),
+      lastAttempt: DateTime.parse(json['lastAttempt']),
+      lastUpdated: DateTime.parse(json['lastUpdated']),
+      currentStreak: json['currentStreak'] ?? 0,
+      bestStreak: json['bestStreak'] ?? 0,
+      recentConfidence: List<int>.from(json['recentConfidence'] ?? []),
+      recentAccuracy: (json['recentAccuracy'] as List?)?.map((e) => (e as num).toDouble()).toList() ?? [],
+      masteryLevel: masteryLevel,
+      readinessScore: (json['readinessScore'] ?? 0.0).toDouble(),
+      reviewUrgency: (json['reviewUrgency'] ?? 0.0).toDouble(),
+      weakSubtopics: List<String>.from(json['weakSubtopics'] ?? []),
+      subjectId: json['subjectId'] ?? '',
+    );
+  }
 
   MasteryState copyWith({
     String? studentId,

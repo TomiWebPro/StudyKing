@@ -239,7 +239,10 @@ class AppTheme {
               ? null
               : states.contains(WidgetState.selected)
               ? colorScheme.onPrimary
-              : colorScheme.onSurfaceVariant,
+              // Off-state thumb must stay >=3:1 against the outline track
+              // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
+              // (dark). The surface color clears 4:1 in both themes.
+              : colorScheme.surface,
         ),
       ),
       checkboxTheme: CheckboxThemeData(

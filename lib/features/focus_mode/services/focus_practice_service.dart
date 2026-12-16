@@ -1,8 +1,6 @@
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -12,22 +10,20 @@ class FocusPracticeService {
   static final Logger _logger = const Logger('FocusPracticeService');
   final SpacedRepetitionService _srService;
   final MasteryGraphService _masteryGraphService;
-  final SessionRepository _sessionRepository;
   final QuestionRepository _questionRepository;
 
   FocusPracticeService({
     required SpacedRepetitionService srService,
     required MasteryGraphService masteryGraphService,
-    required SessionRepository sessionRepository,
     required QuestionRepository questionRepository,
   })  : _srService = srService,
         _masteryGraphService = masteryGraphService,
-        _sessionRepository = sessionRepository,
         _questionRepository = questionRepository;
 
   Future<Result<List<Question>>> getDueQuestions({
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async {
     try {
@@ -45,6 +41,11 @@ class FocusPracticeService {
 
       if (subjectIds != null && subjectIds.isNotEmpty) {
         dueQuestions = dueQuestions.where((q) => subjectIds.contains(q.subjectId)).toList();
+      }
+      // Filter by topic BEFORE shuffle/take(limit): filtering a truncated
+      // sample afterwards can starve the requested topic (#2671).
+      if (topicId != null && topicId.isNotEmpty) {
+        dueQuestions = dueQuestions.where((q) => q.topicId == topicId).toList();
       }
 
       final weakResult = await _masteryGraphService.getWeakTopics(studentId);
@@ -77,6 +78,7 @@ class FocusPracticeService {
   Future<Result<List<Question>>> getWeakAreaQuestions({
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async {
     try {
@@ -101,6 +103,9 @@ class FocusPracticeService {
       if (subjectIds != null && subjectIds.isNotEmpty) {
         filtered = filtered.where((q) => subjectIds.contains(q.subjectId)).toList();
       }
+      if (topicId != null && topicId.isNotEmpty) {
+        filtered = filtered.where((q) => q.topicId == topicId).toList();
+      }
 
       filtered.shuffle();
       return Result.success(filtered.take(limit).toList());
@@ -114,6 +119,7 @@ class FocusPracticeService {
     required FocusSessionType sessionType,
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async {
     try {
@@ -128,12 +134,16 @@ class FocusPracticeService {
           if (subjectIds != null && subjectIds.isNotEmpty) {
             all = all.where((q) => subjectIds.contains(q.subjectId)).toList();
           }
+          if (topicId != null && topicId.isNotEmpty) {
+            all = all.where((q) => q.topicId == topicId).toList();
+          }
           all.shuffle();
           return Result.success(all.take(limit).toList());
         case FocusSessionType.weakAreaAttack:
           return await getWeakAreaQuestions(
             studentId: studentId,
             subjectIds: subjectIds,
+            topicId: topicId,
             limit: limit,
           );
         case FocusSessionType.spacedRepetition:
@@ -141,60 +151,13 @@ class FocusPracticeService {
           return await getDueQuestions(
             studentId: studentId,
             subjectIds: subjectIds,
+            topicId: topicId,
             limit: limit,
           );
       }
     } catch (e) {
       _logger.w('Failed to get questions for session type', e);
       return Result.failure('FocusPracticeService.getQuestionsForSessionType: $e');
-    }
-  }
-
-  Future<Result<Session>> startPracticeSession({
-    required String studentId,
-    List<String>? subjectIds,
-    int durationMinutes = 25,
-  }) async {
-    try {
-      final session = Session(
-        id: 'focus_${DateTime.now().millisecondsSinceEpoch}',
-        studentId: studentId,
-        type: SessionType.focus,
-        startTime: DateTime.now(),
-        plannedDurationMinutes: durationMinutes,
-        subjectId: subjectIds?.firstOrNull,
-      );
-      final saveResult = await _sessionRepository.save(session.id, session);
-      if (saveResult.isFailure) {
-        _logger.w(
-            'Failed to persist started practice session: ${saveResult.error}');
-        return Result.failure(saveResult.error);
-      }
-      return Result.success(session);
-    } catch (e) {
-      _logger.w('Failed to start practice session', e);
-      return Result.failure('FocusPracticeService.startPracticeSession: $e');
-    }
-  }
-
-  Future<Result<void>> endPracticeSession(Session session, {int questionsAnswered = 0, int correctAnswers = 0}) async {
-    try {
-      final updated = session.copyWith(
-        status: SessionStatus.completed,
-        completed: true,
-        endTime: DateTime.now(),
-        questionsAnswered: questionsAnswered,
-        correctAnswers: correctAnswers,
-      );
-      final saveResult = await _sessionRepository.save(updated.id, updated);
-      if (saveResult.isFailure) {
-        _logger.w('Failed to save ended practice session: ${saveResult.error}');
-        return Result.failure(saveResult.error);
-      }
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to end practice session', e);
-      return Result.failure('FocusPracticeService.endPracticeSession: $e');
     }
   }
 }

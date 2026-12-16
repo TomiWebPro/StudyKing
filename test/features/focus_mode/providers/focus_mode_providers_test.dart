@@ -266,7 +266,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      final stats = await service.getTodayStats();
+      final stats = await service.getTodayStats(type: null);
       expect(stats.data ?? {}, isEmpty);
     });
 
@@ -320,7 +320,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      final stats = await service.getTodayStats();
+      final stats = await service.getTodayStats(type: null);
       expect(stats.data!['totalMs'], 1800000);
       expect(stats.data!['completedSessions'], 1);
       expect(stats.data!['totalSessions'], 1);

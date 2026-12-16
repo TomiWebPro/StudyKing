@@ -65,11 +65,17 @@ class FocusSessionRepository {
     }
   }
 
-  Future<Result<FocusSession?>> getLatest() async {
+  void attachBox(Box<String> box) {
+    _box = box;
+  }
+
+  Future<Result<FocusSession?>> getLatest(String studentId) async {
     try {
       final all = await getAll();
       if (all.isFailure) return Result.failure(all.error);
-      final sessions = all.data!;
+      // getAll() is sorted newest-first, so the first match for this
+      // student is that student's latest session.
+      final sessions = all.data!.where((s) => s.studentId == studentId);
       return Result.success(sessions.isNotEmpty ? sessions.first : null);
     } catch (e) {
       _logger.w('Failed to get latest FocusSession: $e');

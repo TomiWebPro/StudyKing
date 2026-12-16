@@ -153,6 +153,12 @@ class QuestionEvaluation extends HiveObject {
       }
     }
 
+    if (evaluationType == EvaluationType.partialMatch && normalizedAnswer.isNotEmpty && normalizedCorrect.isNotEmpty) {
+      final answerWords = normalizedAnswer.split(RegExp(r'\s+')).toSet();
+      final correctWords = normalizedCorrect.split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
+      if (correctWords.isNotEmpty && correctWords.every(answerWords.contains)) return true;
+    }
+
     if (evaluationType == EvaluationType.stepBased && steps != null && steps!.isNotEmpty) {
       final answerLower = userAnswer.normalized;
       return steps!.every((step) => answerLower.contains(step.requiredAnswer.normalized));

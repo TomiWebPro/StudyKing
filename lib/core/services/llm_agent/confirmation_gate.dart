@@ -98,7 +98,16 @@ class ConfirmationGate {
       return value.map(_canonical).toList();
     }
     if (value is String) {
-      return value.trim();
+      final trimmed = value.trim();
+      // Models routinely emit numbers as strings ("40" instead of 40; see
+      // agent_tool.dart). Treat a numeric string as the number it denotes,
+      // with the same tolerance granted to 40 vs 40.0 below, so re-sending
+      // the displayed proposal with string-encoded numbers still confirms.
+      final numeric = num.tryParse(trimmed);
+      if (numeric != null) {
+        return numeric % 1 == 0 ? numeric.toInt() : numeric.toDouble();
+      }
+      return trimmed;
     }
     // Treat 40 and 40.0 as the same proposal: models routinely switch between
     // integer and decimal JSON representations of the same number.
