@@ -1944,9 +1944,9 @@ void main() {
   // without an exact match the longest containment candidate wins,
   // independent of list/Hive insertion order.
   group('ContentPipeline topic resolution (#682)', () {
-    Topic topic(String id, String title) => Topic(
+    Topic topic(String id, String title, {String subjectId = ''}) => Topic(
       id: id,
-      subjectId: '',
+      subjectId: subjectId,
       title: title,
       description: '',
       syllabusText: '',
@@ -2120,6 +2120,93 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.topicId, 'topic-marine');
+    });
+
+    test('does not link a same-titled topic from another subject (#2336)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          // Same title under Math listed first: must not win for a
+          // Physics upload.
+          topic('topic-math-algebra', 'Algebra', subjectId: 'math'),
+          topic('topic-physics-algebra', 'Algebra', subjectId: 'physics'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'physics',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-physics-algebra');
+    });
+
+    test('only other-subject topic exists: it is not linked (#2336)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-math-algebra', 'Algebra', subjectId: 'math'),
+        ]),
+        // With no Physics match, resolution tries to auto-create under
+        // Physics; the failing link makes that return '' rather than
+        // falling back to the Math topic.
+        subjectRepository: FailingLinkSubjectRepository(),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'physics',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
     });
   });
 
