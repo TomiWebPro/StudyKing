@@ -205,36 +205,26 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (widget.isPaused)
-                      Semantics(
-                        button: true,
-                        label: l10n.resume,
-                        child: FilledButton.icon(
-                          onPressed: widget.onResume,
-                          icon: const Icon(Icons.play_arrow),
-                          label: Text(l10n.resume),
-                        ),
+                      // Buttons rely on their own semantics (#1757): the
+                      // visible Text already provides the button label.
+                      FilledButton.icon(
+                        onPressed: widget.onResume,
+                        icon: const Icon(Icons.play_arrow),
+                        label: Text(l10n.resume),
                       )
                     else
-                      Semantics(
-                        button: true,
-                        label: l10n.pause,
-                        child: FilledButton.icon(
-                          onPressed: widget.onPause,
-                          icon: const Icon(Icons.pause),
-                          label: Text(l10n.pause),
-                        ),
+                      FilledButton.icon(
+                        onPressed: widget.onPause,
+                        icon: const Icon(Icons.pause),
+                        label: Text(l10n.pause),
                       ),
                     const SizedBox(height: 12),
-                    Semantics(
-                      button: true,
-                      label: l10n.endSession,
-                      child: OutlinedButton.icon(
-                        onPressed: widget.onCancel,
-                        icon: const Icon(Icons.stop),
-                        label: Text(l10n.end),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: cs.error,
-                        ),
+                    OutlinedButton.icon(
+                      onPressed: widget.onCancel,
+                      icon: const Icon(Icons.stop),
+                      label: Text(l10n.end),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: cs.error,
                       ),
                     ),
                   ],
@@ -243,50 +233,36 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (widget.isPaused)
-                      Semantics(
-                        button: true,
-                        label: l10n.resume,
-                        child: FilledButton.icon(
-                          onPressed: widget.onResume,
-                          icon: const Icon(Icons.play_arrow),
-                          label: Text(l10n.resume),
-                        ),
+                      // Buttons rely on their own semantics (#1757): the
+                      // visible Text already provides the button label.
+                      FilledButton.icon(
+                        onPressed: widget.onResume,
+                        icon: const Icon(Icons.play_arrow),
+                        label: Text(l10n.resume),
                       )
                     else
-                      Semantics(
-                        button: true,
-                        label: l10n.pause,
-                        child: FilledButton.icon(
-                          onPressed: widget.onPause,
-                          icon: const Icon(Icons.pause),
-                          label: Text(l10n.pause),
-                        ),
+                      FilledButton.icon(
+                        onPressed: widget.onPause,
+                        icon: const Icon(Icons.pause),
+                        label: Text(l10n.pause),
                       ),
                     const SizedBox(width: 16),
-                    Semantics(
-                      button: true,
-                      label: l10n.endSession,
-                      child: OutlinedButton.icon(
-                        onPressed: widget.onCancel,
-                        icon: const Icon(Icons.stop),
-                        label: Text(l10n.end),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: cs.error,
-                        ),
+                    OutlinedButton.icon(
+                      onPressed: widget.onCancel,
+                      icon: const Icon(Icons.stop),
+                      label: Text(l10n.end),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: cs.error,
                       ),
                     ),
                   ],
                 ),
           const SizedBox(height: 12),
           if (!widget.isPaused && remaining > 0)
-            Semantics(
-              button: true,
-              label: l10n.markComplete,
-              child: TextButton.icon(
-                onPressed: widget.onComplete,
-                icon: const Icon(Icons.check_circle_outline),
-                label: Text(l10n.markComplete),
-              ),
+            TextButton.icon(
+              onPressed: widget.onComplete,
+              icon: const Icon(Icons.check_circle_outline),
+              label: Text(l10n.markComplete),
             ),
         ],
       ],

@@ -216,14 +216,24 @@ void main() {
 
     testWidgets('initial route settings have name "/"', (tester) async {
       final key = GlobalKey<NavigatorState>();
+      final observer = TestNavigatorObserver();
       await tester.pumpWidget(
         _buildTestApp(
           navigatorKey: key,
+          observer: observer,
           rootScreen: const Scaffold(body: Text('Root')),
         ),
       );
+      await tester.pump();
 
       expect(find.text('Root'), findsOneWidget);
+      // The Navigator itself is configured with initialRoute '/'.
+      expect(key.currentState!.widget.initialRoute, '/');
+      // And the route actually pushed for that initial route carries
+      // RouteSettings(name: '/') — this fails if the initial route is
+      // pushed under any other (or no) name.
+      expect(observer.pushedRoutes, isNotEmpty);
+      expect(observer.pushedRoutes.first.settings.name, '/');
     });
 
     testWidgets('sets navigator key correctly', (tester) async {
@@ -741,6 +751,67 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(keys[0].currentState?.canPop(), isFalse);
       expect(find.text('Level 0'), findsOneWidget);
+    });
+  });
+
+  group('TabNavigator system back (#2074)', () {
+    testWidgets('system back pops a route pushed inside the tab',
+        (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          navigatorKey: key,
+          observer: observer,
+          rootScreen: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () =>
+                    Navigator.pushNamed(context, '/test-route'),
+                child: const Text('Go to Route'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Go to Route'));
+      await tester.pumpAndSettle();
+      expect(find.text('/test-route screen'), findsOneWidget);
+      expect(key.currentState?.canPop(), isTrue);
+      observer.reset();
+
+      // Simulate the Android system back button.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.text('/test-route screen'), findsNothing);
+      expect(find.text('Go to Route'), findsOneWidget);
+      expect(key.currentState?.canPop(), isFalse);
+      expect(observer.poppedRoutes, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('system back at a tab root does not pop the root',
+        (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          navigatorKey: key,
+          observer: observer,
+          rootScreen: const Scaffold(body: Text('Root Screen')),
+        ),
+      );
+      observer.reset();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Root Screen'), findsOneWidget);
+      expect(key.currentState?.canPop(), isFalse);
+      expect(observer.poppedRoutes, isEmpty);
+      expect(tester.takeException(), isNull);
     });
   });
 }

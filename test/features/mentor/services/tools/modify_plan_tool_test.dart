@@ -25,6 +25,18 @@ class _NoPersistPlannerService extends FakePlannerService {
       Result.success(null);
 }
 
+/// Fake whose updateTargetQuestionsPerDay claims success but persists
+/// nothing, proving a questions-only change is only reported successful
+/// when the reloaded stored plan matches the request (#1864).
+class _NoPersistQuestionsPlannerService extends FakePlannerService {
+  _NoPersistQuestionsPlannerService(super.plan);
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+          int newTargetQuestionsPerDay) async =>
+      Result.success(null);
+}
+
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
 /// proposal phase never touches the plan.
 class _NoMutationPlannerService extends FakePlannerService {
@@ -50,6 +62,14 @@ class _NoMutationPlannerService extends FakePlannerService {
     int missedMinutes, {
     String strategy = 'days:3',
   }) async {
+    mutatingCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+    int newTargetQuestionsPerDay,
+  ) async {
     mutatingCalls++;
     return Result.success(null);
   }
@@ -150,6 +170,42 @@ void main() {
       expect(result['newDailyQuestions'], equals(8));
     });
 
+    test('change_targets questions-only change is persisted and verified',
+        () async {
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'change_targets',
+        'newDailyQuestions': 8,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['newDailyQuestions'], equals(8));
+      expect(planner.plan!.targetQuestionsPerDay, equals(8),
+          reason: 'the requested question target must be stored, not '
+              'merely echoed in the response');
+      expect(planner.plan!.targetMinutesPerDay, equals(60),
+          reason: 'a questions-only change must not touch minutes');
+    });
+
+    test('change_targets reports failure when questions are not persisted',
+        () async {
+      final noPersist = _NoPersistQuestionsPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'change_targets',
+        'newDailyQuestions': 8,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('not persisted'));
+      expect(noPersist.plan!.targetQuestionsPerDay, equals(10));
+    });
+
     test('first call only proposes — it never mutates the plan', () async {
       final tripwire = _NoMutationPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(
@@ -162,6 +218,7 @@ void main() {
         {'action': 'extend', 'extendDays': 3},
         {'action': 'redistribute', 'missedMinutes': 120},
         {'action': 'change_targets', 'newDailyMinutes': 45},
+        {'action': 'change_targets', 'newDailyQuestions': 8},
       ];
 
       for (final request in requests) {
