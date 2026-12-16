@@ -1204,13 +1204,26 @@ class ContentPipeline {
   /// normalized title match always wins; otherwise the longest stored
   /// title containing [topicTitle] wins (ties break on title, then id),
   /// so the result never depends on Hive insertion order.
-  Topic? _bestMatchingTopic(String topicTitle, List<Topic> topics) {
+  Topic? _bestMatchingTopic(
+    String topicTitle,
+    List<Topic> topics, {
+    String subjectId = '',
+  }) {
     final normalizedNeedle = topicTitle.normalized;
     if (normalizedNeedle.isEmpty) return null;
 
+    // Scope the match to the source's subject (#2336): a same-titled topic
+    // from another subject must not be linked, mirroring the syllabus
+    // dedupe in _extractTopicsFromSyllabus. An empty [subjectId] keeps the
+    // legacy global search. No global fallback when a subject is given —
+    // _findOrCreateTopicId auto-creates under that subject instead.
+    final candidates = subjectId.isEmpty
+        ? topics
+        : topics.where((t) => t.subjectId == subjectId);
+
     Topic? bestContainment;
     var bestContainmentLength = -1;
-    for (final topic in topics) {
+    for (final topic in candidates) {
       final normalizedTitle = topic.title.normalized;
       if (normalizedTitle.isEmpty) continue;
       if (normalizedTitle == normalizedNeedle) return topic;
@@ -1242,8 +1255,11 @@ class ContentPipeline {
   ) async {
     try {
       final topicsResult = await _topicRepository.getAll();
-      final topicMatch =
-          _bestMatchingTopic(topicTitle, topicsResult.data ?? []);
+      final topicMatch = _bestMatchingTopic(
+        topicTitle,
+        topicsResult.data ?? [],
+        subjectId: subjectId,
+      );
       if (topicMatch != null) return topicMatch.id;
 
       if (subjectId.isNotEmpty) {
