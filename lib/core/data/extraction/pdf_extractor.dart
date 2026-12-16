@@ -97,6 +97,20 @@ class PdfExtractionResult {
 class PdfExtractor {
   static final Logger _logger = const Logger('PdfExtractor');
 
+  /// Hard ceiling on the PDF file size accepted for extraction (#1514).
+  /// Files larger than this are rejected via [File.lengthSync] *before*
+  /// any bytes are read, so an oversized upload can never OOM the app by
+  /// being fully materialised first. Mirrored by
+  /// `DocumentExtractor.maxBytesPerSource`, which checks the same limit
+  /// before its own read.
+  static const int maxFileBytes = 50 * 1024 * 1024;
+
+  /// Ceiling on a single decoded image stream (#1514). A small compressed
+  /// stream can inflate to gigabytes of raw samples, so decoded images
+  /// above this are skipped (the image is dropped, text extraction
+  /// continues) instead of being held in memory as a [PdfPageImage].
+  static const int maxDecodedImageBytes = 10 * 1024 * 1024;
+
   Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
     final file = File(filePath);
     if (!file.existsSync()) {
@@ -106,6 +120,18 @@ class PdfExtractor {
       );
     }
     try {
+      // Byte ceiling before any read (#1514): a huge file is rejected from
+      // its metadata length alone and never read into memory.
+      final length = file.lengthSync();
+      if (length > maxFileBytes) {
+        _logger.w(
+          'PDF file too large: $filePath is $length bytes '
+          '(limit $maxFileBytes); rejecting before read',
+        );
+        return Result.failure(
+          'file_too_large: PDF file exceeds the $maxFileBytes-byte limit',
+        );
+      }
       final bytes = await file.readAsBytes();
       return await extractFromBytes(bytes);
     } catch (e, st) {
@@ -115,6 +141,16 @@ class PdfExtractor {
   }
 
   Future<Result<PdfExtractionResult>> extractFromBytes(Uint8List bytes) async {
+    // Same ceiling as [extractFromFile] for callers that already hold the
+    // bytes in memory (#1514): oversized input is rejected up-front.
+    if (bytes.length > maxFileBytes) {
+      _logger.w(
+        'PDF bytes too large: ${bytes.length} bytes (limit $maxFileBytes)',
+      );
+      return Result.failure(
+        'file_too_large: PDF file exceeds the $maxFileBytes-byte limit',
+      );
+    }
     if (bytes.isEmpty) {
       return Result.success(
         const PdfExtractionResult(text: '', extractionMethod: 'empty_content'),
@@ -476,6 +512,16 @@ class _PdfParser {
     if (decodedBytes == null) {
       PdfExtractor._logger.w(
         'Skipping image $name on page $pageNumber: unsupported or failed filter(s) $filters',
+      );
+      return null;
+    }
+    // Decoded-size ceiling (#1514): a compressed bomb must not materialise
+    // an unbounded pixel buffer. The image is skipped, text continues.
+    if (decodedBytes.length > PdfExtractor.maxDecodedImageBytes) {
+      PdfExtractor._logger.w(
+        'Skipping image $name on page $pageNumber: decoded size '
+        '${decodedBytes.length} exceeds limit '
+        '${PdfExtractor.maxDecodedImageBytes}',
       );
       return null;
     }
