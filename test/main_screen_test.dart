@@ -1158,6 +1158,64 @@ void main() {
     );
 
     testWidgets(
+      'rapid switch-back does not duplicate a tab GlobalKey (#2011)',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        // Push a route onto the dashboard tab's own Navigator and keep the
+        // state instance to prove it is the same one after the switch.
+        final dashboardNavigator =
+            Navigator.of(tester.element(find.byType(DashboardScreen)));
+        dashboardNavigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: Center(child: Text('rapid-switch-route'))),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        final practiceTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Practice'),
+        );
+        final homeTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Home'),
+        );
+
+        // Switch away, render the switch, then switch back immediately.
+        // With the old AnimatedSwitcher the outgoing tab stayed mounted for
+        // the 200 ms fade, so switching back inside that window mounted the
+        // same GlobalKey<NavigatorState> twice: "Duplicate GlobalKey
+        // detected in widget tree" in debug and a corrupted key registry in
+        // release.
+        await tester.tap(practiceTab);
+        await tester.pump();
+        await tester.tap(homeTab);
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+
+        await pumpAndSettleSafe(tester);
+
+        // The tab's Navigator was never unmounted or rebuilt, and the route
+        // pushed in it is still on the stack.
+        expect(dashboardNavigator.mounted, isTrue);
+        expect(dashboardNavigator.canPop(), isTrue);
+        expect(find.text('rapid-switch-route'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();

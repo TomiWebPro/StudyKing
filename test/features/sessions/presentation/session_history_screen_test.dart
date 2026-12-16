@@ -1576,6 +1576,70 @@ void main() {
     });
   });
 
+  group('SessionHistoryScreen - Export sheet layout (#1838)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      // Phone-sized logical surface: the size at which the six two-line
+      // export tiles used to overflow the default-height sheet and clip
+      // the bottom tiles out of reach.
+      view.physicalSize = const Size(375, 667);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('at phone height the sheet does not overflow and the last tile is tappable', (tester) async {
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow when the sheet opens.
+      expect(tester.takeException(), isNull);
+
+      // The last export tile must be reachable by scrolling and tappable;
+      // pre-#1838 it was laid out past the sheet edge and could not be hit.
+      final lastTile = find.text('Full Progress JSON');
+      expect(lastTile, findsOneWidget);
+      await tester.ensureVisible(lastTile);
+      await tester.pumpAndSettle();
+      await tester.tap(lastTile);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('at 2.0x text scale the sheet does not overflow', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      // The screen body (filter header + summary) has its own pre-existing
+      // RenderFlex overflow at 375x667 with 2.0x text - unrelated to the
+      // export sheet and present without the sheet open. Use the same
+      // phone width but a taller surface so this test isolates the sheet,
+      // which still needs to scroll at 2.0x (content > 0.85 * 1000).
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(375, 1000);
+      view.devicePixelRatio = 1.0;
+
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      final lastTile = find.text('Full Progress JSON');
+      expect(lastTile, findsOneWidget);
+      await tester.ensureVisible(lastTile);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('SessionHistoryScreen - Navigation', () {
     setUp(() {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();

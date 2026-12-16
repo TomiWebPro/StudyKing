@@ -264,42 +264,55 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   void _showExportSheet(AppLocalizations l10n, ThemeData theme) {
+    // Scroll-controlled with a bounded height (#1838): the six two-line
+    // export tiles need ~545 dp, more than the default 9/16 sheet cap on
+    // phone-sized screens, so the bottom tiles used to be clipped and
+    // unreachable. The scroll view keeps every tile reachable at any
+    // screen height and text scale.
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                l10n.sessionHistoryExport,
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis),
-              ),
-              const SizedBox(height: 16),
-              _exportTile(l10n, ctx, Icons.table_chart, l10n.exportCsv, l10n.sessionHistoryDescription, 'csv'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.exportPdf, l10n.sessionHistoryDescription, 'pdf'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.code, l10n.labelJson, l10n.sessionHistoryDescription, 'json'),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(
-                  l10n.exportComprehensiveReport,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: AppWeight.emphasis,
-                    color: theme.colorScheme.onSurfaceVariant,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    l10n.sessionHistoryExport,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis),
                   ),
-                ),
+                  const SizedBox(height: 16),
+                  _exportTile(l10n, ctx, Icons.table_chart, l10n.exportCsv, l10n.sessionHistoryDescription, 'csv'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.exportPdf, l10n.sessionHistoryDescription, 'pdf'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.code, l10n.labelJson, l10n.sessionHistoryDescription, 'json'),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text(
+                      l10n.exportComprehensiveReport,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.emphasis,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  _exportTile(l10n, ctx, Icons.assignment, l10n.comprehensiveCsv, l10n.exportAllDataDescription, 'comprehensive'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.comprehensivePdf, l10n.exportAllDataDescription, 'comprehensive_pdf'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.code, l10n.comprehensiveJson, l10n.exportAllDataDescription, 'comprehensive_json'),
+                ],
               ),
-              _exportTile(l10n, ctx, Icons.assignment, l10n.comprehensiveCsv, l10n.exportAllDataDescription, 'comprehensive'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.comprehensivePdf, l10n.exportAllDataDescription, 'comprehensive_pdf'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.code, l10n.comprehensiveJson, l10n.exportAllDataDescription, 'comprehensive_json'),
-            ],
+            ),
           ),
         ),
       ),
