@@ -18,6 +18,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _storage = [];
   bool failOnInit = false;
+  bool failOnGetAverage = false;
 
   @override
   Future<Result<void>> init() async {
@@ -38,6 +39,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<double>> getAverageAdherence(String studentId) async {
+    if (failOnGetAverage) return Result.failure('adherence avg read failed');
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0.0);
     return Result.success(metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length);
@@ -70,9 +72,13 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? storedPlan;
+  bool failOnInit = false;
+  int initCallCount = 0;
 
   @override
   Future<Result<void>> init() async {
+    initCallCount++;
+    if (failOnInit) throw Exception('plan box cannot open');
     return Result.success(null);
   }
 
@@ -203,12 +209,141 @@ void main() {
         expect(result.data!.requiresEscalation, true);
       });
 
+      test('missedMinutes is the actual shortfall for partial adherence '
+          '(55/60 over 3 low days = 15, not the 60-min daily target)', () async {
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_partial_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: 60,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.consecutiveLowDays, 3);
+        expect(result.data!.missedMinutes, 15);
+      });
+
+      test('missedMinutes sums every zero-adherence day (0/60 over 3 days '
+          '= 180)', () async {
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_zero_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: 60,
+            actualMinutes: 0,
+            adherenceScore: 0.0,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 180);
+      });
+
+      test('missedMinutes uses each affected day\'s own target, including '
+          'rest days at zero', () async {
+        // (planned, actual) per day going back: 60/55, 0/0 (rest), 30/10.
+        // A rest day breaks the calendar streak in the real repository, so
+        // model it as a planned-0 low *score* day with no shortfall; the
+        // fake streak counter counts low rows, and missed must include
+        // only 5 + 0 + 20.
+        const days = [(60, 55), (0, 0), (30, 10)];
+        for (var i = 0; i < days.length; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_varied_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: days[i].$1,
+            actualMinutes: days[i].$2,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 25);
+      });
+
+      test('missedMinutes falls back to per-day plan targets when records '
+          'carry no planned minutes', () async {
+        final now = DateTime.now();
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: now,
+          dailyPlans: [
+            for (var i = 0; i < 3; i++)
+              DailyPlan(
+                date: now.subtract(Duration(days: i)),
+                dayNumber: i + 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: 60,
+              ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 30, totalMinutes: 180, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+          ),
+          recommendations: [],
+        );
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_plan_$i',
+            studentId: 'student-1',
+            date: now.subtract(Duration(days: i)),
+            plannedMinutes: 0,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 15);
+      });
+
       test('returns failure when adherence repository init fails', () async {
         adherenceRepo.failOnInit = true;
 
         final result = await adapter.checkAdherence('student-1');
 
         expect(result.isFailure, true);
+      });
+
+      test('succeeds when unused plan repository cannot open (#964)', () async {
+        planRepo.failOnInit = true;
+        await adherenceRepo.create(PlanAdherenceModel(
+          id: 'adh_964',
+          studentId: 'student-1',
+          date: DateTime.now(),
+          adherenceScore: 0.9,
+        ));
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.consecutiveLowDays, 0);
+        expect(planRepo.initCallCount, 0);
+      });
+
+      test('AbsenceDeviation never reports 100% adherence (#1057)', () {
+        const absence = AbsenceDeviation(daysSinceLastActivity: 5);
+
+        expect(absence.averageAdherence, 0.0);
+        expect(absence.consecutiveLowDays, 0);
+        expect(absence.daysSinceLastActivity, 5);
       });
 
       test('breaks consecutive count on high adherence day', () async {
@@ -323,6 +458,8 @@ void main() {
         expect(result.data, isA<AbsenceDeviation>());
         final absence = result.data! as AbsenceDeviation;
         expect(absence.daysSinceLastActivity, 10);
+        expect(absence.averageAdherence, 0.0);
+        expect(absence.consecutiveLowDays, 0);
         expect(absence.requiresRegeneration, true);
         expect(absence.requiresEscalation, true);
         expect(absence.message, contains('10 days'));
@@ -444,6 +581,113 @@ void main() {
           adjustmentFactor: 0.8,
         );
         expect(result.isFailure, true);
+      });
+
+      test('aborts when plan read fails, without generating (#1054)', () async {
+        final recordingService = _RecordingPlanService();
+        final failingAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: _FailingPlanRepository(),
+          planService: recordingService,
+        );
+
+        final result = await failingAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.8,
+        );
+
+        expect(result.isFailure, true);
+        expect(result.error, 'plan load failed');
+        expect(recordingService.generateCallCount, 0);
+      });
+
+      test('aborts when average adherence read fails (#1054)', () async {
+        adherenceRepo.failOnGetAverage = true;
+        final recordingService = _RecordingPlanService();
+        final failingAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: recordingService,
+        );
+
+        final result = await failingAdapter.suggestRegeneration(
+          studentId: 'student-1',
+        );
+
+        expect(result.isFailure, true);
+        expect(result.error, 'adherence avg read failed');
+        expect(recordingService.generateCallCount, 0);
+      });
+
+      test('restores service config after successful generation (#1054)',
+          () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
+            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+        );
+        final recordingService = _RecordingPlanService();
+        final previousConfig = recordingService.config;
+        final recordingAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: recordingService,
+        );
+
+        final result = await recordingAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.5,
+        );
+
+        expect(result.isSuccess, true);
+        // Adjusted config (60 * 0.5) was used during generation...
+        expect(recordingService.minutesAtGenerate, 30.0);
+        // ...but the service config is restored afterwards.
+        expect(identical(recordingService.config, previousConfig), isTrue);
+        expect(recordingService.config.targetMinutesPerDay,
+            previousConfig.targetMinutesPerDay);
+        expect(planRepo.initCallCount, greaterThan(0));
+      });
+
+      test('restores service config after failed generation (#1054)',
+          () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
+            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+        );
+        final recordingService = _RecordingPlanService()..failGenerate = true;
+        final previousConfig = recordingService.config;
+        final recordingAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: recordingService,
+        );
+
+        final result = await recordingAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.5,
+        );
+
+        expect(result.isFailure, true);
+        expect(recordingService.minutesAtGenerate, 30.0);
+        expect(identical(recordingService.config, previousConfig), isTrue);
       });
     });
 
@@ -810,6 +1054,39 @@ class _FailingAdherenceRepository extends PlanAdherenceRepository {
   @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
     return Result.failure('adherence fetch failed');
+  }
+}
+
+class _RecordingPlanService extends PersonalLearningPlanService {
+  _RecordingPlanService()
+      : super(adherenceRepository: _FakePlanAdherenceRepository());
+
+  int generateCallCount = 0;
+  double? minutesAtGenerate;
+  bool failGenerate = false;
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlan(
+    String studentId, {
+    String courseName = '',
+  }) async {
+    generateCallCount++;
+    minutesAtGenerate = config.targetMinutesPerDay;
+    if (failGenerate) return Result.failure('generation failed');
+    return Result.success(PersonalLearningPlan(
+      studentId: studentId,
+      generatedAt: DateTime.now(),
+      dailyPlans: const [],
+      summary: PlanSummary(
+        totalQuestions: 0,
+        totalMinutes: 0,
+        newTopics: 0,
+        reviewTopics: 0,
+        estimatedCoverage: 0.0,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    ));
   }
 }
 

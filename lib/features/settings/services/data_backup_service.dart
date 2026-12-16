@@ -49,6 +49,8 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart'
     show RoadmapModel;
 import 'package:studyking/features/planner/data/models/student_availability_model.dart'
     show StudentAvailabilityModel;
+import 'package:studyking/features/settings/data/models/settings_box.dart'
+    show SettingsBox;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart'
@@ -75,6 +77,23 @@ class DataBackupService {
   static const passwordRequired = 'Backup_password_required';
   static const decryptionFailed = 'Decryption_failed';
 
+  /// Envelope marker added at export to records whose restore type cannot be
+  /// derived from the box name alone. The settings box mixes a SettingsBox
+  /// payload with unrelated raw values (e.g. `prepBudgetCaps`), and
+  /// mastery-improvement metrics export as plain maps while their box is
+  /// typed; without this tag restore cannot tell them apart.
+  static const backupRecordTypeKey = '_backupRecordType';
+
+  /// Tag value for records holding a [SettingsBox] payload.
+  static const settingsBoxRecordType = 'SettingsBox';
+
+  /// Tag value for records holding a [MasteryImprovementMetric] payload.
+  static const masteryMetricRecordType = 'MasteryImprovementMetric';
+
+  /// Keys always emitted by `SettingsBox.toJson`. Used to recognise untagged
+  /// legacy backups, where the settings payload has no [backupRecordTypeKey].
+  static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
+
   /// Collects data from all open Hive boxes into a map of box name → records.
   Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
     final data = <String, List<Map<String, dynamic>>>{};
@@ -89,7 +108,22 @@ class DataBackupService {
       for (final entry in box.toMap().entries) {
         final value = entry.value;
         final Map<String, dynamic> record;
-        if (value is Map) {
+        if (value is SettingsBox) {
+          // Tagged so restore normalises only this payload and leaves
+          // unrelated raw settings values (prepBudgetCaps, quiet hours, ...)
+          // untouched.
+          record = {
+            ...value.toJson(),
+            backupRecordTypeKey: settingsBoxRecordType,
+          };
+        } else if (value is MasteryImprovementMetric) {
+          // The metrics box is typed; restore must rebuild the object from
+          // this map instead of storing the map itself.
+          record = {
+            ...value.toJson(),
+            backupRecordTypeKey: masteryMetricRecordType,
+          };
+        } else if (value is Map) {
           record = Map<String, dynamic>.from(value);
         } else if (value is LearningPreference) {
           record = value.toMap();
@@ -616,6 +650,40 @@ class DataBackupService {
     }
     return value;
   }
+
+  /// Decodes one settings-box backup record. Only the record tagged
+  /// [settingsBoxRecordType] at export (or, for untagged legacy backups, a
+  /// record shaped like `SettingsBox.toJson`) goes through
+  /// `SettingsBox.fromJson`; every other record — `prepBudgetCaps`,
+  /// quiet-hour values, `llmProvider`, legacy per-key settings — is returned
+  /// unchanged so restore cannot replace it with a default SettingsBox map.
+  /// The envelope tag is stripped and never reaches storage.
+  static Map<String, dynamic> decodeSettingsRecord(
+    Map<String, dynamic> json,
+  ) {
+    final record = Map<String, dynamic>.of(json);
+    final tag = record.remove(backupRecordTypeKey);
+    if (tag == settingsBoxRecordType ||
+        (tag == null && _isSettingsBoxPayload(record))) {
+      return SettingsBox.fromJson(record).toJson();
+    }
+    return record;
+  }
+
+  /// Decodes one mastery-improvement-metrics backup record back into a
+  /// [MasteryImprovementMetric] so the typed-box `accepts` check passes.
+  /// Handles both tagged exports and untagged legacy maps. The envelope tag
+  /// is stripped and never reaches storage.
+  static MasteryImprovementMetric decodeMasteryMetricRecord(
+    Map<String, dynamic> json,
+  ) {
+    final record = Map<String, dynamic>.of(json)
+      ..remove(backupRecordTypeKey);
+    return MasteryImprovementMetric.fromJson(record);
+  }
+
+  static bool _isSettingsBoxPayload(Map<String, dynamic> record) =>
+      _settingsBoxSentinels.any(record.containsKey);
 }
 
 class _BackupBox<T> {
