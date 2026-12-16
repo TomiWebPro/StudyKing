@@ -48,6 +48,7 @@ class _FakePlannerService extends PlannerService {
   List<Session> _scheduledLessons = [];
   final Map<String, Session> _sessionsById = {};
   bool _hasConflict = false;
+  bool _conflictShouldFail = false;
   bool _scheduleResult = true;
   bool failConflictCheck = false;
   int scheduleCallCount = 0;
@@ -61,6 +62,7 @@ class _FakePlannerService extends PlannerService {
   void setScheduledLessons(List<Session> lessons) => _scheduledLessons = lessons;
   void addSession(Session session) => _sessionsById[session.id] = session;
   void setHasConflict(bool v) => _hasConflict = v;
+  void setConflictShouldFail(bool v) => _conflictShouldFail = v;
   void setScheduleResult(bool v) => _scheduleResult = v;
 
   @override
@@ -77,6 +79,7 @@ class _FakePlannerService extends PlannerService {
     String? excludeSessionId,
   }) async {
     if (failConflictCheck) return Result.failure('conflict store unavailable');
+    if (_conflictShouldFail) return Result.failure('get all failure');
     return Result.success(_hasConflict);
   }
 
@@ -305,6 +308,26 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('conflict'));
         expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('refuses to book when the conflict check fails to read '
+          'sessions (#2033/#2048)', () async {
+        final planner = _FakePlannerService();
+        planner.setConflictShouldFail(true);
+        planner.setScheduleResult(true);
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0),
+            reason: 'an unreadable schedule must never be booked as free');
       });
 
       test('returns failure message when scheduling returns false', () async {
@@ -573,6 +596,44 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Could not find'));
         expect(fakePending.createdActions, isEmpty);
+      });
+
+      test('records no pending action when the conflict check fails '
+          '(#2033/#2048)', () async {
+        final tutorRepo = _FakeTutorSessionRepo();
+        tutorRepo.addSession(TutorSession(
+          id: 'session-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+          startTime: DateTime.now(),
+        ));
+        final fakePending = _FakePendingActionRepo();
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+        final planner = _FakePlannerService();
+        planner.setConflictShouldFail(true);
+        final handler = _createHandler(
+          database: db,
+          pendingActionRepo: fakePending,
+          plannerService: planner,
+        );
+
+        final result = await handler.suggestReschedule('session-1');
+
+        expect(result.isFailure, isTrue);
+        expect(fakePending.createdActions, isEmpty,
+            reason: 'a failed conflict read must not record a reschedule '
+                'action against an unknown schedule');
       });
 
       test('returns no free slot when conflict exists after finding slot', () async {

@@ -21,7 +21,7 @@ class _FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     if (throwOnGetTodayStats) return Result.failure('getTodayStats failed');
     final now = DateTime.now();
     final todayResult = await getByDate(now);

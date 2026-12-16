@@ -10,6 +10,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool suggestFailure = false;
   bool regenerateCalled = false;
   double? lastAdjustmentFactor;
+  String? lastStudentId;
 
   _FakePlanAdherenceOrchestrator() : super();
 
@@ -17,6 +18,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   Future<Result<PersonalLearningPlan?>> suggestRegeneration({required String studentId, double? adjustmentFactor}) async {
     regenerateCalled = true;
     lastAdjustmentFactor = adjustmentFactor;
+    lastStudentId = studentId;
     if (suggestFailure) return Result.failure('suggest failed');
     return Result.success(null);
   }
@@ -67,6 +69,7 @@ class FakePlannerService extends PlannerService {
   FakePlannerService()
       : super(
           planOrchestrator: _FakePlanAdherenceOrchestrator(),
+          fixedStudentId: 'student-1',
         );
 
   @override
@@ -758,6 +761,21 @@ void main() {
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
           expect(result.error, contains('suggest failed'));
+        });
+
+        test('plan adjustment uses the planner student, not the action '
+            'payload student (#2044)', () async {
+          final action = createAction(
+            studentId: 'other-student',
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          expect(orch.lastStudentId, equals('student-1'),
+              reason: 'regeneration must be scoped to the current student, '
+                  'never to a foreign action payload');
         });
 
         test('executes plan adjustment with zero factor', () async {

@@ -228,7 +228,7 @@ void main() {
 
   group('MentorScreen - Scheduling & Planning', () {
     testWidgets('sending schedule message shows schedule dialog', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
@@ -243,7 +243,7 @@ void main() {
     });
 
     testWidgets('schedule dialog cancel returns to chat', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
@@ -263,7 +263,7 @@ void main() {
     });
 
     testWidgets('schedule confirmation dialog confirm schedules lesson', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebraIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'schedule a lesson about algebra');
@@ -288,7 +288,7 @@ void main() {
     });
 
     testWidgets('sends message with schedule intent and dialog shows topic', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleCalculusIntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'schedule a lesson about calculus');
@@ -304,7 +304,7 @@ void main() {
 
     testWidgets('240-minute proposal clamps the duration slider into range',
         (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebra240IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField),
@@ -340,7 +340,7 @@ void main() {
 
     testWidgets('off-grid 37-minute proposal snaps onto the 5-minute '
         'slider divisions', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: scheduleAlgebra37IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField),
@@ -365,7 +365,7 @@ void main() {
     });
 
     testWidgets('plan message triggers roadmap confirmation dialog', (tester) async {
-      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpWidget(buildMentorTestApp(llmService: FakeLlmService(planningIntentResponse: planCalculus30IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');
@@ -383,7 +383,7 @@ void main() {
     testWidgets('roadmap dialog confirm creates roadmap and shows success', (tester) async {
       final plannerNotifier = FakePlannerNotifier();
 
-      await tester.pumpWidget(buildMentorTestApp(plannerNotifier: plannerNotifier));
+      await tester.pumpWidget(buildMentorTestApp(plannerNotifier: plannerNotifier, llmService: FakeLlmService(planningIntentResponse: planCalculus30IntentResponse)));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');

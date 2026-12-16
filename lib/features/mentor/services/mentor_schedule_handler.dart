@@ -188,11 +188,15 @@ class MentorScheduleHandler {
     );
 
     if (hasConflictResult.isFailure) {
+      // Fail closed (#2033/#2048): an unreadable schedule is not a free
+      // slot — refuse to book on top of an unknown schedule.
+      _logger.w(
+        'Failed to check scheduling conflict before booking '
+        '"${proposal.topicTitle}"; refusing to book',
+        hasConflictResult.error,
+      );
       final msg = l10n.mentorScheduleFail;
       await _memory.addAssistantMessage(msg);
-      _logger.w(
-        'Conflict check failed; blocking booking: ${hasConflictResult.error}',
-      );
       return Result.failure(msg);
     }
 
@@ -313,12 +317,16 @@ class MentorScheduleHandler {
     );
 
     if (hasConflictResult.isFailure) {
-      final msg = lookupAppLocalizations(Locale(_localeName)).mentorScheduleFail;
-      await _memory.addSystemMessage(msg);
+      // Fail closed (#2033/#2048): never record a reschedule pending
+      // action when the schedule could not be read.
       _logger.w(
-        'Conflict check failed for reschedule of $sessionId; '
-        'blocking booking: ${hasConflictResult.error}',
+        'Failed to check scheduling conflict for reschedule of $sessionId; '
+        'refusing to record a pending action',
+        hasConflictResult.error,
       );
+      final msg = lookupAppLocalizations(Locale(_localeName))
+          .mentorRescheduleNoFreeSlot(topicTitle);
+      await _memory.addSystemMessage(msg);
       return Result.failure(msg);
     }
 

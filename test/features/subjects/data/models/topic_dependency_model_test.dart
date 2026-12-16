@@ -69,6 +69,13 @@ void main() {
         expect(dep.isReady([], null), isFalse);
       });
 
+      test('returns true for optional topic even when prerequisites unmet (#2814)', () {
+        final dep = TopicDependency(
+          topicId: 't', prerequisites: ['p'], isRequired: false,
+        );
+        expect(dep.isReady([], 0.0), isTrue);
+      });
+
       test('returns false when readiness below threshold', () {
         final dep = TopicDependency(
           topicId: topicId, prerequisites: [prereqId],

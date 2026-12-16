@@ -18,6 +18,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
     show contentPipelineProvider;
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -131,7 +132,7 @@ class _FakeReprocessPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice',
       'multiChoice',
@@ -344,6 +345,29 @@ void main() {
       expect(find.text('Completed'), findsOneWidget);
       expect(find.text('PDF'), findsOneWidget);
       expect(find.textContaining('summary of physics'), findsOneWidget);
+    });
+
+    testWidgets('completed source with truncation warning shows the notice (#2742)', (tester) async {
+      final truncatedSource = mockSource.copyWith(
+        errorMessage:
+            'Content truncated to 250000 characters (source exceeds token ceiling). Some material may be missing.',
+      );
+      final sourceRepo = _FakeSourceRepo({'src1': truncatedSource});
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final notice = find.textContaining('Content truncated to 250000 characters');
+      expect(notice, findsWidgets);
+      await tester.ensureVisible(notice.first);
+      await tester.pumpAndSettle();
+      expect(notice.first, findsOneWidget);
     });
 
     testWidgets('shows loading state initially', (tester) async {
@@ -1029,6 +1053,49 @@ void main() {
       expect(find.byType(RichText), findsWidgets);
       expect(find.text('Newton motion and ALGEBRA basics'), findsNothing);
       expect(find.text('No matches found in this source'), findsNothing);
+    });
+
+    testWidgets('highlighting text whose lowercase expands does not throw (#2811)',
+        (tester) async {
+      final source = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        extractedText: '\u0130\u0130a',
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': source}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'a');
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      // The matched 'a' is a highlighted span, not plain text.
+      final highlightedTexts = <String>[];
+      for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+        void collect(InlineSpan span) {
+          if (span is TextSpan) {
+            if (span.style?.backgroundColor != null && span.text != null) {
+              highlightedTexts.add(span.text!);
+            }
+            span.children?.forEach(collect);
+          }
+        }
+
+        collect(rich.text);
+      }
+      expect(highlightedTexts, contains('a'));
+      expect(find.text('\u0130\u0130a'), findsNothing);
     });
 
     testWidgets('typing an absent term shows the no-match state',

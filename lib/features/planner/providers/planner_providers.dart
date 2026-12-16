@@ -588,8 +588,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         durationMinutes: durationMinutes,
       );
       if (hasConflictResult.isFailure) {
+        // Fail closed (#2033/#2048): an unreadable schedule is not a free
+        // slot — refuse to book and surface an error.
         _logger.w(
-          'Blocking booking: conflict check failed: ${hasConflictResult.error}',
+          'Failed to check scheduling conflict before booking',
+          hasConflictResult.error,
         );
         state = state.copyWith(error: l10n.failedToScheduleLesson);
         return false;
@@ -659,7 +662,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> redistributeWorkload(int missedMinutes, AppLocalizations l10n, {String strategy = 'days:3'}) async {
     try {
-      await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      final result = await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      if (result.isFailure) {
+        _logger.w('Failed to redistribute workload', result.error);
+        state = state.copyWith(error: l10n.failedToRedistributeWorkload);
+        return;
+      }
       await loadExistingPlan();
       state = state.copyWith(
         successMessage: l10n.missedWorkloadRedistributed,

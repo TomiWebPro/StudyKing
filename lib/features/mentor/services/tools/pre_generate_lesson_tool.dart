@@ -128,7 +128,7 @@ class PreGenerateLessonTool extends PrepTool {
     if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
 
     try {
-      final lesson = await _lessonAgentService.generateLesson(
+      final lessonResult = await _lessonAgentService.generateLesson(
         subjectId: subjectId,
         topicId: topicId,
         topicTitle: topicTitle,
@@ -143,15 +143,28 @@ class PreGenerateLessonTool extends PrepTool {
         taskType: PrepCategory.lessonPrep.taskTypeKey,
       );
 
+      if (lessonResult.isFailure || lessonResult.data == null) {
+        // #2743: a failed generation is never announced as ready — no
+        // completion bookkeeping and no lesson-ready notification.
+        if (taskId.isNotEmpty) {
+          _taskManager?.failTask(
+            taskId,
+            lessonResult.error ?? 'Failed to generate lesson',
+          );
+        }
+        return {
+          'success': false,
+          'message': 'Failed to generate lesson',
+          'error': lessonResult.error,
+        };
+      }
+      final lesson = lessonResult.data!;
+
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
           tokensUsed: estimatedInputTokens + estimatedOutputTokens,
         );
-      }
-
-      if (lesson == null) {
-        return {'success': false, 'message': 'Failed to generate lesson'};
       }
 
       // Vision Next-Term §4.1/§4.3 + agent_must_read.md:98 ("lesson

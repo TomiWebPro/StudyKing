@@ -761,6 +761,78 @@ void main() {
         expect(metrics.get('m1'), isA<MasteryImprovementMetric>());
         expect(metrics.get('m1')?.studentId, 'student-legacy');
       });
+
+      test('decode merges a partial SettingsBox payload onto current settings',
+          () {
+        final current = SettingsBox(
+          themeMode: 2,
+          fontSize: 22.0,
+          weeklyDigestEnabled: false,
+          ocrMode: 'fast',
+          selectedModel: 'current-model',
+        ).toJson();
+
+        final decoded = DataBackupService.decodeSettingsRecord(
+          {
+            DataBackupService.backupRecordTypeKey:
+                DataBackupService.settingsBoxRecordType,
+            'themeMode': 1,
+            'fontSize': 18.0,
+          },
+          currentSettings: current,
+        );
+
+        expect(decoded['themeMode'], 1);
+        expect(decoded['fontSize'], 18.0);
+        // Keys absent from the backup keep their current values instead
+        // of being reset to model defaults.
+        expect(decoded['weeklyDigestEnabled'], isFalse);
+        expect(decoded['ocrMode'], 'fast');
+        expect(decoded['selectedModel'], 'current-model');
+        expect(
+          decoded.containsKey(DataBackupService.backupRecordTypeKey),
+          isFalse,
+        );
+      });
+
+      test(
+          'restoring a partial settings backup keeps current values for '
+          'missing keys', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put(
+          'settings',
+          SettingsBox(
+            themeMode: 2,
+            fontSize: 22.0,
+            weeklyDigestEnabled: false,
+            ocrMode: 'fast',
+          ).toJson(),
+        );
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'settings',
+                DataBackupService.backupRecordTypeKey:
+                    DataBackupService.settingsBoxRecordType,
+                'themeMode': 1,
+              },
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        final restored =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restored['themeMode'], 1);
+        expect(restored['fontSize'], 22.0);
+        expect(restored['weeklyDigestEnabled'], isFalse);
+        expect(restored['ocrMode'], 'fast');
+      });
     });
 
     group('restoreData', () {

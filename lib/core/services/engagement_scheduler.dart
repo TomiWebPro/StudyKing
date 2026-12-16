@@ -101,6 +101,19 @@ class EngagementScheduler {
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
   bool _isInitialized = false;
+  bool _disposed = false;
+
+  /// Whether [init] has completed and the scheduler has not been disposed.
+  bool get isInitialized => _isInitialized && !_disposed;
+
+  /// Whether [dispose] has been called. Disposal is terminal: a disposed
+  /// scheduler cancels every timer, drops in-flight work, and [init]
+  /// refuses to restart it.
+  bool get isDisposed => _disposed;
+
+  /// Whether any scheduler timer is currently armed.
+  bool get hasActiveTimers =>
+      _dailyTimer != null || _eveningTimer != null || _lessonCheckTimer != null;
   int _notificationIdCounter = 1000;
   /// Keys of lessons that already had an upcoming-lesson reminder shown
   /// for their current 30-minute window, as `lessonId|startTimeMillis`.
@@ -194,6 +207,7 @@ class EngagementScheduler {
   /// [updateSettings] with an unchanged spec retries instead of
   /// treating the failed sync as applied.
   Future<void> _syncDailyReminderSchedule() async {
+    if (_disposed) return;
     final settings = _settingsBox;
     if (settings == null) return;
     final spec = (
@@ -249,6 +263,9 @@ class EngagementScheduler {
 
   Future<Result<void>> init() async {
     try {
+      if (_disposed) {
+        return Result.failure('EngagementScheduler has been disposed');
+      }
       if (_isInitialized) return Result.success(null);
       _isInitialized = true;
       final notifResult = await _notificationService.init();
@@ -325,6 +342,7 @@ class EngagementScheduler {
   }
 
   void _startLessonCheckTimer() {
+    if (_disposed) return;
     _lessonCheckTimer?.cancel();
     _lessonCheckTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
       await _checkUpcomingLessons();
@@ -333,6 +351,7 @@ class EngagementScheduler {
   }
 
   void _scheduleDailyCheck() {
+    if (_disposed) return;
     _dailyTimer?.cancel();
     _dailyTimer = Timer(_config.nextCheckDelay, _runDailyChecks);
   }
@@ -343,6 +362,7 @@ class EngagementScheduler {
   /// evaluated here. The morning and evening checks evaluate disjoint
   /// signal sets, so running both never double-notifies for one signal.
   void _scheduleEveningCheck() {
+    if (_disposed) return;
     _eveningTimer?.cancel();
     _eveningTimer = Timer(_config.nextEveningCheckDelay, _runEveningChecks);
   }
@@ -462,6 +482,7 @@ class EngagementScheduler {
   /// flight; overlapping callers share that in-flight future instead of
   /// racing its check-then-await-then-add dedupe.
   Future<void> _checkUpcomingLessons() {
+    if (_disposed) return Future<void>.value();
     final inFlight = _lessonCheckInFlight;
     if (inFlight != null) return inFlight;
     final completer = Completer<void>();
@@ -486,9 +507,13 @@ class EngagementScheduler {
     if (_plannerService == null) return;
     try {
       final lessonsResult = await _plannerService.getScheduledLessons();
+      // Disposed while the read was in flight: drop the result instead of
+      // notifying from a scheduler whose owner has torn it down.
+      if (_disposed) return;
       final lessons = lessonsResult.data ?? [];
       final now = DateTime.now();
       for (final lesson in lessons) {
+        if (_disposed) return;
         // Dedupe is per window: the key carries the start time, so a
         // rescheduled lesson (same id, new start) is a new key and can
         // be reminded again when its new window arrives.
@@ -988,10 +1013,22 @@ class EngagementScheduler {
     }
   }
 
+  /// Terminal teardown: cancels every timer, resets the initialized flag,
+  /// and detaches any in-flight lesson check so its result is dropped
+  /// (see the `_disposed` guards in [_checkUpcomingLessonsInner]) instead
+  /// of notifying after the owner has gone away. The scheduler cannot be
+  /// re-initialized afterwards; create a new instance.
   void dispose() {
+    _disposed = true;
+    _isInitialized = false;
     _dailyTimer?.cancel();
+    _dailyTimer = null;
     _eveningTimer?.cancel();
+    _eveningTimer = null;
     _lessonCheckTimer?.cancel();
+    _lessonCheckTimer = null;
+    _lessonCheckInFlight = null;
+    _notifiedLessonKeys.clear();
   }
 }
 

@@ -13,6 +13,7 @@ import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 
@@ -35,6 +36,9 @@ class FakeContentPipeline extends ContentPipeline {
   String failureError = '';
   int callCount = 0;
   List<String> capturedTitles = [];
+
+  /// Last `generateSlideDecks` flag forwarded by the bulk service (#2741).
+  bool? lastGenerateSlideDecks;
 
   /// Number of times [cancel] was invoked on the shared pipeline
   /// (issue #1900: a pending-job cancel must not signal it).
@@ -69,7 +73,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice', 'multiChoice', 'typedAnswer',
       'mathExpression', 'essay',
@@ -80,6 +84,7 @@ class FakeContentPipeline extends ContentPipeline {
   }) async {
     callCount++;
     capturedTitles.add(title);
+    lastGenerateSlideDecks = generateSlideDecks;
 
     onProgress?.call(ProcessingStatus.extracting, 'Extracting content');
     onProgress?.call(ProcessingStatus.classifying, 'Classifying content');
@@ -957,6 +962,7 @@ void main() {
         subjectId: 'math',
         generateQuestions: true,
         generateLessons: false,
+        generateSlideDecks: true,
         fullPipeline: true,
         possibleTopics: ['algebra', 'geometry'],
         createdAt: DateTime(2024, 1, 1, 10, 0, 0),
@@ -986,6 +992,7 @@ void main() {
       expect(restored.subjectId, equals('math'));
       expect(restored.generateQuestions, isTrue);
       expect(restored.generateLessons, isFalse);
+      expect(restored.generateSlideDecks, isTrue);
       expect(restored.fullPipeline, isTrue);
       expect(restored.possibleTopics, equals(['algebra', 'geometry']));
       expect(restored.createdAt, equals(DateTime(2024, 1, 1, 10, 0, 0)));
@@ -998,6 +1005,52 @@ void main() {
       expect(restored.startedAt, equals(DateTime(2024, 1, 1, 10, 5, 0)));
       expect(restored.completedAt, equals(DateTime(2024, 1, 1, 11, 0, 0)));
       expect(restored.sourceId, equals('src_1'));
+    });
+
+    test('generateSlideDecks forwards from BulkUploadFile to the '
+        'pipeline (#2741)', () async {
+      final pipeline = FakeContentPipeline();
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: _SyncIdleExecutor(),
+      );
+      final jobs = await service.enqueueBulk(
+        files: const [
+          BulkUploadFile(
+            filePath: '/test/deck.pdf',
+            fileName: 'deck.pdf',
+            title: 'Deck',
+            sourceType: SourceType.pdf,
+            generateSlideDecks: true,
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf-1',
+        summarizationModelId: 'sum-1',
+        generationModelId: 'gen-1',
+      );
+
+      expect(jobs.single.generateSlideDecks, isTrue);
+      expect(pipeline.lastGenerateSlideDecks, isTrue);
+    });
+
+    test('legacy persisted job without generateSlideDecks restores '
+        'as false (#2741)', () {
+      final job = BulkIngestionJob(
+        id: 'bulk_legacy_1',
+        fileName: 'legacy.pdf',
+        title: 'Legacy',
+        filePath: '/docs/legacy.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf-1',
+        summarizationModelId: 'sum-1',
+        generationModelId: 'gen-1',
+      );
+      final json = job.toPersistJson()..remove('generateSlideDecks');
+
+      final restored = BulkIngestionJob.fromPersistJson(json);
+      expect(restored.generateSlideDecks, isFalse);
     });
 
     test(

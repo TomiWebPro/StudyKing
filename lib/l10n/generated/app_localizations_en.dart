@@ -2608,6 +2608,10 @@ class AppLocalizationsEn extends AppLocalizations {
       '\nWould you like to reschedule any of these?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Your most recent study session was on $date. Would you like to schedule a new lesson?';
   }
@@ -6995,6 +6999,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Create flip cards for spaced-repetition review';
+
+  @override
+  String get generateSlideDecksFromContent =>
+      'Generate slide deck from this content';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Creates a chapter-by-chapter slide deck from this material';
 
   @override
   String get aiProvider => 'AI Provider';
