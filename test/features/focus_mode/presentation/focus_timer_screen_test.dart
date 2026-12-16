@@ -230,6 +230,7 @@ class FakeStudyTimerService extends StudyTimerService {
 /// so tests can dispose the screen while the cancellation is in flight.
 class _DelayedCancelService extends FakeStudyTimerService {
   final Completer<Result<Session>> cancelCompleter;
+  int cancelCallCount = 0;
   _DelayedCancelService({required this.cancelCompleter});
 
   @override
@@ -245,7 +246,10 @@ class _DelayedCancelService extends FakeStudyTimerService {
       );
 
   @override
-  Future<Result<Session>> cancelSession() => cancelCompleter.future;
+  Future<Result<Session>> cancelSession() {
+    cancelCallCount++;
+    return cancelCompleter.future;
+  }
 }
 
 class _FakeCapReachedService extends FakeStudyTimerService {
@@ -484,11 +488,18 @@ class _FakeSettingsRepository extends SettingsRepository {
 class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async => Result.success(<MasteryState>[]);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async => Result.success(<MasteryState>[]);
 }
 
 class _ThrowingMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
+      throw Exception('Mastery service unavailable');
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
       throw Exception('Mastery service unavailable');
 }
 
@@ -1027,6 +1038,42 @@ void main() {
 
       expect(service.startCallCount, 1);
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    testWidgets('double tap on End cancels exactly once while in flight (#1151)',
+        (tester) async {
+      final cancelCompleter = Completer<Result<Session>>();
+      final service =
+          _DelayedCancelService(cancelCompleter: cancelCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final endButton = find.widgetWithText(OutlinedButton, 'End');
+      expect(endButton, findsOneWidget);
+      await tester.ensureVisible(endButton);
+      await tester.pump();
+
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      // Second tap while the cancel is in flight must not re-enter.
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      cancelCompleter.complete(Result.success(service.currentSession!));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('mid-session cap dialog does not stack on later ticks (#768)',

@@ -423,6 +423,26 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      test('background gap never credits beyond the planned duration (#1601)',
+          () async {
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        );
+        final sessionId = service.currentSession!.id;
+        // 20 of 25 minutes elapsed before backgrounding.
+        service.reconcileElapsedMs(20 * 60 * 1000);
+        expect(service.elapsedMs, 20 * 60 * 1000);
+        // 30 more minutes pass in the background: only the remaining
+        // 5 minutes may be credited, never the full 30 on top.
+        service.reconcileElapsedMs(30 * 60 * 1000);
+        expect(service.elapsedMs, 25 * 60 * 1000);
+        await Future<void>.delayed(Duration.zero);
+        final storedResult = await repository.get(sessionId);
+        expect(storedResult.data!.completed, isTrue);
+        expect(storedResult.data!.actualDurationMs, 25 * 60 * 1000);
+      });
+
       test('does not double-count a background gap on the next tick', () {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
@@ -1282,7 +1302,9 @@ void main() {
         expect(failingSaveService.hasActiveSession, isTrue);
         expect(failingSaveService.currentSession!.id, started.id);
         expect(failingSaveService.currentSession!.completed, isFalse);
-        expect(failingSaveService.elapsedMs, 120000);
+        // Elapsed is clamped to the 1-minute plan (#1601): the failed
+        // completion restores the clamped value, never 120000.
+        expect(failingSaveService.elapsedMs, 60000);
 
         failingSaveRepo.failOnSave = false;
         final retry = await failingSaveService.completeSession();
