@@ -2646,7 +2646,7 @@ class _PerSubjectPrepSection extends ConsumerWidget {
   }
 }
 
-class _PrepCategoryRow extends StatelessWidget {
+class _PrepCategoryRow extends StatefulWidget {
   const _PrepCategoryRow({
     required this.category,
     required this.percent,
@@ -2663,12 +2663,30 @@ class _PrepCategoryRow extends StatelessWidget {
   final int spent;
   final int remaining;
   final double cost;
+
+  /// Called once per committed change (slider release), never per tick, so a
+  /// full drag performs a single Hive save and a single prep-graph rebuild
+  /// (issue #2762).
   final void Function(int) onPercentChanged;
+
+  @override
+  State<_PrepCategoryRow> createState() => _PrepCategoryRowState();
+}
+
+class _PrepCategoryRowState extends State<_PrepCategoryRow> {
+  /// In-drag slider value. While non-null the row renders this instead of the
+  /// persisted budget, so dragging only rebuilds this row; the value is
+  /// committed once in [Slider.onChangeEnd].
+  double? _dragPercent;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final label = _prepCategoryLabel(category, l10n);
+    final label = _prepCategoryLabel(widget.category, l10n);
+    final percent = _dragPercent?.round() ?? widget.percent;
+    final cap = _dragPercent == null
+        ? widget.cap
+        : (percent / 100 * PrepBudget.referenceTotalTokens).round();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -2691,12 +2709,12 @@ class _PrepCategoryRow extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '${l10n.tokensLabel(formatCompactNumber(spent, l10n.localeName))} / ${l10n.tokensLabel(formatCompactNumber(cap, l10n.localeName))}',
+            '${l10n.tokensLabel(formatCompactNumber(widget.spent, l10n.localeName))} / ${l10n.tokensLabel(formatCompactNumber(cap, l10n.localeName))}',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
           ),
-          if (cost > 0) ...[
+          if (widget.cost > 0) ...[
             const SizedBox(height: 2),
             Text(
               l10n.totalCost,
@@ -2705,7 +2723,7 @@ class _PrepCategoryRow extends StatelessWidget {
                   ),
             ),
             Text(
-              formatCurrency(cost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2),
+              formatCurrency(widget.cost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -2713,14 +2731,22 @@ class _PrepCategoryRow extends StatelessWidget {
           ],
           const SizedBox(height: 4),
           Slider(
-            value: percent.toDouble(),
+            key: ValueKey('prep-slider-${widget.category.name}'),
+            value: _dragPercent ?? widget.percent.toDouble(),
             min: 0,
             max: 100,
             divisions: 100,
             label: l10n.prepCapPercent(percent),
             activeColor: Theme.of(context).colorScheme.primary,
             inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-            onChanged: (value) => onPercentChanged(value.round()),
+            onChanged: (value) => setState(() => _dragPercent = value),
+            onChangeEnd: (value) {
+              final committed = value.round();
+              setState(() => _dragPercent = null);
+              if (committed != widget.percent) {
+                widget.onPercentChanged(committed);
+              }
+            },
           ),
         ],
       ),

@@ -21,19 +21,19 @@ The Settings feature provides comprehensive app configuration including API prov
 Handles export and import of all app data:
 
 - `collectAllBoxData()` — Collect records from all open Hive boxes
-- `exportAllData({boxData, filename, compress, encryptionPassword})` — Export to `.skbak` (gzip + optional AES encryption) or `.json`
-- `exportSingleBox(boxName, records)` — Export a single Hive box
+- `exportAllData({boxData, filename, outputDir, compress, encryptionPassword})` — Export to `.skbak` (gzip + optional AES encryption) or `.json`
+- `exportSingleBox({boxName, records})` — Export a single Hive box
 - `restoreData(filePath, {encryptionPassword})` — Restore from backup file, decrypting if needed
-- Uses `sha256`-derived AES-256-CBC encryption when a password is provided
+- Encrypts with AES-256-GCM using a key derived via PBKDF2-HMAC-SHA256 (600,000 iterations, random salt) when a password is provided. Backups written by older app versions (SHA-256-derived key, AES-256-CBC) still decrypt on restore; that legacy format is decrypt-only.
 
 ### SettingsRepository
 
 Provides typed access to Hive-stored settings:
 
-- `init()` — Open settings and profile boxes
-- `saveApiKey(service, key)` / `getApiKey(service)` — API key management
-- `saveSettings(update)` / `getAllSettings()` — Bulk read/write of `SettingsUpdate` fields
-- `saveProfile(profile)` / `getProfileData()` / `updateProfile(updates)` — Profile CRUD
+- `init()` — Open settings and profile boxes (and migrate legacy API-key fields)
+- `saveApiKey({service, key})` / `getApiKey({service})` — API key management
+- `updateSettings(update)` / `getSettings()` — Read `SettingsBox` and apply a partial `SettingsUpdate`
+- `saveProfileData(profile)` / `getProfileData()` — Profile persistence
 
 ## Settings Categories
 
@@ -43,14 +43,13 @@ Provides typed access to Hive-stored settings:
 - Primary API key and base URL
 - Backup LLM provider with separate API key, base URL, and model
 - Test connection button with real-time validation
-- Model selection with search and pricing display
+- Model selection via a dropdown of fetched model IDs, plus a dialog for entering a custom model ID (no search or pricing display)
 
 ### Profile (ProfileScreen)
 
 - User name, avatar icon, learning goal
 - Language/locale selection (English, Spanish)
 - Notification preferences toggle
-- Preferred study time setting
 
 ### Accessibility & Display
 
@@ -92,6 +91,6 @@ Provides typed access to Hive-stored settings:
 
 1. **App Start:** `SettingsRepository.init()` opens Hive boxes; `settingsProvider` (from core) reads all settings
 2. **Reading:** Screens use `ref.watch(settingsProvider)` or `ref.read(settingsRepositoryProvider)` for reactive access
-3. **Writing:** Changes flow through `SettingsUpdate` objects to `SettingsRepository.saveSettings()` which writes to the Hive box
+3. **Writing:** Changes flow through `SettingsUpdate` objects to `SettingsRepository.updateSettings()` which writes to the Hive box
 4. **Reactivity:** The `settingsProvider` notifier invalidates on writes, causing dependent widgets to rebuild
 5. **Encryption:** API keys can be stored encrypted via `SecureApiKeyProvider` (from core)

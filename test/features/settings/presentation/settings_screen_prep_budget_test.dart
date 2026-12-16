@@ -177,6 +177,56 @@ void main() {
       expect(fakePrepRepo.saveCallCount, greaterThanOrEqualTo(1));
     });
 
+    // Issue #2762: each tick used to save to Hive and rebuild the prep graph.
+    // Now the in-drag value stays local and is committed once on release.
+    testWidgets('a full drag persists exactly once on release', (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(
+        tester,
+        prepBudgetRepository: fakePrepRepo,
+        initialPrepBudget: PrepBudget.defaults,
+      );
+
+      await scrollToWidget(tester, find.text('Embeddings'));
+      final sliderFinder =
+          find.byKey(const ValueKey('prep-slider-embeddings'));
+      await tester.ensureVisible(sliderFinder);
+
+      final startPercent = tester.widget<Slider>(sliderFinder).value.round();
+
+      // Multi-step drag: every move fires onChanged, only the release may
+      // persist.
+      final gesture =
+          await tester.startGesture(tester.getCenter(sliderFinder));
+      for (var i = 0; i < 8; i++) {
+        await gesture.moveBy(const Offset(25, 0));
+        await tester.pump();
+      }
+
+      final draggedPercent = tester.widget<Slider>(sliderFinder).value.round();
+      expect(draggedPercent, greaterThan(startPercent));
+      // Nothing is persisted mid-drag.
+      expect(fakePrepRepo.saveCallCount, 0);
+      // The row renders the in-drag value while the thumb moves.
+      final row = find
+          .ancestor(of: sliderFinder, matching: find.byType(Column))
+          .first;
+      expect(
+        find.descendant(of: row, matching: find.text('$draggedPercent%')),
+        findsOneWidget,
+      );
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // One drag → exactly one save, and the persisted cap matches the thumb.
+      expect(fakePrepRepo.saveCallCount, 1);
+      expect(
+        fakePrepRepo.current.caps[PrepCategory.embeddings],
+        (draggedPercent / 100 * PrepBudget.referenceTotalTokens).round(),
+      );
+    });
+
     testWidgets('shows token counts for each category', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       await pumpWithSettings(
