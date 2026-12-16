@@ -77,6 +77,19 @@ void main() {
       expect(restored.accuracy, 0.0);
     });
 
+    test('fromJson keeps the sentinel for a missing generatedAt (#2616)', () {
+      final restored = LessonRecapModel.fromJson({
+        'id': 'r3',
+        'sessionId': 's3',
+        'studentId': 'st',
+        'subjectId': 'su',
+        'topicId': 't',
+        'topicTitle': 'T',
+      });
+      expect(restored.generatedAt, LessonRecapModel.unknownGeneratedAt);
+      expect(restored.hasKnownGeneratedAt, isFalse);
+    });
+
     test('copyWith overrides and clears lessonId', () {
       final updated = base.copyWith(
         summary: 'new summary',

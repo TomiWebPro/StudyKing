@@ -7500,6 +7500,12 @@ abstract class AppLocalizations {
   /// **'Understand the topic'**
   String get defaultLessonGoal;
 
+  /// Notice shown when the LLM lesson plan was discarded and the generic default plan is used
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t tailor this lesson plan, so a standard plan for the topic is being used.'**
+  String get lessonPlanDefaultNotice;
+
   /// Default section title for introduction
   ///
   /// In en, this message translates to:

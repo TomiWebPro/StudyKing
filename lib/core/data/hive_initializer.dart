@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
@@ -284,16 +284,73 @@ class HiveInitializer {
     await Future.wait(opens);
     if (kIsWeb) await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
     await DatabaseMigration.runMigrations();
-    final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
-    final versions = Hive.box<int>(HiveBoxNames.dbVersion);
-    if (versions.get('recaps45') != 1) {
-      if (recaps.isNotEmpty) {
-        await recaps.putAll(recaps.toMap());
-        await recaps.compact();
-      }
-      await versions.put('recaps45', 1);
-    }
+    await migrateLessonRecaps(
+      Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps),
+      Hive.box<int>(HiveBoxNames.dbVersion),
+    );
     _logger.i('Hive initialized successfully with migrations');
+  }
+
+  /// Rewrites legacy type-30 lesson recap frames through the current type-45
+  /// adapter, one entry at a time (#2616).
+  ///
+  /// The historic shared type id 30 also holds plan-adherence metrics, so a
+  /// metric-shaped frame in the recap box decodes to the wrong model. This
+  /// migration isolates every entry: an unreadable frame is logged and
+  /// skipped instead of aborting startup on every launch. Each rewritten
+  /// entry is read back and compared, and the version flag is only set once
+  /// every entry verified - a partially migrated box is retried next launch
+  /// rather than marked done. The version lives in the device-local
+  /// [HiveBoxNames.dbVersion] box; #2610 tracks travelling schema versions
+  /// with backup data.
+  @visibleForTesting
+  static Future<void> migrateLessonRecaps(
+    Box<LessonRecapModel> recaps,
+    Box<int> versions,
+  ) async {
+    const flag = 'recaps45';
+    if ((versions.get(flag) ?? 0) >= 1) return;
+
+    var unverified = 0;
+    final unreadableKeys = <dynamic>[];
+    for (final key in recaps.keys.toList()) {
+      try {
+        final recap = recaps.get(key);
+        if (recap == null) continue;
+        await recaps.put(key, recap);
+        final written = recaps.get(key);
+        if (written == null ||
+            written.id != recap.id ||
+            written.generatedAt != recap.generatedAt ||
+            written.generatedAt.isUtc != recap.generatedAt.isUtc) {
+          unverified++;
+          _logger.w(
+            'Lesson recap "$key" did not round-trip; migration stays incomplete',
+          );
+        }
+      } catch (e) {
+        unreadableKeys.add(key);
+        _logger.w(
+          'Skipping unreadable lesson recap frame "$key" during migration',
+          e,
+        );
+      }
+    }
+
+    if (unverified > 0 || unreadableKeys.isNotEmpty) {
+      _logger.w(
+        'Lesson recap migration incomplete ($unverified unverified, '
+        '${unreadableKeys.length} unreadable frame(s): $unreadableKeys); '
+        'version flag left unset for retry',
+      );
+      return;
+    }
+
+    await recaps.flush();
+    if (recaps.isNotEmpty) await recaps.compact();
+    await versions.put(flag, 1);
+    await versions.flush();
+    _logger.i('Lesson recap migration verified for ${recaps.length} frame(s)');
   }
 
   /// Repositories borrow shared handles. Close only after all users have

@@ -1,25 +1,11 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/llm_defaults.dart' show evaluationPromptTemplate;
 import '../data/models/evaluation_result.dart';
-
-/// Strips an outer markdown code fence (``` or ```json) from an LLM
-/// response, mirroring LessonRecapService._parseRecapJson, so a fenced
-/// but otherwise valid JSON reply is not rejected as unevaluable.
-String stripOuterMarkdownFence(String response) {
-  var cleaned = response.trim();
-  if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '');
-    final end = cleaned.lastIndexOf('```');
-    if (end != -1) cleaned = cleaned.substring(0, end);
-    cleaned = cleaned.trim();
-  }
-  return cleaned;
-}
 
 class ExerciseEvaluator {
   static final Logger _logger = const Logger('ExerciseEvaluator');
@@ -95,7 +81,14 @@ class ExerciseEvaluator {
       }
 
       try {
-        final json = jsonDecode(stripOuterMarkdownFence(response)) as Map<String, dynamic>;
+        final json = LlmJson.decodeObject(
+          response,
+          context: 'ExerciseEvaluator',
+        );
+        if (json == null) {
+          final l10n = lookupAppLocalizations(Locale(_localeName));
+          return Result.failure(l10n.couldNotEvaluateAnswer);
+        }
         return Result.success(EvaluationResult.fromJson(json));
       } catch (e, st) {
         _logger.w('Failed to parse evaluation response', e, st);

@@ -43,6 +43,23 @@ void main() {
       expect(section.type, LessonSectionType.explanation);
     });
 
+    test('fromJson accepts an integral double duration (#2618)', () {
+      final section = LessonSection.fromJson({
+        'title': 'Intro',
+        'duration': 10.0,
+        'type': 'explanation',
+      });
+      expect(section.durationMinutes, 10);
+    });
+
+    test('fromJson accepts a numeric string duration (#2405 decoder)', () {
+      final section = LessonSection.fromJson({
+        'title': 'Intro',
+        'duration': '15',
+      });
+      expect(section.durationMinutes, 15);
+    });
+
     test('supports all LessonSectionType values', () {
       for (final type in LessonSectionType.values) {
         final section = LessonSection(
@@ -161,6 +178,45 @@ void main() {
 
     test('returns null for malformed JSON', () {
       expect(LessonPlan.fromJson('not json'), isNull);
+    });
+
+    test('parses a plan whose sections use integral double durations (#2618)',
+        () {
+      final json = '''
+      {
+        "goals": ["Goal"],
+        "sections": [
+          {"title": "Intro", "duration": 10.0, "type": "explanation"},
+          {"title": "Practice", "duration": 5.0, "type": "exercise"}
+        ],
+        "checkpoints": []
+      }
+      ''';
+      final plan = LessonPlan.fromJson(json);
+      expect(plan, isNotNull);
+      expect(plan!.sections.map((s) => s.durationMinutes), [10, 5]);
+      expect(plan.totalDurationMinutes, 15);
+    });
+
+    test('parses a fenced valid plan instead of dropping it (#2655)', () {
+      const fenced = '''```json
+      {
+        "goals": ["Understand mitosis"],
+        "sections": [
+          {"title": "Intro", "duration": 10, "type": "explanation"},
+          {"title": "Practice", "duration": 15, "type": "exercise"}
+        ],
+        "checkpoints": ["Started"]
+      }
+      ```''';
+      final plan = LessonPlan.fromJson(fenced);
+      expect(plan, isNotNull);
+      expect(plan!.goals, ['Understand mitosis']);
+      expect(plan.totalDurationMinutes, 25);
+    });
+
+    test('truly malformed JSON still returns null (#2655)', () {
+      expect(LessonPlan.fromJson('```json\n{not valid}\n```'), isNull);
     });
 
     test('returns null for JSON that is not a map', () {

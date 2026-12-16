@@ -524,6 +524,60 @@ void main() {
         expect(plan.sections, isNotEmpty);
         expect(manager.lessonPlan, isNotNull);
       });
+
+      test('an integral double duration keeps the tailored plan (#2618)',
+          () async {
+        llmService.chatResponse = '{"goals":["Tailored"],"sections":'
+            '[{"title":"T","duration":10.0,"type":"explanation"}]}';
+
+        final planResult = await manager.generateLessonPlan(
+          durationMinutes: 30,
+        );
+
+        final plan = planResult.data!;
+        expect(plan.goals, ['Tailored']);
+        expect(plan.totalDurationMinutes, 10);
+        expect(manager.lessonPlanFallbackReason, isNull);
+      });
+
+      test('a fenced valid plan is used instead of the default (#2655)',
+          () async {
+        llmService.chatResponse = '```json\n'
+            '{"goals":["Tailored"],"sections":'
+            '[{"title":"T","duration":12,"type":"quiz"}]}\n'
+            '```';
+
+        final planResult = await manager.generateLessonPlan(
+          durationMinutes: 30,
+        );
+
+        final plan = planResult.data!;
+        expect(plan.goals, ['Tailored']);
+        expect(plan.totalDurationMinutes, 12);
+        expect(manager.lessonPlanFallbackReason, isNull);
+      });
+
+      test('records why the default plan was substituted (#2618)', () async {
+        llmService.chatResponse = 'invalid json';
+
+        await manager.generateLessonPlan(durationMinutes: 30);
+
+        expect(manager.lessonPlanFallbackReason, isNotNull);
+        expect(manager.lessonPlanFallbackReason, contains('could not be parsed'));
+      });
+
+      test('clears the fallback reason when a tailored plan parses (#2618)',
+          () async {
+        llmService.chatResponse = 'invalid json';
+        await manager.generateLessonPlan(durationMinutes: 30);
+        expect(manager.lessonPlanFallbackReason, isNotNull);
+
+        llmService.chatResponse = '{"goals":["Tailored"],"sections":'
+            '[{"title":"T","duration":10,"type":"explanation"}]}';
+        await manager.generateLessonPlan(durationMinutes: 30);
+
+        expect(manager.lessonPlanFallbackReason, isNull);
+      });
     });
 
     group('sendMessage', () {
