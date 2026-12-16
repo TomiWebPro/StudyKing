@@ -15,7 +15,7 @@ class QuestionAdapter extends TypeAdapter<Question> {
     return Question(
       id: fields[0] as String,
       text: fields[1] as String,
-      type: fields[2] as QuestionType,
+      type: _parseQuestionType(fields[2]),
       difficulty: fields[3] as int? ?? 1,
       subjectId: fields[4] as String,
       topicId: fields[5] as String,
@@ -34,10 +34,39 @@ class QuestionAdapter extends TypeAdapter<Question> {
       nextReview: fields[18] as DateTime?,
       variantGroupId: fields[19] as String? ?? '',
       srDataJson: fields[20] as String?,
-      validationStatus: fields[21] == null
-          ? ValidationStatus.pending
-          : ValidationStatus.values[fields[21] as int],
+      validationStatus: _parseValidationStatus(fields[21]),
     );
+  }
+
+  // Hive has no built-in enum support and no production QuestionType
+  // adapter is registered, so field 2 is persisted as `type.index`.
+  // Accept a legacy raw enum value as well, and fall back to
+  // [QuestionType.singleChoice] (matching `Question.fromJson`) for
+  // missing/out-of-range values instead of crashing the box read.
+  static QuestionType _parseQuestionType(dynamic raw) {
+    if (raw is QuestionType) return raw;
+    if (raw is int && raw >= 0 && raw < QuestionType.values.length) {
+      return QuestionType.values[raw];
+    }
+    if (raw is String) {
+      for (final value in QuestionType.values) {
+        if (value.name == raw) return value;
+      }
+    }
+    return QuestionType.singleChoice;
+  }
+
+  static ValidationStatus _parseValidationStatus(dynamic raw) {
+    if (raw is ValidationStatus) return raw;
+    if (raw is int && raw >= 0 && raw < ValidationStatus.values.length) {
+      return ValidationStatus.values[raw];
+    }
+    if (raw is String) {
+      for (final value in ValidationStatus.values) {
+        if (value.name == raw) return value;
+      }
+    }
+    return ValidationStatus.pending;
   }
 
   @override
@@ -49,7 +78,7 @@ class QuestionAdapter extends TypeAdapter<Question> {
       ..writeByte(1)
       ..write(obj.text)
       ..writeByte(2)
-      ..write(obj.type)
+      ..write(obj.type.index)
       ..writeByte(3)
       ..write(obj.difficulty)
       ..writeByte(4)
