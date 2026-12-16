@@ -99,12 +99,6 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _ThrowingSpacedRepetitionService() : super(const []);
 
-  @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
-
   // #2673 moved `_loadDueCounts` to the grouped query; the error-path
   // test (#2708) only exercises its error branch if this throws too.
   @override
@@ -207,7 +201,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async => Result.success([]);
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async => Result.success({
     'totalMs': 0, 'totalSeconds': 0, 'completedSessions': 0, 'totalSessions': 0,
   });
 }

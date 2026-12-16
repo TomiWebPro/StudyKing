@@ -467,10 +467,10 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
 }
 
 class _FakeFailingLTM extends LongTermMemory {

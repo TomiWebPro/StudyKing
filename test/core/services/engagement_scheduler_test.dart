@@ -201,7 +201,7 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
 }
 
 /// Session repo holding fixed sessions and running the REAL
@@ -222,7 +222,7 @@ class _StoredSessionRepo extends SessionRepository {
 /// verify the overwork getter propagates the failure.
 class _FailingTodayDurationSessionRepo extends SessionRepository {
   @override
-  Future<Result<int>> getTodayDurationMs() async =>
+  Future<Result<int>> getTodayDurationMs(String studentId) async =>
       Result.failure('simulated today duration failure');
 }
 
@@ -234,7 +234,7 @@ class _TodayDurationSessionRepo extends SessionRepository {
   _TodayDurationSessionRepo(this.todayMs);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(todayMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(todayMs);
 }
 
 class _RecordingSessionRepo extends SessionRepository {

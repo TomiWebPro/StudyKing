@@ -1611,6 +1611,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get sessionDeleted => 'Sesión eliminada';
 
   @override
+  String get sessionRunningCannotDelete =>
+      'Esta sesión aún está en curso. Detén el temporizador antes de eliminarla.';
+
+  @override
   String get undo => 'Deshacer';
 
   @override

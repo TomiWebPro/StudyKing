@@ -1999,6 +1999,10 @@
   "@sessionDeleted": {
     "description": "Snackbar message when session is deleted"
   },
+  "sessionRunningCannotDelete": "Esta sesión aún está en curso. Detén el temporizador antes de eliminarla.",
+  "@sessionRunningCannotDelete": {
+    "description": "Snackbar mostrado al intentar eliminar una sesión cuyo temporizador sigue activo"
+  },
   "undo": "Deshacer",
   "@undo": {
     "description": "Undo action label"

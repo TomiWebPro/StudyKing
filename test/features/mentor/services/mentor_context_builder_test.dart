@@ -48,13 +48,13 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(_todayDurationMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
 
   @override
-  Future<Result<Map<String, int>>> getTodayDurationBySubject() async =>
+  Future<Result<Map<String, int>>> getTodayDurationBySubject(String studentId) async =>
       Result.success(Map<String, int>.from(_todayDurationBySubject));
 }
 

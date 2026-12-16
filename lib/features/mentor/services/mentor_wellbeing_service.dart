@@ -135,7 +135,7 @@ class MentorWellbeingService {
 
   Future<({EngagementNudgeModel nudge, String message})?> _lateNightCandidate() async {
     final now = DateTime.now();
-    final todayResult = await _sessionRepository.getByDate(now);
+    final todayResult = await _sessionRepository.getByDate(_studentId, now);
     if (!todayResult.isSuccess) return null;
     // Last night's late sessions belong to yesterday's calendar date, so
     // a morning automatic check would never see them if only today's
@@ -145,6 +145,7 @@ class MentorWellbeingService {
     // session exactly on the day bound) is never counted twice.
     var sessions = todayResult.data!;
     final yesterdayResult = await _sessionRepository.getByDate(
+      _studentId,
       now.subtract(const Duration(days: 1)),
     );
     if (yesterdayResult.isSuccess) {
@@ -260,7 +261,7 @@ class MentorWellbeingService {
 
 
   Future<int> _getTodayStudyMinutes() async {
-    final result = await _sessionRepository.getTodayDurationMs();
+    final result = await _sessionRepository.getTodayDurationMs(_studentId);
     return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
   }
 

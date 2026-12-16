@@ -2786,6 +2786,12 @@ abstract class AppLocalizations {
   /// **'Session deleted'**
   String get sessionDeleted;
 
+  /// Snackbar shown when deleting a session whose timer is still running
+  ///
+  /// In en, this message translates to:
+  /// **'This session is still running. Stop the timer before deleting it.'**
+  String get sessionRunningCannotDelete;
+
   /// Undo action label
   ///
   /// In en, this message translates to:

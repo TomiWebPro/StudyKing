@@ -2005,6 +2005,10 @@
   "@sessionDeleted": {
     "description": "Snackbar message when session is deleted"
   },
+  "sessionRunningCannotDelete": "This session is still running. Stop the timer before deleting it.",
+  "@sessionRunningCannotDelete": {
+    "description": "Snackbar shown when deleting a session whose timer is still running"
+  },
   "undo": "Undo",
   "@undo": {
     "description": "Undo action label"
