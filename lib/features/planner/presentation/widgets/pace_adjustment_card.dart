@@ -19,7 +19,12 @@ class PaceAdjustmentCard extends ConsumerStatefulWidget {
 
 class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
   double _paceHours = 1.0;
-  bool _initialized = false;
+
+  /// The plan the local slider state was seeded from. Switching the active
+  /// plan swaps `state.plan` in place while this card keeps its State, so a
+  /// plain "initialized" flag would keep the previous plan's hours and Save
+  /// would persist them onto the new plan.
+  String? _initializedPlanId;
 
   @override
   Widget build(BuildContext context) {
@@ -44,14 +49,14 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
       );
     }
 
-    if (!_initialized && state.plan != null) {
+    if (_initializedPlanId != state.plan!.planId) {
       // Clamp into the slider range and snap onto its 0.5h division
       // grid: a persisted pace such as 100 min/day (1.667 h/day) is
       // off-grid and must not reach the Slider unaligned.
       final persistedHours = (state.plan!.targetMinutesPerDay / 60)
           .clamp(0.5, 8.0);
       _paceHours = ((persistedHours * 2).round() / 2).clamp(0.5, 8.0);
-      _initialized = true;
+      _initializedPlanId = state.plan!.planId;
     }
 
     final goals = state.plan!.syllabusGoals;
@@ -76,9 +81,9 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
     }
 
     if (!hasMultipleSubjects) {
-      // _paceHours is seeded once by the _initialized guard above; rebuilding
-      // must not clobber it, or the slider snaps back to the persisted pace
-      // on every drag.
+      // _paceHours is re-seeded only when the active plan changes (see the
+      // plan-id guard above); rebuilding must not clobber it, or the slider
+      // snaps back to the persisted pace on every drag.
       final estEndDate = _estimateCompletionDate(firstPlanDate, _paceHours, state.plan!.summary.totalMinutes);
 
       return _buildPaceAdjustmentCard(
