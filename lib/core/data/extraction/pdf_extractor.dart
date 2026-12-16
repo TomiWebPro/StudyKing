@@ -839,6 +839,12 @@ class _PdfParser {
   /// Form XObjects so text painted only inside a form is extracted.
   /// Tracks the active font (`Tf`) so strings can be decoded through the
   /// font's `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817).
+  ///
+  /// A hand-written scanner (not a regex) consumes operands in order, so
+  /// literal strings with balanced inner parentheses are read whole
+  /// (#2319) and every text-showing operator is honoured: `Tj`, `TJ`,
+  /// `'` and `"` (#2318). Inline image data between `BI`/`ID` and `EI` is
+  /// skipped so its binary payload is never mistaken for operators.
   void _appendTextFromContent(
     String content,
     dynamic resources,
@@ -853,55 +859,262 @@ class _PdfParser {
       return;
     }
     _FontInfo? activeFont;
-    final tokenRe = RegExp(
-      r'\((?:[^()\\]|\\.)*\)\s*Tj'
-      r'|<[0-9A-Fa-f\s]*>\s*Tj'
-      r'|\[[\s\S]*?\]\s*TJ'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
-    );
+    // Operands collected since the last operator. Strings keep their
+    // delimiters, names keep their leading '/', arrays hold their string
+    // tokens; numbers and other operands are kept as plain tokens.
+    final operands = <Object>[];
 
-    for (final m in tokenRe.allMatches(content)) {
-      final tfName = m.group(1);
-      if (tfName != null) {
-        activeFont = _fontForName(_decodePdfName(tfName), resources);
+    var i = 0;
+    while (i < content.length) {
+      final c = content[i];
+      if (_isContentWhitespace(c)) {
+        i++;
         continue;
       }
-      final doName = m.group(2);
-      if (doName != null) {
-        _appendFormText(
-          _decodePdfName(doName),
-          resources,
-          visitedForms,
-          depth,
-          buffer,
-        );
+      if (c == '%') {
+        while (i < content.length && content[i] != '\n' && content[i] != '\r') {
+          i++;
+        }
         continue;
       }
-      final token = m.group(0)!;
-      if (token.trim().endsWith('TJ')) {
-        final inner = token.substring(
-          token.indexOf('[') + 1,
-          token.lastIndexOf(']'),
-        );
-        final innerStrings = _allStringTokens(inner);
-        final decoded = innerStrings
-            .map((t) => _decodeStringToken(t, activeFont))
-            .join();
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
+      if (c == '(') {
+        final end = _literalStringEnd(content, i);
+        operands.add(content.substring(i, end));
+        i = end;
+        continue;
+      }
+      if (c == '<') {
+        if (i + 1 < content.length && content[i + 1] == '<') {
+          // Inline dictionary operand (e.g. BDC/DP properties): skip it.
+          i = _dictionaryEnd(content, i);
+          continue;
         }
-      } else {
-        final tjIdx = token.lastIndexOf(RegExp(r'\s*Tj'));
-        final decoded = _decodeStringToken(
-          token.substring(0, tjIdx),
-          activeFont,
-        );
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
+        final end = content.indexOf('>', i + 1);
+        final close = end == -1 ? content.length : end + 1;
+        operands.add(content.substring(i, close));
+        i = close;
+        continue;
+      }
+      if (c == '[') {
+        final (tokens, next) = _stringTokensInArray(content, i + 1);
+        operands.add(tokens);
+        i = next;
+        continue;
+      }
+      if (c == ']' || c == ')' || c == '>' || c == '{' || c == '}') {
+        i++;
+        continue;
+      }
+      if (c == '/') {
+        final start = i;
+        i++;
+        while (i < content.length && !_isNameDelimiter(content[i])) {
+          i++;
         }
+        operands.add(content.substring(start, i));
+        continue;
+      }
+      final start = i;
+      while (i < content.length && !_isNameDelimiter(content[i])) {
+        i++;
+      }
+      if (start == i) {
+        i++;
+        continue;
+      }
+      final token = content.substring(start, i);
+      // Numbers are operands (e.g. the `aw ac` of the `"` operator, or the
+      // font size of `Tf`), not operators: keep them on the stack.
+      if (double.tryParse(token) != null) {
+        operands.add(token);
+        continue;
+      }
+      switch (token) {
+        case 'Tf':
+          final name = _lastNameOperand(operands);
+          if (name != null) {
+            activeFont = _fontForName(
+              _decodePdfName(name.substring(1)),
+              resources,
+            );
+          }
+        case 'Do':
+          final name = _lastNameOperand(operands);
+          if (name != null) {
+            _appendFormText(
+              _decodePdfName(name.substring(1)),
+              resources,
+              visitedForms,
+              depth,
+              buffer,
+            );
+          }
+        case 'Tj':
+        case "'":
+        case '"':
+          final string = _lastStringOperand(operands);
+          if (string != null) {
+            final decoded = _decodeStringToken(string, activeFont);
+            if (decoded.trim().isNotEmpty) {
+              buffer.writeln(decoded);
+            }
+          }
+        case 'TJ':
+          final tokens = _lastArrayOperand(operands);
+          if (tokens != null) {
+            final decoded = tokens
+                .map((t) => _decodeStringToken(t, activeFont))
+                .join();
+            if (decoded.trim().isNotEmpty) {
+              buffer.writeln(decoded);
+            }
+          }
+        case 'BI':
+          i = _skipInlineImage(content, i);
+        default:
+          break;
+      }
+      operands.clear();
+    }
+  }
+
+  static bool _isContentWhitespace(String c) =>
+      c == ' ' ||
+      c == '\t' ||
+      c == '\n' ||
+      c == '\r' ||
+      c == '\f' ||
+      c.codeUnitAt(0) == 0;
+
+  /// Returns the index just past the literal string starting at [start]
+  /// (which must point at `(`), honouring backslash escapes and balanced
+  /// unescaped inner parentheses, which PDF allows (#2319).
+  static int _literalStringEnd(String s, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '\\') {
+        i += 2;
+        continue;
+      }
+      if (c == '(') depth++;
+      if (c == ')') {
+        depth--;
+        if (depth <= 0) return i + 1;
+      }
+      i++;
+    }
+    return s.length;
+  }
+
+  /// Returns the index just past the `>>` closing the dictionary that
+  /// starts at [start], skipping strings so their contents cannot
+  /// terminate it early.
+  static int _dictionaryEnd(String s, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < s.length) {
+      if (s.startsWith('<<', i)) {
+        depth++;
+        i += 2;
+        continue;
+      }
+      if (s.startsWith('>>', i)) {
+        depth--;
+        i += 2;
+        if (depth <= 0) return i;
+        continue;
+      }
+      if (s[i] == '(') {
+        i = _literalStringEnd(s, i);
+        continue;
+      }
+      i++;
+    }
+    return s.length;
+  }
+
+  /// Collects the string tokens of the array whose body starts at [start]
+  /// (just after `[`), returning them with the index just past the closing
+  /// `]`. Nested arrays are flattened.
+  (List<String>, int) _stringTokensInArray(String s, int start) {
+    final tokens = <String>[];
+    var i = start;
+    while (i < s.length) {
+      final c = s[i];
+      if (_isContentWhitespace(c)) {
+        i++;
+        continue;
+      }
+      if (c == ']') return (tokens, i + 1);
+      if (c == '(') {
+        final end = _literalStringEnd(s, i);
+        tokens.add(s.substring(i, end));
+        i = end;
+        continue;
+      }
+      if (c == '<') {
+        if (i + 1 < s.length && s[i + 1] == '<') {
+          i = _dictionaryEnd(s, i);
+          continue;
+        }
+        final end = s.indexOf('>', i + 1);
+        final close = end == -1 ? s.length : end + 1;
+        tokens.add(s.substring(i, close));
+        i = close;
+        continue;
+      }
+      if (c == '[') {
+        final (nested, next) = _stringTokensInArray(s, i + 1);
+        tokens.addAll(nested);
+        i = next;
+        continue;
+      }
+      i++;
+    }
+    return (tokens, i);
+  }
+
+  /// Skips an inline image starting just past its `BI` operator: the
+  /// dictionary up to `ID`, then the binary payload up to a whitespace-
+  /// delimited `EI`.
+  static int _skipInlineImage(String content, int from) {
+    final idMatch = RegExp(r'\sID\s').firstMatch(content.substring(from));
+    if (idMatch == null) return content.length;
+    final dataStart = from + idMatch.end;
+    final eiMatch = RegExp(r'\sEI(?=\s|$)').firstMatch(
+      content.substring(dataStart),
+    );
+    if (eiMatch == null) return content.length;
+    return dataStart + eiMatch.end;
+  }
+
+  static String? _lastNameOperand(List<Object> operands) {
+    for (var i = operands.length - 1; i >= 0; i--) {
+      final operand = operands[i];
+      if (operand is String && operand.startsWith('/')) return operand;
+    }
+    return null;
+  }
+
+  static String? _lastStringOperand(List<Object> operands) {
+    for (var i = operands.length - 1; i >= 0; i--) {
+      final operand = operands[i];
+      if (operand is String &&
+          (operand.startsWith('(') || operand.startsWith('<'))) {
+        return operand;
       }
     }
+    return null;
+  }
+
+  static List<String>? _lastArrayOperand(List<Object> operands) {
+    for (var i = operands.length - 1; i >= 0; i--) {
+      final operand = operands[i];
+      if (operand is List<String>) return operand;
+    }
+    return null;
   }
 
   void _appendFormText(
@@ -946,15 +1159,6 @@ class _PdfParser {
     } finally {
       visitedForms.remove(ref);
     }
-  }
-
-  List<String> _allStringTokens(String inner) {
-    final tokens = <String>[];
-    final re = RegExp(r'\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>');
-    for (final m in re.allMatches(inner)) {
-      tokens.add(m.group(0)!);
-    }
-    return tokens;
   }
 
   String _decodeStringToken(String token, _FontInfo? font) {
@@ -1537,23 +1741,8 @@ class _PdfParser {
     }
     if (c == '(') {
       final start = _scanPos;
-      var depth = 0;
-      while (_scanPos < _scanSrc.length) {
-        final ch = _scanSrc[_scanPos];
-        if (ch == '\\') {
-          _scanPos += 2;
-          continue;
-        }
-        if (ch == '(') depth++;
-        if (ch == ')') {
-          depth--;
-          _scanPos++;
-          if (depth == 0) break;
-          continue;
-        }
-        _scanPos++;
-      }
-      return _scanSrc.substring(start, _scanPos.clamp(start, _scanSrc.length));
+      _scanPos = _literalStringEnd(_scanSrc, _scanPos);
+      return _scanSrc.substring(start, _scanPos);
     }
     if (c == '<') {
       final start = _scanPos;

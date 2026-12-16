@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 import 'package:html/dom.dart' show Document, Element;
 import 'package:html/parser.dart' show parse;
+import 'package:image/image.dart' as img;
 
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -260,31 +261,182 @@ class DocumentExtractor {
 
   /// Converts PDF image XObjects into [SourceFigure]s so figures survive
   /// ingestion. `null`/empty image lists produce an empty list.
+  ///
+  /// For filters whose output already is a standalone file (JPEG, JPX,
+  /// JBIG2, CCITT) the bytes are passed through with their real MIME type.
+  /// Everything else is raw decoded samples, so it is encoded as a PNG the
+  /// renderer can actually decode; images whose sample layout cannot be
+  /// encoded are skipped and logged rather than mislabelled (#2331).
   static List<SourceFigure> figuresFromPdfImages(List<PdfPageImage>? images) {
     if (images == null || images.isEmpty) return const [];
     final result = <SourceFigure>[];
-    for (final img in images) {
-      if (img.bytes.isEmpty) continue;
-      result.add(SourceFigure(
-        pageNumber: img.pageNumber,
-        bytes: img.bytes,
-        caption: img.name ?? '',
-        mimeType: _mimeTypeForPdfImage(img),
-        source: 'pdf',
-      ));
+    for (final pdfImage in images) {
+      if (pdfImage.bytes.isEmpty) continue;
+      final figure = _figureFromPdfImage(pdfImage);
+      if (figure != null) result.add(figure);
     }
     return result;
   }
 
-  /// Derives a MIME type from a [PdfPageImage]'s filter and color space.
-  static String _mimeTypeForPdfImage(PdfPageImage img) {
+  static SourceFigure? _figureFromPdfImage(PdfPageImage pdfImage) {
+    final passthroughMimeType = _mimeTypeForPdfImage(pdfImage);
+    if (passthroughMimeType != null) {
+      return _pdfFigure(pdfImage, pdfImage.bytes, passthroughMimeType);
+    }
+    final png = _encodePngFromSamples(pdfImage);
+    if (png == null) {
+      _logger.w(
+        'Skipping PDF figure ${pdfImage.name ?? '(unnamed)'} on page '
+        '${pdfImage.pageNumber}: decoded samples are not a renderable image',
+      );
+      return null;
+    }
+    return _pdfFigure(pdfImage, png, 'image/png');
+  }
+
+  static SourceFigure _pdfFigure(
+    PdfPageImage pdfImage,
+    Uint8List bytes,
+    String mimeType,
+  ) =>
+      SourceFigure(
+        pageNumber: pdfImage.pageNumber,
+        bytes: bytes,
+        caption: pdfImage.name ?? '',
+        mimeType: mimeType,
+        source: 'pdf',
+      );
+
+  /// MIME type of filters whose decoded bytes already form a standalone
+  /// file, or `null` when the bytes are raw samples needing a container.
+  static String? _mimeTypeForPdfImage(PdfPageImage img) {
     final filter = img.filter ?? '';
     final f = filter.normalized;
     if (f.contains('dct') || f.contains('jpeg')) return 'image/jpeg';
     if (f.contains('jpx')) return 'image/jp2';
     if (f.contains('jbig')) return 'image/jbig2';
     if (f.contains('ccitt')) return 'image/tiff';
-    return 'image/png';
+    return null;
+  }
+
+  /// Encodes a PDF image XObject's raw decoded samples as a PNG (#2331).
+  ///
+  /// [PdfPageImage] carries width/height/bits per component/color space, so
+  /// the samples can be laid out into a real image. Returns `null` when the
+  /// layout is unsupported (palette or tint color spaces, odd sample counts,
+  /// missing dimensions) so the caller can skip the figure honestly.
+  static Uint8List? _encodePngFromSamples(PdfPageImage pdfImage) {
+    final width = pdfImage.width;
+    final height = pdfImage.height;
+    if (width <= 0 || height <= 0) return null;
+    final bytes = pdfImage.bytes;
+    final bitsPerComponent =
+        pdfImage.bitsPerComponent == 0 ? 8 : pdfImage.bitsPerComponent;
+    if (bitsPerComponent != 1 &&
+        bitsPerComponent != 2 &&
+        bitsPerComponent != 4 &&
+        bitsPerComponent != 8 &&
+        bitsPerComponent != 16) {
+      return null;
+    }
+
+    final colorSpace = pdfImage.colorSpace.normalized;
+    if (colorSpace.contains('indexed') ||
+        colorSpace.contains('separation') ||
+        colorSpace.contains('devicen') ||
+        colorSpace.contains('pattern')) {
+      return null;
+    }
+
+    final pixelCount = width * height;
+    int? components;
+    if (colorSpace.contains('gray')) {
+      components = 1;
+    } else if (colorSpace.contains('cmyk')) {
+      components = 4;
+    } else if (colorSpace.contains('rgb')) {
+      components = 3;
+    } else {
+      // Unknown space: infer from the sample count when unambiguous.
+      final sampleCount = bytes.length * 8 ~/ bitsPerComponent;
+      if (sampleCount % pixelCount != 0) return null;
+      final inferred = sampleCount ~/ pixelCount;
+      if (inferred == 1 || inferred == 3 || inferred == 4) {
+        components = inferred;
+      }
+    }
+    if (components == null) return null;
+
+    final bytesPerRow =
+        (width * components * bitsPerComponent + 7) ~/ 8;
+    if (bytes.length < bytesPerRow * height) return null;
+
+    final maxValue = (1 << bitsPerComponent) - 1;
+    final image = img.Image(width: width, height: height);
+    for (var y = 0; y < height; y++) {
+      final rowStart = y * bytesPerRow;
+      for (var x = 0; x < width; x++) {
+        final samples = <int>[];
+        for (var component = 0; component < components; component++) {
+          samples.add(
+            _sampleValue(
+              bytes,
+              rowStart,
+              x * components + component,
+              bitsPerComponent,
+              maxValue,
+            ),
+          );
+        }
+        int scale(int value) =>
+            bitsPerComponent == 8 || bitsPerComponent == 16
+                ? value
+                : (value * 255 / maxValue).round();
+        final int r;
+        final int g;
+        final int b;
+        if (components == 1) {
+          r = g = b = scale(samples[0]);
+        } else if (components == 3) {
+          r = scale(samples[0]);
+          g = scale(samples[1]);
+          b = scale(samples[2]);
+        } else {
+          final c = scale(samples[0]);
+          final m = scale(samples[1]);
+          final yl = scale(samples[2]);
+          final k = scale(samples[3]);
+          r = (255 - c) * (255 - k) ~/ 255;
+          g = (255 - m) * (255 - k) ~/ 255;
+          b = (255 - yl) * (255 - k) ~/ 255;
+        }
+        image.setPixelRgb(x, y, r, g, b);
+      }
+    }
+    return img.encodePng(image);
+  }
+
+  /// Reads the sample at [sampleIndex] of the row starting at [rowStart].
+  /// Sub-byte samples are packed MSB-first; 16-bit samples keep their high
+  /// byte (the low byte only matters for >8-bit precision, which PNG 8-bit
+  /// output cannot carry anyway).
+  static int _sampleValue(
+    Uint8List bytes,
+    int rowStart,
+    int sampleIndex,
+    int bitsPerComponent,
+    int maxValue,
+  ) {
+    if (bitsPerComponent == 16) {
+      return bytes[rowStart + sampleIndex * 2];
+    }
+    if (bitsPerComponent == 8) {
+      return bytes[rowStart + sampleIndex];
+    }
+    final bitOffset = sampleIndex * bitsPerComponent;
+    final byte = bytes[rowStart + (bitOffset >> 3)];
+    final shift = 8 - bitsPerComponent - (bitOffset & 7);
+    return (byte >> shift) & maxValue;
   }
 
   /// Reads the bytes of an embedded office asset at [resolvedPath] inside the
@@ -1256,7 +1408,7 @@ class DocumentExtractor {
       for (final blip in paragraph.findAllElements('a:blip')) {
         final rId = blip.getAttribute('r:embed') ?? '';
         if (rId.isNotEmpty) {
-          final imagePath = _resolveDocxImagePath(archive, rId);
+          final imagePath = _resolveDocxRelationshipPath(archive, rId);
           if (imagePath.isNotEmpty) {
             final figure = figureFromArchiveAsset(
               archive,
@@ -1268,6 +1420,19 @@ class DocumentExtractor {
             }
           }
         }
+      }
+    }
+
+    // Charts are separate parts referenced from the document body; their
+    // titles, axis labels and data labels only live there (#2330).
+    for (final chartRef in paragraph.findAllElements('c:chart')) {
+      final rId = chartRef.getAttribute('r:id') ?? '';
+      if (rId.isEmpty) continue;
+      final chartPath = _resolveDocxRelationshipPath(archive, rId);
+      if (chartPath.isEmpty) continue;
+      final chartText = _drawingMlText(_archiveText(archive, chartPath));
+      if (chartText.isNotEmpty) {
+        buffer.writeln(chartText);
       }
     }
 
@@ -1309,7 +1474,9 @@ class DocumentExtractor {
     return buffer.toString();
   }
 
-  String _resolveDocxImagePath(Archive archive, String rId) {
+  /// Resolves a relationship id from `word/_rels/document.xml.rels` to the
+  /// full path of its target inside the package (images, charts, ...).
+  String _resolveDocxRelationshipPath(Archive archive, String rId) {
     final relsFile = archive.files.firstWhere(
       (f) => f.name == 'word/_rels/document.xml.rels',
       orElse: () => ArchiveFile('', 0, 0),
@@ -1321,15 +1488,95 @@ class DocumentExtractor {
       for (final rel in rels.findAllElements('Relationship')) {
         if (rel.getAttribute('Id') == rId) {
           final target = rel.getAttribute('Target') ?? '';
-          if (target.isNotEmpty) {
-            return target.startsWith('media/') ? 'word/$target' : target;
-          }
+          if (target.isEmpty) return '';
+          return _resolvePartPath('word', target);
         }
       }
     } catch (e) {
-      _logger.w('Failed to resolve DOCX image relationship: $e');
+      _logger.w('Failed to resolve DOCX relationship $rId: $e');
     }
     return '';
+  }
+
+  /// Reads a text part from [archive], returning `''` when it is missing
+  /// or empty.
+  static String _archiveText(Archive archive, String path) {
+    if (path.isEmpty) return '';
+    for (final file in archive.files) {
+      if (file.name != path) continue;
+      if (file.size == 0) return '';
+      return utf8.decode(file.content, allowMalformed: true);
+    }
+    return '';
+  }
+
+  /// Resolves a relationship [target] against [baseDir] inside an
+  /// OOXML/ODF package, following `.`/`..` segments (e.g.
+  /// `ppt/slides` + `../charts/chart1.xml` -> `ppt/charts/chart1.xml`).
+  static String _resolvePartPath(String baseDir, String target) {
+    if (target.startsWith('/')) return target.substring(1);
+    final segments = <String>[
+      ...baseDir.split('/').where((s) => s.isNotEmpty),
+      ...target.split('/'),
+    ];
+    final resolved = <String>[];
+    for (final segment in segments) {
+      if (segment.isEmpty || segment == '.') continue;
+      if (segment == '..') {
+        if (resolved.isNotEmpty) resolved.removeLast();
+        continue;
+      }
+      resolved.add(segment);
+    }
+    return resolved.join('/');
+  }
+
+  /// Relationship targets in [relsPath] whose type ends with one of
+  /// [typeSuffixes], resolved against [baseDir].
+  static List<String> _relationshipTargets(
+    Archive archive,
+    String relsPath,
+    String baseDir,
+    Set<String> typeSuffixes,
+  ) {
+    final relsXml = _archiveText(archive, relsPath);
+    if (relsXml.isEmpty) return const [];
+    final targets = <String>[];
+    try {
+      final rels = XmlDocument.parse(relsXml);
+      for (final rel in rels.findAllElements('Relationship')) {
+        final type = rel.getAttribute('Type') ?? '';
+        if (!typeSuffixes.any(type.endsWith)) continue;
+        final target = rel.getAttribute('Target') ?? '';
+        if (target.isEmpty) continue;
+        targets.add(_resolvePartPath(baseDir, target));
+      }
+    } catch (e) {
+      _logger.w('Failed to parse relationships in $relsPath: $e');
+    }
+    return targets;
+  }
+
+  /// Collects DrawingML run text (`a:t`) from a chart or SmartArt data part.
+  /// Only `a:t` runs are read: container elements such as `dgm:t` would
+  /// otherwise duplicate the text of their child runs (#2330).
+  static String _drawingMlText(String xmlContent) {
+    if (xmlContent.isEmpty) return '';
+    try {
+      final document = XmlDocument.parse(xmlContent);
+      final buffer = StringBuffer();
+      for (final element in document.descendantElements) {
+        if (element.name.local != 't' || element.name.prefix != 'a') continue;
+        final text = element.innerText.trim();
+        if (text.isEmpty) continue;
+        buffer.write(text);
+        buffer.write(' ');
+      }
+      return buffer.toString().trim();
+    } catch (e) {
+      _logger.w('Failed to extract chart/diagram text: $e');
+      return '';
+    }
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
@@ -1684,6 +1931,23 @@ class DocumentExtractor {
       final text = extractSlideText(xmlContent);
       if (text.isNotEmpty) {
         buffer.writeln(text);
+      }
+
+      // Chart and SmartArt text lives in separate parts referenced from the
+      // slide's relationships, not in the slide XML itself (#2330).
+      final slideRels =
+          'ppt/slides/_rels/${slideFile.name.split('/').last}.rels';
+      final relatedParts = _relationshipTargets(
+        archive,
+        slideRels,
+        'ppt/slides',
+        const {'/chart', '/diagramData'},
+      );
+      for (final partPath in relatedParts) {
+        final partText = _drawingMlText(_archiveText(archive, partPath));
+        if (partText.isNotEmpty) {
+          buffer.writeln(partText);
+        }
       }
 
       final slideImages = extractSlideImages(xmlContent);

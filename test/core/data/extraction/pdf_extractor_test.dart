@@ -283,6 +283,43 @@ void main() {
         expect(data.text, contains('World'));
       });
 
+      test("extracts text from the ' text-showing operator", () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent("BT /F1 12 Tf (QuoteTickText) ' ET"),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('QuoteTickText'));
+      });
+
+      test('extracts text from the " text-showing operator', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf 1 1 (QuoteDoubleText) " ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('QuoteDoubleText'));
+      });
+
+      test('extracts a Tj string with balanced inner parentheses', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf (hello (world) foo) Tj ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('hello (world) foo'));
+      });
+
+      test('extracts every TJ string with balanced inner parentheses', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf [(a (b) c) -12 (d (e) f)] TJ ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('a (b) c'));
+        expect(data.text, contains('d (e) f'));
+      });
+
       test('reports no_text_found as failure for image-only PDF', () async {
         // Content stream with no text-showing operators -> scanned-like PDF.
         final bytes = _buildPdfWithoutText();
@@ -642,6 +679,19 @@ void main() {
       });
     });
   });
+}
+
+/// Builds a one-page PDF whose content stream is [content] verbatim, with a
+/// Helvetica font registered as `/F1`.
+Uint8List _buildPdfWithContent(String content) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
 }
 
 /// Builds a PDF whose single page shows two strings via a `TJ` array.

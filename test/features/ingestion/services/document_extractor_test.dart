@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
@@ -769,12 +770,21 @@ void main() {
     test('skips images with empty bytes', () {
       final images = [
         PdfPageImage(pageNumber: 1, bytes: Uint8List(0), name: 'fig1'),
-        PdfPageImage(pageNumber: 2, bytes: Uint8List.fromList([1, 2, 3]), name: 'fig2'),
+        PdfPageImage(
+          pageNumber: 2,
+          bytes: Uint8List.fromList([1, 2, 3]),
+          width: 1,
+          height: 1,
+          bitsPerComponent: 8,
+          colorSpace: 'DeviceRGB',
+          name: 'fig2',
+        ),
       ];
       final figures = DocumentExtractor.figuresFromPdfImages(images);
       expect(figures.length, 1);
       expect(figures[0].pageNumber, 2);
       expect(figures[0].caption, 'fig2');
+      expect(figures[0].mimeType, 'image/png');
     });
 
     test('maps JPEG filter to image/jpeg mimeType', () {
@@ -793,24 +803,87 @@ void main() {
       expect(figures[0].hasBytes, isTrue);
     });
 
-    test('defaults to image/png for unknown filter', () {
+    test('encodes raw FlateDecode samples as a decodable PNG', () {
       final images = [
         PdfPageImage(
           pageNumber: 3,
-          bytes: Uint8List.fromList([1, 2, 3]),
+          bytes: Uint8List.fromList([255, 0, 0, 0, 255, 0]),
+          width: 2,
+          height: 1,
+          bitsPerComponent: 8,
+          colorSpace: 'DeviceRGB',
           filter: 'FlateDecode',
         ),
       ];
       final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures.length, 1);
       expect(figures[0].mimeType, 'image/png');
       expect(figures[0].pageNumber, 3);
+
+      // A real PNG container, not raw samples: it must decode back to the
+      // same pixels for Image.memory to render it (#2331).
+      final decoded = img.decodePng(figures[0].bytes);
+      expect(decoded, isNotNull);
+      expect(decoded!.width, 2);
+      expect(decoded.height, 1);
+      expect(decoded.getPixel(0, 0).r, 255);
+      expect(decoded.getPixel(0, 0).g, 0);
+      expect(decoded.getPixel(1, 0).g, 255);
+    });
+
+    test('expands 1-bit gray samples to a PNG', () {
+      // One row of four 1-bit samples: 1 0 1 0 -> 0xA0.
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List.fromList([0xA0]),
+          width: 4,
+          height: 1,
+          bitsPerComponent: 1,
+          colorSpace: 'DeviceGray',
+          filter: 'FlateDecode',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures.length, 1);
+      final decoded = img.decodePng(figures[0].bytes);
+      expect(decoded!.getPixel(0, 0).r, 255);
+      expect(decoded.getPixel(1, 0).r, 0);
+      expect(decoded.getPixel(2, 0).r, 255);
+      expect(decoded.getPixel(3, 0).r, 0);
+    });
+
+    test('skips raw samples that cannot be encoded as a file', () {
+      final images = [
+        // No dimensions: the sample layout is unknown.
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List.fromList([1, 2, 3]),
+          filter: 'FlateDecode',
+        ),
+        // Palette color space: the palette transform is not applied.
+        PdfPageImage(
+          pageNumber: 2,
+          bytes: Uint8List.fromList([0, 1]),
+          width: 2,
+          height: 1,
+          bitsPerComponent: 8,
+          colorSpace: 'Indexed',
+          filter: 'FlateDecode',
+        ),
+      ];
+      expect(DocumentExtractor.figuresFromPdfImages(images), isEmpty);
     });
 
     test('uses empty caption when image name is null', () {
       final images = [
         PdfPageImage(
           pageNumber: 1,
-          bytes: Uint8List.fromList([1]),
+          bytes: Uint8List.fromList([7]),
+          width: 1,
+          height: 1,
+          bitsPerComponent: 8,
+          colorSpace: 'DeviceGray',
           name: null,
         ),
       ];
@@ -935,8 +1008,12 @@ void main() {
           ),
           PdfPageImage(
             pageNumber: 2,
-            bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            bytes: Uint8List.fromList([0x89, 0x50, 0x4E]),
             filter: 'FlateDecode',
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            colorSpace: 'DeviceRGB',
             name: 'Figure 2: Diagram',
           ),
         ],
@@ -1261,6 +1338,115 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+  });
+
+  group('DocumentExtractor chart/SmartArt text (#2330)', () {
+    Future<ExtractionResult> extractArchive(Archive archive, String name) async {
+      final dir = await Directory.systemTemp.createTemp('sk_chart_text');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$name';
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    Archive textArchive(Map<String, String> parts) {
+      final archive = Archive();
+      parts.forEach((path, content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(path, bytes.length, bytes));
+      });
+      return archive;
+    }
+
+    test('extracts PPTX chart titles and axis labels', () async {
+      final result = await extractArchive(
+        textArchive({
+          'ppt/slides/slide1.xml':
+              '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>Slide body</a:t></p:sp></p:sld>',
+          'ppt/slides/_rels/slide1.xml.rels':
+              '<Relationships><Relationship Id="rId7" '
+              'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" '
+              'Target="../charts/chart1.xml"/></Relationships>',
+          'ppt/charts/chart1.xml':
+              '<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart>'
+              '<c:title><c:tx><c:rich><a:p><a:r><a:t>Revenue by Quarter</a:t>'
+              '</a:r></a:p></c:rich></c:tx></c:title>'
+              '<c:valAx><c:tx><c:rich><a:p><a:r><a:t>Dollars</a:t>'
+              '</a:r></a:p></c:rich></c:tx></c:valAx>'
+              '</c:chart></c:chartSpace>',
+        }),
+        'deck.pptx',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Slide body'));
+      expect(result.text, contains('Revenue by Quarter'));
+      expect(result.text, contains('Dollars'));
+    });
+
+    test('extracts PPTX SmartArt diagram text exactly once', () async {
+      final result = await extractArchive(
+        textArchive({
+          'ppt/slides/slide1.xml': '<p:sld xmlns:p="p" xmlns:a="a"/>',
+          'ppt/slides/_rels/slide1.xml.rels':
+              '<Relationships><Relationship Id="rId9" '
+              'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" '
+              'Target="../diagrams/data1.xml"/></Relationships>',
+          'ppt/diagrams/data1.xml':
+              '<dgm:dataModel xmlns:dgm="dgm" xmlns:a="a">'
+              '<dgm:pt><dgm:t><a:p><a:r><a:t>Cycle Step One</a:t></a:r>'
+              '</a:p></dgm:t></dgm:pt></dgm:dataModel>',
+        }),
+        'deck.pptx',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(
+        'Cycle Step One'.allMatches(result.text).length,
+        1,
+        reason: result.text,
+      );
+    });
+
+    test('extracts DOCX chart text', () async {
+      final result = await extractArchive(
+        textArchive({
+          'word/document.xml':
+              '<w:document xmlns:w="w" xmlns:r="r" xmlns:c="c" xmlns:a="a">'
+              '<w:body><w:p><w:r><w:t>Body text</w:t></w:r>'
+              '<w:r><w:drawing><a:graphic><a:graphicData>'
+              '<c:chart r:id="rId5"/>'
+              '</a:graphicData></a:graphic></w:drawing></w:r>'
+              '</w:p></w:body></w:document>',
+          'word/_rels/document.xml.rels':
+              '<Relationships><Relationship Id="rId5" '
+              'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" '
+              'Target="charts/chart1.xml"/></Relationships>',
+          'word/charts/chart1.xml':
+              '<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart>'
+              '<c:title><c:tx><c:rich><a:p><a:r><a:t>Sales Trend</a:t>'
+              '</a:r></a:p></c:rich></c:tx></c:title>'
+              '</c:chart></c:chartSpace>',
+        }),
+        'report.docx',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Body text'));
+      expect(result.text, contains('Sales Trend'));
     });
   });
 

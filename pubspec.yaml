@@ -43,6 +43,9 @@ dependencies:
   # PDF generation
   pdf: ^3.10.4
 
+  # Image encoding (PDF figure samples -> PNG for the renderer)
+  image: ^4.3.0
+
   # UUID generation
   uuid: ^4.2.1
 
