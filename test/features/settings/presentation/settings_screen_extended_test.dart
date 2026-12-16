@@ -5,6 +5,7 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiKeyProvider, selectedModelProvider;
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -512,6 +513,31 @@ void main() {
 
       expect(find.text('Token Usage Summary'), findsAtLeastNWidgets(1));
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('token totals update when usage is recorded through the meter (#992)',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+
+      await pumpWithSettings(tester, usageMeter: meter);
+
+      await scrollToWidget(tester, find.text('Total Tokens'));
+      expect(find.text('0 tokens'), findsOneWidget);
+
+      meter.recordUsage(
+        id: 'live-1',
+        feature: 'general',
+        modelId: 'test-model',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      await tester.pump();
+
+      // No further interaction: the summary must rebuild from the meter
+      // notification alone.
+      expect(find.text('150 tokens'), findsOneWidget);
+      expect(find.text('0 tokens'), findsNothing);
     });
   });
 

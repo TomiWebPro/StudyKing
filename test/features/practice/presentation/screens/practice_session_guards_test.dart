@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
@@ -39,7 +38,6 @@ class _ToggleMasteryRecorder extends MasteryRecorder {
           masteryGraphService: FakeMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: FakeAttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: FakeQuestionRepository(Result.success(const [])),
         );
 

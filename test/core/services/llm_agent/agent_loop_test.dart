@@ -458,6 +458,125 @@ void main() {
     });
   });
 
+  group('TOOL_CALL quoting (#1034)', () {
+    AgentLoop buildLoop(LlmService llm) => AgentLoop(
+          llmService: llm,
+          modelId: 'test-model',
+          toolRegistry: ToolRegistry()..register(_SearchTool()),
+        );
+
+    test('run: TOOL_CALL inside a code fence is not executed', () async {
+      const scripted = 'An example call looks like this:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}\n'
+          '```';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'How do tool calls work?',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, scripted);
+    });
+
+    test('run: TOOL_CALL quoted inline in prose is not executed', () async {
+      const scripted = 'A tool call looks like `TOOL_CALL: searchQuestions` '
+          'followed by ARGUMENTS: {"topic": "physics"}';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Explain the format',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, scripted);
+    });
+
+    test('run: mid-line TOOL_CALL mention in prose is not executed',
+        () async {
+      const scripted = 'You write TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"} to search.';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Explain the format',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, scripted);
+    });
+
+    test('run: line-anchored TOOL_CALL without valid ARGUMENTS is not executed',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: searchQuestions\nARGUMENTS: {not json}',
+      ]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Find questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+    });
+
+    test('run: real line-anchored TOOL_CALL after a preamble still executes',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'Let me check.\nTOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}',
+        'Here are the results.',
+      ]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Here are the results.');
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.arguments, {'topic': 'math'});
+    });
+
+    test('runStream: fenced TOOL_CALL example is shown, not executed',
+        () async {
+      const scripted = 'Example:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}\n'
+          '```';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'How do tool calls work?',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty);
+      expect(chunks.join(), contains('TOOL_CALL: searchQuestions'));
+    });
+  });
+
   group('switch_provider key redaction', () {
     const rawKey = 'sk-new-secret-381';
 
@@ -699,7 +818,7 @@ void main() {
 
     test('does not yield tool-call text to the caller', () async {
       final fakeLlm = _StreamingFakeLlmService([
-        'Let me check. TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}',
+        'Let me check.\nTOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}',
         'Here are the results.',
       ]);
       final registry = ToolRegistry()..register(_SearchTool());
@@ -761,7 +880,7 @@ void main() {
 
     test('marker split after visible text yields the text once and hides the marker', () async {
       final fakeLlm = _RawChunkStreamingFakeLlmService([
-        ['Let me check. TO', 'OL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}'],
+        ['Let me check.\nTO', 'OL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}'],
         ['Here are the results.'],
       ]);
       final registry = ToolRegistry()..register(_SearchTool());

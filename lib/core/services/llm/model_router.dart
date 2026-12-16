@@ -273,6 +273,14 @@ class ModelRouter {
     if (fallbackModelId.isNotEmpty && _isMultimodal(fallbackModelId)) {
       return fallbackModelId;
     }
+    // Custom OpenAI-compatible endpoints are only known to serve the model
+    // the user selected (#892): a hardcoded id would 404 there, so prefer
+    // an explicit/preferred or selected model even when its name carries
+    // no known multimodal keyword.
+    if (provider == LlmProvider.custom) {
+      if (preferred.isNotEmpty) return preferred;
+      if (fallbackModelId.isNotEmpty) return fallbackModelId;
+    }
     return _multimodalDefault();
   }
 
@@ -325,7 +333,11 @@ class ModelRouter {
       case LlmProvider.openAI:
         return 'gpt-4o-mini';
       case LlmProvider.custom:
-        return 'gpt-4o-mini';
+        // A custom endpoint only serves the selected model (#892); never
+        // send classification/background work to a hardcoded id there.
+        return fallbackModelId.isNotEmpty
+            ? fallbackModelId
+            : 'gpt-4o-mini';
     }
   }
 
@@ -338,7 +350,9 @@ class ModelRouter {
       case LlmProvider.openAI:
         return 'gpt-4o-mini';
       case LlmProvider.custom:
-        return 'gpt-4o-mini';
+        return fallbackModelId.isNotEmpty
+            ? fallbackModelId
+            : 'gpt-4o-mini';
     }
   }
 

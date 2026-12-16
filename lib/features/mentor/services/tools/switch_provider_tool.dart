@@ -129,7 +129,7 @@ class SwitchProviderTool extends AgentTool {
       provider: provider,
       apiKey: apiKey,
       baseUrl: baseUrl,
-      model: model,
+      model: effectiveModel,
     );
 
     return {

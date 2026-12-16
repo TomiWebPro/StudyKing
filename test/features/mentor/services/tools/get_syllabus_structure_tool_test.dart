@@ -178,6 +178,103 @@ void main() {
       expect(result['suggestedNextTopic'], equals('t-free'));
     });
 
+    test(
+        'includeProgress:false does not mark a topic with a mastered '
+        'prerequisite as blocked (#1045)', () async {
+      final subject = Subject(
+        id: 's1',
+        name: 'Math',
+        topicIds: ['t-prereq', 't-dependent'],
+      );
+      Topic topic(String id, String title) => Topic(
+            id: id,
+            subjectId: 's1',
+            title: title,
+            description: '',
+            syllabusText: '',
+          );
+      mastery.allMastery = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't-prereq')
+            .copyWith(readinessScore: 0.9),
+      ];
+      subjectRepo = FakeSubjectRepository([subject]);
+      topicRepo = FakeTopicRepository([
+        topic('t-prereq', 'Prereq'),
+        topic('t-dependent', 'Dependent'),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository([
+        TopicDependency(topicId: 't-dependent', prerequisites: ['t-prereq']),
+      ]);
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+        'includePrerequisites': true,
+      });
+
+      final topics = result['topics'] as List;
+      final byId = {
+        for (final t in topics)
+          (t as Map<String, dynamic>)['id'] as String: t,
+      };
+      // Prerequisite is mastered, so the dependent topic is ready and
+      // not blocked; progress fields themselves remain omitted.
+      expect(byId['t-dependent']!['isReady'], isTrue);
+      expect(byId['t-dependent']!.containsKey('blockedBy'), isFalse);
+      expect(byId['t-dependent']!.containsKey('mastery'), isFalse);
+      expect(result['suggestedNextTopic'], equals('t-dependent'));
+    });
+
+    test(
+        'topic details with includeProgress:false evaluate readiness '
+        'against mastered prerequisites (#1045)', () async {
+      final subject = Subject(id: 's1', name: 'Math', topicIds: ['t-dependent']);
+      final topic = Topic(
+        id: 't-dependent',
+        subjectId: 's1',
+        title: 'Dependent',
+        description: '',
+        syllabusText: '',
+      );
+      mastery.allMastery = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't-prereq')
+            .copyWith(readinessScore: 0.95),
+      ];
+      subjectRepo = FakeSubjectRepository([subject]);
+      topicRepo = FakeTopicRepository([topic]);
+      dependencyRepo = FakeTopicDependencyRepository(
+        const [],
+        TopicDependency(topicId: 't-dependent', prerequisites: ['t-prereq']),
+      );
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'topicId': 't-dependent',
+        'includeProgress': false,
+        'includePrerequisites': true,
+      });
+
+      expect(result['isReady'], isTrue);
+      expect(result.containsKey('blockedBy'), isFalse);
+      expect(result.containsKey('mastery'), isFalse);
+    });
+
     test('returns an error entry for an unknown subject', () async {
       subjectRepo = FakeSubjectRepository();
       topicRepo = FakeTopicRepository();

@@ -14,7 +14,11 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart'
-    show mentorProgressTrackerProvider, mentorModelIdProvider;
+    show mentorProgressTrackerProvider, mentorModelIdProvider, mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -31,9 +35,14 @@ import 'dart:io';
 
 import 'package:hive/hive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/main.dart' show MainScreen, StudyKingShell;
+import 'package:studyking/main.dart' show MainScreen, StudyKingShell, StudyKingApp;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
@@ -60,6 +69,11 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
+import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
+import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
+import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   @override
@@ -136,11 +150,11 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 }
 
 class _FakeLlmService extends LlmService {
-  _FakeLlmService()
+  _FakeLlmService({String apiKey = ''})
     : super(
-        config: const LlmConfiguration(
+        config: LlmConfiguration(
           provider: LlmProvider.openRouter,
-          apiKey: '',
+          apiKey: apiKey,
         ),
       );
 
@@ -167,6 +181,27 @@ class _FakeAttemptRepository extends AttemptRepository {
   @override
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
     return Result.success([]);
+  }
+}
+
+/// Tutor-session repository stub recording [getActiveSessions] calls, so
+/// tests can prove the orphaned-session check ran (#2272).
+class _RecordingTutorSessionRepository extends TutorSessionRepository {
+  int getActiveSessionsCalls = 0;
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions() async {
+    getActiveSessionsCalls++;
+    return Result.success([]);
+  }
+}
+
+/// Settings repository stub that never touches Hive, so the settings box
+/// stays closed in tests that exercise the closed-box path (#2272).
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    return Result.success(SettingsBox());
   }
 }
 
@@ -198,9 +233,15 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
   }
 }
 
-Widget _buildTestApp({OnboardingService? onboardingService}) {
+Widget _buildTestApp({
+  OnboardingService? onboardingService,
+  DatabaseService? databaseService,
+  SettingsRepository? settingsRepository,
+}) {
   return ProviderScope(
     overrides: [
+      if (databaseService != null)
+        databaseProvider.overrideWithValue(databaseService),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
       subjectsRepositoryProvider.overrideWith(
@@ -217,7 +258,7 @@ Widget _buildTestApp({OnboardingService? onboardingService}) {
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -405,12 +446,23 @@ void main() {
       expect(find.byType(NavigationDestination), findsNWidgets(5));
     });
 
-    testWidgets('starts with subjects tab selected', (tester) async {
+    testWidgets('starts with home (dashboard) tab selected', (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      // Index 0 is the Home/Dashboard destination (see _buildDestinations
+      // in lib/main.dart), not Subjects (index 1).
       expect(navBar.selectedIndex, 0);
+      expect(
+        navBar.destinations
+            .cast<NavigationDestination>()
+            .map((d) => d.label)
+            .toList(),
+        ['Home', 'Subjects', 'Practice', 'Mentor', 'Focus'],
+      );
+      expect(find.byType(DashboardScreen), findsOneWidget);
+      expect(find.byType(SubjectListScreen), findsNothing);
     });
 
     testWidgets('switching to practice tab updates selected index', (
@@ -511,18 +563,47 @@ void main() {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
-      for (int i = 1; i < 5; i++) {
-        await tester.tap(find.byType(NavigationBar).last);
+      // Tap each destination by its label (scoped to the NavigationBar so
+      // body text cannot be tapped by mistake) and assert both the
+      // selected index and the tab's root screen after every tap.
+      const tabLabels = ['Subjects', 'Practice', 'Mentor', 'Focus', 'Home'];
+      const expectedIndexes = [1, 2, 3, 4, 0];
+      const expectedScreens = <Type>[
+        SubjectListScreen,
+        PracticeScreen,
+        MentorScreen,
+        FocusTimerScreen,
+        DashboardScreen,
+      ];
+
+      for (var i = 0; i < tabLabels.length; i++) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text(tabLabels[i]),
+          ),
+        );
         await pumpAndSettleSafe(tester);
+
+        final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+        expect(
+          navBar.selectedIndex,
+          expectedIndexes[i],
+          reason:
+              'tapping ${tabLabels[i]} should select index ${expectedIndexes[i]}',
+        );
+        expect(
+          find.byType(expectedScreens[i]),
+          findsOneWidget,
+          reason: '${tabLabels[i]} tab should show ${expectedScreens[i]}',
+        );
       }
 
-      for (int i = 3; i >= 0; i--) {
-        await tester.tap(find.byType(NavigationBar).last);
-        await pumpAndSettleSafe(tester);
-      }
-
+      // Full cycle returns to the starting Home/Dashboard tab.
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(navBar.selectedIndex, isNonNegative);
+      expect(navBar.selectedIndex, 0);
+      expect(find.byType(DashboardScreen), findsOneWidget);
+      expect(find.byType(SubjectListScreen), findsNothing);
     });
 
     testWidgets(
@@ -600,6 +681,212 @@ void main() {
         } finally {
           debugPrint = originalDebugPrint;
         }
+      },
+    );
+
+    testWidgets(
+      'closed settings box does not abort later first-launch checks (#2272)',
+      (tester) async {
+        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+          await tester.runAsync(
+            () => Hive.box(HiveBoxNames.settings).close(),
+          );
+        }
+        expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
+
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+            databaseService: databaseService,
+            // Never opens the settings box, keeping it closed for the
+            // whole first-launch check.
+            settingsRepository: _FakeSettingsRepository(),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The orphaned-session check (which runs after the guarded
+        // banner read) still executed, and nothing threw.
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(find.byType(ApiKeyBanner), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'banner dismissal with a closed settings box does not throw (#2272)',
+      (tester) async {
+        // Open the settings box with the banner-dismissal keys cleared
+        // so the API-key banner is shown on first launch.
+        await tester.runAsync(() async {
+          final box = Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox<dynamic>(HiveBoxNames.settings);
+          await box.delete('apiKeyBannerPermanentlyDismissed');
+          await box.delete('apiKeyBannerDismissedTime');
+        });
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
+
+        // Close the box, then dismiss: the tap handler must guard the
+        // box, hide the banner, and log instead of throwing.
+        await tester.runAsync(
+          () => Hive.box(HiveBoxNames.settings).close(),
+        );
+        expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(ApiKeyBanner),
+            matching: find.text('Dismiss'),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(ApiKeyBanner), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'API key banner follows the live key: shows when absent, hides after save (#994)',
+      (tester) async {
+        // Start from no persisted banner dismissal so the banner is
+        // eligible, and onboarding already completed so no dialog covers
+        // the shell.
+        await tester.runAsync(() async {
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.delete('apiKeyBannerPermanentlyDismissed');
+          await box.delete('apiKeyBannerDismissedTime');
+        });
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        // Empty key (provider default) -> banner visible.
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MainScreen)),
+          listen: false,
+        );
+
+        // Saving a key (as ApiConfigScreen does) hides it without any
+        // manual dismissal.
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('saved-key');
+        await tester.pump();
+        expect(find.byType(ApiKeyBanner), findsNothing);
+
+        // Removing the key brings it back: visibility is derived live.
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('');
+        await tester.pump();
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'initialized root app builds the shell and resolves the live mentor (#1127)',
+      (tester) async {
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(apiKey: 'test-key'),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              // The live mentor source the root app watches.
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student')
+                  .overrideWithValue(mentor),
+              // Shell dependencies (same stubs as _buildTestApp).
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(SettingsRepository()),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async => Result<void>.success(null),
+            ),
+          ),
+        );
+        // Splash frame, then the successful startup callback, then the
+        // initialized shell (which schedules the live-mentor sync).
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        expect(find.byType(MainScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });
