@@ -2608,6 +2608,10 @@ class AppLocalizationsEn extends AppLocalizations {
       '\nWould you like to reschedule any of these?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Your most recent study session was on $date. Would you like to schedule a new lesson?';
   }
@@ -6769,7 +6773,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String pipelineErrorDuplicateTitle(String title) {
-    return 'This content was already uploaded as "$title". It was not uploaded again.';
+    return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
 
   @override

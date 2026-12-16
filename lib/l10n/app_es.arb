@@ -3326,6 +3326,10 @@
   "@mentorReschedulePrompt": {
     "description": "Prompt asking if user wants to reschedule"
   },
+  "mentorPlanningWhichLesson": "¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:",
+  "@mentorPlanningWhichLesson": {
+    "description": "Clarification question when a planning request does not resolve to a specific scheduled lesson"
+  },
   "mentorRecentSessionOnDate": "Su sesión de estudio más reciente fue el {date}. ¿Le gustaría programar una nueva lección?",
   "@mentorRecentSessionOnDate": {
     "description": "Message showing recent session date",

@@ -2637,6 +2637,10 @@ class AppLocalizationsEs extends AppLocalizations {
       '\n¿Le gustaría reprogramar alguna de estas?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      '¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Su sesión de estudio más reciente fue el $date. ¿Le gustaría programar una nueva lección?';
   }
@@ -6842,7 +6846,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String pipelineErrorDuplicateTitle(String title) {
-    return 'Este contenido ya se había subido como "$title". No se volvió a subir.';
+    return 'Este contenido ya se había subido como \"$title\". No se volvió a subir.';
   }
 
   @override
