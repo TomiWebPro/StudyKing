@@ -243,30 +243,71 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
+      void showSaveError() {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.unableToSaveApiConfig),
+            backgroundColor: errorColor,
+          ),
+        );
+      }
+
+      final updateResult =
+          await ref.read(settingsProvider.notifier).updateSettings(
+                SettingsUpdate(
+                  apiKey: apiKey,
+                  apiBaseUrl: baseUrl,
+                  selectedModel: model,
+                  backupLlmProviderName: _selectedBackupProvider.name,
+                  backupApiKey: backupApiKey,
+                  backupBaseUrl: backupBaseUrl,
+                  backupModel: backupModel,
+                ),
+                llmProvider: _selectedProvider,
+              );
+      if (updateResult.isFailure) {
+        _logger.w(
+          'Failed to save API config settings: ${updateResult.error}',
+        );
+        if (!mounted) return;
+        showSaveError();
+        return;
+      }
+
+      final secureService = ref.read(secureApiKeyServiceProvider);
+      final saveKeyResult = await secureService.saveApiKey(apiKey);
+      if (saveKeyResult.isFailure) {
+        _logger.w(
+          'Failed to save API key securely: ${saveKeyResult.error}',
+        );
+        if (!mounted) return;
+        showSaveError();
+        return;
+      }
+      final saveBackupResult =
+          await secureService.saveBackupApiKey(backupApiKey);
+      if (saveBackupResult.isFailure) {
+        _logger.w(
+          'Failed to save backup API key securely: ${saveBackupResult.error}',
+        );
+        if (!mounted) return;
+        showSaveError();
+        return;
+      }
+
+      // Only mutate the in-memory providers after every persist succeeded,
+      // so a failed save never leaves the UI claiming keys that were not
+      // stored.
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
       ref.read(selectedModelProvider.notifier).state = model;
-      ref.read(backupLlmProviderProvider.notifier).state = _selectedBackupProvider;
-      ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
+      ref.read(backupLlmProviderProvider.notifier).state =
+          _selectedBackupProvider;
+      ref.read(backupApiKeyProvider.notifier).state =
+          ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
-            SettingsUpdate(
-              apiKey: apiKey,
-              apiBaseUrl: baseUrl,
-              selectedModel: model,
-              backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
-              backupBaseUrl: backupBaseUrl,
-              backupModel: backupModel,
-            ),
-            llmProvider: _selectedProvider,
-          );
-
-      final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -332,6 +373,21 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
+      // Never send the API key to an endpoint the rest of the LLM stack
+      // would reject (plain http to a non-local host would leak it in
+      // cleartext). isAllowedEndpoint also enforces a non-empty
+      // scheme/host with no user-info, query, or fragment.
+      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+        _logger.w('Blocked connection test to a disallowed endpoint');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
       final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
