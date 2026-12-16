@@ -160,12 +160,26 @@ class FakeSessionRepo extends SessionRepository {
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
 }
 
+/// Scripted planning-intent tool-call responses for [FakeLlmService.chat]
+/// (#1468): the fake LLM's structured decision per scheduling test.
+const noMatchIntentResponse = '{"intent":"no_match"}';
+const scheduleAlgebraIntentResponse = '{"intent":"schedule","topicTitle":"algebra"}';
+const scheduleCalculusIntentResponse = '{"intent":"schedule","topicTitle":"calculus"}';
+const scheduleAlgebra240IntentResponse = '{"intent":"schedule","topicTitle":"algebra","durationMinutes":240}';
+const scheduleAlgebra37IntentResponse = '{"intent":"schedule","topicTitle":"algebra","durationMinutes":37}';
+const planCalculus30IntentResponse = '{"intent":"plan","days":30,"goal":"learning calculus"}';
+
 class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
 
+  /// Structured response returned from [chat] — consumed by
+  /// MentorPlanningIntentResolver as the LLM tool-call decision. Defaults to
+  /// no-match so ordinary chat tests flow through untouched.
+  final String planningIntentResponse;
+
   final String reply;
-  FakeLlmService({this.reply = 'Mentor response', this.shouldThrow = false, this.responseDelay, bool hasApiKey = true})
+  FakeLlmService({this.reply = 'Mentor response', this.shouldThrow = false, this.responseDelay, bool hasApiKey = true, this.planningIntentResponse = noMatchIntentResponse})
       : super(
           config: LlmConfiguration(
             provider: LlmProvider.openRouter,
@@ -188,6 +202,21 @@ class FakeLlmService extends LlmService {
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
     yield reply;
+  }
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success(planningIntentResponse);
   }
 }
 

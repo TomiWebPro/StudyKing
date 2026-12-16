@@ -4418,6 +4418,12 @@ abstract class AppLocalizations {
   /// **'\nWould you like to reschedule any of these?'**
   String get mentorReschedulePrompt;
 
+  /// Clarification question when a planning request does not resolve to a specific scheduled lesson
+  ///
+  /// In en, this message translates to:
+  /// **'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:'**
+  String get mentorPlanningWhichLesson;
+
   /// Message showing recent session date
   ///
   /// In en, this message translates to:
