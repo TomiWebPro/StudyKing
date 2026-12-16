@@ -29,6 +29,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/features/questions/presentation/question_draft_validator.dart';
 
 class QuestionBankScreen extends ConsumerStatefulWidget {
   final String? initialQuestionId;
@@ -627,7 +628,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       optionControllers.add(TextEditingController());
       optionControllers.add(TextEditingController());
     }
-    String selectedSubjectId = question.subjectId;
+    // A question may reference a subject that was deleted or imported from
+    // another device. DropdownButton asserts when no item matches a non-null
+    // value, so sanitise it like TopicDropdown.validId does for topics (#2889).
+    String selectedSubjectId =
+        _subjects.any((s) => s.id == question.subjectId) ? question.subjectId : '';
     String selectedTopicId = question.topicId;
     String selectedType = question.type.name;
     String selectedDifficulty = ['easy', 'medium', 'hard'][(question.difficulty - 1).clamp(0, 2)];
@@ -637,6 +642,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     final correctAnswerController = TextEditingController();
     final acceptableAnswersController = TextEditingController();
     var answerKeyError = false;
+    var textError = false;
+    final blankOptionIndices = <int>{};
 
     if (question.markscheme != null) {
       final correct = question.markscheme!.correctAnswer;
@@ -672,7 +679,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 children: [
                   TextField(
                     controller: textController,
-                    decoration: InputDecoration(labelText: l10n.questionText, border: const OutlineInputBorder()),
+                    onChanged: (v) {
+                      if (v.trim().isNotEmpty && textError) {
+                        setInnerState(() => textError = false);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: l10n.questionText,
+                      errorText: textError ? l10n.questionTextRequired : null,
+                      border: const OutlineInputBorder(),
+                    ),
                     maxLines: 3,
                   ),
                   const SizedBox(height: 12),
@@ -798,8 +814,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
+                                        onChanged: (v) {
+                                          if (v.trim().isNotEmpty &&
+                                              blankOptionIndices.contains(i)) {
+                                            setInnerState(
+                                                () => blankOptionIndices.remove(i));
+                                          }
+                                        },
                                         decoration: InputDecoration(
                                           hintText: '${l10n.addOption} ${i + 1}',
+                                          errorText: blankOptionIndices.contains(i)
+                                              ? l10n.optionCannotBeEmpty
+                                              : null,
                                           border: const OutlineInputBorder(),
                                           isDense: true,
                                         ),
@@ -815,6 +841,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                             optionControllers.removeAt(i);
                                             selectedCorrectOption =
                                                 _shiftedCorrectOption(selectedCorrectOption, i);
+                                            final shiftedBlankIndices =
+                                                _shiftedCorrectOptions(blankOptionIndices, i);
+                                            blankOptionIndices
+                                              ..clear()
+                                              ..addAll(shiftedBlankIndices);
                                           });
                                         },
                                       ),
@@ -846,8 +877,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                 Expanded(
                                   child: TextField(
                                     controller: controller,
+                                    onChanged: (v) {
+                                      if (v.trim().isNotEmpty &&
+                                          blankOptionIndices.contains(i)) {
+                                        setInnerState(
+                                            () => blankOptionIndices.remove(i));
+                                      }
+                                    },
                                     decoration: InputDecoration(
                                       hintText: '${l10n.addOption} ${i + 1}',
+                                      errorText: blankOptionIndices.contains(i)
+                                          ? l10n.optionCannotBeEmpty
+                                          : null,
                                       border: const OutlineInputBorder(),
                                       isDense: true,
                                     ),
@@ -868,6 +909,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                         selectedCorrectOptions
                                           ..clear()
                                           ..addAll(shiftedCorrectOptions);
+                                        final shiftedBlankIndices =
+                                            _shiftedCorrectOptions(blankOptionIndices, i);
+                                        blankOptionIndices
+                                          ..clear()
+                                          ..addAll(shiftedBlankIndices);
                                       });
                                     },
                                   ),
@@ -930,11 +976,30 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               FilledButton(
                 onPressed: () {
                   final isMulti = selectedType == QuestionType.multiChoice.name;
-                  if (!_isChoiceType(selectedType) &&
-                      correctAnswerController.text.trim().isEmpty) {
-                    setInnerState(() => answerKeyError = true);
+                  final validation = QuestionDraftValidator.validate(
+                    text: textController.text,
+                    type: QuestionType.values.firstWhere(
+                      (t) => t.name == selectedType,
+                      orElse: () => QuestionType.singleChoice,
+                    ),
+                    options: optionControllers.map((c) => c.text).toList(),
+                    answerKey: correctAnswerController.text,
+                  );
+                  if (!validation.isValid) {
+                    setInnerState(() {
+                      textError = validation.textMissing;
+                      blankOptionIndices
+                        ..clear()
+                        ..addAll(validation.blankOptionIndices);
+                      answerKeyError = validation.answerKeyMissing;
+                    });
                     return;
                   }
+                  setInnerState(() {
+                    textError = false;
+                    blankOptionIndices.clear();
+                    answerKeyError = false;
+                  });
                   FocusScope.of(ctx).unfocus();
                   // Remap correct indices onto the filtered option list so
                   // clearing a field before the correct one cannot shift the
@@ -1075,6 +1140,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     final correctAnswerController = TextEditingController();
     final acceptableAnswersController = TextEditingController();
     var answerKeyError = false;
+    var textError = false;
+    final blankOptionIndices = <int>{};
     final optionControllers = <TextEditingController>[];
     String selectedSubjectId = '';
     String selectedTopicId = '';
@@ -1210,9 +1277,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   children: [
                     TextField(
                       controller: textController,
+                      onChanged: (v) {
+                        if (v.trim().isNotEmpty && textError) {
+                          setInnerState(() => textError = false);
+                        }
+                      },
                       decoration: InputDecoration(
                         labelText: l10n.questionText,
                         hintText: l10n.questionTextHint,
+                        errorText: textError ? l10n.questionTextRequired : null,
                         border: const OutlineInputBorder(),
                       ),
                       maxLines: 3,
@@ -1340,8 +1413,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
+                                        onChanged: (v) {
+                                          if (v.trim().isNotEmpty &&
+                                              blankOptionIndices.contains(i)) {
+                                            setInnerState(
+                                                () => blankOptionIndices.remove(i));
+                                          }
+                                        },
                                         decoration: InputDecoration(
                                           hintText: '${l10n.addOption} ${i + 1}',
+                                          errorText: blankOptionIndices.contains(i)
+                                              ? l10n.optionCannotBeEmpty
+                                              : null,
                                           border: const OutlineInputBorder(),
                                           isDense: true,
                                         ),
@@ -1357,6 +1440,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                             optionControllers.removeAt(i);
                                             selectedCorrectOption =
                                                 _shiftedCorrectOption(selectedCorrectOption, i);
+                                            final shiftedBlankIndices =
+                                                _shiftedCorrectOptions(blankOptionIndices, i);
+                                            blankOptionIndices
+                                              ..clear()
+                                              ..addAll(shiftedBlankIndices);
                                           });
                                         },
                                       ),
@@ -1388,8 +1476,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                 Expanded(
                                   child: TextField(
                                     controller: controller,
+                                    onChanged: (v) {
+                                      if (v.trim().isNotEmpty &&
+                                          blankOptionIndices.contains(i)) {
+                                        setInnerState(
+                                            () => blankOptionIndices.remove(i));
+                                      }
+                                    },
                                     decoration: InputDecoration(
                                       hintText: '${l10n.addOption} ${i + 1}',
+                                      errorText: blankOptionIndices.contains(i)
+                                          ? l10n.optionCannotBeEmpty
+                                          : null,
                                       border: const OutlineInputBorder(),
                                       isDense: true,
                                     ),
@@ -1410,6 +1508,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                         selectedCorrectOptions
                                           ..clear()
                                           ..addAll(shiftedCorrectOptions);
+                                        final shiftedBlankIndices =
+                                            _shiftedCorrectOptions(blankOptionIndices, i);
+                                        blankOptionIndices
+                                          ..clear()
+                                          ..addAll(shiftedBlankIndices);
                                       });
                                     },
                                   ),
@@ -1484,17 +1587,30 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 FilledButton(
                   onPressed: () {
-                    if (textController.text.trim().isEmpty) return;
-                    if ((selectedType == QuestionType.singleChoice.name ||
-                        selectedType == QuestionType.multiChoice.name) &&
-                        optionControllers.any((c) => c.text.trim().isEmpty)) {
+                    final validation = QuestionDraftValidator.validate(
+                      text: textController.text,
+                      type: QuestionType.values.firstWhere(
+                        (t) => t.name == selectedType,
+                        orElse: () => QuestionType.singleChoice,
+                      ),
+                      options: optionControllers.map((c) => c.text).toList(),
+                      answerKey: correctAnswerController.text,
+                    );
+                    if (!validation.isValid) {
+                      setInnerState(() {
+                        textError = validation.textMissing;
+                        blankOptionIndices
+                          ..clear()
+                          ..addAll(validation.blankOptionIndices);
+                        answerKeyError = validation.answerKeyMissing;
+                      });
                       return;
                     }
-                    if (!_isChoiceType(selectedType) &&
-                        correctAnswerController.text.trim().isEmpty) {
-                      setInnerState(() => answerKeyError = true);
-                      return;
-                    }
+                    setInnerState(() {
+                      textError = false;
+                      blankOptionIndices.clear();
+                      answerKeyError = false;
+                    });
                     FocusScope.of(ctx).unfocus();
                     Navigator.pop(ctx, {'saveAndAddAnother': saveAndAddAnother});
                   },
@@ -1517,6 +1633,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         correctAnswerController.clear();
         acceptableAnswersController.clear();
         answerKeyError = false;
+        textError = false;
+        blankOptionIndices.clear();
         for (final c in optionControllers) {
           c.dispose();
         }

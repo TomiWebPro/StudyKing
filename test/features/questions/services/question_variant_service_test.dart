@@ -16,6 +16,8 @@ class FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> store = {};
   final List<Question> created = [];
   final List<String> savedSourceIds = [];
+  final List<String> linkCalls = [];
+  final List<String> linkedVariantIds = [];
 
   FakeQuestionRepository() : super();
 
@@ -36,6 +38,30 @@ class FakeQuestionRepository extends QuestionRepository {
     store[key] = item;
     savedSourceIds.add(key);
     return Result.success(null);
+  }
+
+  @override
+  Future<Result<Question>> addVariantLinks(
+    String sourceId, {
+    required List<String> variantIds,
+    String? groupId,
+  }) async {
+    linkCalls.add(sourceId);
+    linkedVariantIds.addAll(variantIds);
+    final source = store[sourceId];
+    if (source == null) return Result.failure('Question_not_found: $sourceId');
+    final merged = <String>[...source.variantIds];
+    for (final id in variantIds) {
+      if (id != sourceId && !merged.contains(id)) merged.add(id);
+    }
+    final updated = source.copyWith(
+      variantIds: merged,
+      variantGroupId: source.variantGroupId.isNotEmpty
+          ? source.variantGroupId
+          : (groupId ?? ''),
+    );
+    store[sourceId] = updated;
+    return Result.success(updated);
   }
 
   @override
@@ -104,7 +130,11 @@ class FakeLlmService extends LlmService {
 /// is surfaced instead of masked as success.
 class FailingSourceSaveRepository extends FakeQuestionRepository {
   @override
-  Future<Result<void>> save(String key, Question item) async {
+  Future<Result<Question>> addVariantLinks(
+    String sourceId, {
+    required List<String> variantIds,
+    String? groupId,
+  }) async {
     return Result.failure('Source save failed');
   }
 }
@@ -157,6 +187,15 @@ Question buildSourceQuestion({String id = 'q1'}) {
     createdAt: DateTime(2026, 1, 1),
     updatedAt: DateTime(2026, 1, 1),
   );
+}
+
+/// Builds a source question and seeds it in [repo]'s store, mirroring the
+/// production invariant that generateVariants is called for a persisted
+/// question (the repository's atomic link reads it back from the box).
+Question seededSource(FakeQuestionRepository repo, {String id = 'q1'}) {
+  final source = buildSourceQuestion(id: id);
+  repo.store[source.id] = source;
+  return source;
 }
 
 const String validVariantJson = '''
@@ -221,7 +260,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(buildSourceQuestion());
+      final result = await service.generateVariants(seededSource(repo));
 
       expect(result.isFailure, isTrue);
     });
@@ -231,7 +270,7 @@ void main() {
       final llm = FakeLlmService(
         queuedResponses: [Result.success(validVariantJson)],
       );
-      final source = buildSourceQuestion();
+      final source = seededSource(repo);
       final service = QuestionVariantService(
         questionRepo: repo,
         llmService: llm,
@@ -262,7 +301,7 @@ void main() {
       final llm = FakeLlmService(
         queuedResponses: [Result.success(validVariantJson)],
       );
-      final source = buildSourceQuestion();
+      final source = seededSource(repo);
       final service = QuestionVariantService(
         questionRepo: repo,
         llmService: llm,
@@ -318,7 +357,7 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 4);
+          await service.generateVariants(seededSource(repo), count: 4);
 
       expect(result.isSuccess, isTrue);
       // Only the fully valid variant is persisted; the empty-answer,
@@ -346,7 +385,7 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+          await service.generateVariants(seededSource(repo), count: 2);
 
       expect(result.isFailure, isTrue);
       expect(repo.created, isEmpty);
@@ -376,7 +415,7 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 1);
+            await service.generateVariants(seededSource(repo), count: 1);
 
         expect(result.isSuccess, isTrue);
         final variant = result.data!.single;
@@ -414,7 +453,7 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 1);
+            await service.generateVariants(seededSource(repo), count: 1);
 
         expect(result.isSuccess, isTrue);
         expect(result.data!.single.markscheme!.correctAnswer, '7');
@@ -451,7 +490,7 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 2);
+            await service.generateVariants(seededSource(repo), count: 2);
 
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
@@ -484,7 +523,7 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 1);
+            await service.generateVariants(seededSource(repo), count: 1);
 
         expect(result.isFailure, isTrue);
         expect(repo.created, isEmpty);
@@ -512,7 +551,7 @@ void main() {
           modelId: 'model-x',
         );
         final source =
-            buildSourceQuestion().copyWith(type: QuestionType.multiChoice);
+            seededSource(repo).copyWith(type: QuestionType.multiChoice);
 
         final result = await service.generateVariants(source, count: 1);
 
@@ -549,7 +588,7 @@ void main() {
           modelId: 'model-x',
         );
         final source =
-            buildSourceQuestion().copyWith(type: QuestionType.multiChoice);
+            seededSource(repo).copyWith(type: QuestionType.multiChoice);
 
         final result = await service.generateVariants(source, count: 1);
 
@@ -570,7 +609,7 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+          await service.generateVariants(seededSource(repo), count: 2);
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Source save failed'));
@@ -588,10 +627,44 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+          await service.generateVariants(seededSource(repo), count: 2);
 
       expect(result.isSuccess, isTrue);
-      expect(repo.savedSourceIds.length, 1);
+      // One atomic union for the whole generation, not one save per variant.
+      expect(repo.linkCalls.length, 1);
+      expect(repo.linkedVariantIds.length, 2);
+    });
+
+    test('two overlapping generations leave the source linked to all variants',
+        () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [
+          Result.success(validVariantJson),
+          Result.success(validVariantJson),
+        ],
+      );
+      final source = seededSource(repo);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final results = await Future.wait([
+        service.generateVariants(source, count: 2),
+        service.generateVariants(source, count: 2),
+      ]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final allIds =
+          results.expand((r) => r.data!).map((v) => v.id).toList();
+      expect(allIds, hasLength(4));
+      expect(repo.store[source.id]!.variantIds, containsAll(allIds));
+      // Every link goes through the repository's atomic union; the service
+      // never saves the source from its stale snapshot.
+      expect(repo.savedSourceIds, isEmpty);
+      expect(repo.linkCalls, hasLength(2));
     });
   });
 
@@ -678,7 +751,7 @@ void main() {
       final llm = FakeLlmService(
         queuedResponses: [Result.success(validVariantJson)],
       );
-      final source = buildSourceQuestion();
+      final source = seededSource(repo);
       final service = QuestionVariantService(
         questionRepo: repo,
         llmService: llm,
@@ -703,7 +776,7 @@ void main() {
       final llm = FakeLlmService(
         queuedResponses: [Result.success(validVariantJson)],
       );
-      final source = buildSourceQuestion().copyWith(variantGroupId: 'vq-existing');
+      final source = seededSource(repo).copyWith(variantGroupId: 'vq-existing');
       final service = QuestionVariantService(
         questionRepo: repo,
         llmService: llm,
@@ -723,7 +796,7 @@ void main() {
       final llm = FakeLlmService(
         queuedResponses: [Result.success(validVariantJson)],
       );
-      final source = buildSourceQuestion();
+      final source = seededSource(repo);
       final service = QuestionVariantService(
         questionRepo: repo,
         llmService: llm,

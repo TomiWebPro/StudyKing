@@ -7150,4 +7150,10 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'El texto de la pregunta es obligatorio';
+
+  @override
+  String get optionCannotBeEmpty => 'La opción no puede estar vacía';
 }

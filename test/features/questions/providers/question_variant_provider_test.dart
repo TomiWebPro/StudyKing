@@ -8,7 +8,11 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 
 import '../services/question_variant_service_test.dart'
-    show FakeQuestionRepository, FakeLlmService, buildSourceQuestion, validVariantJson;
+    show
+        FakeQuestionRepository,
+        FakeLlmService,
+        seededSource,
+        validVariantJson;
 
 void main() {
   test('questionVariantServiceProvider wires deps and persists variants', () async {
@@ -27,7 +31,7 @@ void main() {
     expect(service, isA<QuestionVariantService>());
 
     // Behavioral assertion: the injected fake repo is used by the service.
-    final result = await service.generateVariants(buildSourceQuestion(), count: 2);
+    final result = await service.generateVariants(seededSource(fakeRepo), count: 2);
 
     expect(result.isSuccess, isTrue);
     expect(fakeRepo.created.length, 2);

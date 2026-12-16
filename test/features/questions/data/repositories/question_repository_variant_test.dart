@@ -9,6 +9,10 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 class _FakeQuestionBox implements Box<Question> {
   final Map<dynamic, Question> _storage = {};
 
+  /// Simulates an async Hive write: a delayed put widens the window in which
+  /// an unserialised read-modify-write would lose an update.
+  Duration putDelay = Duration.zero;
+
   @override
   Iterable<Question> get values => _storage.values;
 
@@ -18,6 +22,9 @@ class _FakeQuestionBox implements Box<Question> {
 
   @override
   Future<void> put(dynamic key, Question value) async {
+    if (putDelay > Duration.zero) {
+      await Future<void>.delayed(putDelay);
+    }
     _storage[key.toString()] = value;
   }
 
@@ -167,6 +174,91 @@ void main() {
         ..attachBox(_ClosedBox());
       final result = await closed.getByVariantGroupId('g1');
       expect(result.isFailure, isTrue);
+    });
+
+    test('addVariantLinks unions ids and keeps an existing group', () async {
+      await repository.create(
+        _q('base', variantGroupId: 'g-existing', variantIds: ['v1']),
+      );
+
+      final result = await repository.addVariantLinks(
+        'base',
+        variantIds: ['v1', 'v2', 'base'],
+        groupId: 'g-new',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final base = (await repository.get('base')).data!;
+      expect(base.variantIds, ['v1', 'v2']);
+      expect(base.variantGroupId, 'g-existing');
+      expect(result.data!.variantIds, ['v1', 'v2']);
+    });
+
+    test('addVariantLinks assigns the group when the source has none',
+        () async {
+      await repository.create(_q('base'));
+
+      await repository.addVariantLinks('base',
+          variantIds: ['v1'], groupId: 'g-new');
+
+      final base = (await repository.get('base')).data!;
+      expect(base.variantGroupId, 'g-new');
+    });
+
+    test('concurrent addVariantLinks calls never lose an id', () async {
+      await repository.create(_q('base'));
+      // Without the serialized critical section both calls read the same
+      // snapshot and the second put drops the first call's link.
+      fakeBox.putDelay = const Duration(milliseconds: 10);
+
+      final results = await Future.wait([
+        repository.addVariantLinks('base', variantIds: ['v1'], groupId: 'g1'),
+        repository.addVariantLinks('base', variantIds: ['v2']),
+      ]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final base = (await repository.get('base')).data!;
+      expect(base.variantIds, containsAll(['v1', 'v2']));
+      expect(base.variantGroupId, 'g1');
+    });
+
+    test('addVariantLinks fails for a missing source', () async {
+      final result =
+          await repository.addVariantLinks('ghost', variantIds: ['v1']);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_not_found'));
+    });
+
+    test('linkVariant does not duplicate an existing link', () async {
+      await repository.create(_q('base', variantIds: ['v1']));
+      await repository.create(_q('v1', variantIds: ['base']));
+
+      await repository.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g',
+      );
+
+      final base = (await repository.get('base')).data!;
+      final variant = (await repository.get('v1')).data!;
+      expect(base.variantIds, ['v1']);
+      expect(variant.variantIds, ['base']);
+    });
+
+    test('concurrent linkVariant calls keep every id', () async {
+      await repository.create(_q('base'));
+      await repository.create(_q('v1'));
+      await repository.create(_q('v2'));
+      fakeBox.putDelay = const Duration(milliseconds: 10);
+
+      final results = await Future.wait([
+        repository.linkVariant(baseId: 'base', variantId: 'v1', groupId: 'g'),
+        repository.linkVariant(baseId: 'base', variantId: 'v2', groupId: 'g'),
+      ]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final base = (await repository.get('base')).data!;
+      expect(base.variantIds, containsAll(['v1', 'v2']));
     });
   });
 }

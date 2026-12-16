@@ -568,6 +568,22 @@ void main() {
       await tester.enterText(textField, 'What is Newton\'s third law?');
       await tester.pump();
 
+      // q1 has no options stored; the dialog auto-adds blank option fields
+      // which the shared validator now refuses to save (#2890).
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Mass',
+      );
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Force',
+      );
+      await tester.pump();
+
       await tester.tap(find.text('Save'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -598,6 +614,21 @@ void main() {
       );
       expect(textField, findsOneWidget);
       await tester.enterText(textField, 'What is Newton\'s third law?');
+      await tester.pump();
+
+      // Fill the auto-added option fields so the draft validates (#2890).
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Mass',
+      );
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Force',
+      );
       await tester.pump();
 
       await tester.tap(find.text('Save'));
@@ -1990,6 +2021,21 @@ void main() {
 
       await tapSave(tester);
 
+      // A blank option is now a visible validation error instead of being
+      // silently filtered out (#2890).
+      expect(find.text('Option cannot be empty'), findsOneWidget);
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      // Removing the blank option is the supported path; the correct answer
+      // still follows its option.
+      final removeFirst = find.byIcon(Icons.remove_circle_outline).first;
+      await tester.ensureVisible(removeFirst);
+      await tester.pumpAndSettle();
+      await tester.tap(removeFirst);
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
       expect(stored.single.options, ['B', 'C']);
       expect(stored.single.markscheme?.correctAnswer, 'B');
     });
@@ -2064,6 +2110,186 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Create Question'), findsNothing);
       expect(stored, hasLength(1));
+    });
+  });
+
+  group('QuestionBankScreen - dangling subject and draft validation (#2889, #2890)',
+      () {
+    Question storedQuestion({
+      required String id,
+      required String text,
+      required QuestionType type,
+      String subjectId = 'sub1',
+      List<String> options = const [],
+      Markscheme? markscheme,
+    }) {
+      return Question(
+        id: id,
+        text: text,
+        type: type,
+        difficulty: 1,
+        subjectId: subjectId,
+        topicId: 't1',
+        options: options,
+        markscheme: markscheme,
+        validationStatus: ValidationStatus.approved,
+        createdAt: DateTime(2024, 1, 1),
+        updatedAt: DateTime(2024, 1, 1),
+      );
+    }
+
+    Finder optionField(int index) => find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.hintText == 'Add Option $index',
+        );
+
+    testWidgets('editing a question with a deleted subject opens and saves',
+        (tester) async {
+      final stored = [
+        storedQuestion(
+          id: 'orphan-q',
+          text: 'Orphan subject question',
+          type: QuestionType.typedAnswer,
+          subjectId: 'deleted-sub',
+          markscheme: Markscheme(correctAnswer: 'A'),
+        ),
+      ];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Orphan subject question'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit Question'), findsNothing);
+      // The dangling id is sanitised to "none" instead of crashing.
+      expect(stored.single.subjectId, '');
+    });
+
+    testWidgets('create with an empty stem shows an inline error',
+        (tester) async {
+      final stored = <Question>[];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(optionField(1), 'Option 1 text');
+      await tester.enterText(optionField(2), 'Option 2 text');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+
+      expect(find.text('Question text is required'), findsOneWidget);
+      expect(find.text('Create Question'), findsOneWidget);
+      expect(stored, isEmpty);
+    });
+
+    testWidgets('create with a blank option shows an inline error',
+        (tester) async {
+      final stored = <Question>[];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(_dialogField('Question text'), 'New question');
+      await tester.enterText(optionField(1), 'Option 1 text');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+
+      expect(find.text('Option cannot be empty'), findsOneWidget);
+      expect(find.text('Create Question'), findsOneWidget);
+      expect(stored, isEmpty);
+    });
+
+    testWidgets('edit with an empty stem shows an inline error',
+        (tester) async {
+      final stored = [
+        storedQuestion(
+          id: 'typed-q',
+          text: 'Typed question',
+          type: QuestionType.typedAnswer,
+          markscheme: Markscheme(correctAnswer: 'A'),
+        ),
+      ];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Typed question'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), '');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+
+      expect(find.text('Question text is required'), findsOneWidget);
+      expect(find.text('Edit Question'), findsOneWidget);
+      expect(stored.single.text, 'Typed question');
+    });
+
+    testWidgets('edit with a blank option shows an inline error',
+        (tester) async {
+      final stored = [
+        storedQuestion(
+          id: 'choice-q',
+          text: 'Choice question',
+          type: QuestionType.singleChoice,
+          options: const ['A', 'B'],
+          markscheme: Markscheme(correctAnswer: 'A'),
+        ),
+      ];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Choice question'));
+      await tester.pumpAndSettle();
+      await tester.enterText(optionField(1), '');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+
+      expect(find.text('Option cannot be empty'), findsOneWidget);
+      expect(find.text('Edit Question'), findsOneWidget);
+      expect(stored.single.options, ['A', 'B']);
     });
   });
 
