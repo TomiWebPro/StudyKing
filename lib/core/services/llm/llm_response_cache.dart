@@ -13,8 +13,20 @@ import 'package:studyking/core/utils/string_extensions.dart';
 class LlmResponseCache {
   static final Logger _logger = const Logger('LlmResponseCache');
   Box<Map>? _box;
+  // In-flight/completed init (#2282). The provider hands this instance
+  // out before init finishes, so writes made during that window are
+  // deferred until the box is ready instead of being silently dropped.
+  Future<void>? _initFuture;
 
-  Future<void> init() async {
+  /// Completes once the in-flight [init] (if any) has finished. Init
+  /// failures are logged inside [_doInit] and do not complete this
+  /// future with an error (#2282).
+  Future<void> get ready => _initFuture ?? Future<void>.value();
+
+  /// Idempotent: only the first call opens the box.
+  Future<void> init() => _initFuture ??= _doInit();
+
+  Future<void> _doInit() async {
     if(kIsWeb) return;
     try {
       final box = await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
@@ -28,6 +40,23 @@ class LlmResponseCache {
     } catch (e, stackTrace) {
       _logger.w('Could not initialize response cache', e, stackTrace);
     }
+  }
+
+  /// Runs [action] against the box once init has completed, if the
+  /// box actually opened. Used to defer writes made while init was
+  /// in flight (#2282) instead of dropping them.
+  void _whenReady(FutureOr<void> Function(Box<Map> box) action) {
+    final initFuture = _initFuture;
+    if (initFuture == null) return;
+    unawaited(initFuture.then((_) {
+      final box = _box;
+      if (box != null && box.isOpen) {
+        return _write(() async {
+          await action(box);
+        });
+      }
+      return Future<void>.value();
+    }));
   }
 
   Future<void> _write(Future<void> Function() action) async {
@@ -46,6 +75,9 @@ class LlmResponseCache {
   }
 
   String? get(String modelId, String systemPrompt, String message) {
+    // Synchronous lookup cannot await init (#2282): a miss while init
+    // is in flight is safe because callers recompute on a miss,
+    // unlike writes, which are deferred via [_whenReady].
     if (_box == null || !_box!.isOpen) return null;
     final key = buildKey(modelId, systemPrompt, message);
     final entry = _box!.get(key);
@@ -69,35 +101,61 @@ class LlmResponseCache {
     String response, {
     Duration ttl = const Duration(minutes: 10),
   }) {
-    if (_box == null || !_box!.isOpen) return;
     final key = buildKey(modelId, systemPrompt, message);
     final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
-    unawaited(_write(() => _box!.put(key, {
+    final entry = <String, dynamic>{
       'response': response,
       'expiresAt': expiresAt,
       'createdAt': DateTime.now().millisecondsSinceEpoch,
       'modelId': modelId,
-    })));
+    };
+    final box = _box;
+    if (box != null && box.isOpen) {
+      unawaited(_write(() => box.put(key, entry)));
+      return;
+    }
+    // Init in flight (provider just handed us out, #2282): defer the
+    // write until the box is ready. Never-initialized instances stay
+    // no-op, as before; a failed init already logged its failure.
+    if (box == null) {
+      _whenReady((readyBox) => readyBox.put(key, entry));
+    }
   }
 
   void invalidate(String modelId) {
-    if (_box == null || !_box!.isOpen) return;
+    final box = _box;
+    if (box != null && box.isOpen) {
+      _invalidateIn(box, modelId);
+      return;
+    }
+    if (box == null) {
+      _whenReady((readyBox) => _invalidateIn(readyBox, modelId));
+    }
+  }
+
+  void _invalidateIn(Box<Map> box, String modelId) {
     final keysToDelete = <dynamic>[];
-    for (final key in _box!.keys) {
-      final entry = _box!.get(key);
+    for (final key in box.keys) {
+      final entry = box.get(key);
       if (entry != null && entry['modelId'] == modelId) {
         keysToDelete.add(key);
       }
     }
-    unawaited(_write(() => _box!.deleteAll(keysToDelete)));
+    unawaited(_write(() => box.deleteAll(keysToDelete)));
     _logger.w(
       'Invalidated ${keysToDelete.length} cache entries for model $modelId',
     );
   }
 
   void clear() {
-    if (_box == null || !_box!.isOpen) return;
-    unawaited(_write(() => _box!.deleteAll(_box!.keys.toList())));
+    final box = _box;
+    if (box != null && box.isOpen) {
+      unawaited(_write(() => box.deleteAll(box.keys.toList())));
+      return;
+    }
+    if (box == null) {
+      _whenReady((readyBox) => readyBox.deleteAll(readyBox.keys.toList()));
+    }
   }
 
   int get size => _box == null || !_box!.isOpen ? 0 : _box!.length;

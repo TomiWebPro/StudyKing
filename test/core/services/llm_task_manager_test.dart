@@ -682,6 +682,38 @@ void main() {
       expect(reloaded.tasks, isEmpty);
     });
 
+    // #2282: a task created while init is in flight (the provider
+    // hands the instance out before init completes) must survive the
+    // box load — merge, not clear — and must persist for reload.
+    test('task created before init completes survives load and persists',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final seed = LlmTask(
+        id: 'task_9_111',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 10,
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final pending = LlmTaskManager();
+      final initFuture = pending.init();
+      final newId = pending.createTask(feature: 'chat', modelId: 'gpt-4');
+      await initFuture;
+      await pending.persistenceComplete;
+
+      expect(pending.tasks.map((t) => t.id),
+          containsAll([seed.id, newId]));
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(reloaded.tasks.map((t) => t.id),
+          containsAll([seed.id, newId]));
+    });
+
     // #1039: the 1000-task cap must prune only terminal tasks. An
     // uninitialized manager has no box, so _persist is a no-op and
     // creating >1000 tasks stays cheap (no full-list Hive writes).

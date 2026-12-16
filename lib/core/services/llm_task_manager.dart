@@ -141,31 +141,65 @@ class LlmTaskManager {
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
+  // In-flight/completed init. Providers hand this instance out before
+  // init finishes (#2282), so persistence chains await this future and
+  // the box load merges instead of clobbering pre-init mutations.
+  Future<void>? _initFuture;
+  bool _initFailed = false;
 
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
 
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
-  Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    _loadFromBox();
-    // Consumers (e.g. the portal screen) register their listener before
-    // this future completes and render once from the initially empty
-    // list; notify exactly once so persisted tasks appear on cold start
-    // without waiting for the next task mutation (#1040).
-    _notify();
+  /// Completes once the in-flight [init] (if any) has finished. Init
+  /// failures are logged inside [_doInit] and do not complete this
+  /// future with an error, so fire-and-forget callers never produce an
+  /// unhandled async error (#2282).
+  Future<void> get ready => _initFuture ?? Future<void>.value();
+
+  /// Idempotent: only the first call opens the box; later calls return
+  /// the same future instead of reloading over newer in-memory state.
+  Future<void> init() => _initFuture ??= _doInit();
+
+  Future<void> _doInit() async {
+    try {
+      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+      _loadFromBox();
+      // Consumers (e.g. the portal screen) register their listener before
+      // this future completes and render once from the initially empty
+      // list; notify exactly once so persisted tasks appear on cold start
+      // without waiting for the next task mutation (#1040).
+      _notify();
+    } catch (e, stackTrace) {
+      _initFailed = true;
+      _logger.w(
+        'Failed to initialize LlmTaskManager; tasks will be kept in '
+        'memory only and logged on every save instead of being lost '
+        'silently (#2282)',
+        e,
+        stackTrace,
+      );
+    }
   }
 
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    _tasks.clear();
+    final loaded = <LlmTask>[];
     for (final entry in box.values) {
       if (entry is Map) {
-        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+        loaded.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
       }
     }
+    // Merge rather than clear: tasks created while init was in flight
+    // (#2282) must survive the load; persisted (older) tasks come first.
+    final preInit = List<LlmTask>.from(_tasks);
+    final existingIds = preInit.map((t) => t.id).toSet();
+    _tasks
+      ..clear()
+      ..addAll(loaded.where((t) => !existingIds.contains(t.id)))
+      ..addAll(preInit);
     if (_tasks.isNotEmpty) {
       final maxId = _tasks.map((t) {
         final parts = t.id.split('_');
@@ -177,7 +211,15 @@ class LlmTaskManager {
 
   Future<void> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) {
+      if (_initFailed) {
+        _logger.w(
+          'LlmTaskManager box unavailable after failed init; '
+          '${_tasks.length} task(s) kept in memory only (#2282)',
+        );
+      }
+      return;
+    }
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
@@ -194,9 +236,16 @@ class LlmTaskManager {
 
   /// Schedules an ordered box save. Saves run one after another, each
   /// writing the full current state, so rapid successive mutations
-  /// coalesce without ever interleaving their writes.
+  /// coalesce without ever interleaving their writes. A save scheduled
+  /// while init is still in flight waits for init first (#2282), so a
+  /// mutation made immediately after the provider hands this instance
+  /// out is persisted instead of being silently skipped.
   void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+    _saveChain = _saveChain.then((_) async {
+      final initFuture = _initFuture;
+      if (initFuture != null) await initFuture;
+      await _saveToBox();
+    });
   }
 
   /// Completes once every save scheduled so far has finished.
