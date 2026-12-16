@@ -620,35 +620,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
-      builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(
-          title: Text(l10n.light),
-          leading: const Icon(Icons.light_mode),
-          selected: currentMode == ThemeMode.light,
-          onTap: () async {
-            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
-            if (saved && mounted) Navigator.pop(context);
-          },
-        ),
-        ListTile(
-          title: Text(l10n.dark),
-          leading: const Icon(Icons.dark_mode),
-          selected: currentMode == ThemeMode.dark,
-          onTap: () async {
-            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
-            if (saved && mounted) Navigator.pop(context);
-          },
-        ),
-        ListTile(
-          title: Text(l10n.system),
-          leading: const Icon(Icons.settings_brightness),
-          selected: currentMode == ThemeMode.system,
-          onTap: () async {
-            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
-            if (saved && mounted) Navigator.pop(context);
-          },
-        ),
-      ]),
+      builder: (_) => ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            title: Text(l10n.light),
+            leading: const Icon(Icons.light_mode),
+            selected: currentMode == ThemeMode.light,
+            onTap: () async {
+              final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
+              if (saved && mounted) Navigator.pop(context);
+            },
+          ),
+          ListTile(
+            title: Text(l10n.dark),
+            leading: const Icon(Icons.dark_mode),
+            selected: currentMode == ThemeMode.dark,
+            onTap: () async {
+              final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
+              if (saved && mounted) Navigator.pop(context);
+            },
+          ),
+          ListTile(
+            title: Text(l10n.system),
+            leading: const Icon(Icons.settings_brightness),
+            selected: currentMode == ThemeMode.system,
+            onTap: () async {
+              final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
+              if (saved && mounted) Navigator.pop(context);
+            },
+          ),
+        ],
+      ),
     );
   }
 

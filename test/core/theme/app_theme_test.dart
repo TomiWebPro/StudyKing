@@ -784,4 +784,40 @@ void main() {
       expect(textTheme.bodyLarge?.fontSize, 100.0);
     });
   });
+
+  group('AppTouchTargetsExtension value equality', () {
+    test('identically configured extensions are equal', () {
+      const a = AppTouchTargetsExtension(largeTouchTargets: true);
+      const b = AppTouchTargetsExtension(largeTouchTargets: true);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+    });
+
+    test('differently configured extensions are not equal', () {
+      const a = AppTouchTargetsExtension(largeTouchTargets: true);
+      const b = AppTouchTargetsExtension(largeTouchTargets: false);
+      expect(a, isNot(b));
+    });
+
+    test('identically configured themes compare equal', () {
+      // ThemeData compares its extensions by value; without ==/hashCode on
+      // the extension this is always false and theme dependents rebuild
+      // (#2527).
+      expect(
+        AppTheme.lightTheme(fontSize: 16, largeTouchTargets: false),
+        AppTheme.lightTheme(fontSize: 16, largeTouchTargets: false),
+      );
+      expect(
+        AppTheme.darkTheme(fontSize: 16, largeTouchTargets: true),
+        AppTheme.darkTheme(fontSize: 16, largeTouchTargets: true),
+      );
+    });
+
+    test('different largeTouchTargets settings produce unequal themes', () {
+      expect(
+        AppTheme.lightTheme(largeTouchTargets: false),
+        isNot(AppTheme.lightTheme(largeTouchTargets: true)),
+      );
+    });
+  });
 }

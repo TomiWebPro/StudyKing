@@ -221,6 +221,22 @@ void main() {
       expect(find.text('Enter your name'), findsOneWidget);
     });
 
+    testWidgets('text fields expose their labels as accessible names', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+      await tester.pumpAndSettle();
+
+      final name = tester.getSemantics(find.byType(TextField).first);
+      expect(name.label, 'Full Name');
+      expect(name.label, isNot(contains('Enter your name')));
+
+      final goal = tester.getSemantics(find.byType(TextField).at(1));
+      expect(goal.label, 'Learning Goal');
+      expect(goal.label, isNot(contains('Final Exams')));
+
+      handle.dispose();
+    });
+
     testWidgets('shows student ID field as optional', (tester) async {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();

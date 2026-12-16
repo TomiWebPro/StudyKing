@@ -551,7 +551,7 @@ void main() {
   });
 
   group('AppTheme.statusColor', () {
-    testWidgets('running returns primary', (tester) async {
+    testWidgets('running returns secondary', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -563,7 +563,7 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
+      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.secondary);
     });
 
     testWidgets('done returns primary', (tester) async {
@@ -624,6 +624,96 @@ void main() {
         ),
       );
       expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.onSurfaceVariant);
+    });
+
+    testWidgets('all five statuses resolve distinct colours', (tester) async {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        late Map<LlmTaskStatus, Color> colors;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Builder(
+              builder: (context) {
+                colors = {
+                  for (final status in LlmTaskStatus.values)
+                    status: AppTheme.statusColor(status, context),
+                };
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        expect(
+          colors.values.toSet(),
+          hasLength(LlmTaskStatus.values.length),
+          reason: 'two statuses share a colour in '
+              '${theme.brightness} theme: $colors',
+        );
+      }
+    });
+  });
+
+  group('AppTheme tab bar', () {
+    double contrastRatio(Color a, Color b) {
+      final la = a.computeLuminance() + 0.05;
+      final lb = b.computeLuminance() + 0.05;
+      return la > lb ? la / lb : lb / la;
+    }
+
+    testWidgets('selected tab label and icon contrast with the indicator', (
+      tester,
+    ) async {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: DefaultTabController(
+              length: 2,
+              child: Scaffold(
+                body: TabBar(
+                  tabs: const [
+                    Tab(icon: Icon(Icons.book), text: 'First'),
+                    Tab(text: 'Second'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final indicator =
+            (theme.tabBarTheme.indicator! as BoxDecoration).color!;
+        final labelColor = DefaultTextStyle.of(
+          tester.element(find.text('First')),
+        ).style.color;
+        final iconColor = IconTheme.of(
+          tester.element(find.byIcon(Icons.book)),
+        ).color;
+
+        expect(labelColor, theme.colorScheme.onPrimary, reason: '$theme');
+        expect(iconColor, theme.colorScheme.onPrimary, reason: '$theme');
+        expect(
+          contrastRatio(labelColor!, indicator),
+          greaterThanOrEqualTo(4.5),
+          reason: 'selected label sits on its own indicator colour in $theme',
+        );
+        expect(
+          contrastRatio(iconColor!, indicator),
+          greaterThanOrEqualTo(4.5),
+          reason: 'selected icon sits on its own indicator colour in $theme',
+        );
+      }
     });
   });
 

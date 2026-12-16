@@ -198,9 +198,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             bottom: TabBar(
               controller: _tabController,
               isScrollable: true,
-              labelColor: theme.colorScheme.primary,
-              unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
-              indicatorColor: color,
+              // Indicator and label colours come from AppTheme.tabBarTheme:
+              // the solid pill indicator needs the onPrimary label, and a
+              // widget-level indicatorColor is ignored when the theme defines
+              // an indicator (#2493).
               tabs: [
                 Tab(icon: const Icon(Icons.book), text: l10n.lessonsTab),
                 Tab(icon: const Icon(Icons.play_arrow), text: l10n.practiceTab),
