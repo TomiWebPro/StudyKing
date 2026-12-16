@@ -1130,7 +1130,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final studentId = await ref.read(studentIdProvider.future);
+      // Use the shell's student-id seam (_resolveStudentId) like
+      // _checkPlanAutoExtension: reading studentIdProvider here made a
+      // closed settings box abort the orphaned-session check (#2272) and
+      // ignored MainScreen.fixedStudentId in widget tests (#2647).
+      final studentId = _resolveStudentId();
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
