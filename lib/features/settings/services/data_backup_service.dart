@@ -154,7 +154,21 @@ class DataBackupService {
   /// or does not return a string-keyed map) so the caller can fail the
   /// collection instead of crashing on or silently omitting the record.
   static Map<String, dynamic> _serializeBackupValue(dynamic value) {
-    if (value is Map) {
+    if (value is SettingsBox) {
+      // Tagged so restore normalises only this payload and leaves unrelated
+      // raw settings values (prepBudgetCaps, quiet hours, ...) untouched.
+      return {
+        ...value.toJson(),
+        backupRecordTypeKey: settingsBoxRecordType,
+      };
+    } else if (value is MasteryImprovementMetric) {
+      // The metrics box is typed; restore must rebuild the object from this
+      // map instead of storing the map itself.
+      return {
+        ...value.toJson(),
+        backupRecordTypeKey: masteryMetricRecordType,
+      };
+    } else if (value is Map) {
       return _stringKeyedMap(value, 'stored map');
     } else if (value is LearningPreference) {
       return value.toMap();
