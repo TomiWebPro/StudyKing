@@ -4,7 +4,6 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/conversation_memory.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/date_utils.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -52,7 +51,8 @@ class MentorScheduleHandler {
         _memory = memory;
 
   ScheduleProposal extractScheduleProposal(
-      String topicTitle, int extractedDurationMinutes) {
+      String topicTitle, int extractedDurationMinutes,
+      {String? topicId, String? subjectId}) {
     final proposedTime = DateTime.now().add(Timeouts.hour);
     final nextHour = DateTime(
       proposedTime.year,
@@ -68,6 +68,8 @@ class MentorScheduleHandler {
 
     return ScheduleProposal(
       topicTitle: topicTitle,
+      topicId: topicId,
+      subjectId: subjectId,
       proposedTime: nextHour,
       durationMinutes: durationMinutes,
     );
@@ -95,32 +97,29 @@ class MentorScheduleHandler {
 
   /// Resolves a student-confirmed [proposal] to concrete topic/subject ids.
   ///
-  /// Resolution is deterministic only (AGENTS.md: no fuzzy/keyword matching
-  /// over user intent): an explicit proposal topicId wins, otherwise the
-  /// UI-confirmed topic title must match exactly one known topic title under
-  /// normalized equality. Substring/score matching is deliberately NOT used:
-  /// "algebra" must never silently book "Algebra Basics" (or "Linear
-  /// Algebra"). Returns null when the topic is absent, ambiguous, or would
-  /// resolve to an empty id — the caller must then book nothing.
+  /// The topic is resolved ONCE, by the LLM tool call, before the dialog
+  /// shows it (#2836). This method only validates that structured result:
+  /// a proposal without a [ScheduleProposal.topicId] is refused, and the
+  /// subject id is filled from the topic repository by id when the proposal
+  /// lacks it. Title matching is deliberately NOT done here: re-resolving
+  /// "algebra" against topic titles at confirm time would book the wrong
+  /// topic (or an orphan) after the student already saw something else.
+  /// Returns null when unresolved — the caller must then book nothing.
   Future<({String topicId, String subjectId})?> _resolveTopicIds(
     ScheduleProposal proposal,
   ) async {
     final proposalTopicId = proposal.topicId?.trim() ?? '';
     final proposalSubjectId = proposal.subjectId?.trim() ?? '';
 
-    if (proposalTopicId.isNotEmpty && proposalSubjectId.isNotEmpty) {
-      return (topicId: proposalTopicId, subjectId: proposalSubjectId);
-    }
-
-    final title = proposal.topicTitle.normalized;
-    // 'general' is the no-topic sentinel from proposal extraction: with no
-    // explicit topicId there is no candidate to resolve, so fail closed
-    // instead of booking an orphan session with empty ids.
-    if (proposalTopicId.isEmpty && (title.isEmpty || title == 'general')) {
+    if (proposalTopicId.isEmpty) {
       _logger.w(
-        'confirmSchedule: no topic selected (topicTitle="${proposal.topicTitle}")',
+        'confirmSchedule: no resolved topicId '
+        '(topicTitle="${proposal.topicTitle}"); refusing to book',
       );
       return null;
+    }
+    if (proposalSubjectId.isNotEmpty) {
+      return (topicId: proposalTopicId, subjectId: proposalSubjectId);
     }
 
     await _database.topicRepository.init();
@@ -131,43 +130,18 @@ class MentorScheduleHandler {
       );
       return null;
     }
-    final allTopics = allTopicsResult.data ?? [];
-
-    if (proposalTopicId.isNotEmpty) {
-      final byId =
-          allTopics.where((t) => t.id == proposalTopicId).firstOrNull;
-      if (byId == null) {
-        _logger.w('confirmSchedule: unknown topicId "$proposalTopicId"');
-        return null;
-      }
-      final subjectId =
-          proposalSubjectId.isNotEmpty ? proposalSubjectId : byId.subjectId;
-      if (subjectId.isEmpty) {
-        _logger.w(
-          'confirmSchedule: topic "$proposalTopicId" has no subjectId',
-        );
-        return null;
-      }
-      return (topicId: proposalTopicId, subjectId: subjectId);
-    }
-
-    final exactMatches =
-        allTopics.where((t) => t.title.normalized == title).toList();
-    if (exactMatches.length != 1) {
-      _logger.w(
-        'confirmSchedule: topicTitle "${proposal.topicTitle}" matched '
-        '${exactMatches.length} topics exactly (expected exactly 1); refusing to guess',
-      );
+    final byId = (allTopicsResult.data ?? [])
+        .where((t) => t.id == proposalTopicId)
+        .firstOrNull;
+    if (byId == null) {
+      _logger.w('confirmSchedule: unknown topicId "$proposalTopicId"');
       return null;
     }
-    final match = exactMatches.first;
-    if (match.id.isEmpty || match.subjectId.isEmpty) {
-      _logger.w(
-        'confirmSchedule: matched topic "${match.title}" has empty id/subjectId',
-      );
+    if (byId.subjectId.isEmpty) {
+      _logger.w('confirmSchedule: topic "$proposalTopicId" has no subjectId');
       return null;
     }
-    return (topicId: match.id, subjectId: match.subjectId);
+    return (topicId: proposalTopicId, subjectId: byId.subjectId);
   }
 
   Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
@@ -219,16 +193,56 @@ class MentorScheduleHandler {
       scheduledTime: proposal.proposedTime,
       durationMinutes: proposal.durationMinutes,
     );
-    final success = successResult.data ?? false;
 
-    final msg = success
-        ? l10n.mentorScheduleSuccess(
-            proposal.topicTitle,
-            localizedDateTime(proposal.proposedTime, _localeName),
-          )
-        : l10n.mentorScheduleFail;
+    final String msg;
+    final bool success;
+    if (successResult.isSuccess && successResult.data == true) {
+      success = true;
+      msg = l10n.mentorScheduleSuccess(
+        proposal.topicTitle,
+        localizedDateTime(proposal.proposedTime, _localeName),
+      );
+    } else {
+      success = false;
+      msg = await _scheduleFailureMessage(l10n, proposal, successResult);
+      _logger.w(
+        'scheduleLesson failed for "${proposal.topicTitle}": '
+        '${successResult.error ?? 'no reason returned'}',
+      );
+    }
     await _memory.addAssistantMessage(msg);
     return success ? Result.success(msg) : Result.failure(msg);
+  }
+
+  /// Turns a failed booking into an actionable, localized message instead of
+  /// collapsing every reason to the generic failure (#2840): the daily-cap
+  /// refusal names the cap and the minutes already planned (read from the
+  /// planner, never parsed out of the error text), and any other failure with
+  /// a reason includes that reason. The generic string stays as the fallback.
+  Future<String> _scheduleFailureMessage(
+    AppLocalizations l10n,
+    ScheduleProposal proposal,
+    Result<bool> successResult,
+  ) async {
+    if (successResult.isFailure) {
+      final capStatus =
+          await _plannerService.dailyCapStatus(proposal.proposedTime);
+      if (capStatus.isSuccess) {
+        final cap = capStatus.data!.capMinutes;
+        final planned = capStatus.data!.plannedMinutes;
+        if (cap > 0 && planned + proposal.durationMinutes > cap) {
+          return l10n.mentorScheduleCapExceeded(cap, planned);
+        }
+      } else {
+        _logger.w(
+          'Failed to read daily cap status while explaining a booking failure',
+          capStatus.error,
+        );
+      }
+      final reason = successResult.error?.trim() ?? '';
+      if (reason.isNotEmpty) return l10n.mentorScheduleFailWithReason(reason);
+    }
+    return l10n.mentorScheduleFail;
   }
 
   DateTime _findNextFreeSlot(List<Session> existingLessons, int durationMinutes) {

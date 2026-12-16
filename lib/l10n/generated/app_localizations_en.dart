@@ -4191,6 +4191,19 @@ class AppLocalizationsEn extends AppLocalizations {
       'I was unable to schedule the lesson. Please try again or check your planner.';
 
   @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'I couldn\'t schedule the lesson: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'I couldn\'t book the lesson: it would exceed your $cap-minute daily study cap ($planned minutes are already planned for that day). Try a shorter lesson or another day.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Topic for this lesson';
+
+  @override
   String mentorScheduleTopicNotFound(String topic) {
     return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
   }

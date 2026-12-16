@@ -4236,6 +4236,19 @@ class AppLocalizationsEs extends AppLocalizations {
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
 
   @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'No pude programar la lección: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'No pude reservar la lección: superaría su límite diario de estudio de $cap minutos ($planned minutos ya están planificados para ese día). Pruebe con una lección más corta u otro día.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Tema de esta lección';
+
+  @override
   String mentorScheduleTopicNotFound(String topic) {
     return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
   }

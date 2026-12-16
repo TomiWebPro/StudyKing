@@ -50,6 +50,9 @@ class _FakePlannerService extends PlannerService {
   bool _hasConflict = false;
   bool _conflictShouldFail = false;
   bool _scheduleResult = true;
+  Result<bool>? _scheduleFailure;
+  ({int capMinutes, int plannedMinutes}) _capStatus =
+      (capMinutes: 0, plannedMinutes: 0);
   int scheduleCallCount = 0;
   String? lastScheduledTopicTitle;
   String? lastScheduledTopicId;
@@ -63,6 +66,9 @@ class _FakePlannerService extends PlannerService {
   void setHasConflict(bool v) => _hasConflict = v;
   void setConflictShouldFail(bool v) => _conflictShouldFail = v;
   void setScheduleResult(bool v) => _scheduleResult = v;
+  void setScheduleFailure(String error) => _scheduleFailure = Result.failure(error);
+  void setDailyCapStatus({required int capMinutes, required int plannedMinutes}) =>
+      _capStatus = (capMinutes: capMinutes, plannedMinutes: plannedMinutes);
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async => Result.success(_scheduledLessons);
@@ -70,6 +76,11 @@ class _FakePlannerService extends PlannerService {
   @override
   Future<Result<Session?>> getSession(String sessionId) async =>
       Result.success(_sessionsById[sessionId]);
+
+  @override
+  Future<Result<({int capMinutes, int plannedMinutes})>> dailyCapStatus(
+    DateTime day,
+  ) async => Result.success(_capStatus);
 
   @override
   Future<Result<bool>> hasSchedulingConflict({
@@ -94,6 +105,8 @@ class _FakePlannerService extends PlannerService {
     lastScheduledTopicId = topicId;
     lastScheduledSubjectId = subjectId;
     lastScheduledDurationMinutes = durationMinutes;
+    final failure = _scheduleFailure;
+    if (failure != null) return failure;
     return Result.success(_scheduleResult);
   }
 }
@@ -319,6 +332,65 @@ void main() {
         planner.setScheduleResult(true);
         final result = await handler.confirmSchedule(proposal);
         expect(result, isA<Result<String>>());
+      });
+
+      test('cap refusal names the cap and the planned minutes (#2840)',
+          () async {
+        final planner = _FakePlannerService()
+          ..setScheduleFailure(
+              'Booking 120 minutes would exceed the daily study cap of 180 '
+              'minutes (90 minutes already planned that day)')
+          ..setDailyCapStatus(capMinutes: 180, plannedMinutes: 90);
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'Algebra',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+          durationMinutes: 120,
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('180'));
+        expect(result.error, contains('90'));
+        expect(result.error, contains('cap'));
+      });
+
+      test('non-cap planner failure surfaces its reason (#2840)', () async {
+        final planner = _FakePlannerService()
+          ..setScheduleFailure('Failed to save the lesson to storage');
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'Algebra',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to save the lesson to storage'));
+      });
+
+      test('failure without a reason falls back to the generic message',
+          () async {
+        final planner = _FakePlannerService()
+          ..setScheduleFailure('');
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'Algebra',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('unable to schedule'));
       });
     });
 
@@ -658,20 +730,21 @@ void main() {
         );
       }
 
-      test('exact normalized title match resolves topicId and subjectId', () async {
+      test('title-only proposal never books: the topic must be resolved '
+          'before the dialog (#2836)', () async {
         final planner = readyPlanner();
         final handler = _handlerWithTopics(planner, [
           topic('math-topic', 'Algebra Basics', 'math'),
         ]);
 
-        // Case/whitespace differences still count as the exact same title.
+        // Even an exact title is not re-resolved at confirm time: the dialog
+        // already showed the student a resolved topic, so a proposal without
+        // a topicId is refused (fail closed) instead of booked by title.
         final result =
             await handler.confirmSchedule(proposalFor('  algebra basics '));
 
-        expect(result.isSuccess, isTrue);
-        expect(planner.scheduleCallCount, equals(1));
-        expect(planner.lastScheduledTopicId, equals('math-topic'));
-        expect(planner.lastScheduledSubjectId, equals('math'));
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
       });
 
       test('substring title never books (no fuzzy first-hit match)', () async {

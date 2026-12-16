@@ -200,6 +200,26 @@ class PlannerService {
     return Result.success(total);
   }
 
+  /// The student's configured daily study cap (0 = disabled) and the minutes
+  /// already planned for [day]'s calendar date.
+  ///
+  /// Exposed so a caller presenting a booking refusal can attribute it to the
+  /// cap with the real numbers instead of parsing the failure message text
+  /// (#2840). A failed session read stays a failure, never 0 minutes.
+  Future<Result<({int capMinutes, int plannedMinutes})>> dailyCapStatus(
+    DateTime day,
+  ) async {
+    final capMinutes = _resolveDailyCapMinutes();
+    final plannedResult = await _plannedMinutesOn(day);
+    if (plannedResult.isFailure) {
+      return Result.failure(plannedResult.error);
+    }
+    return Result.success((
+      capMinutes: capMinutes,
+      plannedMinutes: plannedResult.data ?? 0,
+    ));
+  }
+
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
     try {
       await planRepo.init();

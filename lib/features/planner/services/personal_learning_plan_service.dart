@@ -24,6 +24,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
+import 'package:studyking/features/planner/services/redistribution_window.dart';
 
 class PlanGenerationConfig {
   final int planDurationDays;
@@ -869,69 +870,32 @@ class PersonalLearningPlanService {
       final todayStart = (now ?? DateTime.now()).dateOnly;
 
       final metadata = plan.metadata ?? {};
-      final lastRedistribution = metadata['lastRedistributionDate'] as String?;
-      if (lastRedistribution != null) {
-        final lastDate = DateTime.tryParse(lastRedistribution);
-        if (lastDate != null && lastDate.isAfter(todayStart.subtract(const Duration(days: 1)))) {
-          return Result.success(null);
-        }
+      // Calendar-day comparison (DST-safe): skip when a redistribution
+      // already ran today or yesterday. See RedistributionWindow.ranRecently
+      // (#2855).
+      if (RedistributionWindow.ranRecently(plan, todayStart)) {
+        return Result.success(null);
       }
 
       // Days that can still receive redistributed minutes: future,
       // non-rest days. When there are none (the plan has ended, or every
       // remaining day is a rest day) there is nothing to redistribute
-      // onto, so no-op gracefully. This also keeps the clamp calls below
-      // safe: a lower bound of 1 never exceeds an upper bound that is
-      // at least 1.
-      final remainingDays = plan.dailyPlans.where((d) =>
-        d.date.dateOnly.isAfter(todayStart) && !d.isRestDay
-      ).length;
-      if (remainingDays == 0) {
-        return Result.success(null);
-      }
-
-      // The window is always capped to the remaining non-rest days:
-      // 'all' means every remaining day (not every day in the plan,
-      // past days included), and an explicit 'days:N' never reaches
-      // past the days that are left. A longer absence may widen the
-      // window beyond the requested days, but never narrow it below
-      // the requested count -- being away a single day must not aim
-      // the whole missed load at one day -- and never past the
-      // remaining days.
-      int requestedDays;
-      if (strategy == 'all') {
-        requestedDays = remainingDays;
-      } else if (strategy.startsWith('days:')) {
-        final parsed = int.tryParse(strategy.split(':').last);
-        requestedDays = (parsed ?? 3).clamp(1, remainingDays);
-      } else {
-        requestedDays = 3.clamp(1, remainingDays);
-      }
-
+      // onto, so no-op gracefully. The shared window is the SAME predicate
+      // the mentor context builder reports from -- one helper, one truth.
       final daysSinceLastActivity =
           (_studentIdService ?? StudentIdService.shared).getDaysSinceLastActivity();
-      final absenceDays = daysSinceLastActivity.clamp(0, remainingDays);
-      final redistributeDays =
-          (requestedDays > absenceDays ? requestedDays : absenceDays)
-              .clamp(1, remainingDays);
-
-      // Receiving days: the first [redistributeDays] remaining
-      // non-rest days, in plan order. Each day can only absorb up to
-      // half of its own target (min 15), so the cap must be derived
-      // per day -- taking it from the first future day
-      // under-redistributes the workload.
-      final windowIndexes = <int>[
-        for (var i = 0; i < plan.dailyPlans.length; i++)
-          if (plan.dailyPlans[i].date.dateOnly.isAfter(todayStart) &&
-              !plan.dailyPlans[i].isRestDay)
-            i,
-      ].take(redistributeDays).toList();
-
-      final caps = windowIndexes
-          .map((i) =>
-              (plan.dailyPlans[i].targetMinutes * 0.5).ceil().clamp(15, 9999))
-          .toList();
-      final totalCapacity = caps.fold<int>(0, (sum, cap) => sum + cap);
+      final window = RedistributionWindow.compute(
+        plan,
+        today: todayStart,
+        strategy: strategy,
+        absenceDays: daysSinceLastActivity,
+      );
+      if (window.remainingDays == 0) {
+        return Result.success(null);
+      }
+      final windowIndexes = window.dayIndexes;
+      final caps = window.caps;
+      final totalCapacity = window.capacity;
       // Distribute exactly: floor per receiving day plus the
       // remainder to the first days, respecting each day's cap, and
       // stop when the budget is exhausted. Minutes a capped day
@@ -976,8 +940,17 @@ class PersonalLearningPlanService {
             plan.dailyPlans[i],
       ];
 
+      final baseTargets = <String, dynamic>{
+        for (final i in windowIndexes)
+          plan.dailyPlans[i].date.dateOnly.toIso8601String():
+              plan.dailyPlans[i].targetMinutes,
+      };
       final updatedMetadata = Map<String, dynamic>.from(metadata)
-        ..['lastRedistributionDate'] = todayStart.toIso8601String();
+        ..['lastRedistributionDate'] = todayStart.toIso8601String()
+        // Baseline for the mentor prompt: the actual catch-up minutes are
+        // derived as dailyPlans target deltas against these values, never
+        // from targetMinutesPerDay arithmetic (#2837).
+        ..['lastRedistributionBaseTargets'] = baseTargets;
       final updated = plan.copyWith(
         dailyPlans: updatedPlans,
         summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
