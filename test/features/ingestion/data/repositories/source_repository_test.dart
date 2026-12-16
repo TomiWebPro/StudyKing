@@ -550,6 +550,58 @@ void main() {
         expect(excerpt, contains('…'));
       });
 
+      test('windows the excerpt around the match instead of the chunk start',
+          () async {
+        // The match sits past offset 500: the old leading-window excerpt
+        // could never contain it.
+        final leading = 'BEGIN-MARKER ${'filler sentence. ' * 35}';
+        expect(leading.length, greaterThan(500));
+        final text = '${leading}The aldol condensation forms a carbon-carbon '
+            'bond.${' trailing sentence.' * 30}';
+        await repo.create(Source(
+          id: 'deep-match',
+          title: 'Deep Match',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol condensation', 'stu1');
+        expect(result.isSuccess, isTrue);
+        final excerpt = result.data!.single.excerpt;
+        expect(excerpt, contains('aldol condensation'));
+        // Context before the match is kept, but not the chunk's start.
+        expect(excerpt, startsWith('…'));
+        expect(excerpt, isNot(contains('BEGIN-MARKER')));
+        expect(excerpt.length, lessThanOrEqualTo(302));
+      });
+
+      test('cuts the excerpt on grapheme boundaries', () async {
+        // 120 teacher emoji (each a ZWJ sequence of several code units) put
+        // the match past the window; a raw code-unit cut would slice one.
+        final text = '${'👩🏽‍🏫' * 120} aldol condensation explained.';
+        await repo.create(Source(
+          id: 'emoji-1',
+          title: 'Emoji Text',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        final excerpt = result.data!.single.excerpt;
+        expect(excerpt, contains('aldol condensation'));
+        final window = excerpt.replaceAll('…', '');
+        expect(text.contains(window), isTrue);
+        // No lone surrogate left at either window edge.
+        expect(window.codeUnits.first, isNot(inInclusiveRange(0xDC00, 0xDFFF)));
+        expect(window.codeUnits.last, isNot(inInclusiveRange(0xD800, 0xDBFF)));
+      });
+
       test('respects the limit parameter', () async {
         final buffer = StringBuffer();
         for (var i = 0; i < 5; i++) {

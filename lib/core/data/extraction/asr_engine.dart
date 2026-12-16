@@ -1,8 +1,10 @@
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -19,15 +21,21 @@ class WhisperApiAsrEngine implements AsrEngine {
   final String? _apiKey;
   final Uri _apiUrl;
   final http.Client _httpClient;
+
+  /// Bound on each HTTP phase (send + response stream) of a transcription
+  /// request, so a stalled Whisper endpoint fails instead of hanging (#1851).
+  final Duration _requestTimeout;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
 
   WhisperApiAsrEngine({
     String? apiKey,
     String? baseUrl,
     http.Client? httpClient,
+    Duration? requestTimeout,
   })  : _apiKey = apiKey,
         _apiUrl = _resolveApiUrl(baseUrl),
-        _httpClient = httpClient ?? http.Client();
+        _httpClient = httpClient ?? http.Client(),
+        _requestTimeout = requestTimeout ?? Timeouts.asrRequest;
 
   /// Resolves the transcription endpoint. An explicit [baseUrl] (or the
   /// `OPENAI_BASE_URL` override via [ApiConfig.openAIDefaultUrl]) is
@@ -86,8 +94,10 @@ class WhisperApiAsrEngine implements AsrEngine {
         request.fields['language'] = language;
       }
 
-      final streamedResponse = await _httpClient.send(request);
-      final response = await http.Response.fromStream(streamedResponse);
+      final streamedResponse =
+          await _httpClient.send(request).timeout(_requestTimeout);
+      final response = await http.Response.fromStream(streamedResponse)
+          .timeout(_requestTimeout);
 
       if (response.statusCode != 200) {
         _logger.w('Whisper API returned status ${response.statusCode}: ${response.body}');
@@ -99,6 +109,17 @@ class WhisperApiAsrEngine implements AsrEngine {
       }
 
       return _parseWhisperResponse(response.body);
+    } on TimeoutException catch (e) {
+      _logger.w(
+        'Whisper API request timed out after ${_requestTimeout.inSeconds}s',
+        e,
+      );
+      return TranscriptionResult(
+        text: '',
+        extractionMethod: 'whisper_timeout',
+        errorMessage: 'Whisper transcription timed out after '
+            '${_requestTimeout.inSeconds}s without a response',
+      );
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(
