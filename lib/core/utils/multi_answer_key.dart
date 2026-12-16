@@ -54,10 +54,7 @@ bool multiAnswerKeysEqual(String? a, String? b) {
 /// Matching is normalized, so a stored label still binds after the option
 /// text's case/outer whitespace changed. Labels that match no current option
 /// are dropped: widget selection state must bind to options that render.
-List<String> resolveMultiAnswerSelection(
-  String? raw,
-  Iterable<String> options,
-) {
+Set<String> resolveMultiAnswerSelection(String? raw, Iterable<String> options) {
   final stored = multiAnswerKeySet(raw);
-  return options.where((option) => stored.contains(option.normalized)).toList();
+  return options.where((option) => stored.contains(option.normalized)).toSet();
 }

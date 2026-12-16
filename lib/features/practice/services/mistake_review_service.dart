@@ -131,8 +131,7 @@ class MistakeReviewService {
         // keep the outcome deterministic when timestamps are equal.
         final attempts = entry.value.indexed.toList()
           ..sort((a, b) {
-            final byTimestamp =
-                b.$2.timestamp.compareTo(a.$2.timestamp);
+            final byTimestamp = b.$2.timestamp.compareTo(a.$2.timestamp);
             return byTimestamp != 0 ? byTimestamp : b.$1.compareTo(a.$1);
           });
         final sortedAttempts = attempts.map((e) => e.$2).toList();
@@ -143,8 +142,7 @@ class MistakeReviewService {
         // attempt appears before the first incorrect one only when it is
         // newer than that mistake; an older correct answer (e.g.
         // wrong -> correct -> wrong) must not hide the newer mistake.
-        final newestIncorrectIndex =
-            sortedAttempts.indexWhere((a) => !a.isCorrect);
+        final newestIncorrectIndex = sortedAttempts.indexWhere((a) => !a.isCorrect);
         final hasCorrectSinceLastMistake = newestIncorrectIndex > 0;
 
         if (!lastAttempt.isCorrect && !hasCorrectSinceLastMistake) {

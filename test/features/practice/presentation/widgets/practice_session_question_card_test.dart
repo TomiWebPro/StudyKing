@@ -208,6 +208,79 @@ void main() {
       expect(captured, 'Alpha,Beta');
     });
 
+    testWidgets('restores a legacy ||-joined draft and heals option case',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta', 'Gamma'],
+            correctAnswer: 'Alpha,Beta',
+          ),
+          // Stored by an older widget: legacy separator + case drift.
+          currentAnswer: 'alpha||BETA',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tester.tap(find.text('Gamma'));
+      expect(captured, 'Alpha,Beta,Gamma');
+    });
+
+    testWidgets('unchecking one multi-choice option emits the remaining selection',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta'],
+            correctAnswer: 'Alpha,Beta',
+          ),
+          currentAnswer: 'Alpha,Beta',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Beta'));
+      expect(captured, 'Alpha');
+    });
+
+    testWidgets('unchecking the last multi-choice option emits null',
+        (tester) async {
+      String? captured = 'unset';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta'],
+            correctAnswer: 'Alpha',
+          ),
+          currentAnswer: 'Alpha',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Alpha'));
+      expect(captured, isNull);
+    });
+
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(

@@ -68,8 +68,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
     // One canonical multi-answer encoding (','; accepts legacy '||'),
     // resolved onto the current options so stored labels still bind after
     // option case/whitespace drift.
-    final selected =
-        resolveMultiAnswerSelection(currentAnswer, options).toSet();
+    final selected = resolveMultiAnswerSelection(currentAnswer, options);
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -92,11 +91,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                       } else {
                         updated.remove(option);
                       }
-                      onAnswerSelected(
-                        updated.isEmpty
-                            ? null
-                            : serializeMultiAnswerKey(updated),
-                      );
+                      final encoded = serializeMultiAnswerKey(updated);
+                      onAnswerSelected(encoded.isEmpty ? null : encoded);
                     },
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,

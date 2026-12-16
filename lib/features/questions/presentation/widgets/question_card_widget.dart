@@ -282,8 +282,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                         } else {
                           _multiSelected.remove(option);
                         }
-                        _localAnswer =
-                            serializeMultiAnswerKey(_multiSelected);
+                        _localAnswer = serializeMultiAnswerKey(_multiSelected);
                       });
                       widget.onAnswerChanged?.call(_localAnswer);
                     },

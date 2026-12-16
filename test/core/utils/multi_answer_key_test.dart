@@ -67,18 +67,18 @@ void main() {
     const options = ['Alpha', 'Beta', 'Gamma'];
 
     test('returns the exact option text for stored labels', () {
-      expect(resolveMultiAnswerSelection('alpha||Gamma', options), [
-        'Alpha',
-        'Gamma',
-      ]);
+      expect(
+        resolveMultiAnswerSelection('alpha||Gamma', options).toList(),
+        ['Alpha', 'Gamma'],
+      );
     });
 
     test('heals case and whitespace drift against the option list', () {
-      expect(resolveMultiAnswerSelection(' BETA ', options), ['Beta']);
+      expect(resolveMultiAnswerSelection(' BETA ', options).toList(), ['Beta']);
     });
 
     test('drops labels that match no current option', () {
-      expect(resolveMultiAnswerSelection('Alpha,Removed', options), ['Alpha']);
+      expect(resolveMultiAnswerSelection('Alpha,Removed', options).toList(), ['Alpha']);
     });
 
     test('returns nothing for null or empty keys', () {
