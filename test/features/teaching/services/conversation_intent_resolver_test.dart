@@ -1,0 +1,226 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
+import 'package:studyking/features/teaching/services/conversation_phase.dart';
+
+/// Hand-written fake [LlmService] returning scripted structured responses —
+/// the test-side stand-in for the model's tool call (#2792). No mockito.
+class ScriptedLlmService extends LlmService {
+  final List<Result<String>> _responses;
+  int callCount = 0;
+  String? capturedMessage;
+  String? capturedSystemPrompt;
+  String? capturedFeature;
+
+  ScriptedLlmService(
+    this._responses, {
+    super.config = const LlmConfiguration(
+      provider: LlmProvider.openRouter,
+      apiKey: 'test-key',
+    ),
+  });
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    capturedMessage = message;
+    capturedSystemPrompt = systemPrompt;
+    capturedFeature = feature;
+    if (callCount >= _responses.length) {
+      return Result.failure('No scripted response left');
+    }
+    return _responses[callCount++];
+  }
+}
+
+void main() {
+  LlmConversationIntentResolver resolverFor(ScriptedLlmService llm) =>
+      LlmConversationIntentResolver(llmService: llm, modelId: 'test-model');
+
+  Future<Result<ConversationIntentDecision>> classifyStudent(
+    ScriptedLlmService llm,
+    String message,
+  ) =>
+      resolverFor(llm).classifyStudentMessage(
+        message: message,
+        phase: ConversationPhase.teaching,
+      );
+
+  group('LlmConversationIntentResolver.classifyStudentMessage', () {
+    test('explicit intent yields the structured decision', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["confusion"]}'),
+      ]);
+      final result = await classifyStudent(llm, "I don't understand this at all");
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.has(ConversationIntent.confusion), isTrue);
+      expect(result.data!.isNoMatch, isFalse);
+      expect(llm.capturedFeature, equals('conversation_intent'));
+      expect(llm.capturedMessage, contains("I don't understand this at all"));
+      expect(llm.capturedSystemPrompt, contains('resolve_conversation_intent'));
+    });
+
+    test('negation: "I\'m not confused" carries no confusion intent', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      final result = await classifyStudent(llm, "I'm not confused");
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.has(ConversationIntent.confusion), isFalse);
+      expect(result.data!.isNoMatch, isTrue);
+    });
+
+    test('mention-only: talking about quizzes requests no exercise', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      final result = await classifyStudent(
+        llm,
+        'I have a question about quiz formats',
+      );
+      expect(result.data!.has(ConversationIntent.exerciseRequest), isFalse);
+      expect(result.data!.isNoMatch, isTrue);
+    });
+
+    test('ambiguous outcome is explicit and never an intent', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[],"ambiguous":true}'),
+      ]);
+      final result = await classifyStudent(llm, 'hmm, maybe?');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.ambiguous, isTrue);
+      expect(result.data!.intents, isEmpty);
+      expect(result.data!.isNoMatch, isFalse);
+    });
+
+    test('multiple intents are kept; unknown names are dropped', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["pace_slower","bogus_intent"]}'),
+      ]);
+      final result = await classifyStudent(llm, 'slow down a bit');
+      expect(result.data!.has(ConversationIntent.paceSlower), isTrue);
+      expect(result.data!.intents, hasLength(1));
+    });
+
+    test('an intent for the other speaker is rejected', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["poses_exercise"]}'),
+      ]);
+      final result = await classifyStudent(llm, 'is this an exercise?');
+      expect(result.data!.intents, isEmpty);
+    });
+
+    test('fenced JSON is still parsed', () async {
+      final llm = ScriptedLlmService([
+        Result.success('```json\n{"intents":["continue"]}\n```'),
+      ]);
+      final result = await classifyStudent(llm, 'got it, next');
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.has(ConversationIntent.continueConversation),
+        isTrue,
+      );
+    });
+
+    test('invalid JSON is a failure, not a guessed decision', () async {
+      final llm = ScriptedLlmService([
+        Result.success('not json at all'),
+      ]);
+      final result = await classifyStudent(llm, 'hello');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('non-object JSON is a failure', () async {
+      final llm = ScriptedLlmService([
+        Result.success('["confusion"]'),
+      ]);
+      final result = await classifyStudent(llm, 'hello');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('LLM failure propagates', () async {
+      final llm = ScriptedLlmService([
+        Result.failure('provider down'),
+      ]);
+      final result = await classifyStudent(llm, 'hello');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('no API key fails fast without calling the LLM', () async {
+      final llm = ScriptedLlmService(
+        [Result.success('{"intents":["confusion"]}')],
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        ),
+      );
+      final result = await classifyStudent(llm, "I'm confused");
+      expect(result.isFailure, isTrue);
+      expect(llm.callCount, equals(0));
+    });
+
+    test('phase and pending exercise question are given to the model',
+        () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      await resolverFor(llm).classifyStudentMessage(
+        message: 'the answer is 4',
+        phase: ConversationPhase.feedback,
+        pendingExerciseQuestion: 'Solve: what is 2 + 2?',
+        localeName: 'es',
+      );
+      expect(llm.capturedMessage, contains('feedback'));
+      expect(llm.capturedMessage, contains('Solve: what is 2 + 2?'));
+      expect(llm.capturedMessage, contains('es'));
+    });
+  });
+
+  group('LlmConversationIntentResolver.classifyTutorReply', () {
+    test('a posed exercise is detected', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["poses_exercise"]}'),
+      ]);
+      final result = await resolverFor(llm).classifyTutorReply(
+        reply: 'Try this: solve 2x + 3 = 7',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.has(ConversationIntent.posesExercise),
+        isTrue,
+      );
+      expect(llm.capturedFeature, equals('conversation_intent'));
+    });
+
+    test('a rhetorical practice mention is not a posed exercise', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      final result = await resolverFor(llm).classifyTutorReply(
+        reply: 'Practice makes perfect, does that make sense?',
+      );
+      expect(result.data!.has(ConversationIntent.posesExercise), isFalse);
+      expect(result.data!.isNoMatch, isTrue);
+    });
+
+    test('a student-only intent in the reply is rejected', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["confusion"]}'),
+      ]);
+      final result = await resolverFor(llm).classifyTutorReply(
+        reply: 'Fractions are parts of a whole.',
+      );
+      expect(result.data!.intents, isEmpty);
+    });
+  });
+}
