@@ -22,6 +22,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 
@@ -38,7 +39,7 @@ class PlanGenerationConfig {
     this.planDurationDays = defaultPlanDurationDays,
     this.targetQuestionsPerDay = defaultQuestionsPerDay,
     this.targetMinutesPerDay = defaultMinutesPerDay,
-    this.masteryThreshold = defaultMasteryThreshold,
+    this.masteryThreshold = MasteryThresholds.defaultThreshold,
     this.maxQuestionsPerTopic = defaultMaxQuestionsPerTopic,
     this.includeRestDays = false,
     this.restDayFrequency = defaultPlanDurationDays,
@@ -148,7 +149,10 @@ class PersonalLearningPlanService {
     final dependencyMap = {for (var d in dependencies) d.topicId: d};
 
     var completedTopicIds = topicMastery
-        .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+        .where((s) => MasteryThresholds.isMastered(
+              s.accuracy,
+              threshold: config.masteryThreshold,
+            ))
         .map((s) => s.topicId)
         .toSet();
 
@@ -183,7 +187,10 @@ class PersonalLearningPlanService {
               if (filteredMastery.isNotEmpty) {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
-                    .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+                    .where((s) => MasteryThresholds.isMastered(
+                          s.accuracy,
+                          threshold: config.masteryThreshold,
+                        ))
                     .map((s) => s.topicId)
                     .toSet();
               }
@@ -455,11 +462,12 @@ class PersonalLearningPlanService {
 
     final linkedPlans = await _linkQuestionsToDailyPlans(dailyPlans);
 
-    final summary = PlanSummary(
-      totalQuestions: config.targetQuestionsPerDay * totalDays,
-      totalMinutes: (config.targetMinutesPerDay * totalDays).round(),
+    // Fold the day targets rather than multiplying the daily config by the
+    // plan length: rest days carry zero targets, so a multiplication counts
+    // them as full workload and breaks the summary == dailyPlans invariant.
+    final summary = PlanSummary.fromDailyPlans(
+      linkedPlans,
       newTopics: topicNames.length,
-      reviewTopics: 0,
       estimatedCoverage: useRealTopics ? 0.5 : (useSeedTopics ? 0.5 : 0.3),
       focusAreas: topicNames.take(3).toList(),
     );
@@ -725,17 +733,16 @@ class PersonalLearningPlanService {
       final todayStart = today.dateOnly;
       final lastRedistributionRaw =
           plan.metadata?['lastRedistributionDate']?.toString();
-      final lastRedistributionDate = lastRedistributionRaw == null
-          ? null
-          : DateTime.tryParse(lastRedistributionRaw)?.dateOnly;
+      final redistributionWindow = _RedistributionWindow(
+        now: todayStart,
+        lastRedistributionDate: lastRedistributionRaw == null
+            ? null
+            : DateTime.tryParse(lastRedistributionRaw),
+      );
       final finalizedByDate = <DateTime, List<PlanAdherenceModel>>{};
       for (final record in existingResult.data ?? const <PlanAdherenceModel>[]) {
         final recordDate = record.date.dateOnly;
-        if (!recordDate.isBefore(todayStart)) continue;
-        if (lastRedistributionDate != null &&
-            recordDate.isBefore(lastRedistributionDate)) {
-          continue;
-        }
+        if (!redistributionWindow.includes(recordDate)) continue;
         finalizedByDate.putIfAbsent(recordDate, () => []).add(record);
       }
       var finalizedMissedMinutes = 0;
@@ -866,11 +873,14 @@ class PersonalLearningPlanService {
 
       final metadata = plan.metadata ?? {};
       final lastRedistribution = metadata['lastRedistributionDate'] as String?;
-      if (lastRedistribution != null) {
-        final lastDate = DateTime.tryParse(lastRedistribution);
-        if (lastDate != null && lastDate.isAfter(todayStart.subtract(const Duration(days: 1)))) {
-          return Result.success(null);
-        }
+      final redistributionWindow = _RedistributionWindow(
+        now: todayStart,
+        lastRedistributionDate: lastRedistribution == null
+            ? null
+            : DateTime.tryParse(lastRedistribution),
+      );
+      if (redistributionWindow.blocksRun) {
+        return Result.success(null);
       }
 
       // Days that can still receive redistributed minutes: future,
@@ -1306,11 +1316,8 @@ class PersonalLearningPlanService {
     PlanSummary current,
     List<DailyPlan> dailyPlans,
   ) {
-    return PlanSummary(
-      totalQuestions:
-          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
-      totalMinutes:
-          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+    return PlanSummary.fromDailyPlans(
+      dailyPlans,
       newTopics: current.newTopics,
       reviewTopics: current.reviewTopics,
       estimatedCoverage: current.estimatedCoverage,
@@ -1325,9 +1332,6 @@ class PersonalLearningPlanService {
     int totalSyllabusTopics = 0,
     String courseName = '',
   }) {
-    final totalQuestions = dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions);
-    final totalMinutes = dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes);
-
     final uniqueTopics = <String>{};
     for (final plan in dailyPlans) {
       for (final topic in plan.priorityTopics) {
@@ -1356,9 +1360,8 @@ class PersonalLearningPlanService {
         .map((r) => r.topicId)
         .toList();
 
-    return PlanSummary(
-      totalQuestions: totalQuestions,
-      totalMinutes: totalMinutes,
+    return PlanSummary.fromDailyPlans(
+      dailyPlans,
       newTopics: newTopics,
       reviewTopics: reviewTopics,
       estimatedCoverage: _calculateCoverage(uniqueTopics.length, totalSyllabusTopics),
@@ -1416,7 +1419,12 @@ class PersonalLearningPlanService {
     }
 
     final readyTopics = statesResult.data!
-        .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index && s.currentStreak >= 3)
+        .where((s) =>
+            MasteryThresholds.isMastered(
+              s.accuracy,
+              threshold: config.masteryThreshold,
+            ) &&
+            s.currentStreak >= 3)
         .map((s) => s.topicId)
         .toList();
 
@@ -1451,6 +1459,45 @@ class PersonalLearningPlanService {
       _logger.w('Failed to get consecutive low adherence days', e);
       return Result.failure(e.toString());
     }
+  }
+}
+
+/// Calendar-day window governing workload redistribution.
+///
+/// Redistribution runs at most once per calendar day ([blocksRun]) and only
+/// ever processes finalized days (strictly before today) that a previous run
+/// has not handled yet ([includes]). Every comparison is a calendar-day
+/// comparison via [calendarDayDiff], never elapsed-time arithmetic: across a
+/// DST transition a local day is 23h or 25h long, so subtracting
+/// `Duration(days: 1)` from midnight can land on 23:00 of the previous day and
+/// wrongly hide (or add) a whole day.
+class _RedistributionWindow {
+  /// Today's local calendar date.
+  final DateTime today;
+
+  /// Calendar date of the last redistribution run, if any.
+  final DateTime? lastRedistributionDate;
+
+  _RedistributionWindow({required DateTime now, DateTime? lastRedistributionDate})
+      : today = now.dateOnly,
+        lastRedistributionDate = lastRedistributionDate?.dateOnly;
+
+  /// A run already happened today (or the marker is ahead of the clock):
+  /// another run today must be a no-op.
+  bool get blocksRun {
+    final last = lastRedistributionDate;
+    return last != null && calendarDayDiff(last, today) >= 0;
+  }
+
+  /// Whether [day] is a finalized day this run must still process: strictly
+  /// before today and not before the last run's calendar day. The day a run
+  /// happened is only finalized the day after, so it becomes processable by
+  /// the next day's run rather than being skipped forever.
+  bool includes(DateTime day) {
+    final d = day.dateOnly;
+    if (calendarDayDiff(d, today) >= 0) return false;
+    final last = lastRedistributionDate;
+    return last == null || calendarDayDiff(d, last) >= 0;
   }
 }
 

@@ -9,6 +9,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -250,7 +251,7 @@ class ConversationManager {
 
   static final Logger _logger = const Logger('ConversationManager');
 
-  static const double _masteryThreshold = 0.7;
+  static const double _masteryThreshold = MasteryThresholds.defaultThreshold;
   static const double _struggleThreshold = 0.3;
   static const double _paceIncrement = 0.15;
 

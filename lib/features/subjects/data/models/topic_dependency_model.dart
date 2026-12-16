@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 
 @HiveType(typeId: 17)
 class TopicDependency extends HiveObject {
@@ -43,7 +44,7 @@ class TopicDependency extends HiveObject {
     this.dependencyWeights = const {},
     this.estimatedQuestions = 10,
     this.estimatedMinutes = 30,
-    this.masteryThreshold = 0.8,
+    this.masteryThreshold = MasteryThresholds.defaultThreshold,
     this.isRequired = true,
     this.parentTopicId,
     this.sortOrder = 0,
@@ -105,7 +106,9 @@ class TopicDependency extends HiveObject {
         : {},
     estimatedQuestions: json['estimatedQuestions'] ?? 10,
     estimatedMinutes: json['estimatedMinutes'] ?? 30,
-    masteryThreshold: (json['masteryThreshold'] ?? 0.8).toDouble(),
+    masteryThreshold: (json['masteryThreshold'] ??
+            MasteryThresholds.defaultThreshold)
+        .toDouble(),
     isRequired: json['isRequired'] ?? true,
     parentTopicId: json['parentTopicId'],
     sortOrder: json['sortOrder'] ?? 0,

@@ -3,7 +3,6 @@ const double adherenceTimeWeight = 0.4;
 const double adherenceMaxTimeScore = 1.5;
 const double adherenceDefaultScore = 0.5;
 
-const double defaultMasteryThreshold = 0.8;
 const double masteryLowAccuracy = 0.6;
 const double masteryHighAccuracy = 0.9;
 const int masteryStreakConsistency = 3;

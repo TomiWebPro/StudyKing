@@ -105,6 +105,10 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   /// Mastery states returned by [getAllMasteryStates]; when null the
   /// default two-topic fixture below is used.
   List<MasteryState>? injectedMasteryStates;
+
+  /// Dependencies returned by [getAllDependencies]; when null the
+  /// default two-topic fixture below is used.
+  List<TopicDependency>? injectedDependencies;
   int getMasteryStateCallCount = 0;
 
   @override
@@ -182,6 +186,8 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
   @override
   Future<Result<List<TopicDependency>>> getAllDependencies() async {
+    final injected = injectedDependencies;
+    if (injected != null) return Result.success(injected);
     return Result.success([
       TopicDependency(topicId: 'topic1', prerequisites: [], downstreamTopics: ['topic2']),
       TopicDependency(topicId: 'topic2', prerequisites: ['topic1'], downstreamTopics: []),
@@ -688,6 +694,91 @@ void main() {
         expect(hasRestDay, isTrue);
       });
 
+      test('summary folds the day targets when rest days are enabled', () async {
+        // Regression (#2852): the empty-mastery plan multiplied the daily
+        // config by the plan length, counting zero-target rest days as full
+        // workload and breaking the documented summary == dailyPlans fold.
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final summaryService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 7,
+            includeRestDays: true,
+            restDayFrequency: 3,
+          ),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await summaryService.generatePlan(
+          'student1',
+          courseName: 'Chemistry',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+        expect(plan.dailyPlans.where((d) => d.isRestDay), isNotEmpty);
+        expect(
+          plan.summary.totalQuestions,
+          plan.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+        );
+        expect(
+          plan.summary.totalMinutes,
+          plan.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+        );
+        // Rest days carry zero targets, so the folded summary is strictly
+        // smaller than the config multiplication it used to report.
+        expect(plan.summary.totalQuestions, lessThan(15 * 7));
+        expect(plan.summary.totalMinutes, lessThan(30 * 7));
+      });
+
+      test('masteryThreshold decides which topics count as completed', () async {
+        // A topic at 0.75 accuracy counts as completed at a 0.7 threshold
+        // and not at 0.8, so its dependent topic is only scheduled in the
+        // first case (#2853: the configured threshold used to be dead and
+        // an enum-index comparison decided instead).
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+              .copyWith(accuracy: 0.75, masteryLevel: MasteryLevel.developing),
+          MasteryState.initial(studentId: 'student1', topicId: 'topic2')
+              .copyWith(accuracy: 0.4, masteryLevel: MasteryLevel.developing),
+        ];
+        mockRepo.injectedDependencies = [
+          TopicDependency(topicId: 'topic1', downstreamTopics: ['topic2']),
+          // Readiness is not the gate under test here.
+          TopicDependency(
+            topicId: 'topic2',
+            prerequisites: ['topic1'],
+            masteryThreshold: 0.0,
+          ),
+        ];
+
+        Future<Set<String>> scheduledTopicIds(double threshold) async {
+          final gatedService = PersonalLearningPlanService(
+            masteryService: FakeMasteryGraphService(mockRepo),
+            repository: mockRepo,
+            topicRepository: mockTopicRepo,
+            config: PlanGenerationConfig(
+              planDurationDays: 1,
+              targetQuestionsPerDay: 30,
+              targetMinutesPerDay: 90,
+              masteryThreshold: threshold,
+            ),
+            l10n: AppLocalizationsEn(),
+          );
+          final result = await gatedService.generatePlan('student1');
+          expect(result.isSuccess, isTrue);
+          return result.data!.dailyPlans
+              .expand((d) => d.priorityTopics)
+              .map((t) => t.topicId)
+              .toSet();
+        }
+
+        expect(await scheduledTopicIds(0.7), contains('topic2'));
+        expect(await scheduledTopicIds(0.8), isNot(contains('topic2')));
+      });
+
       test('returns failure when topicMastery isEmpty and no courseName or syllabusGoals', () async {
         final emptyRepo = _EmptyMasteryGraphRepository();
         final emptyService = PersonalLearningPlanService(
@@ -914,6 +1005,31 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data, isA<List<String>>());
+      });
+
+      test('honours the configured masteryThreshold', () async {
+        // A topic at 0.75 mastery with a 3-day streak is ready at a 0.7
+        // threshold and not at 0.8 (#2853).
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+              .copyWith(accuracy: 0.75, currentStreak: 3),
+        ];
+
+        Future<List<String>> readyAt(double threshold) async {
+          final gatedService = PersonalLearningPlanService(
+            masteryService: FakeMasteryGraphService(mockRepo),
+            repository: mockRepo,
+            topicRepository: mockTopicRepo,
+            config: PlanGenerationConfig(masteryThreshold: threshold),
+          );
+          final result =
+              await gatedService.getReadyToAdvanceTopicIds('student1');
+          expect(result.isSuccess, isTrue);
+          return result.data!;
+        }
+
+        expect(await readyAt(0.7), contains('topic1'));
+        expect(await readyAt(0.8), isEmpty);
       });
 
       test('returns failure on error', () async {
@@ -2540,12 +2656,40 @@ void main() {
           expect(result.isSuccess, isTrue);
         });
 
-        test('redistributeMissedWorkload skips when lastRedistributionDate is recent', () async {
+        test('redistributeMissedWorkload skips when it already ran today', () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 2)),
+            dailyPlans: [
+              DailyPlan(date: now.add(const Duration(days: 1)), dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(totalQuestions: 15, totalMinutes: 30, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 3,
+            metadata: {'lastRedistributionDate': now.toIso8601String()},
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload('student1', 30, plan, strategy: 'days:1');
+          expect(result.isSuccess, isTrue);
+          final stored = planRepo.storedPlan!;
+          expect(stored.metadata!['lastRedistributionDate'], now.toIso8601String());
+          expect(stored.dailyPlans.single.targetMinutes, 30);
+        });
+
+        test('redistributeMissedWorkload runs when the marker is from yesterday', () async {
+          // The day a run happened becomes finalized the day after, so a
+          // yesterday marker must not block today's run (#2855: the guard
+          // used elapsed-time arithmetic and could hide a whole day).
           final now = DateTime.now();
           final yesterday = now.subtract(const Duration(days: 1));
           final plan = PersonalLearningPlan(
             studentId: 'student1',
-            generatedAt: now.subtract(const Duration(days: 2)),
+            generatedAt: yesterday,
             dailyPlans: [
               DailyPlan(date: now.add(const Duration(days: 1)), dayNumber: 1,
                 priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
@@ -2562,7 +2706,62 @@ void main() {
           final result = await svc.redistributeMissedWorkload('student1', 30, plan, strategy: 'days:1');
           expect(result.isSuccess, isTrue);
           final stored = planRepo.storedPlan!;
-          expect(stored.metadata!['lastRedistributionDate'], yesterday.toIso8601String());
+          expect(stored.dailyPlans.single.targetMinutes, 45);
+          expect(stored.metadata!['lastRedistributionDate'],
+              isNot(yesterday.toIso8601String()));
+        });
+
+        test('redistributeMissedWorkload runs the day after spring-forward', () async {
+          // Regression (#2855): the once-per-day guard subtracted 24
+          // elapsed hours from local midnight. On the day after a
+          // spring-forward that lands at 23:00 two days back, so a marker
+          // from yesterday looked like today and redistribution was
+          // skipped for the whole day.
+          if (!_zoneObserves2026UsSpringForward()) return;
+
+          final today = DateTime(2026, 3, 9);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: DateTime(2026, 3, 8),
+            dailyPlans: [
+              for (var i = 0; i < 4; i++)
+                DailyPlan(
+                  date: DateTime(2026, 3, 9 + i),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 60, totalMinutes: 120,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+            planDurationDays: 4,
+            metadata: {
+              'lastRedistributionDate': DateTime(2026, 3, 8).toIso8601String(),
+            },
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:2',
+            now: today,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          // 30 missed minutes over the two receiving days after today,
+          // each capped at ceil(30 * 0.5) = 15.
+          expect(saved.dailyPlans[1].targetMinutes, 45); // 2026-03-10
+          expect(saved.dailyPlans[2].targetMinutes, 45); // 2026-03-11
+          expect(saved.dailyPlans[3].targetMinutes, 30); // 2026-03-12
         });
 
         test('redistributeMissedWorkload handles invalid strategy default', () async {

@@ -119,6 +119,19 @@ DateTime addCalendarDays(DateTime date, int days) =>
     DateTime(date.year, date.month, date.day + days, date.hour, date.minute,
         date.second);
 
+/// Number of calendar days from [from] to [to] ([to] - [from]), counted by
+/// date and never by elapsed time.
+///
+/// Across a DST transition a local day is 23 or 25 hours long, so
+/// `difference(...).inDays` truncates and [addCalendarDays] is the only
+/// safe way to step days. Comparing the date components through UTC
+/// (which has no DST) makes the count exact in every timezone.
+int calendarDayDiff(DateTime to, DateTime from) {
+  final utcTo = DateTime.utc(to.year, to.month, to.day);
+  final utcFrom = DateTime.utc(from.year, from.month, from.day);
+  return utcTo.difference(utcFrom).inDays;
+}
+
 extension DateTimeX on DateTime {
   bool isSameDay(DateTime other) =>
       year == other.year && month == other.month && day == other.day;
