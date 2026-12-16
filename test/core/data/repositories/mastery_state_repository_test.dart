@@ -428,6 +428,32 @@ void main() {
       expect(snapshot.data!['weakTopics'], weak.data!.length);
       expect(snapshot.data!['weakTopics'], 1);
     });
+
+    test(
+        'the weak boundary is strict: exactly 70% is not weak, 69% is, in both getWeakTopics and the snapshot',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't70',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.7,
+          totalAttempts: 10));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't69',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.69,
+          totalAttempts: 10));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['t69']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], 1);
+    });
   });
 
   group('MasteryStateRepository save-failure propagation', () {
