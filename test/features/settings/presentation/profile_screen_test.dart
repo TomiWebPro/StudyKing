@@ -804,6 +804,33 @@ void main() {
             reason: 'profile is untouched when an earlier purge step fails');
       });
 
+      testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
+        fakeRepo.setThrowOnClear(true);
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'clear-fail-test',
+          name: 'Clear Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        // Localized error feedback (not silent), dialog stays open so the
+        // tap does not look like a successful delete.
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Profile deleted successfully'), findsNothing);
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open on clearProfile failure');
+      });
+
       testWidgets('delete button has danger styling', (tester) async {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();

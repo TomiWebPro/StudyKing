@@ -18,6 +18,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
     show contentPipelineProvider;
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -106,6 +107,8 @@ class _FakeReprocessPipeline extends ContentPipeline {
   bool shouldFail = false;
   int reprocessCalls = 0;
   int cancelCalls = 0;
+  bool? lastGenerateQuestions;
+  List<String>? lastOldQuestionIds;
   Completer<Result<Source>>? gate;
 
   _FakeReprocessPipeline(this._store)
@@ -129,7 +132,7 @@ class _FakeReprocessPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice',
       'multiChoice',
@@ -141,6 +144,9 @@ class _FakeReprocessPipeline extends ContentPipeline {
     List<String>? oldQuestionIds,
   }) async {
     reprocessCalls++;
+    lastGenerateQuestions = generateQuestions;
+    lastOldQuestionIds =
+        oldQuestionIds == null ? null : List<String>.from(oldQuestionIds);
     if (gate != null) {
       final gated = await gate!.future;
       if (gated.isSuccess && gated.data != null) {
@@ -341,6 +347,29 @@ void main() {
       expect(find.textContaining('summary of physics'), findsOneWidget);
     });
 
+    testWidgets('completed source with truncation warning shows the notice (#2742)', (tester) async {
+      final truncatedSource = mockSource.copyWith(
+        errorMessage:
+            'Content truncated to 250000 characters (source exceeds token ceiling). Some material may be missing.',
+      );
+      final sourceRepo = _FakeSourceRepo({'src1': truncatedSource});
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final notice = find.textContaining('Content truncated to 250000 characters');
+      expect(notice, findsWidgets);
+      await tester.ensureVisible(notice.first);
+      await tester.pumpAndSettle();
+      expect(notice.first, findsOneWidget);
+    });
+
     testWidgets('shows loading state initially', (tester) async {
       final sourceRepo = _FakeSourceRepo({'src1': mockSource});
 
@@ -501,6 +530,74 @@ void main() {
 
       expect(find.text('Thermodynamics'), findsOneWidget);
       expect(find.text('Mechanics'), findsNothing);
+    });
+
+    // #945: the topic picker must scroll on a short screen instead of
+    // overflowing as an unscrollable Column.
+    testWidgets('topic picker sheet scrolls without overflow at 640dp and '
+        'last topic is selectable', (tester) async {
+      tester.view.physicalSize = const Size(400, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final topics = [
+        for (var i = 1; i <= 30; i++)
+          Topic(
+            id: 't$i',
+            subjectId: 'sub1',
+            title: 'Topic $i',
+            description: '',
+            syllabusText: '',
+          ),
+      ];
+      final sourceWithTopic = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        topicId: 't1',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithTopic});
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(topics),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final editButton = find.byIcon(Icons.edit);
+      await tester.ensureVisible(editButton);
+      await tester.pumpAndSettle();
+      await tester.tap(editButton);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListView),
+      );
+      expect(sheetList, findsOneWidget);
+      expect(find.text('Topic 30'), findsNothing);
+
+      await tester.drag(sheetList, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final lastTopic = find.text('Topic 30');
+      expect(lastTopic, findsOneWidget);
+      await tester.ensureVisible(lastTopic);
+      await tester.tap(lastTopic);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic 30'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('topic change save failure shows error snackbar and keeps original topic', (tester) async {
@@ -958,6 +1055,49 @@ void main() {
       expect(find.text('No matches found in this source'), findsNothing);
     });
 
+    testWidgets('highlighting text whose lowercase expands does not throw (#2811)',
+        (tester) async {
+      final source = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        extractedText: '\u0130\u0130a',
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': source}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'a');
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      // The matched 'a' is a highlighted span, not plain text.
+      final highlightedTexts = <String>[];
+      for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+        void collect(InlineSpan span) {
+          if (span is TextSpan) {
+            if (span.style?.backgroundColor != null && span.text != null) {
+              highlightedTexts.add(span.text!);
+            }
+            span.children?.forEach(collect);
+          }
+        }
+
+        collect(rich.text);
+      }
+      expect(highlightedTexts, contains('a'));
+      expect(find.text('\u0130\u0130a'), findsNothing);
+    });
+
     testWidgets('typing an absent term shows the no-match state',
         (tester) async {
       await tester.pumpWidget(_buildWidget(
@@ -1038,6 +1178,97 @@ void main() {
       expect(pipeline.reprocessCalls, 1);
       expect(find.text('Reprocessed summary'), findsOneWidget);
       expect(find.text('Something went wrong'), findsNothing);
+    });
+  });
+
+  group('SourceDetailScreen - reprocess regenerates questions (#1848)', () {
+    testWidgets(
+        'failed source with empty question bank: Retry passes '
+        'generateQuestions true', (tester) async {
+      final failedSource = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'failed',
+        errorMessage: 'boom',
+        summary: 'Original summary',
+        extractedText: 'Newton laws',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final store = {'src1': failedSource};
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // Tap Retry on the failed-source banner, then confirm the dialog.
+      await tester.ensureVisible(find.text('Retry'));
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(pipeline.lastGenerateQuestions, isTrue);
+      expect(pipeline.lastOldQuestionIds, isEmpty);
+    });
+
+    testWidgets(
+        'source with an existing bank keeps regeneration and old-ID '
+        'semantics', (tester) async {
+      final sourceWithQuestions = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        generatedQuestionIds: ['sq1'],
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final generatedQuestion = Question(
+        id: 'sq1',
+        text: 'What is Newton\'s first law?',
+        type: QuestionType.typedAnswer,
+        difficulty: 2,
+        subjectId: 'sub1',
+        topicId: '',
+        createdAt: DateTime(2024, 1, 15),
+        updatedAt: DateTime(2024, 1, 15),
+      );
+      final store = {'src1': sourceWithQuestions};
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo([generatedQuestion]),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      // Keep-old unchecked (default): old IDs are passed for deletion.
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(pipeline.lastGenerateQuestions, isTrue);
+      expect(pipeline.lastOldQuestionIds, ['sq1']);
     });
   });
 

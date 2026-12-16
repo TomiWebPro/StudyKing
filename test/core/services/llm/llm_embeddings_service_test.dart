@@ -96,8 +96,47 @@ void main() {
           httpClient: client,
         );
         final result = await service.embed(text: 'Hi', modelId: 'm');
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('empty embedding vector'));
+        expect(result.data, isNull);
+      });
+
+      test('returns failure for empty direct embedding', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({'embedding': []}),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+
+        final service = EmbeddingService(
+          apiKey: '',
+          provider: LlmProvider.ollama,
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('empty embedding vector'));
+      });
+
+      test('returns failure for empty batch embedding', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'embeddings': [[]],
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+
+        final service = EmbeddingService(
+          apiKey: '',
+          provider: LlmProvider.ollama,
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('empty embedding vector'));
       });
     });
 

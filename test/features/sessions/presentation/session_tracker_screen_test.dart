@@ -40,16 +40,19 @@ class _FakeSessionRepository extends SessionRepository {
     this.throwOnSave = false,
     this.failOnSave = false,
     this.throwOnGetAll = false,
+    this.failOnGetAll = false,
   }) : sessions = List<Session>.from(seed ?? []);
 
   final List<Session> sessions;
   final bool throwOnSave;
   final bool failOnSave;
   final bool throwOnGetAll;
+  bool failOnGetAll;
 
   @override
   Future<Result<List<Session>>> getAll() async {
     if (throwOnGetAll) throw Exception('load failed');
+    if (failOnGetAll) return Result.failure('load failed');
     return Result.success(List<Session>.from(sessions));
   }
 
@@ -199,6 +202,27 @@ void main() {
       expect(find.text('Study Session Tracker'), findsOneWidget);
       expect(find.text('No Active Session'), findsOneWidget);
       expect(find.text('Tap start to begin tracking'), findsOneWidget);
+      expect(find.text('No sessions yet'), findsOneWidget);
+    });
+
+    testWidgets('read failure (Result.failure) shows error/retry, not empty history (#1013)', (tester) async {
+      final repo = _FakeSessionRepository(failOnGetAll: true);
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // getAll() reports failures as a Result, not a throw: the tracker
+      // must show its error/retry state instead of an empty history
+      // with a 0 streak.
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      expect(find.text('No sessions yet'), findsNothing);
+      expect(find.text('No Active Session'), findsNothing);
+
+      repo.failOnGetAll = false;
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('An error occurred. Please try again.'), findsNothing);
       expect(find.text('No sessions yet'), findsOneWidget);
     });
 

@@ -36,6 +36,7 @@ Widget _buildTestApp({
   List<Topic>? topics,
   bool shouldThrow = false,
   TestNavigatorObserver? navigatorObserver,
+  bool standalone = false,
 }) {
   final repo = topicRepo ?? _FakeTopicRepository(topics: topics);
   if (repo is _FakeTopicRepository) {
@@ -50,7 +51,9 @@ Widget _buildTestApp({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: const Scaffold(body: TopicListScreen()),
+      home: standalone
+          ? const TopicListScreen()
+          : const Scaffold(body: TopicListScreen()),
       onGenerateRoute: (settings) {
         if (settings.name == AppRoutes.lessonList) {
           return MaterialPageRoute(
@@ -89,6 +92,29 @@ void main() {
       expect(find.text('Geometry'), findsOneWidget);
       expect(find.text('Algebra basics'), findsOneWidget);
       expect(find.text('Shapes and angles'), findsOneWidget);
+    });
+
+    testWidgets('standalone loaded state keeps exactly one AppBar (#2813)', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        standalone: true,
+        topics: [
+          Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: 'Algebra basics', syllabusText: ''),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.text('Topics'), findsOneWidget);
+      expect(find.text('Algebra'), findsOneWidget);
+    });
+
+    testWidgets('standalone empty state keeps exactly one AppBar (#2813)', (tester) async {
+      await tester.pumpWidget(_buildTestApp(topics: [], standalone: true));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.text('Topics'), findsOneWidget);
+      expect(find.text('No topics yet - add some!'), findsOneWidget);
     });
 
     testWidgets('shows empty state when no topics', (tester) async {
