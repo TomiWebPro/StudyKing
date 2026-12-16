@@ -365,6 +365,49 @@ class _ThrowingFetchPipeline extends _FakeContentPipeline {
   }
 }
 
+/// Pipeline whose in-flight full-pipeline upload resolves with the
+/// pipeline's own cancellation failure once [cancel] is called, mirroring
+/// the production `Result.failure('Pipeline cancelled')` (#2538).
+class _CancellablePipeline extends _FakeContentPipeline {
+  final Completer<void> cancelSignal = Completer<void>();
+
+  @override
+  void cancel() {
+    if (!cancelSignal.isCompleted) cancelSignal.complete();
+  }
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) async {
+    processFullPipelineCalled = true;
+    onProgress?.call(ProcessingStatus.extracting, 'Extracting text');
+    await cancelSignal.future;
+    return Result.failure('Pipeline cancelled');
+  }
+}
+
 /// Fake [IdleExecutor] that executes tasks synchronously so widget tests
 /// can observe the full effect of [BulkIngestionService.enqueueBulk] without
 /// real delays.
@@ -974,6 +1017,29 @@ void main() {
         await tester.pump();
 
         expect(find.text('Content uploaded successfully!'), findsOneWidget);
+      });
+
+      // #2538: a deliberate cancel must not be rendered as a failure.
+      testWidgets('cancelling an upload shows no failure banner',
+          (tester) async {
+        final pipeline = _CancellablePipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pump();
+
+        expect(find.text('Uploading...'), findsOneWidget);
+
+        await tester.ensureVisible(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pump();
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
+
+        // The pipeline's "Pipeline cancelled" failure is not an upload error.
+        expect(find.textContaining('Upload failed'), findsNothing);
+        expect(find.byIcon(Icons.error_outline), findsNothing);
       });
     });
 

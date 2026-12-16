@@ -15,6 +15,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lessonStatusesLoadFailed => 'Could not load lesson progress.';
 
   @override
+  String get topicsLoadFailed => 'Could not load topics.';
+
+  @override
   String get roadmapsEmptyHelp =>
       'Create a learning roadmap to organize your goals and track milestones.';
 

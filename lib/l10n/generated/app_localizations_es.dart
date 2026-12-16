@@ -16,6 +16,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo cargar el progreso de las lecciones.';
 
   @override
+  String get topicsLoadFailed => 'No se pudieron cargar los temas.';
+
+  @override
   String get roadmapsEmptyHelp =>
       'Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.';
 

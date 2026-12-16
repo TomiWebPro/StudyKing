@@ -53,6 +53,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   bool _isUploading = false;
   _UploadError? _error;
   String _errorDetail = '';
+  bool _userCancelled = false;
   bool _uploadSucceeded = false;
   bool _useUrlInput = false;
   bool _useFilePicker = false;
@@ -464,6 +465,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _processingStageIndex = 0;
       _processingTotalStages = 6;
       _error = null;
+      _userCancelled = false;
       _uploadSucceeded = false;
       _lastSourceId = null;
     });
@@ -602,12 +604,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         );
         if (!mounted) return;
         if (result.isFailure) {
+          _processingStopwatch.stop();
+          if (_userCancelled) {
+            // A deliberate cancel is not an upload failure (#2538).
+            _logger.d('Upload cancelled by user; suppressing failure banner');
+            return;
+          }
           setState(() {
             _error = _UploadError.uploadFailed;
             _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
-          _processingStopwatch.stop();
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -628,12 +635,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         );
         if (!mounted) return;
         if (result.isFailure) {
+          _processingStopwatch.stop();
+          if (_userCancelled) {
+            // A deliberate cancel is not an upload failure (#2538).
+            _logger.d('Upload cancelled by user; suppressing failure banner');
+            return;
+          }
           setState(() {
             _error = _UploadError.uploadFailed;
             _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
-          _processingStopwatch.stop();
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -789,6 +801,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             final pipeline = _getPipeline();
             pipeline.cancel();
             setState(() {
+              _userCancelled = true;
               _isUploading = false;
               _processingStage = null;
               _processingStageDescription = '';
@@ -1204,6 +1217,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                                   onPressed: () {
                                     _getPipeline().cancel();
                                     setState(() {
+                                      _userCancelled = true;
                                       _isUploading = false;
                                       _processingStage = null;
                                       _processingStageDescription = '';
