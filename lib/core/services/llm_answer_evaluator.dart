@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -311,6 +312,14 @@ class LlmAnswerEvaluator {
     return Result.success(_fromLlm(llmResult.data!));
   }
 
+  /// [fileData] is the answer produced by the file-upload widget:
+  /// `name||path` (see `file_upload_widget.dart`), or a bare filesystem
+  /// path. The evaluator reads the file at that path and sends its real
+  /// bytes (base64-encoded) to the grader -- never the `name||path`
+  /// string itself, which is not valid base64 media (#2143). An
+  /// unreadable or empty file returns [Result.failure] without calling
+  /// the LLM, so callers flag it for manual review instead of grading
+  /// a fabricated payload (e.g. from the filename alone).
   Future<Result<EvaluationResult>> evaluateFileUpload(
     String fileData,
     Markscheme? markscheme,
@@ -323,11 +332,29 @@ class LlmAnswerEvaluator {
       ));
     }
 
+    final filePath = _extractFilePath(fileData);
+    if (filePath.isEmpty) {
+      _logger.w('Uploaded file answer contained no file path');
+      return Result.failure('Uploaded file could not be read for evaluation');
+    }
+    final List<int> bytes;
+    try {
+      bytes = await File(filePath).readAsBytes();
+    } catch (e) {
+      // Log the failure only -- never the file contents or bytes.
+      _logger.w('Uploaded file could not be read for evaluation', e);
+      return Result.failure('Uploaded file could not be read for evaluation');
+    }
+    if (bytes.isEmpty) {
+      _logger.w('Uploaded file is empty; not sending it for grading');
+      return Result.failure('Uploaded file could not be read for evaluation');
+    }
+
     final prompt = _buildPrompt('uploaded file', markscheme);
     final llmResult = await _llmClient.evaluate(
       prompt: prompt,
-      mediaBase64: fileData,
-      mediaType: _inferMediaType(fileData),
+      mediaBase64: base64Encode(bytes),
+      mediaType: _inferMediaType(filePath),
     );
 
     if (llmResult.isFailure) {
@@ -415,16 +442,31 @@ class LlmAnswerEvaluator {
     return buffer.toString();
   }
 
-  String _inferMediaType(String fileData) {
-    final lower = fileData.toLowerCase();
-    if (lower.contains('pdf') || lower.endsWith('.pdf')) {
+  /// Extracts the filesystem path from a file-upload answer. The
+  /// widget stores `name||path`; a bare path (no separator) is used
+  /// as-is. Using the last separator keeps any `||` in the display
+  /// name from truncating the path.
+  String _extractFilePath(String fileData) {
+    final separatorIndex = fileData.lastIndexOf('||');
+    final path = separatorIndex >= 0
+        ? fileData.substring(separatorIndex + 2)
+        : fileData;
+    return path.trim();
+  }
+
+  String _inferMediaType(String filePath) {
+    // Infer from the file name/path extension only -- never from the
+    // payload bytes -- so a path segment such as `.../pdf-notes/essay`
+    // cannot mislabel the media type.
+    final lower = filePath.normalized;
+    if (lower.endsWith('.pdf')) {
       return 'application/pdf';
     }
-    if (lower.contains('doc') || lower.endsWith('.docx')) {
+    if (lower.endsWith('.docx') || lower.endsWith('.doc')) {
       return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     }
-    if (lower.contains('png') || lower.endsWith('.png')) return 'image/png';
-    if (lower.contains('jpeg') || lower.contains('jpg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpeg') || lower.endsWith('.jpg')) return 'image/jpeg';
     return 'application/octet-stream';
   }
 }

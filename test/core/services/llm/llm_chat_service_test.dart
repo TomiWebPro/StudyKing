@@ -1960,6 +1960,123 @@ void main() {
       });
     });
 
+    group('custom provider without base URL (#2419)', () {
+      test('chat fails closed with zero HTTP requests', () async {
+        var requested = false;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requested = true;
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'must never be reached'}}
+              ],
+            }),
+            200,
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret-2419',
+          // baseUrl intentionally empty (the settings screen persists '').
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Base URL required for custom provider'));
+        expect(client.callCount, 0);
+        expect(
+          requested,
+          isFalse,
+          reason: 'No request may be sent, so the custom key can never '
+              'reach api.openai.com or any other provider host',
+        );
+      });
+
+      test('chatStream fails closed with zero HTTP requests', () async {
+        var requested = false;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requested = true;
+          return http.Response(
+            'data: {"choices":[{"delta":{"content":"must never be reached"}}]}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret-2419',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm').toList(),
+          throwsA(
+            predicate<dynamic>(
+              (error) => error
+                  .toString()
+                  .contains('Base URL required for custom provider'),
+            ),
+          ),
+        );
+        expect(client.callCount, 0);
+        expect(requested, isFalse);
+      });
+
+      test('chat fails closed for a whitespace-only base URL', () async {
+        final client = _FakeHttpClient();
+        client.handler =
+            (_) async => http.Response('must never be reached', 200);
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret-2419',
+          baseUrl: '   ',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(client.callCount, 0);
+      });
+
+      test('custom provider with an explicit base URL calls that host only',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.host, 'custom.example');
+          expect(request.url.host, isNot('api.openai.com'));
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Custom host reply'}}
+              ],
+            }),
+            200,
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret-2419',
+          baseUrl: 'https://custom.example/v1',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 'Custom host reply');
+        expect(client.callCount, 1);
+      });
+    });
+
     group('chatStream non-200 status', () {
       test('OpenRouter non-200 emits a stream error', () async {
         final client = _FakeHttpClient();
