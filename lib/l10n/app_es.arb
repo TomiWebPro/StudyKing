@@ -9154,5 +9154,9 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
   }
 }

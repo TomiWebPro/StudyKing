@@ -51,6 +51,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   final TutorService? tutorService;
   final String? scheduledSessionId;
 
+  /// Optional prerequisite checker (tests / callers with a preconfigured
+  /// service). Defaults to a plain [PrerequisiteCheckService].
+  final PrerequisiteCheckService? prerequisiteCheckService;
+
   /// Optional pre-roll prompt injected into the conversation after the initial
   /// greeting so the tutor can pick up from a specific student context (e.g.
   /// "I'm stuck on practice question q42 …"). Carried over from the launching
@@ -71,6 +75,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.durationMinutes = Timeouts.defaultLessonDurationMinutes,
     this.tutorService,
     this.scheduledSessionId,
+    this.prerequisiteCheckService,
     this.initialPrompt,
     this.contextQuestionId,
   });
@@ -136,7 +141,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _tutorService.llmAgent = agent;
 
     if (widget.topicId.isNotEmpty) {
-      final prereqCheck = PrerequisiteCheckService();
+      final prereqCheck =
+          widget.prerequisiteCheckService ?? PrerequisiteCheckService();
       final prereqResult = await prereqCheck.checkPrerequisites(
         topicId: widget.topicId,
         studentId: studentId,
@@ -145,12 +151,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           !prereqResult.data!.isReady &&
           prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty &&
           mounted) {
-        final shouldContinue =
+        // The dialog returns `true` when the student chose to practice the
+        // prerequisites first (same polarity as the practice-screen callers),
+        // so `true` must leave the tutor and `false` must start the lesson.
+        final wantsPrerequisitePractice =
             await PrerequisiteCheckService.showPrerequisiteDialog(
               context,
               unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
             );
-        if (!shouldContinue) {
+        if (wantsPrerequisitePractice) {
           if (!mounted) return;
           Navigator.pop(context);
           return;
