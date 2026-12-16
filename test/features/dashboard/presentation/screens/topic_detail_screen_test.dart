@@ -91,6 +91,21 @@ class _FakeQuestionRepo extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success([]);
 }
 
+class _FlakyQuestionRepo extends QuestionRepository {
+  _FlakyQuestionRepo({required this.shouldFail, this.questions = const []});
+
+  bool shouldFail;
+  final List<Question> questions;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getAll() async => shouldFail
+      ? Result.failure('Hive read failed')
+      : Result.success(List.from(questions));
+}
+
 class _FakeQuestionRepoWithQuestions extends QuestionRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -703,6 +718,76 @@ void main() {
           .where((r) => r.settings.name == AppRoutes.practiceSession)
           .length;
       expect(practicePushes, 1);
+    });
+
+    // #2554: empty-state Play was silently doing nothing.
+    testWidgets('app bar Play in the empty state shows feedback instead of nothing',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const TopicDetailScreen(topicId: 'unknown-topic', studentId: 'student-1'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.widgetWithText(
+          SnackBar,
+          'No topic data yet. Start studying to see your progress!',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    // #2554: a failed question read was presented as an empty question bank.
+    testWidgets('failed question read shows an error with retry, not the empty-bank message',
+        (tester) async {
+      final service = _FakeMasteryGraphService(allMastery: [
+        _state(topicId: 'topic-1'),
+      ]);
+      final observer = TestNavigatorObserver();
+      final repo = _FlakyQuestionRepo(
+        shouldFail: true,
+        questions: [
+          Question(
+            id: 'q1',
+            text: 'Test question',
+            type: QuestionType.singleChoice,
+            subjectId: 'subject-1',
+            topicId: 'topic-1',
+            createdAt: DateTime(2025, 1, 1),
+            updatedAt: DateTime(2025, 1, 1),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(_buildTestAppWithRoutes(
+        const TopicDetailScreen(topicId: 'topic-1', studentId: 'student-1'),
+        masteryService: service,
+        navigatorObserver: observer,
+        questionRepository: repo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice this topic'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+
+      // The retry action re-runs the launcher once the read recovers.
+      repo.shouldFail = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(
+        observer.pushedRoutes.where(
+          (r) => r.settings.name == AppRoutes.practiceSession,
+        ),
+        hasLength(1),
+      );
     });
 
     testWidgets('launcher failure shows an error snackbar, no navigation',

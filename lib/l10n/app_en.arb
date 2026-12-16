@@ -9194,5 +9194,9 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
   }
 }

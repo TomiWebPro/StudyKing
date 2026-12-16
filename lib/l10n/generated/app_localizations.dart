@@ -11540,6 +11540,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate

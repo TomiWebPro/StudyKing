@@ -11,6 +11,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -2096,6 +2097,87 @@ void main() {
 
       expect(find.text('Algo salió mal'), findsOneWidget);
       expect(find.text('Something went wrong'), findsNothing);
+    });
+  });
+
+  group('QuestionBankScreen - practice UI correctness', () {
+    // #2517: the type sheet was a non-scrollable Column in a capped sheet.
+    testWidgets('type filter sheet scrolls and its last option is tappable on a 640 dp screen',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 640);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(mockQuestions),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo(sources),
+      ));
+      await tester.pumpAndSettle();
+
+      // The type chip is the first "All types" chip (model chip is second).
+      await tester.tap(find.text('All types').first);
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow while laying the 12-option sheet out.
+      expect(tester.takeException(), isNull);
+
+      final l10n = AppLocalizationsEn();
+      final lastType = QuestionType.values.last;
+      final lastLabel = questionTypeLabel(lastType, l10n);
+
+      final sheetScrollable = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text(lastLabel),
+        60,
+        scrollable: sheetScrollable,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(lastLabel));
+      await tester.pumpAndSettle();
+
+      // Sheet closed and the selected type is now the chip label.
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text(lastLabel), findsOneWidget);
+    });
+
+    // #2520: the edit dialog kept source ids from the previous subject.
+    testWidgets('switching subject in the edit dialog saves no source ids from the old subject',
+        (tester) async {
+      final repo = _FakeQuestionRepo(List.from(mockQuestions));
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo(sources),
+      ));
+      await tester.pumpAndSettle();
+
+      // q1 belongs to Physics and has source src1 ("Physics Textbook").
+      await tester.tap(find.text('What is Newton\'s first law?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      // Subject dropdown is the first dropdown of the edit dialog.
+      await _chooseDialogDropdown(tester, 0, 'Chemistry');
+      await tester.pumpAndSettle();
+
+      // Chemistry has no sources: the stale chip is gone from the form.
+      expect(find.text('Physics Textbook'), findsNothing);
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final saved = repo._questions.firstWhere((q) => q.id == 'q1');
+      expect(saved.subjectId, 'sub2');
+      expect(saved.sourceIds, isEmpty);
     });
   });
 }

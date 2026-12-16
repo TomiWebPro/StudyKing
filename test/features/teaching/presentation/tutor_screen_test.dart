@@ -9,9 +9,11 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -467,6 +469,36 @@ class _FailOnceTutorService extends _FakeTutorService {
       scheduledSessionId: scheduledSessionId,
       localeName: localeName,
     );
+  }
+}
+
+Topic _prerequisiteTopic() => Topic(
+      id: 'prereq-1',
+      subjectId: 'math',
+      title: 'Fractions',
+      description: '',
+      syllabusText: '',
+    );
+
+/// Prerequisite checker that always reports one unmet prerequisite, so the
+/// tutor's prerequisite dialog is shown without real Hive-backed repos.
+class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
+  _FakePrerequisiteCheckService({required this.unmetTopics});
+
+  final List<Topic> unmetTopics;
+  int checkCalls = 0;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkCalls++;
+    return Result.success(PrerequisiteCheckResult(
+      isReady: false,
+      unmetPrerequisiteTopics: unmetTopics,
+    ));
   }
 }
 
@@ -1526,5 +1558,101 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    // #2513: the prerequisite dialog outcome was inverted.
+    group('prerequisite dialog', () {
+      Future<void> pumpTutor(
+        WidgetTester tester, {
+        required TutorService tutorService,
+        required PrerequisiteCheckService prerequisiteService,
+        TestNavigatorObserver? navigatorObserver,
+      }) async {
+        await tester.pumpWidget(_wrapApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TutorScreen(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra',
+                        subjectId: 'math',
+                        tutorService: tutorService,
+                        prerequisiteCheckService: prerequisiteService,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open tutor'),
+                ),
+              ),
+            ),
+          ),
+          navigatorObserver: navigatorObserver,
+        ));
+        await tester.tap(find.text('Open tutor'));
+        await tester.pump();
+        // The loading spinner animates forever, so pump fixed durations
+        // instead of pumpAndSettle while the tutor is initializing.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      testWidgets('Continue Anyway keeps the tutor and starts the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        expect(prereq.checkCalls, 1);
+        expect(find.text('Continue Anyway'), findsOneWidget);
+
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.managers, hasLength(1));
+        expect(find.byType(TutorScreen), findsOneWidget);
+        // Only the dialog route closed; the tutor route stayed.
+        expect(observer.poppedRoutes.whereType<MaterialPageRoute>(), isEmpty);
+      });
+
+      testWidgets('Practice Prerequisites leaves the tutor without starting the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        await tester.tap(find.text('Practice Prerequisites'));
+        await tester.pumpAndSettle();
+
+        expect(tutorService.managers, isEmpty);
+        expect(find.byType(TutorScreen), findsNothing);
+        // The dialog route and then the tutor page route were popped.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute>(),
+          hasLength(1),
+        );
+      });
+    });
   });
 }

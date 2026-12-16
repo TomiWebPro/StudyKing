@@ -7089,4 +7089,7 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get failedToLoadQuestions => 'Could not load questions.';
 }

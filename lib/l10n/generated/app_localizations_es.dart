@@ -7167,4 +7167,7 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }
