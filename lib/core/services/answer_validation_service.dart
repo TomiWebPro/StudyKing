@@ -7,6 +7,7 @@ import '../../core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/utils/answer_comparator.dart';
+import 'package:studyking/core/utils/answer_key_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import '../data/models/question_model.dart';
@@ -453,25 +454,12 @@ class QuestionAnswerValidator {
         explanation: msgs.pleaseProvideAnswer,
       );
     }
-    final normalizedUserAnswer = userAnswer.normalized;
-    final normalizedCorrectAnswer = markscheme.correctAnswer.normalized;
-    if (normalizedUserAnswer == normalizedCorrectAnswer) {
-      return ValidationResult(
-        isCorrect: true,
-        explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.correct,
-      );
-    }
-    for (final acceptable in markscheme.acceptableAnswers) {
-      if (normalizedUserAnswer == acceptable.normalized) {
-        return ValidationResult(
-          isCorrect: true,
-          explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.correct,
-        );
-      }
-    }
+    final isAccepted = AnswerKeyCodec.isAccepted(userAnswer, markscheme);
     return ValidationResult(
-      isCorrect: false,
-      explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
+      isCorrect: isAccepted,
+      explanation: (markscheme.explanation?.isNotEmpty ?? false)
+          ? markscheme.explanation!
+          : (isAccepted ? msgs.correct : msgs.incorrect),
     );
   }
 
@@ -482,11 +470,12 @@ class QuestionAnswerValidator {
     }
     switch (type) {
       case QuestionType.singleChoice:
-        final normalizedCorrect = markscheme.correctAnswer.normalized;
-        final normalizedUser = userAnswer.normalized;
+        final isAccepted = AnswerKeyCodec.isAccepted(userAnswer, markscheme);
         return ValidationResult(
-          isCorrect: normalizedUser == normalizedCorrect,
-          explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
+          isCorrect: isAccepted,
+          explanation: (markscheme.explanation?.isNotEmpty ?? false)
+              ? markscheme.explanation!
+              : (isAccepted ? msgs.correct : msgs.incorrect),
         );
       case QuestionType.multiChoice:
         final userAnswers = userAnswer.split(',').map((a) => a.normalized).toList();

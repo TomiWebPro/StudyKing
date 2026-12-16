@@ -10,7 +10,7 @@ import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../core/providers/service_providers.dart' show visionInterpretationServiceProvider;
-import 'package:studyking/core/utils/answer_comparator.dart';
+import 'package:studyking/core/utils/answer_key_codec.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'single_answer_widget.dart';
@@ -243,7 +243,13 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
 
     return SingleAnswerWidget(
       options: widget.question.options,
-      correctAnswer: _getCorrectAnswer(),
+      outcome: widget.isSubmitted
+          ? AnswerKeyCodec.gradeSingleAnswer(
+              markscheme: widget.question.markscheme,
+              submittedAnswer: _localAnswer,
+              options: widget.question.options,
+            )
+          : null,
       selectedAnswer: _localAnswer,
       isSubmitted: widget.isSubmitted,
       isFeedbackVisible: widget.isFeedbackVisible,
@@ -472,27 +478,23 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     super.dispose();
   }
 
-  String? _getCorrectAnswer() {
-    return widget.question.markscheme?.correctAnswer;
-  }
-
   bool _isCurrentAnswerCorrect() {
-    final correct = _getCorrectAnswer();
-    if (correct == null || _localAnswer == null) return false;
+    final markscheme = widget.question.markscheme;
+    if (markscheme == null || _localAnswer == null) return false;
     if (widget.question.type == QuestionType.multiChoice) {
       final selected = _localAnswer!
           .split('||')
           .map((e) => e.normalized)
           .where((e) => e.isNotEmpty)
           .toSet();
-      final expected = correct
+      final expected = markscheme.correctAnswer
           .split(',')
           .map((e) => e.normalized)
           .where((e) => e.isNotEmpty)
           .toSet();
       return selected.length == expected.length && selected.containsAll(expected);
     }
-    return AnswerComparator.areEquivalent(_localAnswer!, correct);
+    return AnswerKeyCodec.isAccepted(_localAnswer, markscheme);
   }
 
   bool get _canSubmit {

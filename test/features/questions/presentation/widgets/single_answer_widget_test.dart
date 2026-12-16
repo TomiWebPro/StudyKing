@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/utils/answer_key_codec.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -7,12 +9,24 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 Widget buildWidget({
   List<String> options = const ['Option A', 'Option B', 'Option C', 'Option D'],
   String? correctAnswer,
+  List<String> acceptableAnswers = const [],
   String? selectedAnswer,
   bool isSubmitted = false,
   bool isFeedbackVisible = true,
   ValueChanged<String?>? onAnswerSelected,
   bool reduceMotion = false,
 }) {
+  final hasAnswerKey = correctAnswer != null || acceptableAnswers.isNotEmpty;
+  final outcome = hasAnswerKey
+      ? AnswerKeyCodec.gradeSingleAnswer(
+          markscheme: Markscheme(
+            correctAnswer: correctAnswer ?? '',
+            acceptableAnswers: acceptableAnswers,
+          ),
+          submittedAnswer: selectedAnswer,
+          options: options,
+        )
+      : null;
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -20,7 +34,7 @@ Widget buildWidget({
     home: Scaffold(
       body: SingleAnswerWidget(
         options: options,
-        correctAnswer: correctAnswer,
+        outcome: outcome,
         selectedAnswer: selectedAnswer,
         isSubmitted: isSubmitted,
         isFeedbackVisible: isFeedbackVisible,
@@ -643,6 +657,67 @@ void main() {
 
         expect(find.bySemanticsLabel(RegExp('Option B')), findsOneWidget);
         expect(find.bySemanticsLabel(RegExp('Incorrect')), findsNothing);
+      });
+    });
+
+    group('shared answer-key codec outcome', () {
+      const options = ['Paris', 'The capital', 'London'];
+
+      testWidgets('accepted alternative answer shows correct feedback', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: options,
+          correctAnswer: 'Paris',
+          acceptableAnswers: ['The capital'],
+          selectedAnswer: 'The capital',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+        ));
+
+        expect(find.text('Correct!'), findsOneWidget);
+        expect(find.text('Selected right option'), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
+        expect(find.byIcon(Icons.error_outline), findsNothing);
+      });
+
+      testWidgets('wrong answer stays incorrect', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: options,
+          correctAnswer: 'Paris',
+          acceptableAnswers: ['The capital'],
+          selectedAnswer: 'London',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+        ));
+
+        expect(find.text('Incorrect'), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+        expect(find.byIcon(Icons.error_outline), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle), findsNothing);
+      });
+
+      testWidgets('every accepted answer is announced as correct in semantics', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: options,
+          correctAnswer: 'Paris',
+          acceptableAnswers: ['The capital'],
+          selectedAnswer: 'The capital',
+          isSubmitted: true,
+        ));
+
+        expect(find.bySemanticsLabel(RegExp('Paris.*Correct!')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp('The capital.*Correct!')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp('London.*Correct!')), findsNothing);
+      });
+
+      testWidgets('option matching is delegated to the codec normalization', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: ['PARIS', 'London'],
+          correctAnswer: 'Paris',
+          selectedAnswer: 'PARIS',
+          isSubmitted: true,
+        ));
+
+        expect(find.text('Correct!'), findsOneWidget);
       });
     });
   });

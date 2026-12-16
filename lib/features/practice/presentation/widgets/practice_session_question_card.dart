@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/answer_key_codec.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -192,13 +193,18 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
   Widget _buildQuestionWidget(BuildContext context, WidgetRef ref) {
     switch (question.type) {
       case QuestionType.singleChoice:
-        final correctAnswer = question.markscheme?.correctAnswer ?? '';
         if (question.options.isEmpty) {
           return Text(AppLocalizations.of(context)!.noOptionsAvailable);
         }
         return SingleAnswerWidget(
           options: question.options,
-          correctAnswer: correctAnswer,
+          outcome: isSubmitted
+              ? AnswerKeyCodec.gradeSingleAnswer(
+                  markscheme: question.markscheme,
+                  submittedAnswer: currentAnswer,
+                  options: question.options,
+                )
+              : null,
           selectedAnswer: currentAnswer,
           isSubmitted: isSubmitted,
           isFeedbackVisible: isFeedbackVisible,

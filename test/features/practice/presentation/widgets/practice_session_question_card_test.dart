@@ -83,6 +83,7 @@ void main() {
     String text = 'What is 2+2?',
     QuestionType type = QuestionType.singleChoice,
     String correctAnswer = '4',
+    List<String> acceptableAnswers = const [],
     List<String> options = const ['3', '4', '5', '6'],
     ValidationStatus validationStatus = ValidationStatus.pending,
   }) {
@@ -92,7 +93,11 @@ void main() {
       type: type,
       subjectId: 'subj-1',
       topicId: 'topic-1',
-      markscheme: Markscheme(questionId: id, correctAnswer: correctAnswer),
+      markscheme: Markscheme(
+        questionId: id,
+        correctAnswer: correctAnswer,
+        acceptableAnswers: acceptableAnswers,
+      ),
       options: options,
       validationStatus: validationStatus,
       createdAt: DateTime.now(),
@@ -305,6 +310,48 @@ void main() {
       expect(find.text('What is 2+2?'), findsOneWidget);
       expect(find.text('Multiple Choice'), findsOneWidget);
       expect(find.byType(SingleAnswerWidget), findsOneWidget);
+    });
+
+    testWidgets('shows correct feedback for an acceptable alternative answer',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            correctAnswer: 'Paris',
+            acceptableAnswers: ['The capital'],
+            options: ['Paris', 'The capital', 'London'],
+          ),
+          currentAnswer: 'The capital',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct!'), findsOneWidget);
+      expect(find.text('Incorrect'), findsNothing);
+    });
+
+    testWidgets('shows incorrect feedback for a wrong single choice answer',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            correctAnswer: 'Paris',
+            acceptableAnswers: ['The capital'],
+            options: ['Paris', 'The capital', 'London'],
+          ),
+          currentAnswer: 'London',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incorrect'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
     });
 
     testWidgets('renders math expression question type', (tester) async {

@@ -197,6 +197,30 @@ void main() {
       expect(result.isCorrect, isTrue);
     });
 
+    test('single choice accepts an acceptable alternative answer', () {
+      final question = _question(
+        id: 'q-sc-accept',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Paris',
+        acceptableAnswers: ['The capital'],
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'The capital');
+      expect(result.isCorrect, isTrue);
+    });
+
+    test('single choice rejects an answer outside the key', () {
+      final question = _question(
+        id: 'q-sc-wrong',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Paris',
+        acceptableAnswers: ['The capital'],
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'London');
+      expect(result.isCorrect, isFalse);
+    });
+
     test('validates multi choice answer', () {
       final question = _question(
         id: 'q-mc',
