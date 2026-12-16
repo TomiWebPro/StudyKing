@@ -211,7 +211,7 @@ class _FakeSessionRepo extends SessionRepository {
         _throwOnGetByDate = throwOnGetByDate;
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));

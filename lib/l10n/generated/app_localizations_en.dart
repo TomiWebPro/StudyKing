@@ -1594,6 +1594,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionDeleted => 'Session deleted';
 
   @override
+  String get sessionRunningCannotDelete =>
+      'This session is still running. Stop the timer before deleting it.';
+
+  @override
   String get undo => 'Undo';
 
   @override

@@ -318,8 +318,27 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     );
   }
 
+  /// True while a session's timer is plausibly still running app-wide.
+  ///
+  /// Such a row must not be deleted: deleting only removes the Hive entry,
+  /// while the live timer later re-saves the same id when it completes,
+  /// resurrecting the record as a completed session (#2657). The stale
+  /// path ([_isStale]) is different: there the timer would already have
+  /// auto-completed, so dismissal is safe.
+  bool _isRunningLive(Session session) =>
+      session.status == SessionStatus.inProgress &&
+      session.endTime == null &&
+      !session.completed &&
+      !_isStale(session);
+
   Future<bool> _deleteSession(Session session) async {
     final l10n = AppLocalizations.of(context)!;
+    if (_isRunningLive(session)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sessionRunningCannotDelete)),
+      );
+      return false;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -781,15 +800,27 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Semantics(
-                      label: l10n.deleteSession,
-                      button: true,
-                      child: IconButton(
-                        icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-                        tooltip: l10n.deleteSession,
-                        onPressed: () => _deleteSession(session),
+                    if (_isRunningLive(session))
+                      // The timer is still running: deleting the row would
+                      // be resurrected by its completion write (#2657), so
+                      // no destructive action is offered while it is live.
+                      Semantics(
+                        label: l10n.inProgress,
+                        child: Icon(
+                          Icons.timer_outlined,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    else
+                      Semantics(
+                        label: l10n.deleteSession,
+                        button: true,
+                        child: IconButton(
+                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                          tooltip: l10n.deleteSession,
+                          onPressed: () => _deleteSession(session),
+                        ),
                       ),
-                    ),
                   ],
                 ],
               ),

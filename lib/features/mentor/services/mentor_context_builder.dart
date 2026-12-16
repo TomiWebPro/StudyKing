@@ -495,7 +495,7 @@ class MentorContextBuilder {
       buffer.writeln('$bullet$wellbeingLine');
     }
 
-    final recentResult = await _sessionRepository.getByDate(DateTime.now());
+    final recentResult = await _sessionRepository.getByDate(_plannerService.studentId, DateTime.now());
     if (recentResult.isSuccess) {
       final todaySessions = recentResult.data!;
       if (todaySessions.isNotEmpty) {
@@ -789,7 +789,7 @@ class MentorContextBuilder {
       _numStat(stats, key)?.toInt();
 
   Future<int> _getTodayStudyMinutes() async {
-    final result = await _sessionRepository.getTodayDurationMs();
+    final result = await _sessionRepository.getTodayDurationMs(_plannerService.studentId);
     return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
   }
 
@@ -797,7 +797,7 @@ class MentorContextBuilder {
   /// Sessions without a `subjectId` are omitted. This feeds the per-subject
   /// breakdown injected into the mentor context (Vision Next-Term §3.1).
   Future<Map<String, int>> _getTodayStudyMinutesBySubject() async {
-    final result = await _sessionRepository.getTodayDurationBySubject();
+    final result = await _sessionRepository.getTodayDurationBySubject(_plannerService.studentId);
     if (result.isFailure || result.data == null) return const <String, int>{};
     return Map<String, int>.from(result.data!);
   }

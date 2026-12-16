@@ -104,8 +104,11 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
   }
 
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
-    return Result.success(_sessions.where((s) => s.status == SessionStatus.inProgress).toList());
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
+    return Result.success(_sessions
+        .where((s) =>
+            s.studentId == studentId && s.status == SessionStatus.inProgress)
+        .toList());
   }
 }
 
@@ -461,7 +464,7 @@ class FailingTutorSessionRepository extends TutorSessionRepository {
   }
 
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
     return Result.success(const []);
   }
 }
@@ -500,9 +503,11 @@ class ToggleTutorSessionRepository extends TutorSessionRepository {
   }
 
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
-    return Result.success(
-        _saved.where((s) => s.status == SessionStatus.inProgress).toList());
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
+    return Result.success(_saved
+        .where((s) =>
+            s.studentId == studentId && s.status == SessionStatus.inProgress)
+        .toList());
   }
 }
 
@@ -541,7 +546,7 @@ class FakeSessionRepository extends SessionRepository {
   /// Serves scheduled (planned) sessions from the in-memory store so prep
   /// tests never touch a Hive box (the fake does not open one).
   @override
-  Future<Result<List<Session>>> getScheduledLessons() async {
+  Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
     return Result.success(
       _savedSessions
           .where((s) => s.status == SessionStatus.planned)
@@ -2733,7 +2738,7 @@ void main() {
 
     group('getActiveSession', () {
       test('returns null when no active sessions', () async {
-        final session = await tutorService.getActiveSession();
+        final session = await tutorService.getActiveSession('student-1');
         expect(session.isSuccess, isTrue);
         expect(session.data, isNull);
       });
@@ -2747,7 +2752,7 @@ void main() {
           localeName: 'en',
         );
 
-        final session = await tutorService.getActiveSession();
+        final session = await tutorService.getActiveSession('student-1');
         expect(session.data, isNotNull);
         expect(session.data!.status, equals(SessionStatus.inProgress));
       });

@@ -189,9 +189,12 @@ class _FakeAttemptRepository extends AttemptRepository {
 class _RecordingTutorSessionRepository extends TutorSessionRepository {
   int getActiveSessionsCalls = 0;
 
+  String? lastActiveSessionsStudentId;
+
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
     getActiveSessionsCalls++;
+    lastActiveSessionsStudentId = studentId;
     return Result.success([]);
   }
 }
@@ -725,6 +728,9 @@ void main() {
         // The orphaned-session check (which runs after the guarded
         // banner read) still executed, and nothing threw.
         expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        // The read is student-scoped: the current student id is passed
+        // through instead of scanning every profile's sessions (#2659).
+        expect(recordingTutorRepo.lastActiveSessionsStudentId, isNotEmpty);
         expect(find.byType(ApiKeyBanner), findsNothing);
         expect(tester.takeException(), isNull);
       },

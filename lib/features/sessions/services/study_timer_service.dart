@@ -7,6 +7,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
 class StudyTimerService {
@@ -14,6 +15,10 @@ class StudyTimerService {
   final SessionRepository _repository;
   final NotificationService? _notificationService;
   final Clock _clock;
+  /// Explicit student id for tests/embeddable callers; production resolves
+  /// the current profile from [StudentIdService.shared] (same pattern as
+  /// `PlannerService.fixedStudentId`).
+  final String? fixedStudentId;
   Timer? _timer;
   Session? _currentSession;
   int _elapsedMs = 0;
@@ -27,9 +32,15 @@ class StudyTimerService {
     required SessionRepository repository,
     NotificationService? notificationService,
     Clock? clock,
+    this.fixedStudentId,
   })  : _repository = repository,
         _notificationService = notificationService,
         _clock = clock ?? SystemClock();
+
+  /// The profile whose sessions this timer reads and writes. Every
+  /// per-student repository read is scoped to it (#2876).
+  String get studentId =>
+      fixedStudentId ?? (StudentIdService.shared.getStudentId().data ?? '');
 
   SessionRepository get repository => _repository;
   Session? get currentSession => _currentSession;
@@ -85,7 +96,7 @@ class StudyTimerService {
   /// sessions are excluded: their actual minutes already count via
   /// [SessionRepository.getTodayStats] and must not be double-counted.
   Future<Result<int>> _todayPlannedMinutes() async {
-    final todayResult = await _repository.getByDate(_clock.now());
+    final todayResult = await _repository.getByDate(studentId, _clock.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     var total = 0;
     for (final s in todayResult.data ?? const <Session>[]) {
@@ -102,7 +113,7 @@ class StudyTimerService {
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(type: null);
+      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
@@ -124,7 +135,7 @@ class StudyTimerService {
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(type: null);
+      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final totalMs = (todayStatsResult.data!['totalMs'] as int? ?? 0);
       // getTodayStats sums actualDurationMs of persisted sessions; the
@@ -148,7 +159,7 @@ class StudyTimerService {
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(-1);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(type: null);
+      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
@@ -422,7 +433,7 @@ class StudyTimerService {
 
   Future<Result<int>> getTodayDurationMs() async {
     try {
-      final result = await _repository.getTodayDurationMs();
+      final result = await _repository.getTodayDurationMs(studentId);
       if (result.isFailure) {
         _logger.w('getTodayDurationMs failed', result.error);
         return Result.failure(result.error);
@@ -439,7 +450,7 @@ class StudyTimerService {
   /// (#2686, canonical-study-time redirect).
   Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     try {
-      final result = await _repository.getWeeklyDurationMs(type: type);
+      final result = await _repository.getWeeklyDurationMs(studentId: studentId, type: type);
       if (result.isFailure) {
         _logger.w('getWeeklyDurationMs failed', result.error);
         return Result.failure(result.error);
@@ -453,7 +464,7 @@ class StudyTimerService {
 
   Future<Result<int>> getTodaySessionCount() async {
     try {
-      final result = await _repository.getTodaySessionCount();
+      final result = await _repository.getTodaySessionCount(studentId);
       if (result.isFailure) {
         _logger.w('getTodaySessionCount failed', result.error);
         return Result.failure(result.error);
@@ -467,7 +478,7 @@ class StudyTimerService {
 
   Future<Result<int>> getTodayCompletedSessionCount() async {
     try {
-      final result = await _repository.getTodayCompletedSessionCount();
+      final result = await _repository.getTodayCompletedSessionCount(studentId);
       if (result.isFailure) {
         _logger.w('getTodayCompletedSessionCount failed', result.error);
         return Result.failure(result.error);
@@ -485,7 +496,7 @@ class StudyTimerService {
   Future<Result<Map<String, dynamic>>> getTodayStats(
       {required SessionType? type}) async {
     try {
-      final result = await _repository.getTodayStats(type: type);
+      final result = await _repository.getTodayStats(studentId: studentId, type: type);
       if (result.isFailure) {
         _logger.w('getTodayStats failed', result.error);
         return Result.failure(result.error);

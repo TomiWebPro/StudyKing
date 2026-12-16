@@ -1098,7 +1098,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final activeResult = await db.tutorSessionRepository.getActiveSessions();
+      final studentId = await ref.read(studentIdProvider.future);
+      final activeResult =
+          await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
