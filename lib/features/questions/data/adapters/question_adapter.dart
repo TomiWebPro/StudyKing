@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -5,6 +6,36 @@ import 'package:studyking/core/data/enums.dart';
 class QuestionAdapter extends TypeAdapter<Question> {
   @override
   final int typeId = 2;
+
+  /// Decodes the stored field-2 value into a [QuestionType].
+  ///
+  /// Current frames store the enum index (see [Question.toJson]). Legacy
+  /// frames written while a `TypeAdapter<QuestionType>` happened to be
+  /// registered store the enum instance itself; those must still decode
+  /// instead of crashing the box read. Anything unrecognised (null,
+  /// out-of-range index, unexpected payload) falls back to
+  /// [QuestionType.singleChoice], matching `Question.fromJson`.
+  @visibleForTesting
+  static QuestionType typeFromStoredValue(Object? value) {
+    if (value is QuestionType) return value;
+    if (value is int &&
+        value >= 0 &&
+        value < QuestionType.values.length) {
+      return QuestionType.values[value];
+    }
+    return QuestionType.singleChoice;
+  }
+
+  @visibleForTesting
+  static ValidationStatus validationStatusFromStoredValue(Object? value) {
+    if (value is ValidationStatus) return value;
+    if (value is int &&
+        value >= 0 &&
+        value < ValidationStatus.values.length) {
+      return ValidationStatus.values[value];
+    }
+    return ValidationStatus.pending;
+  }
 
   @override
   Question read(BinaryReader reader) {
@@ -15,7 +46,7 @@ class QuestionAdapter extends TypeAdapter<Question> {
     return Question(
       id: fields[0] as String,
       text: fields[1] as String,
-      type: fields[2] as QuestionType,
+      type: typeFromStoredValue(fields[2]),
       difficulty: fields[3] as int? ?? 1,
       subjectId: fields[4] as String,
       topicId: fields[5] as String,
@@ -34,9 +65,7 @@ class QuestionAdapter extends TypeAdapter<Question> {
       nextReview: fields[18] as DateTime?,
       variantGroupId: fields[19] as String? ?? '',
       srDataJson: fields[20] as String?,
-      validationStatus: fields[21] == null
-          ? ValidationStatus.pending
-          : ValidationStatus.values[fields[21] as int],
+      validationStatus: validationStatusFromStoredValue(fields[21]),
     );
   }
 
@@ -49,7 +78,7 @@ class QuestionAdapter extends TypeAdapter<Question> {
       ..writeByte(1)
       ..write(obj.text)
       ..writeByte(2)
-      ..write(obj.type)
+      ..write(obj.type.index)
       ..writeByte(3)
       ..write(obj.difficulty)
       ..writeByte(4)

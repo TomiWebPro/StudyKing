@@ -325,6 +325,67 @@ void main() {
         expect(plans['sub-2']!.first.dayNumber, 2);
         expect(plans['sub-2']!.first.targetQuestions, 15);
       });
+
+      test('parses Hive-decoded nested maps with non-empty priorityTopics (#2576)', () {
+        // Hive's binary reader returns every nested map as
+        // Map<dynamic, dynamic>. Reproduce that shape exactly: only the
+        // outer metadata map is Map<String, dynamic>.
+        dynamic hiveLike(Object? value) {
+          if (value is Map) {
+            return value.map<dynamic, dynamic>(
+              (k, v) => MapEntry<dynamic, dynamic>(k, hiveLike(v)),
+            );
+          }
+          if (value is List) return value.map(hiveLike).toList();
+          return value;
+        }
+
+        final metadata = Map<String, dynamic>.from(hiveLike({
+          'subject_plans': {
+            'sub-1': [
+              {
+                'date': now.toIso8601String(),
+                'dayNumber': 1,
+                'priorityTopics': [
+                  {
+                    'topicId': 't1',
+                    'topicTitle': 'Algebra',
+                    'priority': 0.9,
+                    'reason': 'Weak area',
+                    'readinessScore': 0.3,
+                    'reviewUrgency': 0.8,
+                    'estimatedQuestions': 10,
+                    'estimatedMinutes': 30,
+                    'reasons': ['needs practice'],
+                    'subjectId': 'sub-1',
+                  },
+                ],
+                'reviewQuestionIds': ['q1'],
+                'stretchGoalQuestionIds': [],
+                'targetQuestions': 10,
+                'targetMinutes': 30,
+              },
+            ],
+          },
+        }) as Map);
+
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: metadata,
+        );
+
+        final plans = plan.subjectPlans;
+        expect(plans.length, 1);
+        expect(plans['sub-1'], hasLength(1));
+        final daily = plans['sub-1']!.first;
+        expect(daily.dayNumber, 1);
+        expect(daily.priorityTopics, hasLength(1));
+        expect(daily.priorityTopics.first.topicId, 't1');
+        expect(daily.priorityTopics.first.topicTitle, 'Algebra');
+        expect(daily.priorityTopics.first.subjectId, 'sub-1');
+      });
     });
   });
 
@@ -396,6 +457,30 @@ void main() {
         expect(plan.reviewQuestionIds, ['r1']);
         expect(plan.focus, 'Algebra');
         expect(plan.isRestDay, isTrue);
+      });
+
+      test('accepts Hive-decoded Map<dynamic, dynamic> topics (#2576)', () {
+        final json = <dynamic, dynamic>{
+          'date': now.toIso8601String(),
+          'dayNumber': 3,
+          'priorityTopics': [
+            <dynamic, dynamic>{
+              'topicId': 't9', 'topicTitle': 'Geometry',
+              'priority': 0.7, 'reason': 'Due',
+              'readinessScore': 0.2, 'reviewUrgency': 0.9,
+              'estimatedQuestions': 5, 'estimatedMinutes': 15,
+              'reasons': ['spaced repetition'],
+            },
+          ],
+          'reviewQuestionIds': <dynamic>[],
+          'stretchGoalQuestionIds': <dynamic>[],
+          'targetQuestions': 5,
+          'targetMinutes': 15,
+        };
+        final plan = DailyPlan.fromJson(Map<String, dynamic>.from(json));
+        expect(plan.dayNumber, 3);
+        expect(plan.priorityTopics.single.topicId, 't9');
+        expect(plan.priorityTopics.single.topicTitle, 'Geometry');
       });
 
       test('handles missing optional fields', () {

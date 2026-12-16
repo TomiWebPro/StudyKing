@@ -114,9 +114,13 @@ class PersonalLearningPlan extends HiveObject {
     planId: json['planId'] as String? ?? json['studentId'] as String,
     name: json['name'] as String? ?? '',
     generatedAt: DateTime.parse(json['generatedAt']),
-    dailyPlans: (json['dailyPlans'] as List).map((d) => DailyPlan.fromJson(d)).toList(),
-    summary: PlanSummary.fromJson(json['summary']),
-    recommendations: (json['recommendations'] as List).map((r) => PlanRecommendation.fromJson(r)).toList(),
+    dailyPlans: (json['dailyPlans'] as List)
+        .map((d) => DailyPlan.fromJson(Map<String, dynamic>.from(d as Map)))
+        .toList(),
+    summary: PlanSummary.fromJson(Map<String, dynamic>.from(json['summary'] as Map)),
+    recommendations: (json['recommendations'] as List)
+        .map((r) => PlanRecommendation.fromJson(Map<String, dynamic>.from(r as Map)))
+        .toList(),
     planDurationDays: json['planDurationDays'] ?? 7,
     targetMinutesPerDay: (json['targetMinutesPerDay'] ?? 30.0).toDouble(),
     targetQuestionsPerDay: json['targetQuestionsPerDay'] ?? 15,
@@ -241,7 +245,11 @@ class DailyPlan extends HiveObject {
   factory DailyPlan.fromJson(Map<String, dynamic> json) => DailyPlan(
     date: DateTime.parse(json['date']),
     dayNumber: json['dayNumber'],
-    priorityTopics: (json['priorityTopics'] as List).map((t) => PlannedTopic.fromJson(t)).toList(),
+    // Hive decodes nested maps as Map<dynamic, dynamic>; normalize each
+    // topic before handing it to a Map<String, dynamic> factory.
+    priorityTopics: (json['priorityTopics'] as List)
+        .map((t) => PlannedTopic.fromJson(Map<String, dynamic>.from(t as Map)))
+        .toList(),
     reviewQuestionIds: List<String>.from(json['reviewQuestionIds'] ?? []),
     stretchGoalQuestionIds: List<String>.from(json['stretchGoalQuestionIds'] ?? []),
     targetQuestions: json['targetQuestions'],

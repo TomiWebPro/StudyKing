@@ -5,15 +5,18 @@ import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/adapters/personal_learning_plan_adapter.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 
 PersonalLearningPlan createPlan({
   String studentId = 'student-1',
   int planDurationDays = 7,
+  String? planId,
 }) {
   final now = DateTime(2025, 1, 15);
   return PersonalLearningPlan(
     studentId: studentId,
+    planId: planId,
     generatedAt: now,
     dailyPlans: [
       DailyPlan(
@@ -231,6 +234,66 @@ void main() {
         await repository.savePlan(createPlan());
         await repository.deletePlan('student-1');
         expect((await repository.hasPlan('student-1')).data, isFalse);
+      });
+    });
+
+    group('re-keyed (UUID planId) plans (#2410)', () {
+      const uuidPlanId = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+
+      Future<PlanContextRepository> contextRepo() async {
+        final ctx = PlanContextRepository();
+        await ctx.init();
+        return ctx;
+      }
+
+      test('loadPlan(studentId) returns the active re-keyed plan', () async {
+        final plan = createPlan(planId: uuidPlanId, planDurationDays: 21);
+        await repository.savePlan(plan);
+        await (await contextRepo()).setActivePlanId('student-1', uuidPlanId);
+
+        final stored = await repository.loadPlan('student-1');
+        expect(stored.data, isNotNull);
+        expect(stored.data!.planId, uuidPlanId);
+        expect(stored.data!.planDurationDays, 21);
+      });
+
+      test('loadPlan(studentId) finds a re-keyed plan without an active pointer', () async {
+        await repository.savePlan(createPlan(planId: uuidPlanId));
+
+        final stored = await repository.loadPlan('student-1');
+        expect(stored.data?.planId, uuidPlanId);
+      });
+
+      test('active re-keyed plan wins over a stale legacy entry', () async {
+        await repository.savePlan(createPlan(planDurationDays: 7));
+        await repository.savePlan(createPlan(planId: uuidPlanId, planDurationDays: 30));
+        await (await contextRepo()).setActivePlanId('student-1', uuidPlanId);
+
+        final stored = await repository.loadPlan('student-1');
+        expect(stored.data?.planId, uuidPlanId);
+        expect(stored.data?.planDurationDays, 30);
+      });
+
+      test('hasPlan and deletePlan work for a re-keyed plan', () async {
+        await repository.savePlan(createPlan(planId: uuidPlanId));
+        expect((await repository.hasPlan('student-1')).data, isTrue);
+
+        await repository.deletePlan('student-1');
+
+        expect((await repository.loadPlan('student-1')).data, isNull);
+        expect((await repository.hasPlan('student-1')).data, isFalse);
+        expect((await repository.getAllPlans()).data, isEmpty);
+      });
+
+      test('deletePlan(studentId) does not delete other students re-keyed plans', () async {
+        await repository.savePlan(createPlan(studentId: 's1', planId: 'uuid-s1'));
+        await repository.savePlan(createPlan(studentId: 's2', planId: 'uuid-s2'));
+        await (await contextRepo()).setActivePlanId('s1', 'uuid-s1');
+
+        await repository.deletePlan('s1');
+
+        expect((await repository.loadPlan('s1')).data, isNull);
+        expect((await repository.loadPlan('s2')).data?.planId, 'uuid-s2');
       });
     });
 

@@ -3,20 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_type_ids.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
-
-class _QuestionTypeAdapter extends TypeAdapter<QuestionType> {
-  @override
-  final int typeId = 200;
-
-  @override
-  QuestionType read(BinaryReader reader) =>
-      QuestionType.values[reader.readByte()];
-
-  @override
-  void write(BinaryWriter writer, QuestionType obj) => writer.writeByte(obj.index);
-}
 
 late String _hivePath;
 
@@ -26,8 +15,14 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('q_adapter_test_');
     _hivePath = dir.path;
     Hive.init(_hivePath);
-    Hive.registerAdapter(_QuestionTypeAdapter());
-    Hive.registerAdapter(QuestionAdapter());
+    // Production registration set only: no test-only QuestionType adapter.
+    // Regression (#2409): QuestionAdapter must persist the type index so
+    // questions round-trip with the adapters shipped in production.
+    visitHiveAdapters(<T>(TypeAdapter<T> adapter) {
+      if (!Hive.isAdapterRegistered(adapter.typeId)) {
+        Hive.registerAdapter<T>(adapter);
+      }
+    });
   });
 
   tearDownAll(() async {
@@ -207,6 +202,70 @@ void main() {
 
       expect(restored.validationStatus, ValidationStatus.pending);
       await box.close();
+    });
+
+    test('round-trip preserves every QuestionType via stored index', () async {
+      final box = await Hive.openBox<Question>('questions_all_types');
+      final created = DateTime(2026, 5, 12);
+      for (final type in QuestionType.values) {
+        final question = Question(
+          id: 'q-${type.index}',
+          text: 'Type ${type.name}',
+          type: type,
+          subjectId: 'sub-types',
+          topicId: 'top-types',
+          createdAt: created,
+          updatedAt: created,
+        );
+        await box.put(question.id, question);
+        expect(box.get(question.id)!.type, type, reason: 'type ${type.name}');
+      }
+      await box.close();
+    });
+
+    group('typeFromStoredValue (legacy frames)', () {
+      test('decodes an in-range index', () {
+        expect(
+          QuestionAdapter.typeFromStoredValue(QuestionType.essay.index),
+          QuestionType.essay,
+        );
+      });
+
+      test('decodes a raw enum payload from a legacy frame', () {
+        expect(
+          QuestionAdapter.typeFromStoredValue(QuestionType.graphDrawing),
+          QuestionType.graphDrawing,
+        );
+      });
+
+      test('falls back instead of crashing on garbage payloads', () {
+        expect(QuestionAdapter.typeFromStoredValue(null), QuestionType.singleChoice);
+        expect(QuestionAdapter.typeFromStoredValue(9999), QuestionType.singleChoice);
+        expect(QuestionAdapter.typeFromStoredValue(-1), QuestionType.singleChoice);
+        expect(
+          QuestionAdapter.typeFromStoredValue('essay'),
+          QuestionType.singleChoice,
+        );
+      });
+    });
+
+    group('validationStatusFromStoredValue', () {
+      test('decodes index and falls back on garbage', () {
+        expect(
+          QuestionAdapter.validationStatusFromStoredValue(
+            ValidationStatus.approved.index,
+          ),
+          ValidationStatus.approved,
+        );
+        expect(
+          QuestionAdapter.validationStatusFromStoredValue(9999),
+          ValidationStatus.pending,
+        );
+        expect(
+          QuestionAdapter.validationStatusFromStoredValue(null),
+          ValidationStatus.pending,
+        );
+      });
     });
   });
 }
