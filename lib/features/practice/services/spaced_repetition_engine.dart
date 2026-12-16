@@ -256,6 +256,7 @@ class SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     final reviewTime = now ?? DateTime.now();
     final data = currentData ?? const QuestionSRData();
@@ -299,7 +300,8 @@ class SpacedRepetitionEngine {
 
     newEaseFactor = data.easeFactor +
         (0.1 - (5 - clampedGrade) * (0.08 + (5 - clampedGrade) * 0.02));
-    newEaseFactor = newEaseFactor.clamp(minEaseFactor, 5.0);
+    newEaseFactor =
+        newEaseFactor.clamp(minEaseFactor ?? SpacedRepetitionEngine.minEaseFactor, 5.0);
 
     final nextReview = reviewTime.add(newInterval);
 
