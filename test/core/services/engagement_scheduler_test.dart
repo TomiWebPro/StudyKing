@@ -647,6 +647,12 @@ class _MutableClock implements Clock {
   }
 }
 
+/// Clock that always throws, driving the catch-up's failure branch.
+class _ThrowingClock implements Clock {
+  @override
+  DateTime now() => throw StateError('clock unavailable');
+}
+
 void main() {
   group('EngagementScheduler', () {
     late _FakeNudgeRepository nudgeRepo;
@@ -2120,6 +2126,75 @@ void main() {
 
         expect(manualResult.isSuccess, true);
         expect(notif.overworkHoursStudied, hasLength(2));
+      });
+
+      test('a throwing clock is contained and reported as a failure',
+          () async {
+        final catchUp = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _ThrowingClock(),
+        );
+
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isFailure, true);
+      });
+
+      test('a corrupt persisted guard does not block the batch and is rewritten',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String value makes the guard read throw; the catch-up must
+        // still run once and rewrite the key with a valid ISO timestamp.
+        await box.put(dailyKey, 42);
+
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(box.get(dailyKey), isA<String>());
+      });
+
+      test('guard access works when the settings box is not open', () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.close();
+
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
       });
     });
 

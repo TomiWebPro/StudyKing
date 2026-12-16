@@ -292,7 +292,7 @@ class EngagementScheduler {
       // Catch up the daily nudge batch when the app was not running at the
       // check time (e.g. launched after 09:00). The persisted per-day guard
       // keeps a same-day relaunch from duplicating it.
-      await _runDailyCheckCatchUpIfDue();
+      await runDailyCheckCatchUpIfDue();
       _scheduleDailyCheck();
       _scheduleEveningCheck();
       _startLessonCheckTimer();
@@ -410,25 +410,20 @@ class EngagementScheduler {
   /// the check time). The per-day persisted guard means a same-day relaunch
   /// does not duplicate the batch; the 09:00 timer path is untouched and
   /// still fires while the app stays open.
-  Future<void> _runDailyCheckCatchUpIfDue() async {
-    try {
-      final now = _clock.now();
-      if (!_isDailyCheckDue(now)) return;
-      final lastRun = await _readDailyCheckLastRun();
-      if (lastRun != null && _calendarDayDiff(now, lastRun) == 0) return;
-      await runMorningChecksNow();
-      await runEveningChecksNow();
-    } catch (e) {
-      _logger.w('Failed to run daily check catch-up: $e');
-    }
-  }
-
-  /// Public entry point for the app-resume hook: catches the daily nudge
-  /// batch up when the app returns to the foreground after the check time
-  /// on a day the batch has not run yet.
+  ///
+  /// Public entry point for the app-resume hook. Returns a failure when the
+  /// batch itself cannot run (e.g. the clock or persistence throws); the
+  /// [init] caller ignores the result and keeps starting.
   Future<Result<void>> runDailyCheckCatchUpIfDue() async {
     try {
-      await _runDailyCheckCatchUpIfDue();
+      final now = _clock.now();
+      if (!_isDailyCheckDue(now)) return Result.success(null);
+      final lastRun = await _readDailyCheckLastRun();
+      if (lastRun != null && _calendarDayDiff(now, lastRun) == 0) {
+        return Result.success(null);
+      }
+      await runMorningChecksNow();
+      await runEveningChecksNow();
       return Result.success(null);
     } catch (e) {
       _logger.w('runDailyCheckCatchUpIfDue failed: $e');
