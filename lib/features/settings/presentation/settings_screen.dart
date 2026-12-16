@@ -106,9 +106,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      var boxData = _collectAllBoxData();
-      // Exclude sensitive data from auto-backup
-      boxData.remove(HiveBoxNames.settings);
+      // Auto-backups always exclude sensitive data (settings credentials and
+      // the profile PII box).
+      final boxData = _collectAllBoxData(excludeSensitive: true);
       final backupService = ref.read(dataBackupServiceProvider);
       final result = await backupService.exportAllData(
         boxData: boxData,
@@ -397,20 +397,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 trailing: DirectionalChevron(),
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
+                  final messenger = ScaffoldMessenger.of(context);
+                  final failedText = l10n.nudgeCheckFailed;
+                  final completeText = l10n.nudgeCheckComplete;
                   try {
-                    await scheduler.runDailyChecksNow();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckComplete)),
-                      );
+                    // runDailyChecksNow reports failures through its Result
+                    // instead of throwing, so the result must be read or a
+                    // failed run would still show the success message.
+                    final result = await scheduler.runDailyChecksNow();
+                    if (result.isFailure) {
+                      _logger.w('Nudge check run failed', result.error);
+                      messenger.showSnackBar(SnackBar(content: Text(failedText)));
+                      return;
                     }
+                    messenger.showSnackBar(SnackBar(content: Text(completeText)));
                   } catch (e) {
                     _logger.w('Nudge check run failed', e);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
-                      );
-                    }
+                    messenger.showSnackBar(SnackBar(content: Text(failedText)));
                   }
                 },
               ),
@@ -1188,12 +1191,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var boxData = _collectAllBoxData();
+      // "Exclude sensitive data" leaves out both the settings box (API keys,
+      // provider config) and the profile box (name, student id, goal).
+      var boxData = _collectAllBoxData(excludeSensitive: includeSensitive == true);
 
-      // If user chose to exclude sensitive data
-      if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
-      } else {
+      if (includeSensitive != true) {
         final proceed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -1713,9 +1715,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Map<String, List<Map<String, dynamic>>> _collectAllBoxData() {
+  Map<String, List<Map<String, dynamic>>> _collectAllBoxData({
+    bool excludeSensitive = false,
+  }) {
     final service = ref.read(dataBackupServiceProvider);
-    return service.collectAllBoxData();
+    return service.collectAllBoxData(excludeSensitive: excludeSensitive);
   }
 
   dynamic _deserializeRecord(String boxName, Map<String, dynamic> json) {

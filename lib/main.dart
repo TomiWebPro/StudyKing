@@ -188,8 +188,9 @@ Future<void> _runAutoBackupCheck() async {
     final nextBackup = lastBackup.add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
       final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
-      boxData.remove(HiveBoxNames.settings);
+      // Auto-backups never include sensitive data: settings credentials and
+      // the profile PII box are excluded.
+      final boxData = backupService.collectAllBoxData(excludeSensitive: true);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');

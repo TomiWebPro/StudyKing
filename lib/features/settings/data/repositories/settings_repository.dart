@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -15,12 +18,36 @@ import '../models/user_profile_model.dart';
 class SettingsRepository {
   static final _logger = const Logger('SettingsRepository');
   final SecureApiKeyService _keys;
-  SettingsRepository({SecureApiKeyService? keys}):_keys=keys??SecureApiKeyService();
+  SettingsRepository({
+    SecureApiKeyService? keys,
+    @visibleForTesting Box<dynamic>? settingsBox,
+    @visibleForTesting Box<dynamic>? profileBox,
+  })  : _keys = keys ?? SecureApiKeyService(),
+        _settingsBox = settingsBox,
+        _profileBox = profileBox;
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
+
+  /// Tail of the queue that serializes settings-document writes. Each
+  /// read-modify-write cycle ([updateSettings], [updateStats],
+  /// [clearSettings]) waits for the previous one, so two overlapping calls
+  /// cannot read the same snapshot and clobber each other's fields.
+  Future<void> _writeTail = Future<void>.value();
+
+  Future<Result<T>> _serialized<T>(Future<Result<T>> Function() action) {
+    final result = Completer<Result<T>>();
+    _writeTail = _writeTail.then((_) async {
+      try {
+        result.complete(await action());
+      } catch (e, stackTrace) {
+        result.completeError(e, stackTrace);
+      }
+    });
+    return result.future;
+  }
 
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
@@ -40,8 +67,8 @@ class SettingsRepository {
 
   Future<Result<void>> init() async {
     try {
-      _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
+      _settingsBox ??= await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      _profileBox ??= await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
       return await _migrateCredentials(_settingsBox!);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
@@ -116,12 +143,51 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
+      final hadRecord = box.containsKey(profile.id);
+      final previousRecord = box.get(profile.id);
+      final previousPointer = box.get(_currentProfileKey);
       await box.put(profile.id, profile);
-      await box.put(_currentProfileKey, profile.id);
+      try {
+        await box.put(_currentProfileKey, profile.id);
+      } catch (e) {
+        // The pointer write failed: undo the record write (and any pointer
+        // change) so the box is not left half-updated.
+        await _rollbackProfileWrite(
+          box,
+          recordId: profile.id,
+          hadRecord: hadRecord,
+          previousRecord: previousRecord,
+          previousPointer: previousPointer,
+        );
+        rethrow;
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save profile', e);
       return Result.failure('Failed to save profile: $e');
+    }
+  }
+
+  Future<void> _rollbackProfileWrite(
+    Box<dynamic> box, {
+    required String recordId,
+    required bool hadRecord,
+    required Object? previousRecord,
+    required Object? previousPointer,
+  }) async {
+    try {
+      if (hadRecord) {
+        await box.put(recordId, previousRecord);
+      } else {
+        await box.delete(recordId);
+      }
+      if (previousPointer != null) {
+        await box.put(_currentProfileKey, previousPointer);
+      } else {
+        await box.delete(_currentProfileKey);
+      }
+    } catch (e) {
+      _logger.w('Failed to roll back profile write', e);
     }
   }
 
@@ -206,23 +272,19 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+  Future<Result<void>> updateSettings(SettingsUpdate update) =>
+      _serialized(() => _updateSettingsNow(update));
+
+  Future<Result<void>> _updateSettingsNow(SettingsUpdate update) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
+      final previous = currentResult.data!;
 
-      if(update.apiKey!=null){
-        final saved=await _keys.saveApiKey(update.apiKey!);
-        if(saved.isFailure) return saved;
-      }
-      if(update.backupApiKey!=null){
-        final saved=await _keys.saveBackupApiKey(update.backupApiKey!);
-        if(saved.isFailure) return saved;
-      }
-      final updated = currentResult.data!.copyWith(
+      final updated = previous.copyWith(
         apiBaseUrl: update.apiBaseUrl,
         selectedModel: update.selectedModel,
         llmProviderName: update.llmProviderName,
@@ -253,53 +315,100 @@ class SettingsRepository {
         ocrMode: update.ocrMode,
       );
 
+      // Persist the document before touching secure storage: if this write
+      // fails, neither the settings nor the API keys have changed.
       await box.put(_settingsKey, updated.toJson());
-      return Result.success(null);
+
+      final keyResult = await _saveApiKeys(update);
+      if (keyResult.isSuccess) return Result.success(null);
+
+      // A credential write failed after the document was stored: restore
+      // the previous document so the failed update leaves no partial state.
+      try {
+        await box.put(_settingsKey, previous.toJson());
+      } catch (e) {
+        _logger.w('Failed to roll back settings after API key save failure', e);
+      }
+      return keyResult;
     } catch (e) {
       _logger.w('Failed to update settings', e);
       return Result.failure('Failed to update settings: $e');
     }
   }
 
+  /// Writes the API keys carried by [update] to secure storage.
+  ///
+  /// If the backup key write fails after the primary key was written, the
+  /// primary key is restored so a failed update does not leave one credential
+  /// changed.
+  Future<Result<void>> _saveApiKeys(SettingsUpdate update) async {
+    String? previousPrimary;
+    if (update.apiKey != null) {
+      final current = await _keys.getApiKey();
+      if (current.isFailure) return Result.failure(current.error);
+      previousPrimary = current.data;
+      final saved = await _keys.saveApiKey(update.apiKey!);
+      if (saved.isFailure) return saved;
+    }
+    if (update.backupApiKey != null) {
+      final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
+      if (saved.isFailure) {
+        if (previousPrimary != null) {
+          final restored = await _keys.saveApiKey(previousPrimary);
+          if (restored.isFailure) {
+            _logger.w(
+              'Failed to restore API key after backup key save failure',
+              restored.error,
+            );
+          }
+        }
+        return saved;
+      }
+    }
+    return Result.success(null);
+  }
+
   Future<Result<void>> updateStats({
     int? sessionCount,
     int? studyTimeMs,
     int? questions,
-  }) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final currentResult = await getSettings();
-      if (currentResult.isFailure) return Result.failure(currentResult.error);
+  }) =>
+      _serialized(() async {
+        final boxResult = _requireSettingsBox();
+        if (boxResult.isFailure) return Result.failure(boxResult.error);
+        final box = boxResult.data!;
+        try {
+          final currentResult = await getSettings();
+          if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-      final updated = currentResult.data!.copyWith(
-        totalSessionCount: sessionCount,
-        totalStudyTimeMs: studyTimeMs,
-        totalQuestions: questions,
-      );
-      await box.put(_settingsKey, updated.toJson());
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to update stats', e);
-      return Result.failure('Failed to update stats: $e');
-    }
-  }
+          final updated = currentResult.data!.copyWith(
+            totalSessionCount: sessionCount,
+            totalStudyTimeMs: studyTimeMs,
+            totalQuestions: questions,
+          );
+          await box.put(_settingsKey, updated.toJson());
+          return Result.success(null);
+        } catch (e) {
+          _logger.w('Failed to update stats', e);
+          return Result.failure('Failed to update stats: $e');
+        }
+      });
 
-  Future<Result<void>> clearSettings() async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final cleared=await _keys.clearAll();
-      if(cleared.isFailure) return cleared;
-      await box.clear();
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to clear settings', e);
-      return Result.failure('Failed to clear settings: $e');
-    }
-  }
+  Future<Result<void>> clearSettings() =>
+      _serialized(() async {
+        final boxResult = _requireSettingsBox();
+        if (boxResult.isFailure) return Result.failure(boxResult.error);
+        final box = boxResult.data!;
+        try {
+          final cleared = await _keys.clearAll();
+          if (cleared.isFailure) return cleared;
+          await box.clear();
+          return Result.success(null);
+        } catch (e) {
+          _logger.w('Failed to clear settings', e);
+          return Result.failure('Failed to clear settings: $e');
+        }
+      });
 
   Future<Result<void>> clearProfile() async {
     final boxResult = _requireProfileBox();

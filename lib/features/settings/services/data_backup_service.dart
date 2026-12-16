@@ -95,10 +95,20 @@ class DataBackupService {
   static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
 
   /// Collects data from all open Hive boxes into a map of box name → records.
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
+  ///
+  /// With [excludeSensitive], the boxes listed in
+  /// [HiveBoxNames.sensitiveBackupBoxes] are skipped entirely: the settings
+  /// box (API keys, provider configuration) and the profile box (name,
+  /// student id, learning goal, ...) never reach the exported archive.
+  Map<String, List<Map<String, dynamic>>> collectAllBoxData({
+    bool excludeSensitive = false,
+  }) {
     final data = <String, List<Map<String, dynamic>>>{};
+    final excluded =
+        excludeSensitive ? HiveBoxNames.sensitiveBackupBoxes : const <String>[];
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
+      if (excluded.contains(boxName)) continue;
       if (!Hive.isBoxOpen(boxName)) {
         _logger.w('Backup skipped unavailable box $boxName');
         continue;

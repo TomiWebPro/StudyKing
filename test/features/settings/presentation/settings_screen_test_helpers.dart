@@ -10,6 +10,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -197,7 +198,9 @@ class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
+  Map<String, List<Map<String, dynamic>>> collectAllBoxData({
+    bool excludeSensitive = false,
+  }) => {};
 
   @override
   Future<Result<String>> exportAllData({
@@ -291,6 +294,7 @@ Widget buildSettingsScreen({
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? engagementScheduler,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -326,6 +330,8 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (engagementScheduler != null)
+        engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -355,6 +361,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? engagementScheduler,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -372,6 +379,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialPrepBudget: initialPrepBudget,
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
+    engagementScheduler: engagementScheduler,
   ));
   await tester.pumpAndSettle();
 }

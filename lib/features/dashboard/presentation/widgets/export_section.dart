@@ -7,7 +7,6 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
@@ -384,12 +383,11 @@ class ExportSection extends ConsumerWidget {
 
     try {
       final backupService = ref.read(dataBackupServiceProvider);
-      var boxData = backupService.collectAllBoxData();
-
-      // Exclude sensitive data if user chose so
-      if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
-      }
+      // Exclude sensitive data if user chose so: settings credentials and
+      // the profile PII box.
+      final boxData = backupService.collectAllBoxData(
+        excludeSensitive: includeSensitive == true,
+      );
 
       final result = await backupService.exportAllData(boxData: boxData);
       if (result.isSuccess && context.mounted) {
