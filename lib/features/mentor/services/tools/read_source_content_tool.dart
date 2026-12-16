@@ -140,7 +140,12 @@ class ReadSourceContentTool extends AgentTool {
       _logger.w('Source not found: $sourceId (not owned by current student)');
       return {'error': 'Source not found: $sourceId'};
     }
-    final chunks = SourceChunk.parse(source.chunks);
+    // Legacy sources persisted before effective chunks were written back
+    // (#827) carry an empty chunk index but a complete `extractedText`;
+    // the shared fallback surfaces that text as one chunk instead of an
+    // empty successful read (#2026).
+    final chunks =
+        SourceChunk.parseWithFallback(source.chunks, source.extractedText);
 
     // Single-chunk read by index.
     final requestedIndex = AgentTool.intArg(args, 'chunkIndex');
@@ -225,15 +230,23 @@ class ReadSourceContentTool extends AgentTool {
         'text': chunk.text,
       };
 
-  Map<String, dynamic> _sourceEntry(Source source) => {
-        'id': source.id,
-        'title': source.title,
-        'type': source.type.name,
-        'subjectId': source.subjectId,
-        'topicId': source.topicId,
-        'status': source.processingStatus,
-        'chunkCount': SourceChunk.parse(source.chunks).length,
-        'hasContent': source.extractedText.isNotEmpty,
-      };
+  Map<String, dynamic> _sourceEntry(Source source) {
+    // Derive both fields from the same effective chunks the read mode
+    // returns, so a legacy extractedText-only source lists as having
+    // content (#2026) and a chunked source with empty extractedText is
+    // not listed as content-free.
+    final chunks =
+        SourceChunk.parseWithFallback(source.chunks, source.extractedText);
+    return {
+      'id': source.id,
+      'title': source.title,
+      'type': source.type.name,
+      'subjectId': source.subjectId,
+      'topicId': source.topicId,
+      'status': source.processingStatus,
+      'chunkCount': chunks.length,
+      'hasContent': chunks.isNotEmpty,
+    };
+  }
 
 }
