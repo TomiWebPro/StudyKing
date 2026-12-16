@@ -15,6 +15,7 @@ import 'package:studyking/features/practice/data/adapters/mastery_improvement_ad
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 
 /// Wraps a real [RestoreTarget] but throws on write, simulating a disk or
@@ -566,6 +567,199 @@ void main() {
         expect(result.error, isNull);
         expect(planContext.isEmpty, isTrue);
         expect(sessions.isEmpty, isTrue);
+      });
+    });
+
+    group('settings and mastery-improvement backup round trip', () {
+      void ensureBackupAdapters() {
+        if (!Hive.isAdapterRegistered(4)) {
+          Hive.registerAdapter(SettingsBoxAdapter());
+        }
+        if (!Hive.isAdapterRegistered(31)) {
+          Hive.registerAdapter(MasteryImprovementMetricAdapter());
+        }
+      }
+
+      Object? productionDeserialize(
+        String boxName,
+        Map<String, dynamic> record,
+      ) {
+        if (boxName == HiveBoxNames.masteryImprovementMetrics) {
+          return DataBackupService.decodeMasteryMetricRecord(record);
+        }
+        if (boxName == HiveBoxNames.settings) {
+          return DataBackupService.decodeSettingsRecord(record);
+        }
+        return record;
+      }
+
+      MasteryImprovementMetric buildMetric({
+        required String key,
+        Map<String, dynamic>? metadata,
+      }) {
+        return MasteryImprovementMetric(
+          date: DateTime.utc(2026, 3, 4, 5, 6, 7),
+          studentId: 'student-$key',
+          topicId: 'topic-$key',
+          previousAccuracy: 0.5,
+          currentAccuracy: 0.8,
+          accuracyDelta: 0.3,
+          previousMasteryLevel: 0.4,
+          currentMasteryLevel: 0.7,
+          previousLevel: MasteryLevel.browsing,
+          currentLevel: MasteryLevel.developing,
+          metadata: metadata,
+        );
+      }
+
+      test('tags typed records and restores them with deep equality',
+          () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        final metrics = await Hive.openBox<MasteryImprovementMetric>(
+          HiveBoxNames.masteryImprovementMetrics,
+        );
+
+        await settings.put(
+          'settings',
+          SettingsBox(
+            themeMode: 2,
+            fontSize: 18.0,
+            selectedModel: 'model-x',
+          ),
+        );
+        const caps = {
+          'pdf_ingestion': 500,
+          'question_variants': 200,
+          'lesson_prep': 1200,
+          'embeddings': 800,
+          'background': 300,
+        };
+        await settings.put('prepBudgetCaps', caps);
+        await settings.put('prepBudgetEnabled', false);
+        await settings.put('prepBudgetQuietStart', 22);
+        await settings.put('prepBudgetQuietEnd', 7);
+        await settings.put('llmProvider', 'openRouter');
+        await settings.put('dailyCapMinutes', 45);
+        await metrics.put('m1', buildMetric(key: 'm1', metadata: {
+          'source': 'test',
+        }));
+        await metrics.put('m2', buildMetric(key: 'm2'));
+
+        final data = service.collectAllBoxData();
+        final settingsRecords = data[HiveBoxNames.settings]!;
+        expect(
+          settingsRecords
+              .firstWhere((r) => r['_backupKey'] == 'settings')
+              [DataBackupService.backupRecordTypeKey],
+          DataBackupService.settingsBoxRecordType,
+        );
+        final capsRecord = settingsRecords
+            .firstWhere((r) => r['_backupKey'] == 'prepBudgetCaps');
+        expect(
+          capsRecord.containsKey(DataBackupService.backupRecordTypeKey),
+          isFalse,
+        );
+        expect(
+          data[HiveBoxNames.masteryImprovementMetrics]!,
+          hasLength(2),
+        );
+        expect(
+          data[HiveBoxNames.masteryImprovementMetrics]!.first[
+              DataBackupService.backupRecordTypeKey],
+          DataBackupService.masteryMetricRecordType,
+        );
+
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+
+        await settings.clear();
+        await metrics.clear();
+
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+        expect(applied.error, isNull);
+
+        expect(settings.get('prepBudgetCaps'), equals(caps));
+        expect(settings.get('prepBudgetEnabled'), isFalse);
+        expect(settings.get('prepBudgetQuietStart'), 22);
+        expect(settings.get('prepBudgetQuietEnd'), 7);
+        expect(settings.get('llmProvider'), 'openRouter');
+        expect(settings.get('dailyCapMinutes'), 45);
+        final restoredSettings =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restoredSettings['themeMode'], 2);
+        expect(restoredSettings['fontSize'], 18.0);
+        expect(restoredSettings['selectedModel'], 'model-x');
+        expect(
+          restoredSettings.containsKey(
+            DataBackupService.backupRecordTypeKey,
+          ),
+          isFalse,
+        );
+
+        final restoredMetric = metrics.get('m1');
+        expect(restoredMetric, isA<MasteryImprovementMetric>());
+        expect(restoredMetric!.studentId, 'student-m1');
+        expect(restoredMetric.topicId, 'topic-m1');
+        expect(
+          restoredMetric.date.millisecondsSinceEpoch,
+          DateTime.utc(2026, 3, 4, 5, 6, 7).millisecondsSinceEpoch,
+        );
+        expect(restoredMetric.previousLevel, MasteryLevel.browsing);
+        expect(restoredMetric.currentLevel, MasteryLevel.developing);
+        expect(restoredMetric.metadata, {'source': 'test'});
+        expect(metrics.get('m2')?.metadata, isNull);
+      });
+
+      test('handles untagged legacy backups without corrupting raw maps',
+          () async {
+        ensureBackupAdapters();
+        await Hive.openBox(HiveBoxNames.settings);
+        await Hive.openBox<MasteryImprovementMetric>(
+          HiveBoxNames.masteryImprovementMetrics,
+        );
+
+        final legacySettingsPayload =
+            SettingsBox(themeMode: 1, fontSize: 20.0).toJson();
+        final legacyMetric = buildMetric(key: 'legacy').toJson();
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {'_backupKey': 'settings', ...legacySettingsPayload},
+              {
+                '_backupKey': 'prepBudgetCaps',
+                'lesson_prep': 900,
+              },
+            ],
+            HiveBoxNames.masteryImprovementMetrics: [
+              {'_backupKey': 'm1', ...legacyMetric},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        final settings = Hive.box(HiveBoxNames.settings);
+        expect(
+          settings.get('prepBudgetCaps'),
+          equals({'lesson_prep': 900}),
+        );
+        final restoredSettings =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restoredSettings['themeMode'], 1);
+        expect(restoredSettings['fontSize'], 20.0);
+        final metrics = Hive.box<MasteryImprovementMetric>(
+          HiveBoxNames.masteryImprovementMetrics,
+        );
+        expect(metrics.get('m1'), isA<MasteryImprovementMetric>());
+        expect(metrics.get('m1')?.studentId, 'student-legacy');
       });
     });
 

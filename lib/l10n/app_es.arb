@@ -5485,6 +5485,13 @@
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
   },
+  "mentorScheduleTopicNotFound": "No encontré un tema llamado \"{topic}\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.",
+  "@mentorScheduleTopicNotFound": {
+    "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",
+    "placeholders": {
+      "topic": { "type": "String" }
+    }
+  },
   "toolScheduleLessonResult": "Lección programada: {topicTitle}",
   "@toolScheduleLessonResult": {
     "description": "Result message when a lesson is scheduled via tool",
@@ -8761,6 +8768,19 @@
   "pipelineErrorUnreadableFile": "No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.",
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
+  },
+  "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
+  "@pipelineErrorDuplicate": {
+    "description": "Content pipeline error: duplicate upload with no known title"
+  },
+  "pipelineErrorDuplicateTitle": "Este contenido ya se había subido como \"{title}\". No se volvió a subir.",
+  "@pipelineErrorDuplicateTitle": {
+    "description": "Content pipeline error: duplicate upload, naming the existing source title",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
   },
   "pipelineStageExtracting": "Extrayendo texto del contenido...",
   "@pipelineStageExtracting": {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
@@ -522,6 +523,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepoNoSubject()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -567,6 +569,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepoThrowing()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),

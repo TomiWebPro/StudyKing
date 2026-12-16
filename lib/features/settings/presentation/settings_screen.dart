@@ -41,7 +41,6 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/models/task_model.dart';
-import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -1674,7 +1673,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // ok: stored as raw Map<String, dynamic> — metric aggregates
         return json;
       case HiveBoxNames.masteryImprovementMetrics:
-        return MasteryImprovementMetric.fromJson(json);
+        // Metrics export as maps but live in a typed box: rebuild the
+        // object so the restore `accepts` check passes.
+        return DataBackupService.decodeMasteryMetricRecord(json);
       case HiveBoxNames.conversations:
         return ConversationMessage.fromJson(json);
       case HiveBoxNames.tutorSessions:
@@ -1697,7 +1698,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       case HiveBoxNames.tasks:
         return TaskModel.fromJson(json);
       case HiveBoxNames.settings:
-        return SettingsBox.fromJson(json).toJson();
+        // The settings box mixes a SettingsBox payload with unrelated raw
+        // values (prepBudgetCaps, quiet hours, ...): only the SettingsBox
+        // record may go through SettingsBox.fromJson.
+        return DataBackupService.decodeSettingsRecord(json);
       case HiveBoxNames.profile:
         return UserProfile.fromJson(json);
       case HiveBoxNames.studentAvailability:
