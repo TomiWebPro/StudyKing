@@ -320,12 +320,21 @@ void main() {
     });
 
     test('aggregates multiple sessions correctly', () async {
+      // Anchor to local midday, not DateTime.now(): with now-relative
+      // offsets a run in the first 30 minutes after midnight puts the
+      // "30 minutes ago" session on yesterday, so todayStats counts 1
+      // session instead of 2 (the failure seen in PR #1506's CI at
+      // 00:17 UTC and on master just after midnight). Midday today
+      // and midday yesterday fall on the intended calendar days at
+      // any wall-clock time the suite runs.
       final now = DateTime.now();
+      final todayMidday = DateTime(now.year, now.month, now.day, 12);
+      final yesterdayMidday = DateTime(now.year, now.month, now.day - 1, 12);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(minutes: 30)),
+        startTime: todayMidday.subtract(const Duration(minutes: 30)),
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -334,7 +343,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: now.subtract(const Duration(minutes: 10)),
+        startTime: todayMidday.subtract(const Duration(minutes: 10)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
@@ -343,7 +352,7 @@ void main() {
         id: 's3',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(days: 1)),
+        startTime: yesterdayMidday,
         actualDurationMs: 3600000,
       );
       final fakeRepo = _FakeSessionRepository(seed: [session1, session2, session3]);
