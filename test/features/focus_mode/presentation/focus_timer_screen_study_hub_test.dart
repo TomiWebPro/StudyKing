@@ -82,6 +82,17 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   }
 }
 
+/// SR load always throws, driving `_loadDueCounts` into its error
+/// branch (#2708).
+class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  _ThrowingSpacedRepetitionService() : super(const []);
+
+  @override
+  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
+    throw Exception('SR unavailable');
+  }
+}
+
 class _FakeAttemptRepo extends AttemptRepository {
   @override
   Future<Result<List<StudentAttempt>>> getAll() async => Result.success([]);
@@ -1248,6 +1259,46 @@ void main() {
 
       expect(find.text('Biology'), findsOneWidget);
       expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('due-counts error row keeps Retry visible at 2x text scale on 360dp (#2708)',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(() {
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      // pumpScreen() forces an 800dp-wide surface, so pump manually
+      // here to keep the 360dp viewport set above.
+      await tester.pumpWidget(_buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _ThrowingSpacedRepetitionService(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // No RenderFlex overflow anywhere on the narrow, large-text layout.
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      final retry = find.widgetWithText(TextButton, 'Retry');
+      expect(retry, findsOneWidget);
+      final retryCenter = tester.getCenter(retry);
+      expect(retryCenter.dx, lessThanOrEqualTo(360));
+      expect(retryCenter.dy, greaterThanOrEqualTo(0));
+
+      // Retry stays tappable / visible.
+      await tester.ensureVisible(retry);
+      await tester.pump();
+      expect(tester.getRect(retry).right, lessThanOrEqualTo(360));
+      expect(tester.takeException(), isNull);
     });
   });
 }

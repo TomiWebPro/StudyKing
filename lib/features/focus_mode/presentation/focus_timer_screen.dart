@@ -671,9 +671,24 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       ),
     );
     if (result == true) {
+      if (!mounted) return false;
+      // The ticker may have auto-completed the session while the exit
+      // dialog was open (#2670); there is nothing left to cancel, so
+      // exit without surfacing a spurious No_active_session error.
+      if (!_service.hasActiveSession) {
+        setState(() {});
+        return true;
+      }
       final cancelResult = await _service.cancelSession();
       if (!mounted) return true;
       if (cancelResult.isFailure) {
+        // Session ended between the check above and cancel completing;
+        // only surface the error when a cancel was actually attempted
+        // against a still-active session.
+        if (!_service.hasActiveSession) {
+          setState(() {});
+          return true;
+        }
         final errorL10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -728,12 +743,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             tooltip: l10n.help,
             onPressed: () => showDialog(
               context: context,
-              builder: (_) => AlertDialog(
+              builder: (ctx) => AlertDialog(
                 title: Text(l10n.focusMode),
                 content: Text(l10n.focusFirstVisitHelp),
                 actions: [
                   FilledButton(
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: () => Navigator.pop(ctx),
                     child: Text(l10n.gotIt),
                   ),
                 ],
@@ -880,11 +895,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   color: cs.primary,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  _studyMode ? l10n.practice : l10n.focus,
-                  style: Theme.of(context).textTheme.titleSmall,
+                Expanded(
+                  child: Text(
+                    _studyMode ? l10n.practice : l10n.focus,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
                 ),
-                const Spacer(),
                 Semantics(
                   button: true,
                   label: _studyMode ? l10n.focusMode : l10n.practice,
@@ -1000,8 +1016,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               children: [
                 Icon(Icons.error_outline, size: 16, color: cs.error),
                 const SizedBox(width: 8),
-                Text(l10n.errorOccurred, style: theme.textTheme.bodySmall?.copyWith(color: cs.error)),
-                const Spacer(),
+                Expanded(
+                  child: Text(l10n.errorOccurred, style: theme.textTheme.bodySmall?.copyWith(color: cs.error)),
+                ),
                 TextButton.icon(
                   onPressed: () {
                     setState(() => _dueCountsError = false);
@@ -1604,7 +1621,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       children: [
                         Icon(_iconForSessionType(type), size: 16),
                         const SizedBox(width: 6),
-                        Text(_labelForSessionType(type, l10n)),
+                        Flexible(child: Text(_labelForSessionType(type, l10n))),
                       ],
                     ),
                     selected: selected,
