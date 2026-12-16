@@ -18,6 +18,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -129,7 +130,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     try {
       final result = await _questionRepo.getBySubject(widget.subjectId);
       if (!mounted) return;
-      if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
+      if (result.isFailure) {
+        _logger.w('Failed to load exam questions', result.error);
+        _totalAvailableQuestions = 0;
+        _pool = [];
+        setState(() {
+          _isLoadingConfig = false;
+          _isReloadingQuestions = false;
+        });
+        _showErrorDialog();
+      } else if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
         _totalAvailableQuestions = result.data!.length;
         _pool = result.data!;
         _config = _buildConfig();
@@ -247,7 +257,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null || question.markscheme!.correctAnswer.isEmpty) {
+    if (question.markscheme == null ||
+        question.markscheme!.correctAnswer.normalized.isEmpty) {
       setState(() => _isCorrect = false);
       return false;
     }
@@ -296,6 +307,31 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
+
+    // A question without an answer key can never be graded; mirror the
+    // practice screen and refuse to record it as a wrong mastery/SM-2
+    // attempt. Feedback still shows and the student can move on, and the
+    // exam result keeps exactly one entry for this question.
+    if (question.markscheme == null ||
+        question.markscheme!.correctAnswer.normalized.isEmpty) {
+      _logger.w(
+        'Refusing to record attempt for question without answer key: ${question.id}',
+      );
+      if (!mounted) return;
+      _results.add(ExamQuestionResult(
+        question: question,
+        userAnswer: userAnswer,
+        isCorrect: false,
+        timeSpentMs: timeSpentMs,
+        wasSkipped: false,
+      ));
+      setState(() {
+        _isSubmitted = true;
+        _isFeedbackVisible = true;
+        _isSubmitting = false;
+      });
+      return;
+    }
 
     Result<void> recordResult;
     try {
@@ -400,6 +436,25 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   Future<void> _autoSubmitExam() async {
     if (_config == null || !_isExamActive || _isFinishingExam) return;
     _isFinishingExam = true;
+
+    // Timer expiry during an in-flight submit: await that mastery write
+    // before snapshotting skipped entries. Without this, _isSubmitted is
+    // still false, the current question is recorded as skipped, and the
+    // late submit appends its real result after finishExam has already
+    // persisted an unmodifiable copy — duplicating/misrecording it.
+    // Awaiting the pending future (not starting a new submit) mirrors
+    // _onWillPop for the in-flight case only. If the awaited submit
+    // failed, _isSubmitted stays false and the loop below records the
+    // current question as skipped exactly once.
+    final pendingSubmit = _pendingSubmit;
+    if (pendingSubmit != null) {
+      try {
+        await pendingSubmit;
+      } catch (e) {
+        _logger.w('In-flight submit failed before auto-submit', e);
+      }
+      if (!mounted) return;
+    }
 
     // Mirror _onWillPop's guard: when the timer expires while the
     // feedback of the just-submitted question is still showing
@@ -544,6 +599,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                 padding: ResponsiveUtils.screenPadding(context),
                 children: [
                   PracticeSessionQuestionCard(
+                    // Per-question key (as on the practice screen): without
+                    // it Flutter reuses the card/canvas element and State
+                    // for the next question, bleeding strokes and vision
+                    // preview/failure state across questions.
+                    key: ValueKey('question_${question.id}_$_currentIndex'),
                     question: question,
                     currentAnswer: _currentAnswer,
                     isSubmitted: _isSubmitted,

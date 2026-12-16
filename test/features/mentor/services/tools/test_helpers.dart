@@ -251,11 +251,22 @@ class FakeTopicDependencyRepository extends TopicDependencyRepository {
 class FakePlannerService extends PlannerService {
   PersonalLearningPlan? plan;
   bool scheduleResult = true;
+
+  /// When non-null, [scheduleLesson] returns this failure reason instead
+  /// of a success result (mirrors PlannerService daily-cap/save failures).
+  String? scheduleFailure;
   int scheduleLessonCallCount = 0;
   DateTime? lastScheduledTime;
   int? lastScheduledDurationMinutes;
   int? lastGenerateDaysValue;
   int? lastGenerateHoursValue;
+  int generatePlanCallCount = 0;
+
+  // Active-plan pointer for CreatePlanTool's replaceExisting gate. Null means
+  // no active plan; generatePlan sets it to the created plan's id, mirroring
+  // PlannerService._persistGeneratedPlan activating the new plan.
+  String? activePlanId;
+  bool activePlanIdShouldFail = false;
 
   // markRestDay (Wellbeing rest-day scheduling tool, Vision §3.1)
   bool markRestDayResult = true;
@@ -276,9 +287,19 @@ class FakePlannerService extends PlannerService {
     required int hoursValue,
     String? name,
   }) async {
+    generatePlanCallCount++;
     lastGenerateDaysValue = daysValue;
     lastGenerateHoursValue = hoursValue;
+    if (plan != null) activePlanId = plan!.planId;
     return Result.success(plan);
+  }
+
+  @override
+  Future<Result<String?>> getActivePlanId() async {
+    if (activePlanIdShouldFail) {
+      return Result.failure('active plan read failed');
+    }
+    return Result.success(activePlanId);
   }
 
   @override
@@ -297,6 +318,20 @@ class FakePlannerService extends PlannerService {
       return Result.failure('newTargetMinutesPerDay must be positive');
     }
     plan = current.copyWith(targetMinutesPerDay: newTargetMinutesPerDay);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+      int newTargetQuestionsPerDay) async {
+    final current = plan;
+    if (current == null) {
+      return Result.failure('No plan found');
+    }
+    if (newTargetQuestionsPerDay <= 0) {
+      return Result.failure('newTargetQuestionsPerDay must be positive');
+    }
+    plan = current.copyWith(targetQuestionsPerDay: newTargetQuestionsPerDay);
     return Result.success(null);
   }
 
@@ -326,6 +361,8 @@ class FakePlannerService extends PlannerService {
     scheduleLessonCallCount++;
     lastScheduledTime = scheduledTime;
     lastScheduledDurationMinutes = durationMinutes;
+    final failure = scheduleFailure;
+    if (failure != null) return Result.failure(failure);
     return Result.success(scheduleResult);
   }
 
