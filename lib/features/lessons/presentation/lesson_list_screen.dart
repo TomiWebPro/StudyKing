@@ -129,9 +129,21 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   static const int _defaultDurationMinutes =
       Timeouts.defaultLessonDurationMinutes;
 
-  void _openTutorMode() {
+  /// Re-runs both one-shot loads so approvals/completions, tutor-session
+  /// statuses and newly generated lessons made in a pushed screen show on
+  /// return instead of the stale [initState] snapshot (#2346). Failures keep
+  /// the existing surfacing: lessons failures show the error-retry screen
+  /// and status failures show the inline retry banner, never a silent
+  /// empty/no-status list.
+  Future<void> _reloadAfterReturn() async {
+    await _loadLessons();
     if (!mounted) return;
-    Navigator.pushNamed(
+    await _loadTutorSessionStatuses();
+  }
+
+  Future<void> _openTutorMode() async {
+    if (!mounted) return;
+    await Navigator.pushNamed(
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
@@ -141,6 +153,23 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         durationMinutes: _defaultDurationMinutes,
       ),
     );
+    if (!mounted) return;
+    await _reloadAfterReturn();
+  }
+
+  Future<void> _openLessonDetail(Lesson lesson) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.lessonDetail,
+      arguments: LessonDetailArgs(
+        lessonId: lesson.id,
+        topicId: widget.args.topicId,
+        topicTitle: widget.args.topicTitle,
+        subjectId: widget.args.subjectId ?? '',
+      ),
+    );
+    if (!mounted) return;
+    await _reloadAfterReturn();
   }
 
   @override
@@ -177,7 +206,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           icon: Icons.school_outlined,
           title: l10n.noLessonsYet,
           actionLabel: l10n.startAiTutoring,
-          onAction: _openTutorMode,
+          onAction: () => _openTutorMode(),
         ),
       );
     }
@@ -189,7 +218,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           AppBarAction(
             Icons.smart_toy_outlined,
             l10n.startAiTutoring,
-            _openTutorMode,
+            () => _openTutorMode(),
             primary: true,
           ),
         ],
@@ -237,16 +266,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
                     subjectId: widget.args.subjectId,
                     topicId: widget.args.topicId,
                     status: status,
-                    onTap: () => Navigator.pushNamed(
-                      context,
-                      AppRoutes.lessonDetail,
-                      arguments: LessonDetailArgs(
-                        lessonId: l.id,
-                        topicId: widget.args.topicId,
-                        topicTitle: widget.args.topicTitle,
-                        subjectId: widget.args.subjectId ?? '',
-                      ),
-                    ),
+                    onTap: () => _openLessonDetail(l),
                   ),
                 );
               },

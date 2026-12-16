@@ -7,14 +7,78 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 
 class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   static final Logger _logger = const Logger('EngagementNudgeRepository');
+
+  /// Maximum nudges persisted per student per calendar day (#1866). This
+  /// repository is the single write path for every nudge writer (mentor
+  /// wellbeing checks, engagement scheduler, settings "check now"), so
+  /// enforcing the cap here makes all of them share one budget instead of
+  /// each checking a stale count once per run and overshooting.
+  static const int maxPerStudentPerDay = 5;
+
   EngagementNudgeRepository() : super(boxName: HiveBoxNames.engagementNudges);
 
   Future<void> init() async {
     await openBox(HiveBoxNames.engagementNudges);
   }
 
+  /// Canonical idempotency key for one calendar day (#1865): the same
+  /// (student, type, cause, discriminator) nudge must be recorded at most
+  /// once per day no matter how often a check re-runs. The cause is the
+  /// leading segment of the caller-minted id (`overwork_…`, `wellbeing_…`
+  /// for late-night, `revision_…`, `streak_…`, `inactive_…`, `plan_…`,
+  /// `missed_…`, `adp_…`), which distinguishes distinct causes that share
+  /// a [EngagementNudgeModel.nudgeType]; topic/day-count discriminators
+  /// keep legitimately distinct same-type nudges (e.g. revision per topic)
+  /// apart.
+  static String _dedupeKey(EngagementNudgeModel nudge) {
+    final day = nudge.sentAt.dateOnly;
+    final cause = nudge.id.split('_').first;
+    return '${nudge.studentId}|${nudge.nudgeType}|'
+        '${day.year}-${day.month}-${day.day}|$cause|'
+        '${nudge.topicId ?? ''}|${nudge.dayCount ?? ''}';
+  }
+
+  /// Persists [nudge] unless an identical nudge was already recorded
+  /// today or the student's daily budget is already spent. Both cases
+  /// return a failure (callers already treat a failed create as "not
+  /// persisted": no message/notification is shown), so a repeat check in
+  /// the same day is a no-op instead of a duplicate record that also
+  /// re-fires its notification.
   Future<Result<void>> create(EngagementNudgeModel nudge) async {
-    return super.put(nudge.id, nudge);
+    try {
+      final todaysForStudent = filterBy((n) => n.studentId, nudge.studentId)
+          .where((n) => n.sentAt.isSameDay(nudge.sentAt))
+          .toList();
+      final key = _dedupeKey(nudge);
+      final isDuplicate = todaysForStudent.any(
+        (existing) => existing.id == nudge.id || _dedupeKey(existing) == key,
+      );
+      if (isDuplicate) {
+        _logger.w(
+          'Skipping duplicate nudge ${nudge.id} for student '
+          '${nudge.studentId}: an identical nudge was already recorded '
+          'on ${nudge.sentAt.dateOnly}',
+        );
+        return Result.failure(
+          'Duplicate nudge for student ${nudge.studentId} on '
+          '${nudge.sentAt.dateOnly}: already recorded today',
+        );
+      }
+      if (todaysForStudent.length >= maxPerStudentPerDay) {
+        _logger.w(
+          'Skipping nudge ${nudge.id} for student ${nudge.studentId}: '
+          'daily cap of $maxPerStudentPerDay nudges already reached',
+        );
+        return Result.failure(
+          'Daily nudge cap of $maxPerStudentPerDay already reached for '
+          'student ${nudge.studentId}',
+        );
+      }
+      return await super.put(nudge.id, nudge);
+    } catch (e) {
+      _logger.w('Failed to create nudge ${nudge.id}', e);
+      return Result.failure('Failed to create nudge: $e');
+    }
   }
 
   Future<Result<List<EngagementNudgeModel>>> getByStudent(
@@ -70,9 +134,8 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   Future<Result<int>> getTodayCount(String studentId) async {
     return Result.capture(() async {
       final today = DateTime.now();
-      final startOfDay = today.dateOnly;
       return filterBy((n) => n.studentId, studentId)
-          .where((n) => n.sentAt.isAfter(startOfDay))
+          .where((n) => n.sentAt.isSameDay(today))
           .length;
     }, context: 'getTodayCount');
   }

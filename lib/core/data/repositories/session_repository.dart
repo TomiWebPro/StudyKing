@@ -267,22 +267,37 @@ class SessionRepository extends Repository<Session> {
     return Result.success(todayResult.data!.where((s) => s.completed).length);
   }
 
-  Future<Result<int>> getWeeklyDurationMs() async {
+  /// Weekly duration for one explicit session [type], or for every type
+  /// when [type] is null (#2686, canonical-study-time redirect).
+  ///
+  /// The type is a required argument with no default on purpose: a
+  /// caller must state which sessions it means — `SessionType.focus` for
+  /// a focus summary, or an explicit `type: null` for an all-types total
+  /// such as the daily study cap — so a new summary screen cannot
+  /// silently mix session types by forgetting the argument.
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     return Result.capture(() async {
       final now = _clock.now();
       final weekAgo = now.subtract(Timeouts.week);
       final all = box.values.toList();
       return all
-          .where((s) => s.startTime.isAfter(weekAgo))
+          .where(
+              (s) => s.startTime.isAfter(weekAgo) && (type == null || s.type == type))
           .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     }, context: 'getWeeklyDurationMs');
   }
 
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  /// Today's stats for one explicit session [type], or for every type
+  /// when [type] is null. See [getWeeklyDurationMs] for why the type is
+  /// required with no default (#2686).
+  Future<Result<Map<String, dynamic>>> getTodayStats(
+      {required SessionType? type}) async {
     final now = _clock.now();
     final sessionsResult = await getByDate(now);
     if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
-    final sessions = sessionsResult.data!;
+    final sessions = type == null
+        ? sessionsResult.data!
+        : sessionsResult.data!.where((s) => s.type == type).toList();
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     final completed = sessions.where((s) => s.completed).length;
     final plannedMinutes = sessions.fold<int>(0, (sum, s) =>

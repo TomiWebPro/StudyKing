@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -2638,6 +2637,10 @@ class AppLocalizationsEs extends AppLocalizations {
       '\n¿Le gustaría reprogramar alguna de estas?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      '¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Su sesión de estudio más reciente fue el $date. ¿Le gustaría programar una nueva lección?';
   }
@@ -3256,6 +3259,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get regeneratePlan => 'Regenerar plan';
 
   @override
+  String get regeneratePlanConfirm =>
+      '¿Regenerar este plan? Su cronograma y ritmo actuales se reemplazarán y esto no se puede deshacer.';
+
+  @override
   String get viewAllLessons => 'Ver todas las lecciones';
 
   @override
@@ -3429,7 +3436,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one:
+          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -3822,6 +3830,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get redistribute => 'Redistribuir';
 
   @override
+  String get redistributeConfirm =>
+      '¿Redistribuir la carga de trabajo pendiente? Esto cambiará su cronograma próximo.';
+
+  @override
   String topicCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4097,7 +4109,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one:
+          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4109,7 +4122,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one:
+          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
@@ -4220,6 +4234,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get mentorScheduleFail =>
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
+  }
 
   @override
   String toolScheduleLessonResult(String topicTitle) {
@@ -5505,7 +5524,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorContextPlanAdherence(String percent) {
-    return 'Adherencia al plan: $percent%';
+    return 'Adherencia al plan: $percent';
   }
 
   @override
@@ -6217,6 +6236,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get saveOnly => 'Solo guardar';
 
   @override
+  String get saveAndAddAnother => 'Guardar y agregar otro';
+
+  @override
   String get proceedAnyway => 'Continuar de todos modos';
 
   @override
@@ -6819,6 +6841,15 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'Este contenido ya se había subido. No se volvió a subir.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'Este contenido ya se había subido como \"$title\". No se volvió a subir.';
+  }
+
+  @override
   String get pipelineStageExtracting => 'Extrayendo texto del contenido...';
 
   @override
@@ -7045,6 +7076,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Cree tarjetas de repaso espaciado';
+
+  @override
+  String get generateSlideDecksFromContent =>
+      'Generar presentación de diapositivas desde este contenido';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Crea una presentación de diapositivas capítulo por capítulo desde este material';
 
   @override
   String get aiProvider => 'Proveedor de IA';
