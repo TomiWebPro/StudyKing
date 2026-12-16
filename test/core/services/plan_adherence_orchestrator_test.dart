@@ -78,6 +78,7 @@ class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? storedPlan;
   bool failOnInit = false;
   bool failOnLoadPlan = false;
+  bool throwOnLoadPlan = false;
   int initCallCount = 0;
 
   @override
@@ -89,6 +90,7 @@ class _FakePlanRepository extends PlanRepository {
 
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
+    if (throwOnLoadPlan) throw Exception('plan load exploded');
     if (failOnLoadPlan) return Result.failure('plan load failed');
     return Result.success(storedPlan);
   }
@@ -407,6 +409,27 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(result.data!.missedMinutes, 15);
+      });
+
+      test('propagates failure when missed-minutes computation throws '
+          '(#979 failure-as-empty)', () async {
+        final now = DateTime.now();
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_throw_$i',
+            studentId: 'student-1',
+            date: DateTime(now.year, now.month, now.day - i, 12),
+            plannedMinutes: 60,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+        planRepo.throwOnLoadPlan = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, contains('plan load exploded'));
       });
 
       test('succeeds when unused plan repository cannot open (#964)', () async {

@@ -96,6 +96,68 @@ class _FailingClearService extends DataBackupService {
   }
 }
 
+/// Wraps a real [RestoreTarget] but throws on read, simulating a failure
+/// while snapshotting boxes before any clear runs.
+class _ThrowingReadTarget implements RestoreTarget {
+  _ThrowingReadTarget(this.inner);
+
+  final RestoreTarget inner;
+
+  @override
+  bool accepts(Object? value) => inner.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() =>
+      throw StateError('injected read failure');
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      inner.writeAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+
+  @override
+  Future<void> clear() => inner.clear();
+}
+
+/// Throws on clear for one box and on rollback write for another, so the
+/// rollback of the earlier-cleared box itself fails and must be logged
+/// (not propagated) while the original failure is still returned.
+class _FailingClearRollbackService extends DataBackupService {
+  _FailingClearRollbackService({
+    required this.failClearBox,
+    required this.failRollbackBox,
+  });
+
+  final String failClearBox;
+  final String failRollbackBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    RestoreTarget target = super.openRestoreTarget(name);
+    if (name == failRollbackBox) target = _ThrowingRestoreTarget(target);
+    if (name == failClearBox) target = _ThrowingClearTarget(target);
+    return target;
+  }
+}
+
+/// Throws on snapshot read for one box, before any clear has run.
+class _FailingReadService extends DataBackupService {
+  _FailingReadService(this.failBox);
+
+  final String failBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    return name == failBox ? _ThrowingReadTarget(target) : target;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // Expected plugin: path_provider ^2.0 (channel: plugins.flutter.io/path_provider)
@@ -629,6 +691,47 @@ void main() {
         expect(result.error, contains(HiveBoxNames.sessions));
         expect(attempts.toMap(), {'a1': 'keep-attempt'});
         expect(sessions.toMap(), {'s1': 'keep-session'});
+      });
+
+      test('a failing rollback write is logged and the clear failure '
+          'is still returned naming the failing box', () async {
+        // #920 rollback path: attempts is cleared first; when sessions
+        // throws, rolling attempts back throws on write. That secondary
+        // failure must be logged and swallowed, sessions still restored,
+        // and the returned failure still names sessions.
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await attempts.put('a1', 'keep-attempt');
+        await sessions.put('s1', 'keep-session');
+
+        final failing = _FailingClearRollbackService(
+          failClearBox: HiveBoxNames.sessions,
+          failRollbackBox: HiveBoxNames.attempts,
+        );
+        final result = await failing.clearStudyData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains(HiveBoxNames.sessions));
+        expect(sessions.toMap(), {'s1': 'keep-session'});
+        // Rollback write for attempts threw, so its cleared contents
+        // could not be restored (the failure is logged, not hidden).
+        expect(attempts.isEmpty, isTrue);
+      });
+
+      test('a failure while snapshotting returns the generic clear '
+          'failure (no box had started clearing)', () async {
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await attempts.put('a1', 'keep-attempt');
+
+        final failing = _FailingReadService(HiveBoxNames.attempts);
+        final result = await failing.clearStudyData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Could not clear study data:'));
+        expect(result.error, contains('injected read failure'));
+        expect(result.error, isNot(contains('failed to clear')));
+        // Nothing was cleared: the snapshot failure happened first.
+        expect(attempts.toMap(), {'a1': 'keep-attempt'});
       });
     });
 
