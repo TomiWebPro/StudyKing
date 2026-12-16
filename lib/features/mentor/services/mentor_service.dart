@@ -26,6 +26,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/mentor/data/models/progress_report.dart';
 import 'package:studyking/features/mentor/data/models/mentor_action.dart';
+import 'package:studyking/features/mentor/data/models/mentor_recommendation.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'mentor_context_builder.dart';
 import 'mentor_wellbeing_service.dart';
@@ -647,9 +648,19 @@ class MentorService {
     }
     final recommendations = recommendationsResult.data ?? [];
     if (recommendations.isNotEmpty) {
+      final entry = recommendations.first;
+      final recommendationResult = MentorRecommendation.fromMap(entry);
+      if (recommendationResult.isFailure) {
+        _logger.w(
+          'Malformed recommendation from progress tracker',
+          '${recommendationResult.error} (entry: $entry)',
+        );
+        return Result.failure(recommendationResult.error);
+      }
+      final recommendation = recommendationResult.data!;
       return Result.success(MentorAction(
-        message: recommendations.first['message'] as String,
-        type: recommendations.first['type'] as String,
+        message: recommendation.message,
+        type: recommendation.type,
       ));
     }
 

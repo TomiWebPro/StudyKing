@@ -971,6 +971,48 @@ void main() {
         expect(actionResult.data!.message, equals('Focus on reviewing fundamentals'));
       });
 
+      test('returns failure Result when recommendation has no message',
+          () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setRecommendations([
+          {'type': 'review', 'priority': 'high'},
+        ]);
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.suggestNextAction();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('message'));
+      });
+
+      test('returns failure Result when recommendation has no type',
+          () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setRecommendations([
+          {'message': 'Focus on reviewing fundamentals', 'priority': 'high'},
+        ]);
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.suggestNextAction();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('type'));
+      });
+
+      test('returns failure Result when recommendation message is not a string',
+          () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setRecommendations([
+          {'type': 'review', 'message': 42},
+        ]);
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.suggestNextAction();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('message'));
+      });
+
       test('returns subject setup message when no subjects', () async {
         final service = createMentorService();
         final actionResult = await service.suggestNextAction();
