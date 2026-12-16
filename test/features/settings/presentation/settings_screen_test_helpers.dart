@@ -159,8 +159,17 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeTokens;
+
   @override
   Map<String, double> getTotalCostPerTaskType() => _perTaskTypeCost;
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeCost;
 }
 
 class FakeSecureApiKeyService extends SecureApiKeyService {

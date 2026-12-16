@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:intl/intl.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -75,6 +76,54 @@ void main() {
       ));
 
       expect(find.text('Algebra Basics'), findsOneWidget);
+    });
+
+    testWidgets(
+        'changing the date in the picker updates the sheet without throwing',
+        (tester) async {
+      // Regression (#1870): _selectedDate was `late final`, so the
+      // picker callback's reassignment threw LateInitializationError.
+      final now = DateTime.now();
+      final initialDate = DateTime(now.year, now.month, now.day, 10, 0);
+      final lastDayOfMonth = DateTime(now.year, now.month + 1, 0).day;
+      final targetDate = now.day < lastDayOfMonth
+          ? DateTime(now.year, now.month, now.day + 1)
+          : DateTime(now.year, now.month + 1, 1);
+      final format = DateFormat.yMd('en_US');
+
+      await _showSheet(tester, LessonBookingSheet(
+        topicId: 'topic-1',
+        topicTitle: 'Algebra Basics',
+        subjectId: 'subj-1',
+        initialDate: initialDate,
+        onSchedule: _fakeSchedule,
+      ));
+
+      expect(find.text(format.format(initialDate)), findsOneWidget);
+
+      // The first 'Change' button belongs to the date row.
+      await tester.tap(find.text('Change').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+
+      if (targetDate.month != now.month) {
+        // Tomorrow is the 1st of next month: navigate forward first.
+        final nextMonth = find.byTooltip('Next month');
+        final nextMonthButton = nextMonth.evaluate().isNotEmpty
+            ? nextMonth
+            : find.byIcon(Icons.arrow_forward_ios);
+        await tester.tap(nextMonthButton.first);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.text('${targetDate.day}').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'OK'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(format.format(targetDate)), findsOneWidget);
+      expect(find.text(format.format(initialDate)), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('shows date, time and duration labels', (tester) async {

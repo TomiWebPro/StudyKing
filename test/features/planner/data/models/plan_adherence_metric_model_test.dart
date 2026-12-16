@@ -210,6 +210,103 @@ void main() {
         );
         expect(a.hashCode, a.hashCode);
       });
+
+      test('equal metadata contents across distinct maps are equal', () {
+        final a = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {'note': 'test', 'source': 'manual'},
+        );
+        final b = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {'note': 'test', 'source': 'manual'},
+        );
+        expect(identical(a.metadata, b.metadata), isFalse);
+        expect(a, b);
+        expect(a.hashCode, b.hashCode);
+      });
+
+      test('nested metadata contents are deep-compared', () {
+        final a = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {
+            'tags': ['a', 'b'],
+            'detail': {'perfect': true},
+          },
+        );
+        final b = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {
+            'tags': ['a', 'b'],
+            'detail': {'perfect': true},
+          },
+        );
+        final c = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {
+            'tags': ['a', 'c'],
+            'detail': {'perfect': true},
+          },
+        );
+        expect(a, b);
+        expect(a.hashCode, b.hashCode);
+        expect(a == c, isFalse);
+      });
+
+      test('different metadata remains unequal', () {
+        final a = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {'note': 'test'},
+        );
+        final b = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {'note': 'other'},
+        );
+        final noMetadata = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+        );
+        expect(a == b, isFalse);
+        expect(a == noMetadata, isFalse);
+      });
+
+      test('round-tripped metric equals original with metadata', () {
+        final original = PlanAdherenceMetric(
+          date: date, studentId: studentId,
+          plannedQuestions: 10, actualQuestions: 8,
+          plannedMinutes: 30, actualMinutes: 25,
+          adherenceScore: 0.8,
+          metadata: {'note': 'test', 'count': 2},
+        );
+        final restored = PlanAdherenceMetric.fromJson({
+          ...original.toJson(),
+          'metadata': {'note': 'test', 'count': 2},
+        });
+        expect(restored, original);
+        expect(restored.hashCode, original.hashCode);
+      });
     });
   });
 }

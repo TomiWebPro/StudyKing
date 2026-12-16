@@ -523,13 +523,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
       builder: (context, child) {
-        return AppMediaQueryOverrides(
-          boldText: systemBoldText,
-          highContrast: useHighContrast,
-          disableAnimations:
-              settings.reduceMotion ||
-              MediaQuery.disableAnimationsOf(context),
-          child: child!,
+        // App-root error boundary (#856): a build error below falls back
+        // here with retry instead of a dead global error widget; the
+        // per-tab boundary in MainScreen catches first for tab content.
+        return ErrorBoundary(
+          child: AppMediaQueryOverrides(
+            boldText: systemBoldText,
+            highContrast: useHighContrast,
+            disableAnimations:
+                settings.reduceMotion ||
+                MediaQuery.disableAnimationsOf(context),
+            child: child!,
+          ),
         );
       },
       scrollBehavior: const _AppScrollBehavior(),
@@ -840,10 +845,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
+    // Per-tab error boundary (#856): a build error inside a tab shows the
+    // retryable fallback in the tab body while the shell navigation keeps
+    // working. KeyedSubtree keeps the boundary per-tab (fresh on switch).
     final bodyContent = reduceMotion
         ? KeyedSubtree(
             key: ValueKey(_selectedIndex),
-            child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+            child: ErrorBoundary(
+              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+            ),
           )
         : AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
@@ -851,7 +861,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
             switchOutCurve: Curves.easeOut,
             child: KeyedSubtree(
               key: ValueKey(_selectedIndex),
-              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+              child: ErrorBoundary(
+                child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+              ),
             ),
           );
 

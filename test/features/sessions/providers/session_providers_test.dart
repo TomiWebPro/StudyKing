@@ -320,12 +320,16 @@ void main() {
     });
 
     test('aggregates multiple sessions correctly', () async {
+      // Anchor seeds to midday instead of `now - minutes`: run shortly
+      // after midnight, "30 minutes ago" falls on yesterday and the
+      // session is (correctly) excluded from today's stats.
       final now = DateTime.now();
+      final todayMidday = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(minutes: 30)),
+        startTime: todayMidday,
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -334,7 +338,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: now.subtract(const Duration(minutes: 10)),
+        startTime: todayMidday.add(const Duration(hours: 1)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
@@ -343,7 +347,7 @@ void main() {
         id: 's3',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(days: 1)),
+        startTime: todayMidday.subtract(const Duration(days: 1)),
         actualDurationMs: 3600000,
       );
       final fakeRepo = _FakeSessionRepository(seed: [session1, session2, session3]);

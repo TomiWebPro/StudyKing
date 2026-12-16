@@ -765,6 +765,63 @@ void main() {
     });
   });
 
+  group('updateTargetQuestionsPerDay (#1864)', () {
+    Future<void> seedPlan() async {
+      final now = DateTime(2026, 1, 1);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'plan-q',
+        generatedAt: now,
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 20,
+          totalMinutes: 120,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 1.0,
+          focusAreas: [],
+        ),
+        recommendations: const [],
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      ));
+    }
+
+    test('persists the new question target and leaves minutes untouched',
+        () async {
+      await seedPlan();
+      final result = await service.updateTargetQuestionsPerDay(8);
+      expect(result.isSuccess, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetQuestionsPerDay, 8);
+      expect(loaded.data!.targetMinutesPerDay, 60);
+    });
+
+    test('returns failure when no plan exists', () async {
+      final result = await service.updateTargetQuestionsPerDay(8);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No plan found'));
+    });
+
+    test('rejects a non-positive target without writing', () async {
+      await seedPlan();
+      final result = await service.updateTargetQuestionsPerDay(0);
+      expect(result.isFailure, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetQuestionsPerDay, 10);
+    });
+
+    test('propagates a save failure', () async {
+      await seedPlan();
+      planRepo.failOnSave = true;
+      final result = await service.updateTargetQuestionsPerDay(8);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save plan failure'));
+    });
+  });
+
   group('updateSyllabusGoalHours', () {
     PersonalLearningPlan twoSubjectPlan() {
       final now = DateTime(2026, 1, 1);
@@ -837,6 +894,31 @@ void main() {
       final day = loaded.data!.dailyPlans.first;
       // Old target 180 -> new target 300, ratio 5/3: 180 * 5/3 = 300.
       expect(day.targetMinutes, 300);
+    });
+
+    test('clamps out-of-range hours into the validated 1-8 range before '
+        'persisting', () async {
+      await planRepo.savePlan(twoSubjectPlan());
+
+      final high = await service.updateSyllabusGoalHours('math', 10.0);
+      expect(high.isSuccess, isTrue);
+      var plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math').targetHoursPerDay,
+        8,
+      );
+      // (8 + 1) h = 540 min.
+      expect(plan.targetMinutesPerDay, 540.0);
+
+      final low = await service.updateSyllabusGoalHours('physics', 0.0);
+      expect(low.isSuccess, isTrue);
+      plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'physics').targetHoursPerDay,
+        1,
+      );
+      // (8 + 1) h = 540 min.
+      expect(plan.targetMinutesPerDay, 540.0);
     });
 
     test('returns failure when no plan exists', () async {

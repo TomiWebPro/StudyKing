@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
@@ -39,7 +38,6 @@ class _ToggleMasteryRecorder extends MasteryRecorder {
           masteryGraphService: FakeMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: FakeAttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: FakeQuestionRepository(Result.success(const [])),
         );
 
@@ -189,9 +187,13 @@ void main() {
         expect(sessionRepo.sessions.first.correctAnswers, 1);
         expect(find.text(_l10n.practiceComplete), findsOneWidget);
 
-        // The results screen pops back after its exit delay; the popped
-        // route must not trigger another save.
+        // The results screen must stay past the old exit delay; leaving
+        // it pops the route, and the pop must not trigger another save.
         await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+
+        await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
         expect(find.text('Open Session'), findsOneWidget);
