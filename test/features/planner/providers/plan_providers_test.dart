@@ -156,6 +156,61 @@ void main() {
       expect(progress.weeklyProgress, isEmpty);
     });
 
+    test('recomputes after a plan revision bump instead of serving the cached value',
+        () async {
+      final service = _FakePlannerService();
+      final now = DateTime(2026, 5, 10, 12);
+      PersonalLearningPlan planWithTarget(int minutes) => PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: DateTime(2026, 5, 10, 8),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: minutes,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: minutes,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.5,
+              focusAreas: [],
+            ),
+            recommendations: [],
+            targetMinutesPerDay: minutes.toDouble(),
+          );
+      service.setPlan(planWithTarget(60));
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider
+              .overrideWithValue(_FixedClock(now)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final first = await container.read(planProgressProvider.future);
+      expect(first.plannedMinutesToday, 60);
+
+      // The plan changes underneath, but nothing has told the provider.
+      service.setPlan(planWithTarget(90));
+      final cached = await container.read(planProgressProvider.future);
+      expect(cached.plannedMinutesToday, 60);
+
+      // A revision bump is the invalidation every plan writer performs.
+      container.read(planRevisionProvider.notifier).state++;
+      final refreshed = await container.read(planProgressProvider.future);
+      expect(refreshed.plannedMinutesToday, 90);
+    });
+
     test('weeklyProgress carries planned and actual minutes across a spring-forward transition',
         () async {
       // Europe/Berlin springs forward on 2026-03-29, so that

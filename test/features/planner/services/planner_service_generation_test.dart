@@ -708,7 +708,10 @@ void main() {
       });
       final withState = existingPlan.copyWith(
         dailyPlans: marked,
-        metadata: {'lastRedistributionDate': '2026-01-01T00:00:00Z'},
+        metadata: {
+          ...?existingPlan.metadata,
+          'lastRedistributionDate': '2026-01-01T00:00:00Z',
+        },
       );
 
       topicRepo.addTopic(Topic(
@@ -748,6 +751,132 @@ void main() {
         (d) => d.date.dateOnly == existingPlan.dailyPlans[2].date.dateOnly,
       );
       expect(completedDay.isCompleted, isTrue);
+    });
+
+    test('keeps the existing subject when the plan has no syllabus_goals metadata',
+        () async {
+      // #2124: single-subject generatePlan and mentor create_plan persist no
+      // goals metadata, so rebuilding from only the new goal would silently
+      // drop the existing subject.
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-physics'),
+      );
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'legacy-plan',
+        name: 'Physics',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 1, 1),
+            dayNumber: 1,
+            priorityTopics: [
+              PlannedTopic(
+                topicId: 'topic-physics',
+                topicTitle: 'Kinematics',
+                priority: 1,
+                reason: '',
+                readinessScore: 0.5,
+                reviewUrgency: 0,
+                estimatedQuestions: 5,
+                estimatedMinutes: 60,
+                subjectId: 'sub_physics',
+                reasons: const [],
+              ),
+            ],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 10,
+          totalMinutes: 60,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        planDurationDays: 30,
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      );
+      expect(existingPlan.syllabusGoals, isEmpty);
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-biology',
+        subjectId: 'sub_biology',
+        title: 'Cells',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-biology'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_biology',
+          subjectTitle: 'Biology',
+          targetDays: 7,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      // Goals were reconstructed from the plan, so the old subject survives
+      // the regeneration alongside the newly added one.
+      expect(
+        result.data!.syllabusGoals.map((g) => g.subjectId),
+        containsAll(<String>['sub_physics', 'sub_biology']),
+      );
+    });
+
+    test('refuses to add a subject when goals cannot be reconstructed',
+        () async {
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'legacy-plan-no-topics',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        targetMinutesPerDay: 60,
+      );
+      await planRepo.savePlan(existingPlan);
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_biology',
+          subjectTitle: 'Biology',
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Regenerate the plan'));
+      // The plan was not overwritten with a new-goal-only version.
+      final stored = (await planRepo.loadPlanById('legacy-plan-no-topics')).data!;
+      expect(stored.dailyPlans, isEmpty);
+      expect(stored.syllabusGoals, isEmpty);
     });
   });
 

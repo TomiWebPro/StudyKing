@@ -4943,6 +4943,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nada que redistribuir",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Ritmo de estudio",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Ritmo de estudio ajustado exitosamente",
@@ -5284,6 +5288,10 @@
   "failedToLoadSubjects": "Error al cargar las materias",
   "@failedToLoadSubjects": {
     "description": "Mensaje de error cuando falla la carga de materias"
+  },
+  "failedToLoadTopics": "Error al cargar los temas",
+  "@failedToLoadTopics": {
+    "description": "Mensaje de error cuando no se pueden leer los temas de una materia"
   },
   "insufficientAttemptsForWeakAreas": "Se necesitan al menos {minAttempts} preguntas intentadas para {subjectName} para identificar áreas débiles",
   "@insufficientAttemptsForWeakAreas": {

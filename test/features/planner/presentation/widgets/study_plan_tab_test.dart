@@ -13,11 +13,27 @@ import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.d
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
 
 class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+
+  int generateCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) async {
+    generateCalls++;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -55,12 +71,19 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  TopicRepository? topics,
+  PlannerService? planner,
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(planner ?? _FakePlannerService()),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
+      if (topics != null)
+        topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -100,6 +123,25 @@ class _ThrowingSubjectRepository extends SubjectRepository {
   @override
   Future<Result<List<Subject>>> getAll() async {
     throw Exception('Failed to load subjects');
+  }
+}
+
+/// Scripted topic reads: returns [results] in order (repeating the last one)
+/// and counts calls, so a test can prove a failed read is retried.
+class _ScriptedTopicRepository extends TopicRepository {
+  _ScriptedTopicRepository(this.results);
+
+  final List<Result<List<Topic>>> results;
+  int calls = 0;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    final result = results[calls.clamp(0, results.length - 1)];
+    calls++;
+    return result;
   }
 }
 
@@ -178,8 +220,88 @@ void main() {
     });
   });
 
-  group('StudyPlanTab - locale switch', () {
-    testWidgets('a failed subject lookup can be retried', (tester) async {
+  group('StudyPlanTab topic reads (#2130)', () {
+    Future<void> fillFormAndGenerate(WidgetTester tester) async {
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(fields.first, '7');
+      await tester.enterText(fields.last, '2');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a failed topic read shows an error with retry, not no-topics',
+        (tester) async {
+      final topics =
+          _ScriptedTopicRepository([Result.failure('hive read interrupted')]);
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: _SubjectList(), topics: topics),
+      );
+      await tester.pumpAndSettle();
+
+      await fillFormAndGenerate(tester);
+
+      expect(find.text('Failed to load topics'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // A failed read must never be presented as an empty subject.
+      expect(find.textContaining('has no topics'), findsNothing);
+      expect(find.text('Add Topic'), findsNothing);
+    });
+
+    testWidgets('a successful empty read still shows the no-topics flow',
+        (tester) async {
+      final topics = _ScriptedTopicRepository([Result.success(<Topic>[])]);
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: _SubjectList(), topics: topics),
+      );
+      await tester.pumpAndSettle();
+
+      await fillFormAndGenerate(tester);
+
+      expect(find.textContaining('Algebra has no topics'), findsOneWidget);
+      expect(find.text('Add Topic'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsNothing);
+    });
+
+    testWidgets('retry after a failed read re-reads topics and generates',
+        (tester) async {
+      final planner = _FakePlannerService();
+      final topics = _ScriptedTopicRepository([
+        Result.failure('hive read interrupted'),
+        Result.success([
+          Topic(
+            id: 't1',
+            subjectId: 's',
+            title: 'Linear equations',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+      ]);
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: _SubjectList(),
+          topics: topics,
+          planner: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await fillFormAndGenerate(tester);
+      expect(find.text('Failed to load topics'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(topics.calls, 2);
+      expect(planner.generateCalls, 1);
+      expect(find.text('Failed to load topics'), findsNothing);
+    });
+  });
+
+  group('StudyPlanTab - locale switch', () {    testWidgets('a failed subject lookup can be retried', (tester) async {
       final subjects = _RecoveringSubjectRepository();
       await tester.pumpWidget(
         buildApp(const StudyPlanTab(), subjects: subjects),

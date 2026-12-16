@@ -3788,6 +3788,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get failedToRedistributeWorkload => 'Failed to redistribute workload';
 
   @override
+  String get nothingToRedistribute => 'Nothing to redistribute';
+
+  @override
   String get studyPace => 'Study pace';
 
   @override
@@ -4035,6 +4038,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToLoadSubjects => 'Failed to load subjects';
+
+  @override
+  String get failedToLoadTopics => 'Failed to load topics';
 
   @override
   String insufficientAttemptsForWeakAreas(String subjectName, int minAttempts) {

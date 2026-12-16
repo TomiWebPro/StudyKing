@@ -119,6 +119,30 @@ void main() {
       expect(result['totalDays'], equals(2));
     });
 
+    test('notifies plan listeners only after a confirmed mutation', () async {
+      var changes = 0;
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+        onPlanChanged: () => changes++,
+      );
+
+      // The proposal phase must not be reported as a plan change.
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      expect(changes, 0);
+
+      final result = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+      expect(result['success'], isTrue);
+      expect(changes, 1);
+    });
+
     test('extend returns previous and new totals after confirmation', () async {
       final tool = ModifyPlanTool(
         plannerService: planner,

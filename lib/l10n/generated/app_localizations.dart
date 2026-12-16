@@ -6350,6 +6350,12 @@ abstract class AppLocalizations {
   /// **'Failed to redistribute workload'**
   String get failedToRedistributeWorkload;
 
+  /// Message when the redistribute action finds no missed minutes
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to redistribute'**
+  String get nothingToRedistribute;
+
   /// Heading for the study pace adjustment controls
   ///
   /// In en, this message translates to:
@@ -6751,6 +6757,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to load subjects'**
   String get failedToLoadSubjects;
+
+  /// Error message when a subject's topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
 
   /// Message shown when user has too few attempts to determine weak areas
   ///
