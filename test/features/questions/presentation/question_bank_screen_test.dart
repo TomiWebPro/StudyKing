@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,9 +13,11 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider, questionVariantServiceProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
+import 'package:studyking/features/questions/services/question_variant_service.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -93,6 +96,25 @@ class _FakeQuestionRepo extends QuestionRepository {
     return Result.success(null);
   }
 
+  /// When set, creates stay pending until the test completes it, so a test
+  /// can attempt a second import while the first save loop is in flight.
+  Completer<bool>? createGate;
+
+  @override
+  Future<Result<bool>> createIfTextUnique(Question question) async {
+    final gate = createGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    if (_createShouldFail) return Result.failure('Hive write failed');
+    final text = question.text.trim().toLowerCase();
+    if (_questions.any((q) => q.text.trim().toLowerCase() == text)) {
+      return Result.success(false);
+    }
+    _questions.add(question);
+    return Result.success(true);
+  }
+
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
@@ -102,6 +124,39 @@ class _FakeQuestionRepo extends QuestionRepository {
     if (index == -1) return Result.failure('Question_not_found');
     _questions[index] = _questions[index].copyWith(validationStatus: status);
     return Result.success(null);
+  }
+}
+
+/// Hand-written [LlmService] fake whose chat stays pending until the test
+/// completes [gate], so a test can observe a second action attempt while the
+/// first is in flight.
+class _GatedLlmService extends LlmService {
+  _GatedLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+            model: 'm',
+          ),
+        );
+
+  int calls = 0;
+  final Completer<Result<String>> gate = Completer<Result<String>>();
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    calls++;
+    return gate.future;
   }
 }
 
@@ -180,9 +235,11 @@ Widget _buildWidget({
   SourceRepository? sourceRepo,
   TestNavigatorObserver? navigatorObserver,
   String? initialQuestionId,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
+      ...extraOverrides,
       if (questionRepo != null)
         questionRepositoryProvider.overrideWithValue(questionRepo),
       if (subjectRepo != null)
@@ -1594,6 +1651,113 @@ void main() {
         find.text(AppLocalizationsEn().questionsSavedFailedCount(0, 1)),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a second text import cannot start while the first saves',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored);
+      final gate = Completer<bool>();
+      repo.createGate = gate;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      Future<void> startImport(String text) async {
+        await tester.tap(find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          text,
+        );
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await startImport('First import?');
+      // The first save loop is now awaiting the repository gate.
+      expect(stored, isEmpty);
+
+      await tester.tap(find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(PopupMenuButton<String>),
+      ));
+      await tester.pumpAndSettle();
+      final importItem = tester.widget<PopupMenuItem<String>>(
+        find.widgetWithText(PopupMenuItem<String>, 'Import Backup'),
+      );
+      expect(importItem.enabled, isFalse);
+      await tester.tap(find.text('Import Backup'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      expect(stored.length, 1);
+    });
+
+    testWidgets('a second Generate Variants tap while generating is dropped',
+        (tester) async {
+      final llm = _GatedLlmService();
+      final repo = _FakeQuestionRepo(List.from(mockQuestions));
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        extraOverrides: [
+          questionVariantServiceProvider.overrideWith(
+            (ref) => QuestionVariantService(
+              questionRepo: repo,
+              llmService: llm,
+              modelId: 'model-x',
+            ),
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      final cardMenus = find.byType(PopupMenuButton<String>);
+      final variantItem =
+          find.widgetWithText(PopupMenuItem<String>, 'Generate variants');
+
+      await tester.tap(cardMenus.first);
+      await tester.pumpAndSettle();
+      await tester.tap(variantItem);
+      await tester.pump();
+      expect(llm.calls, 1);
+
+      // Let the menu close before reopening it.
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // While the first call is pending the item is disabled and a second
+      // tap never reaches the service.
+      await tester.tap(cardMenus.first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PopupMenuItem<String>>(variantItem).enabled,
+        isFalse,
+      );
+      await tester.tap(variantItem);
+      await tester.pump();
+      expect(llm.calls, 1);
+
+      llm.gate.complete(Result.failure('generation finished'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('CSV import reports failed saves instead of pure success',

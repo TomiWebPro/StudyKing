@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -31,8 +32,10 @@ class SessionHistoryScreen extends StatefulWidget {
   State<SessionHistoryScreen> createState() => _SessionHistoryScreenState();
 }
 
-class _SessionHistoryScreenState extends State<SessionHistoryScreen> with AutomaticKeepAliveClientMixin {
+class _SessionHistoryScreenState extends State<SessionHistoryScreen>
+    with AutomaticKeepAliveClientMixin, InFlightStateMixin<SessionHistoryScreen> {
   static final Logger _logger = const Logger('SessionHistoryScreen');
+  static const Object _exportKey = 'export';
   late SessionRepository _sessionRepository;
   List<Session> _allSessions = [];
   List<Session> _filteredSessions = [];
@@ -49,11 +52,6 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     super.initState();
     _sessionRepository = widget.sessionRepository ?? SessionRepository();
     _loadSessions();
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
   }
 
   Future<void> _loadSessions() async {
@@ -148,7 +146,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     }
   }
 
-  Future<void> _handleExport(String format) async {
+  Future<void> _handleExport(String format) =>
+      runInFlight<void>(_exportKey, () => _performExport(format));
+
+  Future<void> _performExport(String format) async {
     final l10n = AppLocalizations.of(context)!;
     final sessions = _filteredSessions;
 
@@ -311,10 +312,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      onTap: () {
-        Navigator.pop(ctx);
-        _handleExport(format);
-      },
+      onTap: isInFlight(_exportKey)
+          ? null
+          : () {
+              Navigator.pop(ctx);
+              _handleExport(format);
+            },
     );
   }
 
@@ -441,7 +444,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             IconButton(
               icon: const Icon(Icons.share),
               tooltip: l10n.sessionHistoryExport,
-              onPressed: () => _showExportSheet(l10n, theme),
+              onPressed: isInFlight(_exportKey)
+                  ? null
+                  : () => _showExportSheet(l10n, theme),
             ),
         ],
       ),

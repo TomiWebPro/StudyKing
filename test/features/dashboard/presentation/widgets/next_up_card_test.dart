@@ -15,6 +15,7 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -222,6 +223,108 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.last.settings.name, AppRoutes.planner);
+    });
+
+    testWidgets('double tap on the lesson tile opens exactly one route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final lessons = [_makeSession()];
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        navigatorObservers: [observer],
+        home: ProviderScope(
+          overrides: [
+            subjectRepositoryProvider.overrideWith(
+              (ref) => _FakeSubjectRepo([Subject(id: 's1', name: 'Math', topicIds: [])]),
+            ),
+            masteryGraphServiceProvider.overrideWithValue(_FakeMasteryService()),
+            plannerServiceProvider.overrideWith(
+              (ref) => _FakePlannerService(scheduledLessons: lessons),
+            ),
+            dashboardDueReviewsProvider.overrideWith(
+              (ref, id) async => DueReviewsData(totalDue: 0, subjectBreakdown: const []),
+            ),
+          ],
+          child: const NextUpCard(studentId: 'test'),
+        ),
+        onGenerateRoute: (settings) {
+          if (settings.name == AppRoutes.planner) {
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) => const Scaffold(body: Text('Planner Page')),
+            );
+          }
+          return null;
+        },
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Two taps before the first frame: the second is dropped by the
+      // shared in-flight guard.
+      await tester.tap(find.text('Algebra 101'));
+      await tester.tap(find.text('Algebra 101'));
+      await tester.pumpAndSettle();
+
+      expect(
+        observer.pushedRoutes
+            .where((route) => route.settings.name == AppRoutes.planner)
+            .length,
+        1,
+      );
+    });
+
+    testWidgets('double tap on the reviews tile opens exactly one route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        navigatorObservers: [observer],
+        home: ProviderScope(
+          overrides: [
+            subjectRepositoryProvider.overrideWith(
+              (ref) => _FakeSubjectRepo([Subject(id: 's1', name: 'Math', topicIds: [])]),
+            ),
+            subjectListProvider.overrideWith(
+              (ref) async => [Subject(id: 's1', name: 'Math', topicIds: [])],
+            ),
+            masteryGraphServiceProvider.overrideWithValue(_FakeMasteryService()),
+            plannerServiceProvider.overrideWith(
+              (ref) => _FakePlannerService(),
+            ),
+            dashboardDueReviewsProvider.overrideWith(
+              (ref, id) async => DueReviewsData(totalDue: 3, subjectBreakdown: const []),
+            ),
+          ],
+          child: const NextUpCard(studentId: 'test'),
+        ),
+        onGenerateRoute: (settings) {
+          if (settings.name == AppRoutes.practiceSession) {
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) => const Scaffold(body: Text('Practice Page')),
+            );
+          }
+          return null;
+        },
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('3 reviews due'));
+      await tester.tap(find.text('3 reviews due'));
+      await tester.pumpAndSettle();
+
+      expect(
+        observer.pushedRoutes
+            .where((route) => route.settings.name == AppRoutes.practiceSession)
+            .length,
+        1,
+      );
     });
   });
 }

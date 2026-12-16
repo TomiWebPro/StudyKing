@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -54,11 +55,28 @@ class QuestionVariantService {
     Question source, {
     int count = 3,
     String? taskType,
-  }) async {
-      if (count <= 0) {
-      return Result.failure('Variant count must be positive');
+  }) {
+    if (count <= 0) {
+      return Future.value(Result.failure('Variant count must be positive'));
     }
+    // Serialize per source question: two concurrent runs must not both derive
+    // a group id from an empty snapshot and overwrite each other's links.
+    return _serializedForSource(
+      source.id,
+      () => _generateVariantsLocked(source, count: count, taskType: taskType),
+    );
+  }
+
+  Future<Result<List<Question>>> _generateVariantsLocked(
+    Question source, {
+    required int count,
+    String? taskType,
+  }) async {
     try {
+      // Another run may have linked variants while this call waited for the
+      // per-source turn, so always work from the freshest stored source.
+      final freshSourceResult = await _questionRepo.get(source.id);
+      final current = freshSourceResult.data ?? source;
       if (_modelId.isEmpty) {
         return Result.failure(
           'No model selected. Please choose an AI model in Settings to generate variants.',
@@ -67,11 +85,13 @@ class QuestionVariantService {
 
       // All members of a generated family share one group id so the readiness
       // scorer and mastery tracker can reason about the concept as a unit.
-      final groupId = source.variantGroupId.isNotEmpty
-          ? source.variantGroupId
-          : IdGenerator.generate('vq');
+      // The fallback id is derived from the source id, so two runs that both
+      // see an unlinked source still converge on the same family.
+      final groupId = current.variantGroupId.isNotEmpty
+          ? current.variantGroupId
+          : _variantGroupIdFor(current.id);
 
-      final prompt = buildVariantGenerationPrompt(source: source, count: count);
+      final prompt = buildVariantGenerationPrompt(source: current, count: count);
 
       final llmResult = await _llmService.chat(
         message: prompt,
@@ -82,22 +102,22 @@ class QuestionVariantService {
       );
 
       if (llmResult.isFailure) {
-        _logger.w('LLM variant generation failed for ${source.id}');
+        _logger.w('LLM variant generation failed for ${current.id}');
         return Result.failure(llmResult.error ?? 'LLM variant generation failed');
       }
 
       final parsed = _parseVariantList(llmResult.data!);
       if (parsed.isEmpty) {
-        _logger.w('LLM returned no usable variants for ${source.id}');
+        _logger.w('LLM returned no usable variants for ${current.id}');
         return Result.failure('LLM returned no usable variants');
       }
 
       final generated = <Question>[];
-      final siblingIds = [...source.variantIds];
+      final siblingIds = [...current.variantIds];
 
       for (final raw in parsed) {
         final variant = _buildVariant(
-          source,
+          current,
           raw,
           groupId: groupId,
           siblingIds: siblingIds,
@@ -118,13 +138,16 @@ class QuestionVariantService {
         return Result.failure('Failed to persist any generated variants');
       }
 
-      // Ensure the base question is also tagged with the family group id and
-      // links back to every generated variant.
-      if (source.variantGroupId != groupId ||
-          !_sameIds(source.variantIds, siblingIds)) {
-        final updatedSource = source.copyWith(
+      // Union with the latest stored source right before saving: a writer
+      // that linked ids after our read must never be overwritten.
+      final latestResult = await _questionRepo.get(source.id);
+      final latest = latestResult.data ?? current;
+      final mergedIds = _mergedIds([...latest.variantIds, ...siblingIds]);
+      if (latest.variantGroupId != groupId ||
+          !_sameIds(latest.variantIds, mergedIds)) {
+        final updatedSource = latest.copyWith(
           variantGroupId: groupId,
-          variantIds: siblingIds,
+          variantIds: mergedIds,
         );
         final sourceSave = await _questionRepo.save(source.id, updatedSource);
         if (sourceSave.isFailure) {
@@ -141,6 +164,45 @@ class QuestionVariantService {
       _logger.w('Unexpected error generating variants for ${source.id}', e);
       return Result.failure('QuestionVariantService.generateVariants: $e');
     }
+  }
+
+  /// Stable family id derived from the source question id.
+  static String _variantGroupIdFor(String sourceId) => 'vq_$sourceId';
+
+  /// Keyed by source id; each entry is the tail of that source's queue.
+  static final Map<String, Future<void>> _pendingBySource =
+      <String, Future<void>>{};
+
+  /// Runs [action] after every earlier run for [sourceId] has finished.
+  static Future<T> _serializedForSource<T>(
+    String sourceId,
+    Future<T> Function() action,
+  ) async {
+    final previous = _pendingBySource[sourceId];
+    final turn = Completer<void>();
+    _pendingBySource[sourceId] = turn.future;
+    try {
+      if (previous != null) {
+        await previous;
+      }
+      return await action();
+    } finally {
+      turn.complete();
+      if (identical(_pendingBySource[sourceId], turn.future)) {
+        _pendingBySource.remove(sourceId);
+      }
+    }
+  }
+
+  static List<String> _mergedIds(Iterable<String> ids) {
+    final seen = <String>{};
+    final merged = <String>[];
+    for (final id in ids) {
+      if (seen.add(id)) {
+        merged.add(id);
+      }
+    }
+    return merged;
   }
 
   /// Picks a variant to use as an immediate retry after an incorrect answer.
