@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/features/practice/presentation/screens/review_answers_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -291,6 +292,42 @@ void main() {
 
       expect(find.byType(ListView), findsOneWidget);
       expect(find.byType(Card), findsNothing);
+    });
+
+    testWidgets('renders structured multi choice answers readably',
+        (tester) async {
+      final question = Question(
+        id: 'qm',
+        text: 'Pick all',
+        type: QuestionType.multiChoice,
+        subjectId: 'math',
+        topicId: 't1',
+        options: const ['A, B', 'C'],
+        markscheme: Markscheme(
+          questionId: 'qm',
+          correctAnswer: MultiAnswerCodec.encode(const ['A, B', 'C']),
+        ),
+        createdAt: DateTime(2024),
+        updatedAt: DateTime(2024),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        ReviewAnswersScreen(
+          questions: [question],
+          answerRecords: [
+            PracticeAnswerRecord(
+              questionId: 'qm',
+              questionType: QuestionType.multiChoice,
+              isCorrect: false,
+              timeSpent: const Duration(seconds: 5),
+              userAnswer: MultiAnswerCodec.encode(const ['C']),
+            ),
+          ],
+        ),
+      ));
+
+      // Structured keys are decoded for display, never shown as JSON.
+      expect(find.text('A, B, C'), findsOneWidget);
+      expect(find.text('["A, B","C"]'), findsNothing);
     });
   });
 }

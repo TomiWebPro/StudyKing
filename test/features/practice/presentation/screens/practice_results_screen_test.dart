@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -465,6 +466,42 @@ void main() {
         expect(find.text('Correct Answers 2'), findsNothing);
         // Answer row keeps the Correct Answer label for incorrect cards.
         expect(find.text('Correct Answer: 4'), findsOneWidget);
+      });
+
+      testWidgets('review dialog renders structured multi choice answers readably', (tester) async {
+        final multiQuestion = Question(
+          id: 'qm',
+          text: 'Pick all',
+          type: QuestionType.multiChoice,
+          subjectId: 'subject-1',
+          topicId: 'topic-1',
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+        await tester.pumpWidget(_buildTestApp(
+          PracticeResultsScreen(
+            totalQuestions: 1,
+            correctAnswers: 0,
+            onPracticeAgain: () {},
+            reviewQuestions: [
+              QuestionReviewData(
+                question: multiQuestion,
+                userAnswer: MultiAnswerCodec.encode(const ['C']),
+                correctAnswer: MultiAnswerCodec.encode(const ['A, B', 'C']),
+                isCorrect: false,
+              ),
+            ],
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Review Mistakes'));
+        await tester.pumpAndSettle();
+
+        // Structured keys are decoded for display, never shown as JSON.
+        expect(find.text('Your Answer: C'), findsOneWidget);
+        expect(find.text('Correct Answer: A, B, C'), findsOneWidget);
+        expect(find.text('Correct Answer: ["A, B","C"]'), findsNothing);
       });
 
       testWidgets('review card headers read Pregunta N in Spanish (#751)', (tester) async {

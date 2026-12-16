@@ -58,5 +58,9 @@ void main() {
     test('non JSON list text falls back to legacy splitting', () {
       expect(MultiAnswerCodec.decode('[not json'), ['[not json']);
     });
+
+    test('JSON that is not a string array falls back to legacy splitting', () {
+      expect(MultiAnswerCodec.decode('[1,2]'), ['[1', '2]']);
+    });
   });
 }

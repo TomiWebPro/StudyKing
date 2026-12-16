@@ -2071,6 +2071,44 @@ void main() {
       expect(find.text('Create Question'), findsNothing);
       expect(stored, hasLength(1));
     });
+
+    testWidgets('create multi choice question stores the canonical key',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(_dialogField('Question text'), 'Pick the pair');
+      await tester.pump();
+      await _chooseDialogDropdown(tester, 2, 'Multiple Select');
+
+      final option1 = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+      );
+      final option2 = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+      );
+      await tester.enterText(option1, 'A, B');
+      await tester.enterText(option2, 'C');
+      await tester.pump();
+
+      // Option checkboxes come before the dialog's "Save and add another"
+      // checkbox.
+      final checkboxes = find.byType(Checkbox);
+      expect(find.text('Save and add another'), findsOneWidget);
+      await tester.tap(checkboxes.at(0));
+      await tester.pump();
+      await tester.tap(checkboxes.at(1));
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored, hasLength(1));
+      expect(stored.single.markscheme?.correctAnswer,
+          MultiAnswerCodec.encode(['A, B', 'C']));
+    });
   });
 
   group('QuestionBankScreen - locale switch', () {
