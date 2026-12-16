@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -30,6 +32,30 @@ class FakePrepBudgetRepositoryImpl extends PrepBudgetRepository {
   Future<Result<void>> save(PrepBudget budget) async {
     saveCallCount++;
     if (shouldFail) return Result.failure('Simulated save failure');
+    current = budget;
+    return Result.success(null);
+  }
+}
+
+/// Repository whose init blocks until [initGate] completes, so a test
+/// can exercise the window before the initial load has finished (#2421).
+class _GatedPrepBudgetRepository extends PrepBudgetRepository {
+  final Completer<void> initGate = Completer<void>();
+  PrepBudget current = PrepBudget.defaults;
+  int saveCallCount = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    await initGate.future;
+    return Result.success(null);
+  }
+
+  @override
+  Result<PrepBudget> load() => Result.success(current);
+
+  @override
+  Future<Result<void>> save(PrepBudget budget) async {
+    saveCallCount++;
     current = budget;
     return Result.success(null);
   }
@@ -194,6 +220,123 @@ void main() {
         expect(budget.enabled, isFalse);
         expect(budget.caps[PrepCategory.background], 10000);
         expect(budget.disabledSubjects, contains('math'));
+      });
+
+      // Issue #2421: after a failed load the in-memory state is still the
+      // fail-closed denyAll placeholder. An edit must not persist that
+      // placeholder over the student's real saved configuration.
+      test('edits after a failed load do not persist zero caps (#2421)',
+          () async {
+        final saved = PrepBudget(
+          enabled: false,
+          caps: {
+            PrepCategory.pdfIngestion: 123456,
+            PrepCategory.background: 7777,
+          },
+          quietHoursStart: 22,
+          quietHoursEnd: 8,
+          disabledSubjects: {'math'},
+        );
+        final fakeRepo = FakePrepBudgetRepositoryImpl()
+          ..shouldFail = true
+          ..current = saved;
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+        expect(controller.canPersistEdits, isFalse);
+        expect(controller.loadError, isNotNull);
+
+        await controller.setEnabled(true);
+        await controller.setCategoryCap(PrepCategory.pdfIngestion, 999);
+        await controller.setCategoryPercent(PrepCategory.background, 50);
+        await controller.setQuietHours(startHour: null, endHour: null);
+        await controller.setSubjectPrepEnabled('math', true);
+
+        expect(fakeRepo.saveCallCount, 0,
+            reason: 'no setter may save while the last load failed');
+        expect(fakeRepo.current.enabled, saved.enabled);
+        expect(fakeRepo.current.caps[PrepCategory.pdfIngestion], 123456);
+        expect(fakeRepo.current.caps[PrepCategory.background], 7777);
+        expect(fakeRepo.current.quietHoursStart, 22);
+        expect(fakeRepo.current.quietHoursEnd, 8);
+        expect(fakeRepo.current.disabledSubjects, {'math'});
+        // In-memory state also stays at denyAll: the refused edit is not
+        // presented as applied.
+        final budget = container.read(prepBudgetSettingsProvider);
+        expect(budget.enabled, isFalse);
+        expect(budget.caps[PrepCategory.pdfIngestion], 0);
+      });
+
+      test('edits before the initial load completes do not persist (#2421)',
+          () async {
+        final fakeRepo = _GatedPrepBudgetRepository();
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        expect(controller.canPersistEdits, isFalse,
+            reason: 'initial load has not completed yet');
+
+        await controller.setEnabled(true);
+
+        expect(fakeRepo.saveCallCount, 0);
+        expect(fakeRepo.current.enabled, isTrue,
+            reason: 'persisted defaults untouched by the refused edit');
+        expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+            reason: 'refused edit leaves denyAll state unchanged');
+
+        fakeRepo.initGate.complete();
+        await _waitForLoad();
+
+        expect(controller.canPersistEdits, isTrue);
+        await controller.setEnabled(false);
+        expect(fakeRepo.saveCallCount, 1);
+        expect(fakeRepo.current.enabled, isFalse);
+      });
+
+      test(
+          'a failed reload blocks edits until a load succeeds again (#2421)',
+          () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl();
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+        expect(controller.canPersistEdits, isTrue);
+
+        fakeRepo.shouldFail = true;
+        await controller.reload();
+        expect(controller.canPersistEdits, isFalse);
+        expect(controller.loadError, isNotNull);
+
+        await controller.setEnabled(false);
+        expect(fakeRepo.saveCallCount, 0,
+            reason: 'last load failed, so no setter may persist');
+        expect(container.read(prepBudgetSettingsProvider).enabled, isTrue,
+            reason: 'last-known loaded budget stays in force');
+
+        fakeRepo.shouldFail = false;
+        await controller.reload();
+        expect(controller.canPersistEdits, isTrue);
+
+        await controller.setEnabled(false);
+        expect(fakeRepo.saveCallCount, 1);
+        expect(fakeRepo.current.enabled, isFalse);
       });
     });
 

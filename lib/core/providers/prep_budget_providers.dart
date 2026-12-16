@@ -60,11 +60,24 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   final PrepBudgetRepository _repository;
   final void Function(String? error)? _onLoadErrorChanged;
   bool _initialized = false;
+  bool _hasLoadedSuccessfully = false;
+  bool _isLoading = false;
 
   /// Error from the most recent failed load/init, or null when the last
   /// load succeeded. Exposed so the Settings UI (and tests) can surface the
   /// failure and offer [reload] instead of presenting permissive defaults.
   String? loadError;
+
+  /// Whether edits may be persisted: only after a persisted budget has
+  /// loaded successfully and no (re)load is in flight (issue #2421).
+  ///
+  /// Before the initial load completes — or after it fails — the
+  /// in-memory state is still the fail-closed [PrepBudget.denyAll]
+  /// placeholder (zero caps, no quiet hours, no disabled subjects).
+  /// Persisting an edit derived from it would irreversibly overwrite
+  /// the student's real saved configuration, so every setter refuses
+  /// (no state change, no save) until this is true.
+  bool get canPersistEdits => _hasLoadedSuccessfully && !_isLoading;
 
   // Reactive preparation gate wired so IdleExecutor can always see fresh
   // budget predicates (subject-opt-in in particular must reflect the loaded
@@ -96,24 +109,30 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   Future<void> _load() async {
     if (_initialized) return;
     _initialized = true;
-    final initResult = await _repository.init();
-    if (!mounted) return;
-    if (initResult.isFailure) {
-      final error = initResult.error ?? 'Failed to open prep budget storage';
-      _logger.w('Prep budget repository init failed: $error');
-      _failLoad(error);
-      return;
-    }
-    final result = _repository.load();
-    if (result.isSuccess && result.data != null) {
-      _setLoadError(null);
-      state = result.data!;
-      // Notify the reactive preparation gate so IdleExecutor's subject-opt-in
-      // predicate reflects the loaded budget instead of stale defaults.
-      preparationGate?.onBudgetChanged(result.data!);
-    } else {
-      _logger.w('Failed to load prep budget: ${result.error}');
-      _failLoad(result.error ?? 'Failed to load prep budget');
+    _isLoading = true;
+    try {
+      final initResult = await _repository.init();
+      if (!mounted) return;
+      if (initResult.isFailure) {
+        final error = initResult.error ?? 'Failed to open prep budget storage';
+        _logger.w('Prep budget repository init failed: $error');
+        _failLoad(error);
+        return;
+      }
+      final result = _repository.load();
+      if (result.isSuccess && result.data != null) {
+        _hasLoadedSuccessfully = true;
+        _setLoadError(null);
+        state = result.data!;
+        // Notify the reactive preparation gate so IdleExecutor's subject-opt-in
+        // predicate reflects the loaded budget instead of stale defaults.
+        preparationGate?.onBudgetChanged(result.data!);
+      } else {
+        _logger.w('Failed to load prep budget: ${result.error}');
+        _failLoad(result.error ?? 'Failed to load prep budget');
+      }
+    } finally {
+      _isLoading = false;
     }
   }
 
@@ -123,12 +142,28 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// state guarantees watchers rebuild to read the new error even when the
   /// controller was constructed without an error callback.
   void _failLoad(String error) {
+    _hasLoadedSuccessfully = false;
     _setLoadError(error);
     state = state.copyWith();
   }
 
+  /// Fail-closed persistence gate (issue #2421): refuses an edit while no
+  /// successfully loaded budget is available to base it on, leaving both
+  /// the in-memory state and the persisted budget untouched.
+  bool _canPersist(String setter) {
+    if (canPersistEdits) return true;
+    _logger.w(
+      'Refusing to persist prep budget via $setter: no successfully '
+      'loaded budget yet (hasLoadedSuccessfully=$_hasLoadedSuccessfully, '
+      'isLoading=$_isLoading, loadError=${loadError ?? 'none'}). '
+      'Persisted budget left unchanged.',
+    );
+    return false;
+  }
+
   /// Toggles the "Prepare while I'm away" master switch.
   Future<void> setEnabled(bool value) async {
+    if (!_canPersist('setEnabled')) return;
     final updated = state.copyWith(enabled: value);
     state = updated;
     final result = await _repository.save(updated);
@@ -139,6 +174,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
 
   /// Sets an absolute token cap for [category].
   Future<void> setCategoryCap(PrepCategory category, int tokens) async {
+    if (!_canPersist('setCategoryCap')) return;
     final updated = state.copyWith(caps: {
       for (final c in PrepCategory.values) c: c == category ? tokens : (state.caps[c] ?? 0),
     });
@@ -156,6 +192,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// Configures the quiet-hours window (vision §4.2). Pass null for either
   /// hour to disable quiet hours. Hours are clamped to 0–23.
   Future<void> setQuietHours({int? startHour, int? endHour}) async {
+    if (!_canPersist('setQuietHours')) return;
     // Build directly rather than via copyWith: the ?? cascade in copyWith
     // treats an explicit null as "keep current value", so passing null here
     // (i.e. clearing quiet hours) would be silently ignored. Constructing the
@@ -179,6 +216,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// When [enabled] is false the subject is added to the disabled set;
   /// when true it is removed.
   Future<void> setSubjectPrepEnabled(String subjectId, bool enabled) async {
+    if (!_canPersist('setSubjectPrepEnabled')) return;
     final current = Set<String>.of(state.disabledSubjects);
     if (enabled) {
       current.remove(subjectId);
