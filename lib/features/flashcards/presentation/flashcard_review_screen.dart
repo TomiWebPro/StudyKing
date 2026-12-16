@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show practiceClockProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Student-facing review surface for the flashcards generated from ingested
@@ -38,6 +41,12 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
   bool _loadFailed = false;
   bool _isSaving = false;
 
+  /// When the current card became visible, so the review is recorded with the
+  /// time the student actually spent recalling it (study time/streak input).
+  DateTime? _cardShownAt;
+
+  Clock get _clock => ref.read(practiceClockProvider);
+
   @override
   void initState() {
     super.initState();
@@ -65,6 +74,7 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       _index = 0;
       _reviewedCount = 0;
       _revealed = false;
+      _cardShownAt = _clock.now();
     });
   }
 
@@ -80,11 +90,19 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
   Future<void> _grade(int grade) async {
     if (_isSaving || _index >= _cards.length) return;
     final card = _cards[_index];
+    final now = _clock.now();
+    final timeSpentMs = _cardShownAt == null
+        ? 0
+        : now.difference(_cardShownAt!).inMilliseconds;
 
     setState(() => _isSaving = true);
     final result = await ref
         .read(flashcardReviewServiceProvider)
-        .recordReview(flashcardId: card.id, grade: grade);
+        .recordReview(
+          flashcardId: card.id,
+          grade: grade,
+          timeSpentMs: timeSpentMs < 0 ? 0 : timeSpentMs,
+        );
 
     if (!mounted) return;
     if (result.isFailure) {
@@ -105,6 +123,7 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       _reviewedCount++;
       _index++;
       _revealed = false;
+      _cardShownAt = _clock.now();
     });
   }
 

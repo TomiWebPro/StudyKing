@@ -32,6 +32,12 @@ class Flashcard extends HiveObject {
   @HiveField(9)
   final DateTime? nextReview;
 
+  /// Legacy per-card recall strength.
+  ///
+  /// Review scheduling now writes mastery through MasteryGraphService at
+  /// topic level (single source of truth), so this field is no longer updated
+  /// by the review loop; it is kept only so already-stored cards still
+  /// deserialize.
   @HiveField(10, defaultValue: 0)
   final double mastery;
 

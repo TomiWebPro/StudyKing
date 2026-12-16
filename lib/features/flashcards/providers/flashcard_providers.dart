@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
@@ -6,6 +7,9 @@ import 'package:studyking/features/flashcards/services/flashcard_generator.dart'
 import 'package:studyking/features/flashcards/services/flashcard_review_service.dart';
 import 'package:studyking/features/flashcards/services/study_guide_generator.dart';
 import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show spacedRepetitionEngineProvider, masteryGraphServiceProvider, practiceClockProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
 
@@ -32,7 +36,17 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
   final flashcardRepo = ref.watch(flashcardRepoProvider);
-  return FlashcardReviewService(flashcardRepository: flashcardRepo);
+  // One SM-2 engine for the whole app: flashcards must not run a parallel
+  // scheduling stack beside practice.
+  final srEngine = ref.watch(spacedRepetitionEngineProvider);
+  return FlashcardReviewService(
+    flashcardRepository: flashcardRepo,
+    srEngine: srEngine,
+    masteryService: ref.watch(masteryGraphServiceProvider),
+    sessionRepository: ref.watch(sessionRepositoryProvider),
+    studentIdService: ref.watch(studentIdServiceProvider),
+    clock: ref.watch(practiceClockProvider),
+  );
 });
 
 /// Number of flashcards due for spaced-repetition review right now.

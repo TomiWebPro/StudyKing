@@ -3,6 +3,7 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class PracticeFeedbackWidget extends StatelessWidget {
@@ -53,9 +54,11 @@ class PracticeFeedbackWidget extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             if (explanation != null && explanation!.isNotEmpty)
-              Text(
-                explanation!,
-                style: Theme.of(context).textTheme.bodyMedium,
+              // Explanations may contain LaTeX/markdown: reuse the shared
+              // rich renderer instead of printing raw markup.
+              RichContentRenderer(
+                content: explanation!,
+                textStyle: Theme.of(context).textTheme.bodyMedium,
               ),
           ],
         ),

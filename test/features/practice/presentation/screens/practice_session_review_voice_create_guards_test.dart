@@ -10,6 +10,7 @@ import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
@@ -675,6 +676,104 @@ void main() {
       expect(recorder.attempts, hasLength(2));
       expect(recorder.attempts.last.timeSpentMs, 2000);
       expect(recorder.attempts.last.confidence, 3);
+    });
+
+    testWidgets(
+        'variant redo recreates the answer widget instead of reusing the '
+        'previous drawing (#2883)', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final q1 = question(
+        id: 'q1',
+        text: 'Draw a circle',
+        type: QuestionType.canvas,
+        markschemeText: 'circle',
+      ).copyWith(variantIds: const ['v1']);
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          orderedQuestionIds: const ['q1'],
+          mistakeReviewService: _MistakeReviewServiceWithMistakes(
+            MistakeEntry(question: q1, correctAnswer: 'circle'),
+          ),
+          masteryRecorder: _CapturingMasteryRecorder(),
+          planOrchestrator: _FakePlanOrchestrator(),
+          clock: clock,
+        ),
+      );
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+
+      // Draw one stroke on the canvas: the empty placeholder is gone.
+      final canvas = find.byType(CanvasDrawingWidget);
+      await tester.ensureVisible(canvas);
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(tester.getCenter(canvas));
+      for (var i = 0; i < 5; i++) {
+        await gesture.moveBy(const Offset(16, 2));
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text(_l10n.drawHere), findsNothing);
+
+      // Switch to text input so the saved answer is the recognised text
+      // (a valid image submission always validates as correct).
+      await tester.tap(find.text(_l10n.textModeLabel));
+      await tester.pumpAndSettle();
+
+      // First save recognises the strokes (the stream listener lands after
+      // the save) and falls back to the image payload.
+      final saveButton = find.text(_l10n.submitText);
+      await tester.ensureVisible(saveButton);
+      await tester.pumpAndSettle();
+      await tester.tap(saveButton);
+      await tester.pump();
+      // Rasterising through RenderRepaintBoundary.toImage only completes on
+      // the real event loop (same reason golden capture runs in runAsync);
+      // poll until the button's saving spinner is gone instead of guessing.
+      for (var i = 0;
+          i < 40 && find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+          i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(CircularProgressIndicator),
+        findsNothing,
+        reason: 'the drawing must finish saving before the next tap',
+      );
+      // Second save now submits the recognised text instead of the image.
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+
+      // Submit the recognised text (wrong), then open the review sheet.
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      expect(find.byType(MistakeReviewWidget), findsNothing);
+      await tester.ensureVisible(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      expect(find.byType(MistakeReviewWidget), findsOneWidget);
+
+      // Variant redo: the fresh answer widget starts empty (draw mode)
+      // instead of keeping the previous attempt's strokes and text mode.
+      await tester.ensureVisible(find.text(_l10n.tryVariant));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.tryVariant));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_l10n.drawHere), findsOneWidget);
     });
   });
 }

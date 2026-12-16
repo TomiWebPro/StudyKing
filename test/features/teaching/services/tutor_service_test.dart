@@ -10,7 +10,10 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -31,8 +34,6 @@ import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
-import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
@@ -405,6 +406,34 @@ class FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<void>> create(Question question) async {
     _createdQuestions.add(question);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<Question?>> get(String id) async {
+    for (final q in _createdQuestions) {
+      if (q.id == id) return Result.success(q);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    final index = _createdQuestions.indexWhere((q) => q.id == key);
+    if (index >= 0) _createdQuestions[index] = item;
+    return Result.success(null);
+  }
+}
+
+/// Hand-written attempt repository that records the writes made by a real
+/// [MasteryRecorder], so a path test can prove the attempt is persisted even
+/// when the mastery gate skips the learning-state writes.
+class RecordingAttemptRepository extends AttemptRepository {
+  final List<StudentAttempt> attempts = [];
+
+  @override
+  Future<Result<void>> create(StudentAttempt attempt) async {
+    attempts.add(attempt);
     return Result.success(null);
   }
 }
@@ -3717,6 +3746,52 @@ void main() {
           fakeTool.executedArgs.first['topicId'],
           equals('weak_topic_id'),
         );
+      });
+
+      test(
+          'a pending tutor exercise records the attempt but not mastery (#2895)',
+          () async {
+        final attemptRepo = RecordingAttemptRepository();
+        final recorder = MasteryRecorder(
+          masteryGraphService: masteryService,
+          srEngine: SpacedRepetitionEngine(),
+          attemptRepo: attemptRepo,
+          questionRepo: fakeQuestionRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: recorder,
+          learningAnalytics: learningAnalytics,
+        );
+
+        exerciseEvaluator.score = 0.9;
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        await service.endLesson();
+
+        // The exercise attempt is kept...
+        expect(attemptRepo.attempts, isNotEmpty);
+        // ...but the pending (AI-generated) question never moves mastery or
+        // SM-2, and no synthetic session-level attempt is written either.
+        expect(masteryService.recordedAttempts, isEmpty);
+        final created = fakeQuestionRepo.createdQuestions;
+        expect(created, isNotEmpty);
+        expect(created.first.nextReview, isNull);
       });
     });
   });

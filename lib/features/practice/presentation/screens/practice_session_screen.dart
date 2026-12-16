@@ -96,6 +96,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   List<Question> _questions = [];
   int _currentIndex = 0;
   int _previousIndex = 0;
+  /// Bumped whenever the current question is replaced *in place* (mistake or
+  /// variant redo, restart) so keyed answer widgets are recreated instead of
+  /// keeping the previous attempt's drawing/text state (#2883).
+  int _questionGeneration = 0;
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isSubmitting = false;
@@ -718,6 +722,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     setState(() {
       _questions = [question];
       _currentIndex = 0;
+      _questionGeneration++;
       _correctAnswers = 0;
       _mistakeQuestionIds.clear();
       _answerRecords.clear();
@@ -744,6 +749,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     setState(() {
       _questions = redoQuestions..shuffle();
       _currentIndex = 0;
+      _questionGeneration++;
       _correctAnswers = 0;
       _mistakeQuestionIds.clear();
       _answerRecords.clear();
@@ -867,6 +873,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _cancelVoiceCapture();
     setState(() {
       _currentIndex = 0;
+      _questionGeneration++;
       _correctAnswers = 0;
       _answerRecords.clear();
       _mistakeQuestionIds.clear();
@@ -1077,7 +1084,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                         builder: (context, ref, _) {
                           final reduceMotion = ref.watch(settingsProvider).reduceMotion;
                           final child = Column(
-                            key: ValueKey('question_$_currentIndex'),
+                            // Key by question identity *and* redo generation:
+                            // an index-only key let a redo update the answer
+                            // subtree in place, so the previous attempt's
+                            // drawing/inputs survived into the redo (#2883).
+                            key: ValueKey('question_${question.id}_$_questionGeneration'),
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               FocusTraversalOrder(

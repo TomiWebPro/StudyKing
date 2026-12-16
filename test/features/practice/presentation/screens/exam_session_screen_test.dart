@@ -12,6 +12,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -95,6 +96,57 @@ class _FakeQuestionRepository extends QuestionRepository {
     return Result.success(
       _questions.where((q) => q.subjectId == subjectId).toList(),
     );
+  }
+}
+
+class _SavingQuestionRepository extends _FakeQuestionRepository {
+  _SavingQuestionRepository(super.questions);
+
+  final List<Question> saved = [];
+
+  @override
+  Future<Result<Question?>> get(String key) async {
+    for (final q in _questions) {
+      if (q.id == key) return Result.success(q);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    saved.add(item);
+    return Result.success(null);
+  }
+}
+
+class _RecordingAttemptRepository extends AttemptRepository {
+  final List<StudentAttempt> attempts = [];
+
+  @override
+  Future<Result<void>> create(StudentAttempt attempt) async {
+    attempts.add(attempt);
+    return Result.success(null);
+  }
+}
+
+class _CountingMasteryGraphService extends MasteryGraphService {
+  int recordCalls = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String topicId,
+    required String questionId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+    DateTime? sm2NextReview,
+    DateTime? now,
+  }) async {
+    recordCalls++;
+    return Result.success(null);
   }
 }
 
@@ -1495,6 +1547,38 @@ void main() {
           }
         });
       });
+    });
+  });
+
+  group('unverified question gate (#2895)', () {
+    testWidgets(
+        'a pending question records the attempt but does not advance '
+        'SM-2 or mastery', (tester) async {
+      final pending = _typedQuestion(id: 'q1');
+      final questionRepo = _SavingQuestionRepository([pending]);
+      final attemptRepo = _RecordingAttemptRepository();
+      final masteryGraph = _CountingMasteryGraphService();
+      final recorder = MasteryRecorder(
+        masteryGraphService: masteryGraph,
+        srEngine: SpacedRepetitionEngine(),
+        attemptRepo: attemptRepo,
+        questionRepo: questionRepo,
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [pending],
+        questionRepository: questionRepo,
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+      await _answerQuestion(tester, 'Answer q1');
+      await tester.pumpAndSettle();
+
+      expect(attemptRepo.attempts, hasLength(1));
+      expect(masteryGraph.recordCalls, 0);
+      expect(questionRepo.saved, isEmpty);
     });
   });
 }

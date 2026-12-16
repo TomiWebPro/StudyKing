@@ -48,6 +48,8 @@ class _FakeAttemptRepository extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getBySubject(String subjectId) async {
     return Result.success(_attempts.where((a) => a.subjectId == subjectId).toList());
   }
+
+  List<StudentAttempt> get attempts => List.unmodifiable(_attempts);
 }
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -71,8 +73,24 @@ class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
   _FakeQuestionRepository(this._questions);
 
+  final List<Question> saved = [];
+
   @override
   Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
+
+  @override
+  Future<Result<Question?>> get(String key) async {
+    for (final q in _questions) {
+      if (q.id == key) return Result.success(q);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    saved.add(item);
+    return Result.success(null);
+  }
 }
 
 class _FakeMasteryRecorder extends MasteryRecorder {
@@ -120,9 +138,28 @@ class _FakeMasteryRecorder extends MasteryRecorder {
 }
 
 class _FakeMasteryGraphService extends MasteryGraphService {
+  int recordCalls = 0;
+
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
     return Result.success([]);
+  }
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String topicId,
+    required String questionId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+    DateTime? sm2NextReview,
+    DateTime? now,
+  }) async {
+    recordCalls++;
+    return Result.success(null);
   }
 }
 
@@ -626,6 +663,41 @@ void main() {
       await tester.tap(closeFinder);
       await tester.pump();
       expect(completeCalls, 1);
+    });
+
+    testWidgets('a pending question records the attempt but not mastery (#2895)',
+        (tester) async {
+      final questionRepo = _FakeQuestionRepository([typedQuestion(id: 'q1')]);
+      final attemptRepo = _FakeAttemptRepository();
+      final masteryGraph = _FakeMasteryGraphService();
+      final recorder = MasteryRecorder(
+        masteryGraphService: masteryGraph,
+        srEngine: SpacedRepetitionEngine(),
+        attemptRepo: attemptRepo,
+        questionRepo: questionRepo,
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          onComplete: _noopOnComplete,
+          sessionType: FocusSessionType.quickPractice,
+        ),
+        questionRepo: questionRepo,
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      // The attempt is recorded when moving on from the answered question.
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(attemptRepo.attempts, hasLength(1));
+      expect(masteryGraph.recordCalls, 0);
+      expect(questionRepo.saved, isEmpty);
     });
   });
 }

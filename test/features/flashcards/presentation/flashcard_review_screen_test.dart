@@ -1,11 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/presentation/flashcard_review_screen.dart';
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart'
+    show sessionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Hand-written fake for [FlashcardRepository] — no Hive I/O, per AGENTS.md.
@@ -68,9 +77,22 @@ Flashcard _card({
   );
 }
 
-Widget _buildApp(_FakeFlashcardRepository repo) {
+Widget _buildApp(
+  _FakeFlashcardRepository repo, {
+  _RecordingMasteryService? mastery,
+  _RecordingSessionRepository? sessions,
+}) {
   return ProviderScope(
-    overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+    overrides: [
+      flashcardRepoProvider.overrideWithValue(repo),
+      masteryGraphServiceProvider.overrideWithValue(
+        mastery ?? _RecordingMasteryService(),
+      ),
+      sessionRepositoryProvider.overrideWithValue(
+        sessions ?? _RecordingSessionRepository(),
+      ),
+      studentIdServiceProvider.overrideWithValue(_FixedStudentIdService()),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -78,6 +100,39 @@ Widget _buildApp(_FakeFlashcardRepository repo) {
       home: const FlashcardReviewScreen(),
     ),
   );
+}
+
+class _RecordingMasteryService extends MasteryGraphService {
+  final List<String> topics = [];
+
+  @override
+  Future<Result<void>> recordTopicAttempt({
+    required String studentId,
+    required String topicId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+  }) async {
+    topics.add(topicId);
+    return Result.success(null);
+  }
+}
+
+class _RecordingSessionRepository extends SessionRepository {
+  final List<Session> saved = [];
+
+  @override
+  Future<Result<void>> save(String key, Session session) async {
+    saved.add(session);
+    return Result.success(null);
+  }
+}
+
+class _FixedStudentIdService extends StudentIdService {
+  @override
+  Result<String> getStudentId() => Result.success('student-1');
 }
 
 void main() {
@@ -130,9 +185,39 @@ void main() {
           isNotNull,
           reason: 'a graded card must be scheduled for its next review',
         );
-        expect(saved.mastery, greaterThan(0));
+        expect(
+          saved.mastery,
+          0.0,
+          reason: 'mastery moved to the mastery graph, not the card row',
+        );
         expect(find.text('First front'), findsNothing);
         expect(find.text('Second front'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a graded review reaches topic mastery and study sessions',
+      (tester) async {
+        final repo = _FakeFlashcardRepository();
+        await repo.create(
+          _card(id: 'fc1', front: 'Capital?', back: 'Paris'),
+        );
+        final mastery = _RecordingMasteryService();
+        final sessions = _RecordingSessionRepository();
+
+        await tester.pumpWidget(
+          _buildApp(repo, mastery: mastery, sessions: sessions),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Show answer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Easy'));
+        await tester.pumpAndSettle();
+
+        expect(mastery.topics, ['t1']);
+        expect(sessions.saved, hasLength(1));
+        expect(sessions.saved.single.questionsAnswered, 1);
       },
     );
 

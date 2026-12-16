@@ -176,6 +176,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -215,6 +216,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -255,6 +257,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -319,6 +322,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -352,6 +356,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -383,6 +388,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
         srDataJson: '{"r":1,"ef":2.5,"pi":86400000,"lr":1700000000000}',
@@ -414,6 +420,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -442,6 +449,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -474,6 +482,7 @@ void main() {
         type: QuestionType.singleChoice,
         subjectId: 'sub1',
         topicId: 't1',
+        validationStatus: ValidationStatus.approved,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 1, 1),
       );
@@ -516,6 +525,7 @@ void main() {
             questionId: 'q-rich',
             correctAnswer: 'expected',
           ),
+          validationStatus: ValidationStatus.approved,
           createdAt: DateTime(2026, 1, 1),
           updatedAt: DateTime(2026, 1, 1),
         );
@@ -680,6 +690,7 @@ void main() {
           type: QuestionType.singleChoice,
           subjectId: 'sub1',
           topicId: 't1',
+          validationStatus: ValidationStatus.approved,
           createdAt: DateTime(2026, 1, 1),
           updatedAt: DateTime(2026, 1, 1),
         );
@@ -694,6 +705,7 @@ void main() {
             questionId: 'q-rich',
             correctAnswer: 'expected',
           ),
+          validationStatus: ValidationStatus.approved,
           createdAt: DateTime(2026, 1, 1),
           updatedAt: DateTime(2026, 1, 1),
         );
@@ -841,6 +853,7 @@ void main() {
           type: QuestionType.singleChoice,
           subjectId: 'sub1',
           topicId: 't1',
+          validationStatus: ValidationStatus.approved,
           createdAt: DateTime(2026, 1, 1),
           updatedAt: DateTime(2026, 1, 1),
         );
@@ -966,6 +979,85 @@ void main() {
       expect(qms.confidenceHistory, [4]);
       expect(qms.nextReview, now.add(const Duration(days: 1)));
       expect(sharedTopicRepo.store['s1_t1']!.totalAttempts, 1);
+    });
+  });
+
+  group('MasteryRecorder - unverified question gate (#2895)', () {
+    late _FakeMasteryGraphService fakeMasteryGraph;
+    late _FakeSpacedRepetitionEngine fakeEngine;
+    late _FakeAttemptRepository fakeAttemptRepo;
+    late _FakeQuestionRepository fakeQuestionRepo;
+    late MasteryRecorder recorder;
+
+    setUp(() {
+      fakeMasteryGraph = _FakeMasteryGraphService();
+      fakeEngine = _FakeSpacedRepetitionEngine();
+      fakeAttemptRepo = _FakeAttemptRepository();
+      fakeQuestionRepo = _FakeQuestionRepository();
+      recorder = MasteryRecorder(
+        masteryGraphService: fakeMasteryGraph,
+        srEngine: fakeEngine,
+        attemptRepo: fakeAttemptRepo,
+        questionRepo: fakeQuestionRepo,
+      );
+    });
+
+    Question buildQuestion(String id, ValidationStatus status) => Question(
+          id: id,
+          text: 'Generated question?',
+          type: QuestionType.singleChoice,
+          subjectId: 'sub1',
+          topicId: 't1',
+          validationStatus: status,
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+
+    Future<Result<void>> record(String questionId) => recorder.recordAttempt(
+          studentId: 's1',
+          questionId: questionId,
+          subjectId: 'sub1',
+          topicId: 't1',
+          isCorrect: true,
+          timeSpentMs: 5000,
+          confidence: 4,
+          userAnswer: 'answer',
+        );
+
+    for (final status in [ValidationStatus.pending, ValidationStatus.needsReview]) {
+      test('${status.name} question records the attempt but not SM-2/mastery',
+          () async {
+        await fakeQuestionRepo.save('q1', buildQuestion('q1', status));
+
+        final result = await record('q1');
+
+        expect(result.isSuccess, isTrue);
+        // The attempt/session history stays truthful...
+        expect(fakeAttemptRepo.attempts, hasLength(1));
+        // ...but nothing learning-state-related moves.
+        expect(fakeEngine.scheduleReviewCallCount, 0);
+        expect(fakeMasteryGraph.recordAttemptCallCount, 0);
+        final stored = (await fakeQuestionRepo.get('q1')).data!;
+        expect(stored.nextReview, isNull);
+        expect(stored.srDataJson, isNull);
+      });
+    }
+
+    test('approved question still advances SM-2 and mastery', () async {
+      await fakeQuestionRepo.save(
+        'q1',
+        buildQuestion('q1', ValidationStatus.approved),
+      );
+
+      final result = await record('q1');
+
+      expect(result.isSuccess, isTrue);
+      expect(fakeAttemptRepo.attempts, hasLength(1));
+      expect(fakeEngine.scheduleReviewCallCount, 1);
+      expect(fakeMasteryGraph.recordAttemptCallCount, 1);
+      final stored = (await fakeQuestionRepo.get('q1')).data!;
+      expect(stored.nextReview, isNotNull);
+      expect(stored.srDataJson, isNotNull);
     });
   });
 }

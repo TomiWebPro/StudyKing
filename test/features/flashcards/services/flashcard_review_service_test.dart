@@ -1,7 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_review_service.dart';
@@ -119,14 +124,123 @@ Flashcard _createFlashcard({
   );
 }
 
+class _MasteryCall {
+  final String studentId;
+  final String topicId;
+  final String? subjectId;
+  final bool isCorrect;
+  final int confidence;
+  final int timeSpentMs;
+
+  const _MasteryCall({
+    required this.studentId,
+    required this.topicId,
+    required this.subjectId,
+    required this.isCorrect,
+    required this.confidence,
+    required this.timeSpentMs,
+  });
+}
+
+/// Hand-written fake that captures every topic-mastery write, so tests can
+/// assert the flashcard review feeds the shared mastery graph.
+class _FakeMasteryService extends MasteryGraphService {
+  final List<_MasteryCall> calls = [];
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> recordTopicAttempt({
+    required String studentId,
+    required String topicId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+  }) async {
+    calls.add(_MasteryCall(
+      studentId: studentId,
+      topicId: topicId,
+      subjectId: subjectId,
+      isCorrect: isCorrect,
+      confidence: confidence,
+      timeSpentMs: timeSpentMs,
+    ));
+    if (shouldFail) return Result.failure('mastery write failed');
+    return Result.success(null);
+  }
+}
+
+class _FakeSessionRepository extends SessionRepository {
+  final Map<String, Session> saved = {};
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> save(String key, Session session) async {
+    if (shouldFail) return Result.failure('session save failed');
+    saved[key] = session;
+    return Result.success(null);
+  }
+}
+
+class _FakeStudentIdService extends StudentIdService {
+  @override
+  Result<String> getStudentId() => Result.success('student-1');
+}
+
+class _CountingEngine extends SpacedRepetitionEngine {
+  int scheduleCalls = 0;
+
+  @override
+  SM2Result scheduleReview({
+    required String questionId,
+    required int grade,
+    QuestionSRData? currentData,
+    DateTime? now,
+  }) {
+    scheduleCalls++;
+    return super.scheduleReview(
+      questionId: questionId,
+      grade: grade,
+      currentData: currentData,
+      now: now,
+    );
+  }
+}
+
+class _FixedClock implements Clock {
+  DateTime _now;
+  _FixedClock(this._now);
+
+  @override
+  DateTime now() => _now;
+
+  void advance(Duration d) => _now = _now.add(d);
+}
+
 void main() {
   group('FlashcardReviewService', () {
     late _FakeFlashcardRepository repo;
+    late _FakeMasteryService masteryService;
+    late _FakeSessionRepository sessionRepo;
+    late _CountingEngine engine;
+    late _FixedClock clock;
     late FlashcardReviewService service;
 
     setUp(() {
       repo = _FakeFlashcardRepository();
-      service = FlashcardReviewService(flashcardRepository: repo);
+      masteryService = _FakeMasteryService();
+      sessionRepo = _FakeSessionRepository();
+      engine = _CountingEngine();
+      clock = _FixedClock(DateTime(2026, 7, 23, 12));
+      service = FlashcardReviewService(
+        flashcardRepository: repo,
+        srEngine: engine,
+        masteryService: masteryService,
+        sessionRepository: sessionRepo,
+        studentIdService: _FakeStudentIdService(),
+        clock: clock,
+      );
     });
 
     group('getDueFlashcards', () {
@@ -218,9 +332,120 @@ void main() {
 
         final updated = (await repo.get('fc_1')).data!;
         expect(updated.nextReview, isNotNull);
-        expect(updated.nextReview!.isAfter(DateTime.now()), isTrue);
+        expect(updated.nextReview!.isAfter(clock.now()), isTrue);
         expect(updated.srDataJson, isNotNull);
-        expect(updated.mastery, 0.85);
+      });
+
+      test('uses the injected shared SM-2 engine', () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await service.recordReview(flashcardId: 'fc_1', grade: 4);
+
+        expect(engine.scheduleCalls, 1);
+      });
+
+      test('feeds the review into topic mastery (weak-area input)', () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+          timeSpentMs: 12000,
+        );
+
+        expect(masteryService.calls, hasLength(1));
+        final call = masteryService.calls.single;
+        expect(call.studentId, 'student-1');
+        expect(call.topicId, 'topic_1');
+        expect(call.subjectId, 'sub_1');
+        expect(call.isCorrect, isTrue);
+        expect(call.confidence, 4);
+        expect(call.timeSpentMs, 12000);
+      });
+
+      test('records a failed recall as an incorrect mastery attempt',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await service.recordReview(flashcardId: 'fc_1', grade: 0);
+
+        final call = masteryService.calls.single;
+        expect(call.isCorrect, isFalse);
+        expect(call.confidence, 1, reason: 'grade 0 clamps to the 1-5 scale');
+      });
+
+      test('writes a completed study session with the review duration',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+          timeSpentMs: 30000,
+        );
+
+        expect(sessionRepo.saved, hasLength(1));
+        final session = sessionRepo.saved.values.single;
+        expect(session.studentId, 'student-1');
+        expect(session.subjectId, 'sub_1');
+        expect(session.topicId, 'topic_1');
+        expect(session.actualDurationMs, 30000);
+        expect(session.questionsAnswered, 1);
+        expect(session.correctAnswers, 1);
+        expect(session.completed, isTrue);
+        expect(session.type, SessionType.practice);
+      });
+
+      test('counts a failed recall as an unanswered-correctly session',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await service.recordReview(flashcardId: 'fc_1', grade: 1);
+
+        expect(sessionRepo.saved.values.single.correctAnswers, 0);
+      });
+
+      test('no longer writes the legacy write-only card mastery field',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await service.recordReview(flashcardId: 'fc_1', grade: 5);
+
+        final updated = (await repo.get('fc_1')).data!;
+        expect(updated.mastery, 0.0);
+        expect(
+          masteryService.calls,
+          hasLength(1),
+          reason: 'mastery now lives in the mastery graph, not on the card',
+        );
+      });
+
+      test('a failed mastery write does not fail the persisted review',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+        masteryService.shouldFail = true;
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('fc_1')).data!.nextReview, isNotNull);
+      });
+
+      test('a failed session write does not fail the persisted review',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+        sessionRepo.shouldFail = true;
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('fc_1')).data!.nextReview, isNotNull);
       });
 
       test('returns failure for non-existent flashcard', () async {
@@ -262,30 +487,6 @@ void main() {
         expect(after.nextReview, before.nextReview);
         expect(after.srDataJson, before.srDataJson);
         expect(after.mastery, before.mastery);
-      });
-
-      test('maps grade 5 to mastery 1.0', () async {
-        await repo.create(_createFlashcard(id: 'fc_1'));
-        await service.recordReview(flashcardId: 'fc_1', grade: 5);
-
-        final updated = (await repo.get('fc_1')).data!;
-        expect(updated.mastery, 1.0);
-      });
-
-      test('maps grade 3 to mastery 0.65', () async {
-        await repo.create(_createFlashcard(id: 'fc_1'));
-        await service.recordReview(flashcardId: 'fc_1', grade: 3);
-
-        final updated = (await repo.get('fc_1')).data!;
-        expect(updated.mastery, 0.65);
-      });
-
-      test('maps grade 0 to mastery 0.0', () async {
-        await repo.create(_createFlashcard(id: 'fc_1'));
-        await service.recordReview(flashcardId: 'fc_1', grade: 0);
-
-        final updated = (await repo.get('fc_1')).data!;
-        expect(updated.mastery, 0.0);
       });
 
       test('preserves the existing review log and appends the new entry',

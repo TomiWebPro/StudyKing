@@ -196,18 +196,6 @@ class MasteryRecorder {
         return Result.failure('Question_not_found: $questionId');
       }
 
-      final grade = _srEngine.mapConfidenceToGrade(
-        isCorrect: isCorrect,
-        confidence: confidence,
-      );
-      final currentSrData = _deserializeSrData(question.srDataJson);
-      final srResult = _srEngine.scheduleReview(
-        questionId: questionId,
-        grade: grade,
-        currentData: currentSrData,
-        now: now,
-      );
-
       attempt = StudentAttempt(
         id: '${questionId}_${now.millisecondsSinceEpoch}',
         studentId: studentId,
@@ -227,6 +215,31 @@ class MasteryRecorder {
         );
         return Result.failure(attemptResult.error);
       }
+
+      // Unverified content must not drive learning state: the attempt is
+      // kept (session history stays truthful) but an unapproved question's
+      // possibly-unverified markscheme never advances SM-2, question mastery
+      // or topic mastery (and therefore readiness). This is the single
+      // funnel every practice/exam/inline/tutor path goes through.
+      if (question.validationStatus != ValidationStatus.approved) {
+        _logger.w(
+          'Question $questionId is ${question.validationStatus.name}, not approved: '
+          'attempt recorded without SM-2/mastery updates',
+        );
+        return Result.success(null);
+      }
+
+      final grade = _srEngine.mapConfidenceToGrade(
+        isCorrect: isCorrect,
+        confidence: confidence,
+      );
+      final currentSrData = _deserializeSrData(question.srDataJson);
+      final srResult = _srEngine.scheduleReview(
+        questionId: questionId,
+        grade: grade,
+        currentData: currentSrData,
+        now: now,
+      );
 
       // Save the SM-2 payload before the mastery graph write. If this
       // save fails, no mastery state has been touched yet, so deleting

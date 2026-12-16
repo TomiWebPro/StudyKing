@@ -4,6 +4,7 @@ import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -114,6 +115,22 @@ void main() {
 
       expect(find.text('What is 2+2?'), findsOneWidget);
       expect(find.text('Multiple Choice'), findsOneWidget);
+    });
+
+    testWidgets('renders a LaTeX stem through the shared rich renderer',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(text: r'Compute $x^2$ when $x = 3$'),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      expect(find.byType(Math), findsNWidgets(2));
+      expect(find.text(r'Compute $x^2$ when $x = 3$'), findsNothing);
     });
 
     testWidgets('marks an unreviewed AI-generated question', (tester) async {

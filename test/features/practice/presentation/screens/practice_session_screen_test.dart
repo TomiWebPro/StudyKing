@@ -15,6 +15,9 @@ import 'package:studyking/features/questions/services/question_variant_service.d
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
@@ -2030,6 +2033,9 @@ void main() {
         variantService.completeWith(Result.success(variant));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
+        // Let the AnimatedSwitcher crossfade (keyed by question identity)
+        // finish so the outgoing question is out of the tree.
+        await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.text('Retry variant'), findsOneWidget);
         expect(find.text('Second'), findsNothing);
@@ -2129,6 +2135,93 @@ void main() {
       });
     });
   });
+
+  group('unverified question gate (#2895)', () {
+    testWidgets(
+        'a pending question records the attempt but does not advance '
+        'SM-2 or mastery', (tester) async {
+      final pending = question(
+        id: 'q1',
+        text: 'AI generated question?',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      );
+      final questionRepo = _SavingQuestionRepository(
+        Result.success([pending]),
+      );
+      final attemptRepo = _RecordingAttemptRepository();
+      final masteryGraph = _CountingMasteryGraphService();
+      final recorder = MasteryRecorder(
+        masteryGraphService: masteryGraph,
+        srEngine: SpacedRepetitionEngine(),
+        attemptRepo: attemptRepo,
+        questionRepo: questionRepo,
+      );
+
+      await tester.pumpWidget(sessionApp(
+        result: Result.success([pending]),
+        masteryRecorder: recorder,
+        questionRepository: questionRepo,
+      ));
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'a');
+      await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+
+      // The attempt is kept for session history...
+      expect(attemptRepo.attempts, hasLength(1));
+      // ...but the pending question never drives SM-2 or mastery.
+      expect(masteryGraph.recordCalls, 0);
+      expect(questionRepo.saved, isEmpty);
+    });
+  });
+}
+
+class _SavingQuestionRepository extends FakeQuestionRepository {
+  _SavingQuestionRepository(super.result);
+
+  final List<Question> saved = [];
+
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    saved.add(item);
+    return Result.success(null);
+  }
+}
+
+class _RecordingAttemptRepository extends FakeAttemptRepository {
+  final List<StudentAttempt> attempts = [];
+
+  @override
+  Future<Result<void>> create(StudentAttempt attempt) async {
+    attempts.add(attempt);
+    return Result.success(null);
+  }
+}
+
+class _CountingMasteryGraphService extends FakeMasteryGraphService {
+  int recordCalls = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String topicId,
+    required String questionId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    String? subtopicId,
+    String? subjectId,
+    DateTime? sm2NextReview,
+    DateTime? now,
+  }) async {
+    recordCalls++;
+    return Result.success(null);
+  }
 }
 
 class _FailingQuestionRepository extends FakeQuestionRepository {

@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -176,9 +177,12 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
             ],
           ),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-          Text(
-            question.text,
-            style: Theme.of(
+          // The stem can carry LaTeX/markdown: render it through the shared
+          // rich renderer exactly like the bank card and the answer options,
+          // instead of showing raw markup where the student is answering.
+          RichContentRenderer(
+            content: question.text,
+            textStyle: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.medium),
           ),
