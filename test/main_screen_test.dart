@@ -64,6 +64,11 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
+import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
+import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
+import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   @override
@@ -436,12 +441,23 @@ void main() {
       expect(find.byType(NavigationDestination), findsNWidgets(5));
     });
 
-    testWidgets('starts with subjects tab selected', (tester) async {
+    testWidgets('starts with home (dashboard) tab selected', (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      // Index 0 is the Home/Dashboard destination (see _buildDestinations
+      // in lib/main.dart), not Subjects (index 1).
       expect(navBar.selectedIndex, 0);
+      expect(
+        navBar.destinations
+            .cast<NavigationDestination>()
+            .map((d) => d.label)
+            .toList(),
+        ['Home', 'Subjects', 'Practice', 'Mentor', 'Focus'],
+      );
+      expect(find.byType(DashboardScreen), findsOneWidget);
+      expect(find.byType(SubjectListScreen), findsNothing);
     });
 
     testWidgets('switching to practice tab updates selected index', (
@@ -542,18 +558,47 @@ void main() {
       await tester.pumpWidget(_buildTestApp());
       await pumpAndSettleSafe(tester);
 
-      for (int i = 1; i < 5; i++) {
-        await tester.tap(find.byType(NavigationBar).last);
+      // Tap each destination by its label (scoped to the NavigationBar so
+      // body text cannot be tapped by mistake) and assert both the
+      // selected index and the tab's root screen after every tap.
+      const tabLabels = ['Subjects', 'Practice', 'Mentor', 'Focus', 'Home'];
+      const expectedIndexes = [1, 2, 3, 4, 0];
+      const expectedScreens = <Type>[
+        SubjectListScreen,
+        PracticeScreen,
+        MentorScreen,
+        FocusTimerScreen,
+        DashboardScreen,
+      ];
+
+      for (var i = 0; i < tabLabels.length; i++) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text(tabLabels[i]),
+          ),
+        );
         await pumpAndSettleSafe(tester);
+
+        final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+        expect(
+          navBar.selectedIndex,
+          expectedIndexes[i],
+          reason:
+              'tapping ${tabLabels[i]} should select index ${expectedIndexes[i]}',
+        );
+        expect(
+          find.byType(expectedScreens[i]),
+          findsOneWidget,
+          reason: '${tabLabels[i]} tab should show ${expectedScreens[i]}',
+        );
       }
 
-      for (int i = 3; i >= 0; i--) {
-        await tester.tap(find.byType(NavigationBar).last);
-        await pumpAndSettleSafe(tester);
-      }
-
+      // Full cycle returns to the starting Home/Dashboard tab.
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(navBar.selectedIndex, isNonNegative);
+      expect(navBar.selectedIndex, 0);
+      expect(find.byType(DashboardScreen), findsOneWidget);
+      expect(find.byType(SubjectListScreen), findsNothing);
     });
 
     testWidgets(
