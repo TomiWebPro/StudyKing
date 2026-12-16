@@ -283,8 +283,9 @@ class _FakeDashboardQuestionRepo extends QuestionRepository {
 class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async =>
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(List<Question> questions) async => Result.success(
+      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+    );
 }
 
 class _FakeDashboardAttemptRepo extends AttemptRepository {

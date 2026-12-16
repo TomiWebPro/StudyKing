@@ -120,8 +120,16 @@ class WeakAreasCard extends ConsumerWidget {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
-      final orderedIds = scored.map((s) => s.question.id).toList();
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting practice in bank order',
+          scoredResult.error,
+        );
+      }
+      final orderedIds = scoredResult.isSuccess
+          ? scoredResult.data!.map((s) => s.question.id).toList()
+          : topicQuestions.map((q) => q.id).toList();
       final subjectId = topicQuestions.first.subjectId;
       if (!context.mounted) return;
       await Navigator.pushNamed(
@@ -162,8 +170,16 @@ class WeakAreasCard extends ConsumerWidget {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(weakQuestions);
-      final orderedIds = scored.map((s) => s.question.id).toList();
+      final scoredResult = await scorer.scoreQuestions(weakQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting practice in bank order',
+          scoredResult.error,
+        );
+      }
+      final orderedIds = scoredResult.isSuccess
+          ? scoredResult.data!.map((s) => s.question.id).toList()
+          : weakQuestions.map((q) => q.id).toList();
       final subjectId = weakQuestions.first.subjectId;
       if (!context.mounted) return;
       await Navigator.pushNamed(

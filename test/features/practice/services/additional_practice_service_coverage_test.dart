@@ -658,7 +658,7 @@ void main() {
         _createQ(id: 'q2', topicId: 't2'),
       ];
 
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
       expect(result, hasLength(2));
       expect(result.first.question.id, 'q1');
       // q1 has topic t1 with low readinessScore (0.2) and high urgency (0.9)
@@ -666,7 +666,8 @@ void main() {
       expect(result.first.score, greaterThan(result.last.score));
     });
 
-    test('handles mastery service init failure gracefully', () async {
+    test('surfaces mastery service init failure on first load (#2774)',
+        () async {
       final masteryService = _FakeMasteryGraphServiceForScorer(
         Result.failure('init error'),
         failOnInit: true,
@@ -680,11 +681,13 @@ void main() {
 
       final questions = [_createQ(id: 'q1')];
       final result = await scorer.scoreQuestions(questions);
-      expect(result, hasLength(1));
-      expect(result.first.score, greaterThan(0));
+      // A first-load failure is surfaced, not scored with neutral priors.
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
-    test('handles masteryservice getWeakTopics failure gracefully', () async {
+    test('surfaces getAllTopicMastery failure on first load (#2774)',
+        () async {
       final masteryService = _FakeMasteryGraphServiceForScorer(
         Result.failure('topic failure'),
         failOnGetAllTopic: true,
@@ -698,7 +701,8 @@ void main() {
 
       final questions = [_createQ(id: 'q1')];
       final result = await scorer.scoreQuestions(questions);
-      expect(result, hasLength(1));
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
     test('preloaded maps skip service loading', () async {
@@ -712,7 +716,7 @@ void main() {
       );
 
       final questions = [_createQ(id: 'q1')];
-      await scorer.scoreQuestions(questions);
+      (await scorer.scoreQuestions(questions)).data!;
       expect(masteryService.initCalled, isFalse);
     });
   });

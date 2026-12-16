@@ -518,10 +518,13 @@ class MentorContextBuilder {
   Future<List<TopicReadiness>> _loadTopicReadiness() async {
     final scorer = _readinessScorer;
     if (scorer == null) return const [];
-    final result = await Result.capture(
-      scorer.topicReadiness,
-      context: '_loadTopicReadiness',
-    );
+    final result = await scorer.topicReadiness();
+    if (result.isFailure) {
+      // Surfaced instead of silently presenting unknown mastery as an
+      // empty readiness section (#2774); the prompt simply omits it.
+      _logger.w('Failed to load topic readiness', result.error);
+      return const [];
+    }
     return result.data ?? const [];
   }
 

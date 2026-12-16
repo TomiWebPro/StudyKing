@@ -8,6 +8,8 @@ import 'package:studyking/features/flashcards/services/study_guide_generator.dar
 import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show spacedRepetitionEngineProvider;
 
 final flashcardRepoProvider = Provider<FlashcardRepository>((ref) {
   return FlashcardRepository();
@@ -32,7 +34,13 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
   final flashcardRepo = ref.watch(flashcardRepoProvider);
-  return FlashcardReviewService(flashcardRepository: flashcardRepo);
+  // Share the settings-configured engine so flashcard intervals honour
+  // the same min/max/ease settings as question reviews (#2773).
+  final srEngine = ref.watch(spacedRepetitionEngineProvider);
+  return FlashcardReviewService(
+    flashcardRepository: flashcardRepo,
+    srEngine: srEngine,
+  );
 });
 
 /// Number of flashcards due for spaced-repetition review right now.

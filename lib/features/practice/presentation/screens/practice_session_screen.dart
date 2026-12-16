@@ -197,7 +197,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       // the pattern used by topic / weak-area / at-risk practice modes in
       // PracticeScreen. Falls back to shuffle only if scoring yields nothing.
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(filteredQuestions);
+      final scoredResult = await scorer.scoreQuestions(filteredQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; falling back to shuffled order',
+          scoredResult.error,
+        );
+      }
+      final scored = scoredResult.data ?? const [];
       final orderedQuestions = scored.map((s) => s.question).toList();
       if (orderedQuestions.isEmpty) {
         final fallback = List<Question>.from(filteredQuestions)..shuffle();

@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -103,45 +104,117 @@ class ReadinessScorer {
     }
   }
 
-  bool _loading = false;
+  /// In-flight refresh, if any. Concurrent callers await the same future
+  /// instead of racing ahead against still-empty maps (#2774).
+  Future<Result<void>>? _inFlightLoad;
+
+  /// True once a full snapshot (topic + question mastery) loaded
+  /// successfully. A *reload* failure after this point keeps serving the
+  /// last good snapshot (logged); a *first-load* failure is surfaced as a
+  /// failure [Result] so callers do not silently score with neutral
+  /// priors indistinguishable from a brand-new student (#2774).
+  bool _hasLoadedSnapshot = false;
 
   /// Loads the current mastery snapshot from the service. Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
   /// app run (via MasteryGraphService.recordAttempt) are reflected without
   /// requiring an app restart. Constructor-injected maps skip this entirely.
-  Future<void> _ensureDataLoaded() async {
-    if (_mapsInjected || _loading) return;
-    if (_masteryService == null || _studentIdService == null) return;
-    _loading = true;
+  ///
+  /// Returns failure only before the first successful snapshot exists;
+  /// later refresh failures keep the last good maps and return success.
+  Future<Result<void>> _ensureDataLoaded() {
+    if (_mapsInjected) return Future.value(Result.success(null));
+    if (_masteryService == null || _studentIdService == null) {
+      // No data source wired (bare scorer): nothing to load, and scoring
+      // against empty maps is the documented no-history behaviour.
+      return Future.value(Result.success(null));
+    }
+    final inFlight = _inFlightLoad;
+    if (inFlight != null) return inFlight;
+    final load = _refreshMastery().whenComplete(() => _inFlightLoad = null);
+    _inFlightLoad = load;
+    return load;
+  }
+
+  Future<Result<void>> _refreshMastery() async {
+    final masteryService = _masteryService!;
+    final studentIdService = _studentIdService!;
+
+    // A failed refresh is tolerable only when a previous snapshot can
+    // still be served; before the first successful load there is nothing
+    // to fall back on, so the failure must reach the caller (#2774).
+    Result<void> refreshFailed(String error) {
+      if (_hasLoadedSnapshot) {
+        _logger.w(
+          'Mastery refresh failed; serving last good snapshot: $error',
+        );
+        return Result.success(null);
+      }
+      _logger.w('First mastery load failed', error);
+      return Result.failure(error);
+    }
 
     try {
-      await _masteryService.init();
-      final studentId = _studentIdService.getStudentId().data ?? '';
-
-      final topicResult = await _masteryService.getAllTopicMastery(studentId);
-      if (topicResult.isSuccess && topicResult.data != null) {
-        _topicMasteryMap = {
-          for (final state in topicResult.data!) state.topicId: state,
-        };
+      final initResult = await masteryService.init();
+      if (initResult.isFailure) {
+        return refreshFailed(initResult.error ?? 'Mastery init failed');
       }
 
+      // Propagate a student-id failure instead of substituting '' (the
+      // empty student), which used to load an empty snapshot and score
+      // every question with neutral priors (#2774).
+      final studentIdResult = studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        return refreshFailed(
+          studentIdResult.error ?? 'Student id unavailable',
+        );
+      }
+
+      final topicResult = await masteryService.getAllTopicMastery(studentId);
+      if (topicResult.isFailure || topicResult.data == null) {
+        return refreshFailed(
+          topicResult.error ?? 'Failed to load topic mastery',
+        );
+      }
       final questionResult =
-          await _masteryService.getAllQuestionMastery(studentId);
-      if (questionResult.isSuccess && questionResult.data != null) {
-        _questionMasteryMap = {
-          for (final state in questionResult.data!) state.questionId: state,
-        };
+          await masteryService.getAllQuestionMastery(studentId);
+      if (questionResult.isFailure || questionResult.data == null) {
+        return refreshFailed(
+          questionResult.error ?? 'Failed to load question mastery',
+        );
       }
+
+      // Swap both maps only once the whole snapshot loaded, so a reload
+      // that fails halfway still serves one consistent snapshot.
+      _topicMasteryMap = {
+        for (final state in topicResult.data!) state.topicId: state,
+      };
+      _questionMasteryMap = {
+        for (final state in questionResult.data!) state.questionId: state,
+      };
+
+      _hasLoadedSnapshot = true;
+      return Result.success(null);
     } catch (e) {
       _logger.w('Error loading mastery data', e);
-    } finally {
-      _loading = false;
+      if (_hasLoadedSnapshot) return Result.success(null);
+      return Result.failure(e.toString());
     }
   }
 
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
-    await _ensureDataLoaded();
-    if (questions.isEmpty) return [];
+  /// Scores and orders [questions] by adaptive readiness.
+  ///
+  /// Returns a failure [Result] when the first mastery load fails
+  /// (previously this silently scored with neutral priors); callers
+  /// decide how to degrade. Later reload failures serve the last good
+  /// snapshot and still succeed (see [_ensureDataLoaded]).
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
+    if (questions.isEmpty) return Result.success(const []);
+    final loadResult = await _ensureDataLoaded();
+    if (loadResult.isFailure) return Result.failure(loadResult.error);
 
     final idToQuestion = {for (final q in questions) q.id: q};
     final wrongSet = wrongQuestionIds ?? const <String>{};
@@ -174,7 +247,7 @@ class ReadinessScorer {
     final deduped = _deduplicateByVariantGroup(scored);
 
     deduped.sort((a, b) => b.score.compareTo(a.score));
-    return deduped;
+    return Result.success(deduped);
   }
 
   /// Returns per-topic readiness scores for the current student — the SAME
@@ -187,8 +260,11 @@ class ReadinessScorer {
   /// state that drives practice difficulty rather than only raw weak-topic
   /// accuracy. Each entry also carries [TopicReadiness.recentAccuracy] so the
   /// mentor can observe short accuracy trends per topic.
-  Future<List<TopicReadiness>> topicReadiness() async {
-    await _ensureDataLoaded();
+  /// Like [scoreQuestions], a first-load failure is returned as a
+  /// failure [Result] instead of an empty (unknown-mastery) list (#2774).
+  Future<Result<List<TopicReadiness>>> topicReadiness() async {
+    final loadResult = await _ensureDataLoaded();
+    if (loadResult.isFailure) return Result.failure(loadResult.error);
     final topics = [
       for (final entry in _topicMasteryMap.entries)
         TopicReadiness(
@@ -203,7 +279,7 @@ class ReadinessScorer {
     // Least-ready first — the mentor cares most about what the student is
     // not ready for, matching the practice tool's urgency-first ordering.
     topics.sort((a, b) => a.readinessScore.compareTo(b.readinessScore));
-    return topics;
+    return Result.success(topics);
   }
 
   /// True when [question] belongs to the same variant family as any question the

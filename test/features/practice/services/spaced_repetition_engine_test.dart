@@ -44,7 +44,7 @@ void main() {
       expect(incorrect.updatedData.repetitions, 0);
       expect(incorrect.updatedData.easeFactor, lessThan(easeAfterCorrect));
       expect(incorrect.updatedData.easeFactor,
-          greaterThanOrEqualTo(SpacedRepetitionEngine.minEaseFactor));
+          greaterThanOrEqualTo(engine.minEaseFactor));
     });
 
     test('ease factor never drops below the configured minimum', () {
@@ -59,7 +59,7 @@ void main() {
             )
             .updatedData;
       }
-      expect(data.easeFactor, SpacedRepetitionEngine.minEaseFactor);
+      expect(data.easeFactor, engine.minEaseFactor);
     });
 
     test('correct reviews grow the interval via SM-2 after the second repetition',
@@ -134,14 +134,82 @@ void main() {
           now: now,
         );
         expect(result.updatedData.previousInterval,
-            lessThanOrEqualTo(SpacedRepetitionEngine.maxInterval));
+            lessThanOrEqualTo(engine.maxInterval));
         data = result.updatedData;
       }
       // After enough correct reviews the interval saturates at the cap
       // rather than growing indefinitely toward multi-year gaps.
       expect(data.previousInterval,
-          SpacedRepetitionEngine.maxInterval);
+          engine.maxInterval);
       expect(data.reviewLog, hasLength(30));
+    });
+
+    test('configured 30-day maximum caps a long interval at 30 days (#2773)',
+        () {
+      const capped = SpacedRepetitionEngine(
+        maxInterval: Duration(days: 30),
+      );
+      QuestionSRData data = const QuestionSRData();
+      for (var i = 0; i < 30; i++) {
+        data = capped
+            .scheduleReview(
+              questionId: 'q1',
+              grade: 5,
+              currentData: data,
+              now: now,
+            )
+            .updatedData;
+      }
+      expect(data.previousInterval, const Duration(days: 30));
+    });
+
+    test('configured minimum interval floors the first-review interval '
+        '(#2773)', () {
+      const floored = SpacedRepetitionEngine(
+        minInterval: Duration(days: 7),
+      );
+      final result = floored.scheduleReview(
+        questionId: 'q1',
+        grade: 5,
+        now: now,
+      );
+      expect(result.updatedData.previousInterval, const Duration(days: 7));
+      expect(result.nextReview, now.add(const Duration(days: 7)));
+    });
+
+    test('configured minimum ease factor floors the ease factor (#2773)', () {
+      const strict = SpacedRepetitionEngine(minEaseFactor: 2.0);
+      QuestionSRData data = const QuestionSRData(easeFactor: 2.5);
+      for (var i = 0; i < 10; i++) {
+        data = strict
+            .scheduleReview(
+              questionId: 'q1',
+              grade: 0,
+              currentData: data,
+              now: now,
+            )
+            .updatedData;
+      }
+      expect(data.easeFactor, 2.0);
+    });
+
+    test('minimum above maximum resolves to the minimum (#2773)', () {
+      const inverted = SpacedRepetitionEngine(
+        minInterval: Duration(days: 10),
+        maxInterval: Duration(days: 5),
+      );
+      QuestionSRData data = const QuestionSRData(
+        repetitions: 3,
+        easeFactor: 2.5,
+        previousInterval: Duration(days: 90),
+      );
+      final result = inverted.scheduleReview(
+        questionId: 'q1',
+        grade: 5,
+        currentData: data,
+        now: now,
+      );
+      expect(result.updatedData.previousInterval, const Duration(days: 10));
     });
   });
 

@@ -114,9 +114,17 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting practice in bank order',
+          scoredResult.error,
+        );
+      }
       if (!mounted) return;
-      final orderedIds = scored.map((s) => s.question.id).toList();
+      final orderedIds = scoredResult.isSuccess
+          ? scoredResult.data!.map((s) => s.question.id).toList()
+          : topicQuestions.map((q) => q.id).toList();
       await Navigator.pushNamed(
         context,
         AppRoutes.practiceSession,

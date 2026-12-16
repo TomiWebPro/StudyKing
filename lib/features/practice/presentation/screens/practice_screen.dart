@@ -335,8 +335,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(subjectQuestions);
-      final orderedIds = scored.map((s) => s.question.id).toList();
+      final scoredResult = await scorer.scoreQuestions(subjectQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting subject practice in bank order',
+          scoredResult.error,
+        );
+      }
+      final orderedIds = scoredResult.isSuccess
+          ? scoredResult.data!.map((s) => s.question.id).toList()
+          : subjectQuestions.map((q) => q.id).toList();
 
       if (!mounted) return;
       final result =
@@ -434,8 +442,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
-      final orderedIds = scored.map((s) => s.question.id).toList();
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting topic practice in bank order',
+          scoredResult.error,
+        );
+      }
+      final orderedIds = scoredResult.isSuccess
+          ? scoredResult.data!.map((s) => s.question.id).toList()
+          : topicQuestions.map((q) => q.id).toList();
       if (!mounted) return;
       final tResult =
           await Navigator.pushNamed(
@@ -537,8 +553,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(weakQuestions);
-      final orderedQuestionIds = scored.map((s) => s.question.id).toList();
+      final scoredResult = await scorer.scoreQuestions(weakQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting weak-area practice in bank order',
+          scoredResult.error,
+        );
+      }
+      final scored = scoredResult.data ?? const [];
+      final orderedQuestionIds = scoredResult.isSuccess
+          ? scored.map((s) => s.question.id).toList()
+          : weakQuestions.map((q) => q.id).toList();
 
       if (!mounted) return;
       final result =
@@ -668,8 +693,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(atRiskQuestions);
-      final orderedIds = scored.map((s) => s.question.id).toList();
+      final scoredResult = await scorer.scoreQuestions(atRiskQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w(
+          'Readiness scoring failed; starting at-risk practice in bank order',
+          scoredResult.error,
+        );
+      }
+      final orderedIds = scoredResult.isSuccess
+          ? scoredResult.data!.map((s) => s.question.id).toList()
+          : atRiskQuestions.map((q) => q.id).toList();
       if (!mounted) return;
       final result =
           await Navigator.pushNamed(
