@@ -663,6 +663,101 @@ void main() {
       pipeline.dispose();
     });
 
+    test('chunked ASR flags an erroring middle chunk but keeps other segments',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_err_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(3444)); // ~90s -> 3 chunks
+
+      var callCount = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (filePath) async {
+          final index = ++callCount;
+          if (index == 2) {
+            return const TranscriptionResult(
+              text: '',
+              extractionMethod: 'whisper_api_error',
+              errorMessage: 'Whisper API error: 429',
+            );
+          }
+          return TranscriptionResult(
+            text: 'segment $index',
+            extractionMethod: 'whisper_api',
+            confidence: 0.90,
+          );
+        },
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      // Partial transcript is kept but explicitly flagged as error, not a
+      // clean chunked_asr success with a silent gap.
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_partial');
+      expect(result.errorMessage, contains('1 of 3'));
+      expect(result.errorMessage, contains('429'));
+      expect(result.segments, hasLength(2));
+      expect(result.text, contains('segment 1'));
+      expect(result.text, contains('segment 3'));
+      expect(result.segments![1].startSeconds, closeTo(60.0, 1.5));
+      pipeline.dispose();
+    });
+
+    test('chunked ASR all-chunks-failed is an error, not file-too-large',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_allfail_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(3444)); // ~90s -> 3 chunks
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (filePath) async => const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          errorMessage: 'Whisper API error: 429',
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_failed');
+      expect(result.extractionMethod, isNot('asr_file_too_large'));
+      expect(result.extractionMethod, isNot('chunked_asr_empty'));
+      expect(result.errorMessage, contains('429'));
+      pipeline.dispose();
+    });
+
     test('fails loud for an oversized unsupported format (no valid frames)',
         () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_unsupported_test_');
@@ -801,5 +896,177 @@ void main() {
       expect(result.text, 'llm url transcript');
       pipeline.dispose();
     });
+
+    test('rejects an oversized audio URL via content-length before buffering',
+        () async {
+      var asrCalls = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          asrCalls++;
+          return const TranscriptionResult(
+            text: 'should not happen',
+            extractionMethod: 'whisper_api',
+          );
+        },
+      );
+
+      final mockClient = _CappedStreamClient(
+        contentLength: 30 * 1024 * 1024,
+        chunkSize: 1024,
+        chunkCount: 4,
+        contentType: 'audio/mpeg',
+        statusCode: 200,
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/huge.mp3',
+      );
+
+      // Rejected before any body byte is buffered; ASR never runs.
+      expect(asrCalls, 0);
+      expect(mockClient.consumedBytes, 0);
+      expect(result.extractionMethod, 'pipeline_no_handler');
+      pipeline.dispose();
+    });
+
+    test('aborts a mid-stream oversize audio download while streaming',
+        () async {
+      var asrCalls = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          asrCalls++;
+          return const TranscriptionResult(
+            text: 'should not happen',
+            extractionMethod: 'whisper_api',
+          );
+        },
+      );
+
+      // Unknown total length: 64 x 1MB chunks against an 8MB ceiling.
+      final mockClient = _CappedStreamClient(
+        contentLength: null,
+        chunkSize: 1024 * 1024,
+        chunkCount: 64,
+        contentType: 'audio/mpeg',
+        statusCode: 200,
+        maxBytes: 8 * 1024 * 1024,
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 8 * 1024 * 1024,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/huge.mp3',
+      );
+
+      expect(asrCalls, 0);
+      // Aborted at the ceiling instead of buffering all 64MB.
+      expect(mockClient.consumedBytes,
+          lessThanOrEqualTo(8 * 1024 * 1024 + 1024 * 1024));
+      expect(result.extractionMethod, 'pipeline_no_handler');
+      pipeline.dispose();
+    });
+
+    test('streams a small audio URL to a temp file for ASR', () async {
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => TranscriptionResult(
+          text: 'streamed transcript',
+          extractionMethod: 'whisper_api',
+          confidence: 0.90,
+        ),
+      );
+
+      final mockClient = _CappedStreamClient(
+        contentLength: 4,
+        chunkSize: 4,
+        chunkCount: 1,
+        contentType: 'audio/mpeg',
+        statusCode: 200,
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      expect(result.text, 'streamed transcript');
+      expect(mockClient.consumedBytes, 4);
+      pipeline.dispose();
+    });
   });
+}
+
+/// Hand-written fake [http.BaseClient] serving a scripted byte stream while
+/// counting consumed bytes, so ceiling tests can prove an oversized download
+/// is aborted early instead of buffered fully in memory.
+class _CappedStreamClient extends http.BaseClient {
+  final int? contentLength;
+  final int chunkSize;
+  final int chunkCount;
+  final String contentType;
+  final int statusCode;
+  final int maxBytes;
+  int consumedBytes = 0;
+
+  _CappedStreamClient({
+    required this.contentLength,
+    required this.chunkSize,
+    required this.chunkCount,
+    required this.contentType,
+    required this.statusCode,
+    this.maxBytes = 25 * 1024 * 1024,
+  });
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final stream = Stream<List<int>>.periodic(
+      const Duration(milliseconds: 1),
+      (i) => Uint8List(chunkSize),
+    ).take(chunkCount).map((chunk) {
+      consumedBytes += chunk.length;
+      return chunk;
+    });
+    return http.StreamedResponse(
+      stream,
+      statusCode,
+      contentLength: contentLength,
+      headers: {'content-type': contentType},
+    );
+  }
 }

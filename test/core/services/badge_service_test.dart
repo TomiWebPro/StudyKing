@@ -471,5 +471,50 @@ void main() {
         );
       });
     });
+
+    group('badge notification ids', () {
+      test('badgeNotificationId is deterministic, int32-bounded and distinct per badge', () {
+        final first = BadgeService.badgeNotificationId('first_attempt_student1');
+        final again = BadgeService.badgeNotificationId('first_attempt_student1');
+        final century = BadgeService.badgeNotificationId('century_student1');
+
+        expect(again, equals(first));
+        expect(first, greaterThanOrEqualTo(0));
+        expect(first, lessThanOrEqualTo(0x7FFFFFFF));
+        expect(century, greaterThanOrEqualTo(0));
+        expect(century, lessThanOrEqualTo(0x7FFFFFFF));
+        expect(century, isNot(equals(first)));
+      });
+
+      test('every badge unlocked in one run gets a distinct int32 id', () async {
+        final notif = _FakeNotificationService();
+        final allBadgesService = BadgeService(
+          repository: mockRepo,
+          getStats: (studentId) async => Result.success({
+            'totalAttempts': 150,
+            'correctAttempts': 140,
+            'accuracy': 95,
+            'totalStudyTimeHours': 11.0,
+            'weeklyActivity': 7,
+            'dailyActivity': 5,
+            'topicsStudied': 3,
+          }),
+          notificationService: notif,
+        );
+
+        final result = await allBadgesService.checkAndUnlockBadges('student1');
+
+        expect(result.isSuccess, isTrue);
+        // Stats satisfy every definition, so several badges unlock in one run.
+        expect(notif.unlocked.length, greaterThanOrEqualTo(2));
+        expect(notif.unlocked.length, equals(result.data!.length));
+        for (final entry in notif.unlocked) {
+          expect(entry.id, greaterThanOrEqualTo(0));
+          expect(entry.id, lessThanOrEqualTo(0x7FFFFFFF));
+        }
+        final ids = notif.unlocked.map((e) => e.id).toList();
+        expect(ids.toSet(), hasLength(ids.length));
+      });
+    });
   });
 }

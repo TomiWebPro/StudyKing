@@ -36,6 +36,14 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -120,6 +128,28 @@ class ControllableNudgeRepo extends EngagementNudgeRepository {
   @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
+
+/// #1738: widget tests exercising the progress dialog need every
+/// `getProgressReport` read to succeed — the real tutor-session repo fails
+/// with an unopened Hive box, and that failure is (correctly) no longer
+/// masked as zero completed lessons.
+class FakeTutorSessionRepository extends TutorSessionRepository {
+  @override
+  Future<Result<List<TutorSession>>> getCompletedSessions(
+          String studentId) async =>
+      Result.success([]);
+}
+
+DatabaseService fakeMentorDatabaseService() => DatabaseService(
+      topicRepository: TopicRepository(),
+      questionRepository: QuestionRepository(),
+      attemptRepository: FakeAttemptRepo(),
+      lessonRepository: LessonRepository(),
+      sessionRepository: FakeSessionRepo(),
+      subjectRepository: SubjectRepository(),
+      conversationRepository: ConversationRepository(),
+      tutorSessionRepository: FakeTutorSessionRepository(),
+    );
 
 class FakeSessionRepo extends SessionRepository {
   @override
@@ -356,6 +386,7 @@ Widget buildMentorTestApp({
 }) {
   return ProviderScope(
     overrides: [
+      databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
       llmServiceProvider.overrideWithValue(
         llmService ?? FakeLlmService(),
       ),

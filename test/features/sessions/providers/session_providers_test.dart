@@ -277,11 +277,12 @@ void main() {
   group('todayStatsProvider', () {
     test('returns today stats from repository', () async {
       final now = DateTime.now();
+      final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now,
+        startTime: middayToday,
         actualDurationMs: 3600000,
         completed: true,
         plannedDurationMinutes: 60,
@@ -321,11 +322,12 @@ void main() {
 
     test('aggregates multiple sessions correctly', () async {
       final now = DateTime.now();
+      final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(minutes: 30)),
+        startTime: middayToday,
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -334,7 +336,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: now.subtract(const Duration(minutes: 10)),
+        startTime: middayToday.add(const Duration(hours: 1)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
@@ -343,7 +345,7 @@ void main() {
         id: 's3',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(days: 1)),
+        startTime: DateTime(now.year, now.month, now.day - 1, 12),
         actualDurationMs: 3600000,
       );
       final fakeRepo = _FakeSessionRepository(seed: [session1, session2, session3]);
@@ -380,12 +382,13 @@ void main() {
 
     test('dependency wiring: fake repo injected through override is used', () async {
       final now = DateTime.now();
+      final middayToday = DateTime(now.year, now.month, now.day, 12);
       final fakeRepo = _FakeSessionRepository(seed: [
         Session(
           id: 'stats-wired',
           studentId: 'stu1',
           type: SessionType.focus,
-          startTime: now,
+          startTime: middayToday,
           actualDurationMs: 60000,
         ),
       ]);

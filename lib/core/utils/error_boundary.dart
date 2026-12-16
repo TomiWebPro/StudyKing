@@ -1,7 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Catches build-phase errors in [child] and swaps in a retryable fallback
+/// while ancestors (e.g. the app shell navigation) keep working (#856).
+///
+/// Flutter offers no synchronous try/catch around a subtree's build: when a
+/// descendant's `build` throws, the framework catches it at that element and
+/// inflates `ErrorWidget.builder` in its place. [AppErrorWidgetBuilder]
+/// therefore returns a widget that, on the next frame, notifies the nearest
+/// ancestor [ErrorBoundary] so this boundary can replace the broken subtree
+/// with its fallback. Retry remounts [child] under a fresh key so a fixed
+/// subtree renders again.
 class ErrorBoundary extends StatefulWidget {
   final Widget child;
   final Widget Function(FlutterErrorDetails details)? fallbackBuilder;
@@ -15,19 +26,21 @@ class ErrorBoundary extends StatefulWidget {
 class _ErrorBoundaryState extends State<ErrorBoundary> {
   static final Logger _logger = const Logger('ErrorBoundary');
   FlutterErrorDetails? _error;
+  int _retryEpoch = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _error = null;
+  /// Called (post-frame) by the error widget inflated for a failed
+  /// descendant build.
+  void _handleError(FlutterErrorDetails details) {
+    if (!mounted || _error != null) return;
+    _logger.w('Error caught by ErrorBoundary', details.exception, details.stack);
+    setState(() => _error = details);
   }
 
-  @override
-  void didUpdateWidget(ErrorBoundary oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.child != oldWidget.child) {
+  void _retry() {
+    setState(() {
       _error = null;
-    }
+      _retryEpoch++;
+    });
   }
 
   @override
@@ -36,51 +49,46 @@ class _ErrorBoundaryState extends State<ErrorBoundary> {
       if (widget.fallbackBuilder != null) {
         return widget.fallbackBuilder!(_error!);
       }
-      return _AppErrorWidget(
-        details: _error!,
-        onRetry: () => setState(() => _error = null),
-      );
+      return _AppErrorWidget(details: _error!, onRetry: _retry);
     }
-    return FlutterErrorOnBuildWidget(
-      onError: (details) {
-        _logger.w('Error caught by ErrorBoundary', details.exception);
-        setState(() => _error = details);
-      },
-      child: widget.child,
-    );
-  }
-}
-
-class FlutterErrorOnBuildWidget extends StatefulWidget {
-  final Widget child;
-  final ValueChanged<FlutterErrorDetails> onError;
-
-  const FlutterErrorOnBuildWidget({
-    super.key,
-    required this.child,
-    required this.onError,
-  });
-
-  @override
-  State<FlutterErrorOnBuildWidget> createState() => _FlutterErrorOnBuildWidgetState();
-}
-
-class _FlutterErrorOnBuildWidgetState extends State<FlutterErrorOnBuildWidget> {
-  @override
-  Widget build(BuildContext context) {
-    try {
-      return widget.child;
-    } catch (e, stack) {
-      final details = FlutterErrorDetails(exception: e, stack: stack);
-      widget.onError(details);
-      return const SizedBox.shrink();
-    }
+    return KeyedSubtree(key: ValueKey(_retryEpoch), child: widget.child);
   }
 }
 
 class AppErrorWidgetBuilder {
   static Widget build(FlutterErrorDetails details) {
-    return _AppErrorWidget(details: details);
+    return _BoundaryErrorWidget(details: details);
+  }
+}
+
+/// Error widget installed via `ErrorWidget.builder`. Forwards the error to
+/// the nearest ancestor [ErrorBoundary] (if any) on the next frame so the
+/// boundary can show its retryable fallback; without a boundary ancestor it
+/// renders the plain global error UI.
+class _BoundaryErrorWidget extends StatefulWidget {
+  final FlutterErrorDetails details;
+
+  const _BoundaryErrorWidget({required this.details});
+
+  @override
+  State<_BoundaryErrorWidget> createState() => _BoundaryErrorWidgetState();
+}
+
+class _BoundaryErrorWidgetState extends State<_BoundaryErrorWidget> {
+  @override
+  void initState() {
+    super.initState();
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final boundary =
+          context.findAncestorStateOfType<_ErrorBoundaryState>();
+      boundary?._handleError(widget.details);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _AppErrorWidget(details: widget.details);
   }
 }
 

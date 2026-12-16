@@ -6,7 +6,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 /// [taskTypeKey] is the exact string written to
 /// [LlmUsageRecord.taskType] by preparation work, so a
 /// [PrepBudgetService] can read live spend straight off
-/// [LlmUsageMeter.getTotalTokensPerTaskType()] without inventing a parallel
+/// [LlmUsageMeter.getTotalTokensPerTaskTypeSince] without inventing a parallel
 /// tracker. The `background` key intentionally matches
 /// `LlmTaskType.background`'s recorded name, so background prep shows up in
 /// the same aggregate the meter already maintains.
@@ -53,14 +53,42 @@ enum PrepCategory {
   }
 }
 
+/// Rolling window over which per-category preparation caps are enforced.
+///
+/// Spend timestamped before the window is excluded by
+/// [PrepBudgetService], so an exhausted category becomes spendable again
+/// once its old spend rolls out of the window instead of staying capped
+/// forever (issue #893).
+enum PrepBudgetWindow {
+  /// Rolling 24-hour window.
+  day,
+
+  /// Rolling 7-day window (the default; matches the "week of simulated
+  /// off-periods" acceptance scenario in vision §4.4).
+  week;
+
+  Duration get duration => switch (this) {
+        PrepBudgetWindow.day => const Duration(days: 1),
+        PrepBudgetWindow.week => const Duration(days: 7),
+      };
+
+  /// Reverse lookup by [Enum.name]; unknown/absent names fall back to [week].
+  static PrepBudgetWindow fromName(String? name) {
+    for (final window in PrepBudgetWindow.values) {
+      if (window.name == name) return window;
+    }
+    return PrepBudgetWindow.week;
+  }
+}
+
 /// Student-steerable preparation budget (docs/vision_next_term.md §4.2).
 ///
 /// Holds per-category token caps plus an enabled switch ("Prepare while I'm
-/// away" master toggle). Caps are absolute token amounts; the Settings
-/// surface is expected to present them as percentages of a rolling budget
-/// and persist student edits. [PrepBudget.defaults] encodes the §4.2 split
-/// (PDF→KB 40%, Q-bank 30%, lesson prep 20%, embeddings 10%) normalised to
-/// a 500 000-token budget.
+/// away" master toggle). Caps are absolute token amounts within the rolling
+/// [window]; the Settings surface is expected to present them as percentages
+/// of a rolling budget and persist student edits. [PrepBudget.defaults]
+/// encodes the §4.2 split (PDF→KB 40%, Q-bank 30%, lesson prep 20%,
+/// embeddings 10%) normalised to a 500 000-token budget.
 ///
 /// Also holds quiet-hours configuration: when [quietHoursStart] and
 /// [quietHoursEnd] are both set, the [IdleExecutor] defers heavy prep tasks
@@ -89,13 +117,21 @@ class PrepBudget {
   /// "per-syllabus opt-in").
   final Set<String> disabledSubjects;
 
+  /// Rolling window the caps apply to. Only spend timestamped within this
+  /// window counts against [caps]; older spend is ignored.
+  final PrepBudgetWindow window;
+
   const PrepBudget({
     required this.enabled,
     required this.caps,
     this.quietHoursStart,
     this.quietHoursEnd,
     this.disabledSubjects = const {},
+    this.window = PrepBudgetWindow.week,
   });
+
+  /// Start of the rolling budget window containing [now] (inclusive).
+  DateTime windowStart(DateTime now) => now.subtract(window.duration);
 
   /// Vision-default caps: 40% / 30% / 20% / 10% of a 500k-token budget, plus
   /// a 50k background bucket. Quiet hours and per-subject opt-in are null/empty
@@ -112,6 +148,23 @@ class PrepBudget {
     quietHoursStart: null,
     quietHoursEnd: null,
     disabledSubjects: {},
+    window: PrepBudgetWindow.week,
+  );
+
+  /// Fail-closed budget used before a persisted budget has loaded (or when
+  /// loading it failed): preparation is disabled and every cap is 0, so a
+  /// corrupt/unreadable persisted value can never silently re-enable token
+  /// spend the student had switched off (issue #1068).
+  static const PrepBudget denyAll = PrepBudget(
+    enabled: false,
+    caps: {
+      PrepCategory.pdfIngestion: 0,
+      PrepCategory.questionVariants: 0,
+      PrepCategory.lessonPrep: 0,
+      PrepCategory.embeddings: 0,
+      PrepCategory.background: 0,
+    },
+    window: PrepBudgetWindow.week,
   );
 
   PrepBudget copyWith({
@@ -120,6 +173,7 @@ class PrepBudget {
     int? quietHoursStart,
     int? quietHoursEnd,
     Set<String>? disabledSubjects,
+    PrepBudgetWindow? window,
   }) {
     return PrepBudget(
       enabled: enabled ?? this.enabled,
@@ -127,6 +181,7 @@ class PrepBudget {
       quietHoursStart: quietHoursStart ?? this.quietHoursStart,
       quietHoursEnd: quietHoursEnd ?? this.quietHoursEnd,
       disabledSubjects: disabledSubjects ?? Set<String>.of(this.disabledSubjects),
+      window: window ?? this.window,
     );
   }
 
@@ -183,7 +238,10 @@ class PrepBudget {
   }
 
   /// Tokens remaining in [category] for the given per-task-type spend map,
-  /// clamped to zero once the cap is exhausted.
+  /// clamped to zero once the cap is exhausted. [spentByCategory] must
+  /// already be restricted to the rolling [window] — [PrepBudgetService]
+  /// does that via the meter's timestamp-filtered aggregates; direct
+  /// callers passing all-time spend get all-time accounting.
   int remainingFor(PrepCategory category, Map<String, int> spentByCategory) {
     final cap = caps[category] ?? 0;
     final spent = spentByCategory[category.taskTypeKey] ?? 0;
@@ -213,19 +271,42 @@ class PrepBudget {
 /// meter itself — consuming it (recording a pre-run token estimate before a
 /// background task spends) is the follow-up wiring step; this layer only
 /// consumes what the meter already records.
+///
+/// Cap enforcement ([remainingFor]/[canSpend]) and the per-category spend /
+/// cost counters are *rolling-window* figures: only usage records
+/// timestamped within [PrepBudget.window] count, so spend older than the
+/// window stops blocking a category (issue #893). The prep-vs-live totals
+/// ([totalPrepTokens]/[totalLiveTokens]) intentionally stay all-time — they
+/// are transparency counters, not cap enforcement.
 class PrepBudgetService {
   final LlmUsageMeter _meter;
   final PrepBudget budget;
+  final DateTime Function() _now;
 
   PrepBudgetService({
     required LlmUsageMeter meter,
     this.budget = PrepBudget.defaults,
-  }) : _meter = meter;
+    DateTime Function()? now,
+  })  : _meter = meter,
+        _now = now ?? DateTime.now;
 
-  /// Live tokens spent per category (for §4.2 "live counters: tokens per
-  /// category"). Unrecognised task types in the meter are ignored.
+  /// Inclusive start of the current rolling budget window.
+  DateTime get windowStart => budget.windowStart(_now());
+
+  /// Tokens per task type within the rolling window only.
+  Map<String, int> _windowedTokensPerTaskType() =>
+      _meter.getTotalTokensPerTaskTypeSince(windowStart);
+
+  /// Estimated cost per task type within the rolling window only.
+  Map<String, double> _windowedCostPerTaskType() =>
+      _meter.getTotalCostPerTaskTypeSince(windowStart);
+
+  /// Live tokens spent per category *within the rolling window* (for §4.2
+  /// "live counters: tokens per category"), so the counters agree with
+  /// [remainingFor]: spent-in-window + remaining = cap. Unrecognised task
+  /// types in the meter are ignored.
   Map<PrepCategory, int> spendingByCategory() {
-    final byType = _meter.getTotalTokensPerTaskType();
+    final byType = _windowedTokensPerTaskType();
     final out = <PrepCategory, int>{};
     for (final category in PrepCategory.values) {
       out[category] = byType[category.taskTypeKey] ?? 0;
@@ -233,14 +314,15 @@ class PrepBudgetService {
     return out;
   }
 
-  /// Live est. cost spent per category (for §4.2 "est. cost per category").
+  /// Live est. cost spent per category *within the rolling window* (for
+  /// §4.2 "est. cost per category").
   /// Unrecognised / null-taskType records in the meter are ignored — they
   /// are treated as live spend, not attributed to any prep category, exactly
   /// as [spendingByCategory] does for tokens. This keeps the per-category
   /// cost counters consistent with the token counters and prevents the
   /// `unknown`-bucket total from being inflated across every empty category.
   Map<PrepCategory, double> costByCategory() {
-    final byType = _meter.getTotalCostPerTaskType();
+    final byType = _windowedCostPerTaskType();
     final out = <PrepCategory, double>{};
     for (final category in PrepCategory.values) {
       out[category] = byType[category.taskTypeKey] ?? 0.0;
@@ -282,14 +364,22 @@ class PrepBudgetService {
     return total;
   }
 
-  /// Tokens remaining in [category] against the live meter.
+  /// Tokens remaining in [category] against the live meter, counting only
+  /// spend inside the rolling window — a category capped by old spend
+  /// becomes spendable again once that spend ages out of the window.
   int remainingFor(PrepCategory category) =>
-      budget.remainingFor(category, _meter.getTotalTokensPerTaskType());
+      budget.remainingFor(category, _windowedTokensPerTaskType());
+
+  /// Whether the "Prepare while I'm away" master switch is on. The
+  /// [IdleExecutor] consults this independently of any per-task token
+  /// estimate (issue #884): when it is false no prep task may run, even one
+  /// that carries no estimate for the category-cap check.
+  bool get isEnabled => budget.enabled;
 
   /// Whether [tokens] more can be spent in [category] without exceeding its
-  /// cap (and only when the budget is enabled).
+  /// rolling-window cap (and only when the budget is enabled).
   bool canSpend(PrepCategory category, int tokens) =>
-      budget.canSpend(category, tokens, _meter.getTotalTokensPerTaskType());
+      budget.canSpend(category, tokens, _windowedTokensPerTaskType());
 
   /// Whether the student has configured quiet hours and [now] falls within
   /// the quiet window. Delegates to [PrepBudget.shouldDeferForQuietHours]

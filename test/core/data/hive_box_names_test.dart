@@ -83,6 +83,14 @@ void main() {
       );
     });
 
+    test('plan context is backed up and cleared with study data', () {
+      expect(HiveBoxNames.allBackupBoxes, contains(HiveBoxNames.planContext));
+      expect(
+        HiveBoxNames.allStudyDataBoxes,
+        contains(HiveBoxNames.planContext),
+      );
+    });
+
     test('constructor is private', () {
       expect(HiveBoxNames, isA<Type>());
     });

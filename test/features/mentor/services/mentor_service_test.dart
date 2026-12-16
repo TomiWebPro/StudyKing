@@ -45,8 +45,22 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 
 class FakeTutorSessionRepository extends TutorSessionRepository {
   final List<TutorSession> _sessions = [];
+  Result<List<TutorSession>>? _completedResult;
 
   void addSession(TutorSession session) => _sessions.add(session);
+  void setCompletedSessionsResult(Result<List<TutorSession>> result) =>
+      _completedResult = result;
+
+  @override
+  Future<Result<List<TutorSession>>> getCompletedSessions(
+      String studentId) async {
+    return _completedResult ??
+        Result.success(_sessions
+            .where((s) =>
+                s.studentId == studentId &&
+                s.status == SessionStatus.completed)
+            .toList());
+  }
 
   @override
   Future<Result<void>> saveSession(TutorSession session) async {
@@ -290,6 +304,8 @@ class FakeProgressTracker extends StudyProgressTracker {
   List<Map<String, dynamic>> _recommendations = [];
   List<Map<String, dynamic>> _badges = [];
   Result<List<Map<String, dynamic>>>? _recommendationsResult;
+  Result<Map<String, dynamic>>? _statsResult;
+  Result<List<Map<String, dynamic>>>? _badgesResult;
 
   FakeProgressTracker({
     AttemptRepository? attemptRepo,
@@ -305,9 +321,14 @@ class FakeProgressTracker extends StudyProgressTracker {
   void setRecommendationsResult(Result<List<Map<String, dynamic>>> result) =>
       _recommendationsResult = result;
   void setBadges(List<Map<String, dynamic>> badges) => _badges = badges;
+  void setStatsResult(Result<Map<String, dynamic>> result) =>
+      _statsResult = result;
+  void setBadgesResult(Result<List<Map<String, dynamic>>> result) =>
+      _badgesResult = result;
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (_statsResult != null) return _statsResult!;
     if (_stats.containsKey('throw')) throw Exception('Simulated error');
     return Result.success(_stats);
   }
@@ -319,7 +340,7 @@ class FakeProgressTracker extends StudyProgressTracker {
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async =>
-      Result.success(_badges);
+      _badgesResult ?? Result.success(_badges);
 }
 
 MentorService createMentorService({
@@ -481,6 +502,7 @@ class _FakeStreamingAgent extends LlmAgent {
   final AgentToolCall? _toolCallToReport;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
+  final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
 
   _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
@@ -510,6 +532,11 @@ class _FakeStreamingAgent extends LlmAgent {
     chatStreamCallCount++;
     capturedMessages.add(message);
     capturedSystemPrompts.add(systemPrompt);
+    capturedHistories.add(
+      history == null
+          ? const <Map<String, String>>[]
+          : history.map(Map<String, String>.from).toList(),
+    );
     final reported = _toolCallToReport;
     if (reported != null) {
       await onToolCall?.call(reported);
@@ -631,6 +658,48 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      // #1744: canonical role mapping — system stays `system` (tool
+      // results / notices must not become assistant turns), tutor/mentor
+      // become `assistant`, student becomes `user`, streaming skipped.
+      test('agent history preserves system role and skips streaming', () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+        final now = DateTime.now();
+        ConversationMessage seed(
+          String id,
+          MessageRole role,
+          String content, {
+          bool isStreaming = false,
+        }) =>
+            ConversationMessage(
+              id: id,
+              sessionId: 'mentor_test-student',
+              role: role,
+              type: MessageType.text,
+              content: content,
+              timestamp: now,
+              isStreaming: isStreaming,
+            );
+        service.memory.messages.addAll([
+          seed('s1', MessageRole.system, '[schedule_lesson] executed'),
+          seed('s2', MessageRole.tutor, 'tutor reply'),
+          seed('s3', MessageRole.mentor, 'mentor reply'),
+          seed('s4', MessageRole.student, 'earlier question'),
+          seed('s5', MessageRole.tutor, 'partial stream', isStreaming: true),
+        ]);
+
+        await service.chat('new question').toList();
+
+        expect(agent.capturedHistories, hasLength(1));
+        expect(agent.capturedHistories.single, [
+          {'role': 'system', 'content': '[schedule_lesson] executed'},
+          {'role': 'assistant', 'content': 'tutor reply'},
+          {'role': 'assistant', 'content': 'mentor reply'},
+          {'role': 'user', 'content': 'earlier question'},
+          {'role': 'user', 'content': 'new question'},
+        ]);
       });
     });
 
@@ -765,6 +834,87 @@ void main() {
 
         final result = await service.getProgressReport();
         expect(result.isFailure, isTrue);
+      });
+
+      // #1738: a failed read must not be masked as an all-zero success.
+      test('returns failure when stats read fails', () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setStatsResult(Result.failure('stats unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('stats unavailable'));
+      });
+
+      test('returns failure when weak topics read fails', () async {
+        final mastery = FakeMasteryGraphService();
+        mastery.setWeakTopicsResult(Result.failure('weak unavailable'));
+        final tracker = FakeProgressTracker(
+          attemptRepo: AttemptRepository(),
+          masteryService: mastery,
+        );
+        final service =
+            createMentorService(masteryService: mastery, progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('weak unavailable'));
+      });
+
+      test('returns failure when recommendations read fails', () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setRecommendationsResult(Result.failure('recs unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('recs unavailable'));
+      });
+
+      test('returns failure when badges read fails', () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setBadgesResult(Result.failure('badges unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('badges unavailable'));
+      });
+
+      test('returns failure when completed lessons read fails', () async {
+        final tutorRepo = FakeTutorSessionRepository();
+        tutorRepo.setCompletedSessionsResult(
+            Result.failure('completed unavailable'));
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: FakeSessionRepository(),
+          subjectRepository: FakeSubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        final service = createMentorService(
+          database: db,
+          progressTracker: tracker,
+        );
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('completed unavailable'));
       });
     });
 
@@ -1508,6 +1658,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);
@@ -1524,6 +1676,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);
@@ -1539,6 +1693,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);

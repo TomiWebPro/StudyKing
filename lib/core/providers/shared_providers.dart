@@ -16,6 +16,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 DatabaseService? _databaseService;
@@ -62,17 +63,27 @@ class SettingsController extends StateNotifier<SettingsBox> {
   final SettingsRepository _repository;
   bool _hasLoadedOnce = false;
 
+  Future<void>? _loadFuture;
+
   SettingsController(this._repository)
       : super(_preloadedSettings ?? SettingsBox()) {
     final hadPreloadedData = _preloadedSettings != null;
     _preloadedSettings = null; // consume the preloaded value
-    if (!hadPreloadedData) {
+    if (hadPreloadedData) {
+      _loadFuture = Future.value();
+    } else {
       // No preloaded data — load settings asynchronously
-      _loadSettings();
+      loadSettings();
     }
   }
 
   SettingsBox get currentState => state;
+
+  /// Loads persisted settings exactly once; concurrent and later callers
+  /// await the same load instead of reading pre-load defaults.
+  Future<void> loadSettings() {
+    return _loadFuture ??= _loadSettings();
+  }
 
   Future<void> _loadSettings() async {
     if (_hasLoadedOnce) return;
@@ -85,11 +96,11 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<void> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
-      return;
+      return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
       await _repository.saveProvider(llmProvider);
@@ -97,8 +108,10 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
+      return Result.success(null);
     } else {
       _logger.w('Error loading settings after update: ${settingsResult.error}');
+      return Result.failure(settingsResult.error);
     }
   }
 
