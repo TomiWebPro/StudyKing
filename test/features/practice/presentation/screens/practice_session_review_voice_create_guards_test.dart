@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
@@ -447,6 +448,72 @@ void main() {
 
         expect(find.text('stale voice answer'), findsNothing);
         expect(find.text('late stale answer'), findsNothing);
+        final submit = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, _l10n.submitAnswer),
+        );
+        expect(submit.onPressed, isNull);
+      },
+    );
+
+    testWidgets(
+      'asking the tutor cancels in-flight voice capture and applies no stale transcript (#2514)',
+      (tester) async {
+        final voiceService = _ControllableVoiceService();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          sessionApp(
+            result: Result.success(questions),
+            orderedQuestionIds: const ['q1'],
+            voiceService: voiceService,
+            onGenerateRoute: (settings) {
+              if (settings.name == AppRoutes.tutor) {
+                // Non-opaque so the practice session underneath stays
+                // findable while the tutor route is on top.
+                return PageRouteBuilder<void>(
+                  opaque: false,
+                  pageBuilder: (_, __, ___) => const Scaffold(
+                    body: Center(child: Text('Tutor route')),
+                  ),
+                );
+              }
+              return null;
+            },
+          ),
+        );
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+        expect(find.text('First question'), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.mic_none));
+        await tester.pump();
+        expect(voiceService.isListening, isTrue);
+
+        voiceService.emit('stale voice answer');
+        await tester.pump();
+
+        await tester.tap(find.byTooltip(_l10n.askTutorHelp));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tutor route'), findsOneWidget);
+        // Leaving for the tutor must stop the mic; the practice route stays
+        // mounted underneath and would otherwise keep recording.
+        expect(voiceService.isListening, isFalse);
+        expect(voiceService.stopCalls, greaterThanOrEqualTo(1));
+
+        // The old capture's 15 s timeout must not write its pending
+        // transcript into the current answer.
+        voiceService.emit('late stale answer');
+        await tester.pump(const Duration(seconds: 16));
+        await tester.pump();
+
         final submit = tester.widget<FilledButton>(
           find.widgetWithText(FilledButton, _l10n.submitAnswer),
         );

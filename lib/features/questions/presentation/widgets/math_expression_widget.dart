@@ -17,7 +17,8 @@ class MathExpressionWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final styledExpression = _parseExpression(expression, cs);
+    final styledExpression =
+        _parseExpression(expression, cs, MediaQuery.textScalerOf(context));
 
     if (isSolution) {
       return Container(
@@ -73,9 +74,20 @@ class MathExpressionWidget extends StatelessWidget {
     'Omega': '\u03A9',
   };
 
-  List<InlineSpan> _parseExpression(String expr, ColorScheme cs) {
+  List<InlineSpan> _parseExpression(
+    String expr,
+    ColorScheme cs,
+    TextScaler textScaler,
+  ) {
     final spans = <InlineSpan>[];
     int i = 0;
+
+    // Superscript/subscript render at 75% of the base size but must follow
+    // the user's text-size setting instead of pinning an absolute scale
+    // (#2469): the scaler is derived from the user's scale at the 11pt
+    // script size.
+    final scriptScaler =
+        TextScaler.linear(textScaler.scale(11) * 0.75 / 11);
 
     while (i < expr.length) {
       if (expr[i] == '\\') {
@@ -225,7 +237,7 @@ class MathExpressionWidget extends StatelessWidget {
               fontStyle: FontStyle.italic,
               color: cs.tertiary,
             ),
-            textScaler: const TextScaler.linear(0.75),
+            textScaler: scriptScaler,
           ),
         ));
       } else if (expr[i] == '_' && i + 1 < expr.length) {
@@ -248,7 +260,7 @@ class MathExpressionWidget extends StatelessWidget {
               fontSize: 11,
               color: cs.secondary,
             ),
-            textScaler: const TextScaler.linear(0.75),
+            textScaler: scriptScaler,
           ),
         ));
       } else if (_isOperator(expr[i])) {
@@ -380,6 +392,10 @@ class MathExpressionWidget extends StatelessWidget {
 
   Widget _buildStyledText(BuildContext context, List<InlineSpan> spans) {
     return RichText(
+      // RichText does not inherit MediaQuery's text scaler like Text does,
+      // so math would ignore the user's text-size setting without this
+      // explicit pass-through (#2469).
+      textScaler: MediaQuery.textScalerOf(context),
       text: TextSpan(
         style: DefaultTextStyle.of(context).style,
         children: [
