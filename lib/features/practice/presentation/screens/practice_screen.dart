@@ -741,7 +741,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             child: ListView(
               shrinkWrap: true,
               children: allResults.take(20).map((entry) {
-                final result = entry['result'] as Map<String, dynamic>?;
+                final rawResult = entry['result'];
+                final result = rawResult is Map
+                    ? Map<String, dynamic>.from(rawResult)
+                    : null;
                 if (result == null) return const SizedBox.shrink();
                 final accuracy =
                     (result['accuracy'] as num?)?.toDouble() ?? 0.0;

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -847,6 +848,51 @@ void main() {
       expect(failureResult.isSuccess, isFalse);
       expect(successEmpty.isFailure, isFalse);
       await box.clear();
+    });
+
+    test('saved result round-trips through box close/reopen after restart (#2783)', () async {
+      final box = await Hive.openBox('exam_results');
+      await box.clear();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config = ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final finish = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: true, timeSpentMs: 100),
+        ],
+      );
+      expect(finish.isSuccess, isTrue);
+      service.dispose();
+
+      // Simulate an app restart: values are re-read from disk, where
+      // Hive returns Map<dynamic, dynamic> instead of Map<String, dynamic>.
+      // Compact first so the written frames are fully flushed to disk
+      // before the close/reopen cycle.
+      await Hive.box('exam_results').compact();
+      await Hive.box('exam_results').close();
+      // Reopen through the initializer (the production path, which may
+      // open the box encrypted) rather than a plain Hive.openBox.
+      final reopened = await HiveInitializer.box<dynamic>('exam_results');
+
+      final result = await ExamSessionService.getSavedExamResults();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+      final entry = result.data!.first;
+      expect(entry['result'], isA<Map<String, dynamic>>());
+      final savedResult = entry['result'] as Map<String, dynamic>;
+      expect(savedResult['accuracy'], 1.0);
+      expect(savedResult['startTime'], contains('2024-06-15'));
+      expect(savedResult['totalCorrect'], 1);
+      final questionResults = entry['questionResults'] as List;
+      expect(questionResults, hasLength(1));
+      expect(questionResults.first, isA<Map<String, dynamic>>());
+      expect((questionResults.first as Map)['questionId'], 'q1');
+      await reopened.clear();
     });
 
     test('finishExam propagates the original session failure', () async {

@@ -969,6 +969,10 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('StudyTimerService.startSession'));
+        // #2789: a throwing save must roll back too, not just log.
+        expect(throwingService.hasActiveSession, isFalse);
+        expect(throwingService.currentSession, isNull);
+        expect(throwingService.elapsedMs, 0);
       });
 
       test('completeSession returns failure and restores state when save throws', () async {
@@ -1134,6 +1138,38 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, 'save failed');
+      });
+
+      test('failed start save leaves no active session behind (#2789)', () async {
+        failingSaveRepo.failOnSave = true;
+        final result = await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        );
+        expect(result.isFailure, isTrue);
+        expect(failingSaveService.hasActiveSession, isFalse);
+        expect(failingSaveService.currentSession, isNull);
+        expect(failingSaveService.elapsedMs, 0);
+        expect(failingSaveService.isPaused, isFalse);
+      });
+
+      test('failed start save leaves no ticking timer behind (#2789)', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final repo = _SaveFailingRepository()..failOnSave = true;
+        final svc = StudyTimerService(repository: repo, clock: clock);
+        fakeAsync((async) {
+          var ticks = 0;
+          svc.addOnTick((_) => ticks++);
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isFalse);
+          expect(svc.currentSession, isNull);
+
+          clock.advance(const Duration(seconds: 5));
+          async.elapse(const Duration(seconds: 5));
+          expect(ticks, 0);
+          expect(svc.elapsedMs, 0);
+          svc.dispose();
+        });
       });
 
       test('completeSession returns failure when save fails', () async {

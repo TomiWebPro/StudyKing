@@ -164,6 +164,7 @@ class StudyTimerService {
     String? subjectId,
     String? topicId,
   }) async {
+    Session? pendingSession;
     try {
       if (_currentSession != null) {
         final c = await cancelSession();
@@ -174,7 +175,7 @@ class StudyTimerService {
       }
 
       final now = _clock.now();
-      _currentSession = Session(
+      pendingSession = Session(
         id: '${type.name}_${now.millisecondsSinceEpoch}_${plannedDurationMinutes}m',
         studentId: studentId ?? '',
         subjectId: subjectId,
@@ -188,6 +189,7 @@ class StudyTimerService {
         // stale-session finalization can find it if the app dies mid-run.
         status: SessionStatus.inProgress,
       );
+      _currentSession = pendingSession;
 
       _elapsedMs = 0;
       _isPaused = false;
@@ -197,14 +199,32 @@ class StudyTimerService {
           await _repository.save(_currentSession!.id, _currentSession!);
       if (saveResult.isFailure) {
         _logger.w('Failed to persist started session', saveResult.error);
+        _rollbackFailedStart(pendingSession);
         return Result.failure(saveResult.error);
       }
       _logger.i('Session started: ${_currentSession!.id} type: ${type.name}');
       return Result.success(_currentSession!);
     } catch (e) {
       _logger.w('Failed to start session: $e');
+      _rollbackFailedStart(pendingSession);
       return Result.failure('StudyTimerService.startSession: $e');
     }
+  }
+
+  /// Undoes a start whose save failed: cancels the tick timer and
+  /// clears the active-session state so a reported failure never
+  /// leaves a running (zombie) session behind. A newer session that
+  /// replaced [pendingSession] while the save was in flight is never
+  /// clobbered.
+  void _rollbackFailedStart(Session? pendingSession) {
+    if (pendingSession == null) return;
+    if (!identical(_currentSession, pendingSession)) return;
+    _timer?.cancel();
+    _timer = null;
+    _currentSession = null;
+    _elapsedMs = 0;
+    _isPaused = false;
+    _lastTickTime = null;
   }
 
   void _startTimer() {

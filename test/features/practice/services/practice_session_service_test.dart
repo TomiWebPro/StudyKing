@@ -210,6 +210,11 @@ void main() {
         expect(saved.questionsAnswered, 10);
         expect(saved.correctAnswers, 7);
         expect(saved.type, SessionType.practice);
+        // #2784: a finished practice session must persist as completed,
+        // not with the planned/incomplete defaults.
+        expect(saved.completed, isTrue);
+        expect(saved.status, SessionStatus.completed);
+        expect(saved.endTime, isNotNull);
       });
 
       test('generates unique session IDs', () async {

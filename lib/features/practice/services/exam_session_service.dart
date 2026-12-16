@@ -390,6 +390,7 @@ class ExamSessionService {
         questionsAnswered: questionResults.length,
         correctAnswers: result.totalCorrect,
         completed: true,
+        status: SessionStatus.completed,
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
       );
       final saveResult = await _sessionRepo.save(session.id, session);
@@ -411,15 +412,43 @@ class ExamSessionService {
     }
   }
 
+  /// Hive deserializes maps read back from disk as
+  /// `Map<dynamic, dynamic>`, so a plain `cast<Map<String, dynamic>>()` on
+  /// the box values throws after a restart and the nested `result` map
+  /// fails the same way. Recursively rebuild every map (including lists
+  /// of question results) as `Map<String, dynamic>` so saved entries
+  /// round-trip through a relaunch.
+  static dynamic _normalizeHiveValue(dynamic value) {
+    if (value is Map) {
+      return value.map(
+        (key, val) => MapEntry(key.toString(), _normalizeHiveValue(val)),
+      );
+    }
+    if (value is List) {
+      return value.map(_normalizeHiveValue).toList();
+    }
+    return value;
+  }
+
   static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
-      final list = box.values.cast<Map<String, dynamic>>().toList()
-        ..sort((a, b) {
-          final aTime = a['result']?['startTime'] as String? ?? '';
-          final bTime = b['result']?['startTime'] as String? ?? '';
-          return bTime.compareTo(aTime);
-        });
+      final list = <Map<String, dynamic>>[];
+      for (final raw in box.values) {
+        if (raw is! Map) {
+          throw FormatException(
+            'Saved exam result entry is not a map: ${raw.runtimeType}',
+          );
+        }
+        list.add(_normalizeHiveValue(raw) as Map<String, dynamic>);
+      }
+      list.sort((a, b) {
+        final aResult = a['result'];
+        final bResult = b['result'];
+        final aTime = aResult is Map ? aResult['startTime'] as String? ?? '' : '';
+        final bTime = bResult is Map ? bResult['startTime'] as String? ?? '' : '';
+        return bTime.compareTo(aTime);
+      });
       return Result.success(list);
     } catch (e) {
       _logger.w('Failed to load saved exam results', e);

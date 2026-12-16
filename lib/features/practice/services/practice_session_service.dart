@@ -87,6 +87,8 @@ class PracticeSessionService {
         studentId: _studentIdService.getStudentId().data ?? '',
         subjectId: subjectId,
         type: SessionType.practice,
+        completed: true,
+        status: SessionStatus.completed,
       );
       final saveResult = await _sessionRepo.save(session.id, session);
       if (saveResult.isFailure) {
