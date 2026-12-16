@@ -1060,6 +1060,18 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             Flexible(
               child: ListView(
                 children: [
+                  // #2484: allow clearing a wrong classification back to
+                  // "not yet classified" by persisting an empty topicId.
+                  ListTile(
+                    title: Text(l10n.none),
+                    trailing: (_source?.topicId.isEmpty ?? false)
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _updateTopic('');
+                    },
+                  ),
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
