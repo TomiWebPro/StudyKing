@@ -201,7 +201,8 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
-        await service.init();
+        final result = await service.init();
+        expect(result.isSuccess, isTrue);
       });
     });
 

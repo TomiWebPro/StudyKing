@@ -232,7 +232,8 @@ void main() {
       hivePath = dir.path;
       Hive.init(hivePath);
       repository = QuestionEvaluationRepository();
-      await repository.init();
+      final initResult = await repository.init();
+      expect(initResult.isSuccess, isTrue);
     });
 
     tearDown(() async {
@@ -267,6 +268,24 @@ void main() {
       await repository.saveEvaluation(QuestionEvaluation(questionId: 'q1', correctAnswer: 'Munich'));
       final result = await repository.getEvaluation('q1');
       expect(result.data?.correctAnswer, 'Munich');
+    });
+  });
+
+  group('QuestionEvaluationRepository.init failure', () {
+    test('returns a failed Result instead of throwing when the box cannot open', () async {
+      final dir = await Directory.systemTemp.createTemp('qe_init_fail_');
+      Hive.init(dir.path);
+      addTearDown(() async {
+        await Hive.close();
+        await dir.delete(recursive: true);
+      });
+      // A globally open box with a different generic type makes the typed
+      // handle lookup throw inside openBox.
+      await Hive.openBox<dynamic>('question_evaluations');
+
+      final result = await QuestionEvaluationRepository().init();
+
+      expect(result.isFailure, isTrue);
     });
   });
 }

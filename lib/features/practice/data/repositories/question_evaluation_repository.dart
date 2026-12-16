@@ -8,9 +8,10 @@ class QuestionEvaluationRepository extends Repository<QuestionEvaluation> {
   QuestionEvaluationRepository() : super(boxName: HiveBoxNames.questionEvaluations);
   static final Logger _logger = const Logger('QuestionEvaluationRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.questionEvaluations);
-  }
+  Future<Result<void>> init() => Result.capture(
+        () => openBox(HiveBoxNames.questionEvaluations),
+        context: 'QuestionEvaluationRepository.init',
+      );
 
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async {
     try {

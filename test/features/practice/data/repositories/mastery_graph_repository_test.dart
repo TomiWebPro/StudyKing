@@ -566,7 +566,8 @@ void main() {
       hivePath = dir.path;
       Hive.init(hivePath);
       repository = MasteryGraphRepository();
-      await repository.init();
+      final initResult = await repository.init();
+      expect(initResult.isSuccess, isTrue);
     });
 
     tearDown(() async {
