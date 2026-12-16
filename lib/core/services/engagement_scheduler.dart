@@ -187,8 +187,7 @@ class EngagementScheduler {
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
-    await _syncDailyReminderSchedule();
-    return Result.success(null);
+    return _syncDailyReminderSchedule();
   }
 
   /// The mentor service the next daily check will use.
@@ -212,6 +211,10 @@ class EngagementScheduler {
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
   ///
+  /// Returns a failure when the alarm could not be armed or cancelled
+  /// (init/arm/cancel error), so callers can surface that the toggle and
+  /// the OS alarm state disagree instead of assuming the sync happened.
+  ///
   /// The master "study reminders" switch is part of the armed spec: it
   /// only hides the sub-toggles in the settings UI while
   /// [SettingsBox.dailyReminderEnabled] stays persisted `true`, so the
@@ -227,22 +230,22 @@ class EngagementScheduler {
   /// failure leaves the previous value (or null) in place so the next
   /// [updateSettings] with an unchanged spec retries instead of
   /// treating the failed sync as applied.
-  Future<void> _syncDailyReminderSchedule() async {
-    if (_disposed) return;
+  Future<Result<void>> _syncDailyReminderSchedule() async {
+    if (_disposed) return Result.success(null);
     final settings = _settingsBox;
-    if (settings == null) return;
+    if (settings == null) return Result.success(null);
     final spec = (
       enabled: settings.studyRemindersEnabled && settings.dailyReminderEnabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
     );
-    if (spec == _lastAppliedDailyReminder) return;
+    if (spec == _lastAppliedDailyReminder) return Result.success(null);
     try {
       _notificationService.setAppLocalizations(_l10n);
       final initResult = await _notificationService.init();
       if (initResult.isFailure) {
         _logger.w('NotificationService init failed: ${initResult.error}');
-        return;
+        return Result.failure(initResult.error);
       }
       if (spec.enabled) {
         final scheduleResult = await _notificationService.showDailyReminder(
@@ -256,7 +259,7 @@ class EngagementScheduler {
           _logger.w(
             'Failed to schedule daily reminder: ${scheduleResult.error}',
           );
-          return;
+          return Result.failure(scheduleResult.error);
         }
       } else {
         final cancelResult = await _notificationService.cancelNotification(
@@ -266,12 +269,14 @@ class EngagementScheduler {
           _logger.w(
             'Failed to cancel daily reminder: ${cancelResult.error}',
           );
-          return;
+          return Result.failure(cancelResult.error);
         }
       }
       _lastAppliedDailyReminder = spec;
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to sync daily reminder schedule', e);
+      return Result.failure(e.toString());
     }
   }
 

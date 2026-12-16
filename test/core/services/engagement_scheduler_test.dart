@@ -593,9 +593,11 @@ class _FlakyDailyReminderNotificationService extends NotificationService {
   final List<int> cancelledIds = [];
   bool failArms = true;
   bool failCancels = true;
+  bool failInits = false;
 
   @override
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    if (failInits) return Result.failure('simulated init failure');
     return Result.success(null);
   }
 
@@ -1931,10 +1933,26 @@ void main() {
     });
 
     group('settings-aware notification filtering', () {
-      test('updateSettings stores settings box reference', () {
+      test('updateSettings stores settings box reference', () async {
+        // Local scheduler with a recording notification service: the
+        // shared one uses the real NotificationService, which cannot
+        // init without a platform binding. Cancelling proves the box
+        // passed to updateSettings is the one the sync reads.
+        final notif = _RecordingNotificationService();
+        final localScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
         final settings = SettingsBox(studyRemindersEnabled: false);
-        scheduler.updateSettings(settings);
-        // No assertion needed - verify no crash
+        final result = await localScheduler.updateSettings(settings);
+        expect(result.isSuccess, isTrue);
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+        localScheduler.dispose();
       });
 
       test('master toggle suppresses overwork nudge when disabled', () async {
@@ -1942,7 +1960,7 @@ void main() {
           studyRemindersEnabled: false,
           overworkAlertsEnabled: true,
         );
-        scheduler.updateSettings(settings);
+        await scheduler.updateSettings(settings);
         final result = await scheduler.getOverworkNudge('test-student');
         // Nudge check still returns data, but _sendNudgeNotifications should skip
         // The _isNotificationEnabled check is internal, so we verify by calling
@@ -1958,7 +1976,7 @@ void main() {
           revisionRemindersEnabled: false,
           planAdjustmentNotificationsEnabled: false,
         );
-        scheduler.updateSettings(settings);
+        await scheduler.updateSettings(settings);
         // Should not throw despite disabled toggles
         await expectLater(scheduler.runDailyChecksNow(), completes);
       });
@@ -2402,7 +2420,7 @@ void main() {
         expect(notif.cancelledIds, isEmpty);
       });
 
-      test('a failed arm is retried on the next update with an unchanged spec',
+      test('a failed arm is reported and retried on the next update with an unchanged spec',
           () async {
         final notif = _FlakyDailyReminderNotificationService();
         final scheduler = reminderScheduler(notif);
@@ -2413,18 +2431,20 @@ void main() {
           dailyReminderMinute: 0,
         );
 
-        await scheduler.updateSettings(settings);
+        final failed = await scheduler.updateSettings(settings);
+        expect(failed.isFailure, isTrue);
         expect(notif.dailyReminders, isEmpty);
 
         notif.failArms = false;
-        await scheduler.updateSettings(settings);
+        final retried = await scheduler.updateSettings(settings);
 
+        expect(retried.isSuccess, isTrue);
         expect(notif.dailyReminders, hasLength(1));
         expect(notif.dailyReminders.single.hour, 8);
         expect(notif.cancelledIds, isEmpty);
       });
 
-      test('a failed cancel is retried on the next update with an unchanged spec',
+      test('a failed cancel is reported and retried on the next update with an unchanged spec',
           () async {
         final notif = _FlakyDailyReminderNotificationService()
           ..failArms = false;
@@ -2444,13 +2464,39 @@ void main() {
           dailyReminderHour: 8,
           dailyReminderMinute: 0,
         );
-        await scheduler.updateSettings(offSettings);
+        final failed = await scheduler.updateSettings(offSettings);
+        expect(failed.isFailure, isTrue);
         expect(notif.cancelledIds, isEmpty);
 
         notif.failCancels = false;
-        await scheduler.updateSettings(offSettings);
+        final retried = await scheduler.updateSettings(offSettings);
 
+        expect(retried.isSuccess, isTrue);
         expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+        expect(notif.dailyReminders, hasLength(1));
+      });
+
+      test('a failed notification init is reported and retried on the next update',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService()
+          ..failArms = false
+          ..failInits = true;
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        );
+
+        final failed = await scheduler.updateSettings(settings);
+        expect(failed.isFailure, isTrue);
+        expect(notif.dailyReminders, isEmpty);
+
+        notif.failInits = false;
+        final retried = await scheduler.updateSettings(settings);
+
+        expect(retried.isSuccess, isTrue);
         expect(notif.dailyReminders, hasLength(1));
       });
     });

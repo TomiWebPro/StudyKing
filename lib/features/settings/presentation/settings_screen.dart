@@ -13,7 +13,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
-import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -24,7 +23,6 @@ import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -159,9 +157,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// On failure the settings state is unchanged (the controller only
   /// updates state after a successful write), so switches render the
   /// persisted value again.
-  Future<bool> _persistSettings(SettingsUpdate update, AppLocalizations l10n) async {
+  ///
+  /// With [syncReminderAlarm] the OS daily-reminder alarm is re-armed
+  /// (or cancelled) from the freshly persisted settings. When that sync
+  /// fails the persisted reminder fields are rolled back to [previous]
+  /// and an error is shown: the toggle must not stay ON while the OS
+  /// alarm is unarmed (and vice versa), and the scheduler keeps the
+  /// unapplied spec so the next update retries.
+  Future<bool> _persistSettings(
+    SettingsUpdate update,
+    AppLocalizations l10n, {
+    bool syncReminderAlarm = false,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
     final failureText = l10n.somethingWentWrong;
+    final previous = ref.read(settingsProvider);
     final result = await ref.read(settingsProvider.notifier).updateSettings(update);
     if (result.isFailure) {
       _logger.w('Failed to persist settings change', result.error);
@@ -169,6 +179,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         messenger.showSnackBar(SnackBar(content: Text(failureText)));
       }
       return false;
+    }
+    if (syncReminderAlarm) {
+      final syncResult = await ref
+          .read(engagementSchedulerProvider)
+          .updateSettings(ref.read(settingsProvider));
+      if (syncResult.isFailure) {
+        _logger.w('Failed to sync daily reminder alarm', syncResult.error);
+        final revertResult = await ref.read(settingsProvider.notifier).updateSettings(
+              SettingsUpdate(
+                studyRemindersEnabled: previous.studyRemindersEnabled,
+                dailyReminderEnabled: previous.dailyReminderEnabled,
+                dailyReminderHour: previous.dailyReminderHour,
+                dailyReminderMinute: previous.dailyReminderMinute,
+              ),
+            );
+        if (revertResult.isFailure) {
+          _logger.w('Failed to revert reminder settings', revertResult.error);
+        }
+        if (mounted) {
+          messenger.showSnackBar(SnackBar(content: Text(failureText)));
+        }
+        return false;
+      }
     }
     return true;
   }
@@ -326,7 +359,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.enableNotificationAlerts),
                 value: settings.studyRemindersEnabled,
                 onChanged: (value) async {
-                  await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
+                  await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n,
+                      syncReminderAlarm: true);
                 },
               ),
               if (settings.studyRemindersEnabled) ...[
@@ -336,7 +370,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   subtitle: Text(l10n.dailyReminderDescription),
                   value: settings.dailyReminderEnabled,
                   onChanged: (value) async {
-                    await _persistSettings(SettingsUpdate(dailyReminderEnabled: value), l10n);
+                    await _persistSettings(SettingsUpdate(dailyReminderEnabled: value), l10n,
+                        syncReminderAlarm: true);
                   },
                 ),
                 if (settings.dailyReminderEnabled)
@@ -928,27 +963,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       helpText: l10n.dailyReminderTimeHelp,
     );
     if (picked != null) {
-      final saved = await _persistSettings(
+      await _persistSettings(
         SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute),
         l10n,
+        syncReminderAlarm: true,
       );
-      if (!saved) return;
-      // The reminder-time tile is only offered while daily reminders
-      // are enabled, but re-check the persisted setting so an alarm can
-      // never be registered while the feature is switched off.
-      if (!ref.read(settingsProvider).dailyReminderEnabled) return;
-      final notifService = NotificationService();
-      notifService.setAppLocalizations(l10n);
-      await notifService.init();
-      final reminderResult = await notifService.showDailyReminder(
-        id: NotificationIds.dailyReminder,
-        title: l10n.dailyReminderNotificationTitle,
-        body: l10n.dailyReminderNotificationBody,
-        remindAt: picked,
-      );
-      if (reminderResult.isFailure) {
-        debugPrint('Failed to schedule daily reminder: ${reminderResult.error}');
-      }
     }
   }
 

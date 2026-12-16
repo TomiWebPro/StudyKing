@@ -17,6 +17,11 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -103,6 +108,42 @@ class FakeSettingsRepository implements SettingsRepository {
 }
 
 final fakeRepo = FakeSettingsRepository();
+
+class _FakeAttemptRepoForScheduler extends AttemptRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success([]);
+}
+
+/// Hand-written fake for the engagement scheduler: records the settings it
+/// was asked to sync and returns [nextUpdateResult], so widget tests can
+/// assert both the happy path and the failed-alarm rollback without touching
+/// Hive or the notification platform channel.
+class FakeEngagementScheduler extends EngagementScheduler {
+  FakeEngagementScheduler()
+      : super(
+          tracker: StudyProgressTracker(
+            attemptRepo: _FakeAttemptRepoForScheduler(),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          ),
+          masteryService: MasteryGraphService(),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+  Result<void> nextUpdateResult = Result.success(null);
+  final List<SettingsBox> syncedSettings = [];
+
+  @override
+  Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
+    syncedSettings.add(settingsBox);
+    return nextUpdateResult;
+  }
+}
+
+final fakeScheduler = FakeEngagementScheduler();
 
 class FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _overrideTasks;
@@ -311,6 +352,7 @@ Widget buildSettingsScreen({
         settingsProvider.overrideWith((ref) => _ThrowingSettingsNotifier())
       else
         settingsProvider.overrideWith((ref) => _TestSettingsNotifier(fakeRepo.settings, fakeRepo)),
+      engagementSchedulerProvider.overrideWith((ref) => fakeScheduler),
       apiKeyProvider.overrideWith((ref) => ApiCredential(apiKey)),
       selectedModelProvider.overrideWith((ref) => selectedModel),
       llmTaskManagerProvider.overrideWith((ref) => effectiveTaskManager),

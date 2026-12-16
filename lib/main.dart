@@ -399,7 +399,14 @@ Future<Result<void>> _runAppInitialization() async {
       } else {
         _engagementScheduler = schedulerRef;
         if (settings != null) {
-          await schedulerRef.updateSettings(settings);
+          final reminderSyncResult =
+              await schedulerRef.updateSettings(settings);
+          if (reminderSyncResult.isFailure) {
+            _mainLogger.w(
+              'Failed to sync daily reminder at startup: '
+              '${reminderSyncResult.error}',
+            );
+          }
         }
       }
     } catch (e, stackTrace) {
@@ -644,6 +651,28 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     );
   }
 
+  /// Pushes the current settings (and optional mentor) into the app-level
+  /// scheduler. Runs detached from the frame callback but never drops the
+  /// sync result: a failed OS-alarm arm/cancel is logged instead of
+  /// silently leaving the settings toggle lying about the armed state.
+  Future<void> _pushEngagementSettings(
+    SettingsBox settings, {
+    MentorService? mentor,
+  }) async {
+    final scheduler = _engagementScheduler;
+    if (scheduler == null) return;
+    final syncResult = await scheduler.updateSettings(settings);
+    if (syncResult.isFailure) {
+      _mainLogger.w('Failed to sync daily reminder: ${syncResult.error}');
+    }
+    if (mentor != null) {
+      final mentorResult = await scheduler.updateMentorService(mentor);
+      if (mentorResult.isFailure) {
+        _mainLogger.w('Failed to update mentor service: ${mentorResult.error}');
+      }
+    }
+  }
+
   void _retryStartup() {
     _startupLaunched = false;
     setState(() {
@@ -738,10 +767,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             ? liveMentorService
             : null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
-      if (liveStudentId.isNotEmpty) {
-        _engagementScheduler?.updateMentorService(schedulerMentor);
-      }
+      unawaited(_pushEngagementSettings(
+        settings,
+        mentor: liveStudentId.isNotEmpty ? schedulerMentor : null,
+      ));
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
