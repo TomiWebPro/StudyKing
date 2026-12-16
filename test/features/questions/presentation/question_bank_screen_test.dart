@@ -1930,6 +1930,190 @@ void main() {
       expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
     });
 
+    testWidgets('comma-joined multi-choice key preloads and survives save (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'comma-q',
+          text: 'Pick Beta and Delta',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha', 'Beta', 'Gamma', 'Delta'],
+          // Variant generation / CSV import persist the key comma-joined.
+          markscheme: Markscheme(correctAnswer: 'Beta,Delta'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick Beta and Delta'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      List<bool?> checkboxValues() => tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxValues(), [false, true, false, true]);
+
+      await tapSave(tester);
+
+      // Unchanged save must not wipe the key (clearMarkscheme regression).
+      expect(stored.single.markscheme, isNotNull);
+      expect(stored.single.markscheme?.correctAnswer, 'Beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+
+      // Reopening the saved question still checks both options.
+      await tester.tap(find.text('Pick Beta and Delta'));
+      await tester.pumpAndSettle();
+      expect(checkboxValues(), [false, true, false, true]);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('pipe-joined key unions with acceptable answers (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'pipe-q',
+          text: 'Pick four',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha', 'Beta', 'Gamma', 'Delta', 'Echo'],
+          markscheme: Markscheme(
+            correctAnswer: 'Beta||Gamma',
+            acceptableAnswers: const ['Delta,Echo'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick four'));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [false, true, true, true, true]);
+
+      await tapSave(tester);
+
+      expect(stored.single.markscheme?.correctAnswer, 'Beta');
+      expect(stored.single.markscheme?.acceptableAnswers,
+          ['Gamma', 'Delta', 'Echo']);
+    });
+
+    testWidgets('comma-containing options survive edit round-trip (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'comma-opt-q',
+          text: 'Pick the comma options',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha, beta', 'Gamma, delta', 'Plain'],
+          markscheme: Markscheme(
+            correctAnswer: 'Alpha, beta',
+            acceptableAnswers: const ['Gamma, delta'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the comma options'));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tapSave(tester);
+
+      expect(stored.single.options,
+          ['Alpha, beta', 'Gamma, delta', 'Plain']);
+      expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+    });
+
+    testWidgets('created multi-choice key with comma options reloads intact (#2442)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          _dialogField('Question text'), 'Pick comma options');
+      await tester.pump();
+      await _chooseDialogDropdown(tester, 2, 'Multiple Select');
+
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Alpha, beta',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Gamma, delta',
+      );
+      await tester.pump();
+
+      final dialogCheckboxes = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Checkbox),
+      );
+      await tester.ensureVisible(dialogCheckboxes.first);
+      await tester.pumpAndSettle();
+      await tester.tap(dialogCheckboxes.at(0));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(dialogCheckboxes.at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(dialogCheckboxes.at(1));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored, hasLength(1));
+      expect(stored.single.type, QuestionType.multiChoice);
+      expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+
+      // Reload via the edit dialog: both comma-containing options checked.
+      await tester.tap(find.text('Pick comma options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+      final reloaded = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(reloaded, [true, true]);
+
+      await tapSave(tester);
+      expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+    });
+
     testWidgets('removing an option shifts multi-choice correct set (#1003)',
         (tester) async {
       final stored = [multiChoiceQuestion()];
