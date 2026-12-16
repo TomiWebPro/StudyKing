@@ -38,6 +38,13 @@ class StudyTimerService {
   bool get isPaused => _isPaused;
   bool get hasActiveSession => _currentSession != null;
 
+  /// Wall-clock time of the most recent timer tick (or start/resume).
+  /// Null while paused or when no session is running. The focus screen
+  /// uses it as its background-reconciliation baseline so paused and
+  /// pre-session gaps are never credited to a session, and so the
+  /// baseline survives screen recreation (#2277).
+  DateTime? get lastTickTime => _lastTickTime;
+
   void addOnSessionComplete(void Function(Session) callback) {
     _onSessionComplete.add(callback);
   }
@@ -364,6 +371,7 @@ class StudyTimerService {
       _currentSession = null;
       _elapsedMs = 0;
       _isPaused = false;
+      _lastTickTime = null;
     }
 
     // Sub-minute completions are not announced: the localized
@@ -412,6 +420,7 @@ class StudyTimerService {
     _currentSession = null;
     _elapsedMs = 0;
     _isPaused = false;
+    _lastTickTime = null;
 
     _logger.i('Session cancelled: ${cancelled.id}');
     return Result.success(cancelled);

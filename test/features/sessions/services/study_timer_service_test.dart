@@ -453,6 +453,32 @@ void main() {
           svc.dispose();
         });
       });
+
+      test('lastTickTime tracks start/pause/resume/reconcile/complete (#2277)',
+          () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+
+        expect(svc.lastTickTime, isNull);
+        await svc.startSession(plannedDurationMinutes: 25);
+        expect(svc.lastTickTime, clock.now());
+
+        svc.pauseSession();
+        expect(svc.lastTickTime, isNull);
+
+        // Paused time passes; resume re-bases the tick clock so the
+        // paused gap can never be reconciled into the session.
+        clock.advance(const Duration(minutes: 10));
+        svc.resumeSession();
+        expect(svc.lastTickTime, clock.now());
+
+        svc.reconcileElapsedMs(5000);
+        expect(svc.lastTickTime, clock.now());
+
+        await svc.completeSession();
+        expect(svc.lastTickTime, isNull);
+      });
     });
 
     group('daily cap - isDailyCapExceededMidSession', () {

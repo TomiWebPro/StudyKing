@@ -383,6 +383,108 @@ class _FakeStartErrorService extends FakeStudyTimerService {
   }
 }
 
+/// Timer fake with a controllable tick timestamp, recorded
+/// reconciliations, and a counted mid-session cap check (#2277/#2278).
+/// Session ids are unique per start so per-session baselines can be
+/// observed across consecutive sessions.
+class _LifecycleTimerService extends FakeStudyTimerService {
+  final List<void Function(int)> tickCallbacks = [];
+  final List<int> reconciledMs = [];
+  DateTime? _tickTime;
+  int _fakeElapsedMs = 0;
+  int _sessionSeq = 0;
+  int midSessionCapCheckCount = 0;
+
+  @override
+  DateTime? get lastTickTime => _tickTime;
+
+  set lastTickTimeForTest(DateTime? value) => _tickTime = value;
+
+  @override
+  int get elapsedMs => _fakeElapsedMs;
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  @override
+  void removeOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.remove(callback);
+  }
+
+  void emitTick(int elapsedMs, {DateTime? at}) {
+    _tickTime = at ?? DateTime.now();
+    _fakeElapsedMs = elapsedMs;
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) async {
+    final result = await super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
+    _sessionSeq++;
+    _fakeCurrentSession =
+        result.data!.copyWith(id: 'lifecycle_session_$_sessionSeq');
+    _fakeElapsedMs = 0;
+    _tickTime = DateTime.now();
+    return Result.success(_fakeCurrentSession!);
+  }
+
+  @override
+  Result<void> pauseSession() {
+    final result = super.pauseSession();
+    _tickTime = null;
+    return result;
+  }
+
+  @override
+  Result<void> resumeSession() {
+    final result = super.resumeSession();
+    _tickTime = DateTime.now();
+    return result;
+  }
+
+  @override
+  Result<void> reconcileElapsedMs(int expectedMs) {
+    reconciledMs.add(expectedMs);
+    _fakeElapsedMs += expectedMs;
+    _tickTime = DateTime.now();
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async {
+    midSessionCapCheckCount++;
+    return Result.success(false);
+  }
+
+  @override
+  Future<Result<Session>> completeSession() async {
+    _tickTime = null;
+    return super.completeSession();
+  }
+
+  @override
+  Future<Result<Session>> cancelSession() async {
+    _tickTime = null;
+    return super.cancelSession();
+  }
+}
+
 class _FakeStatsService extends FakeStudyTimerService {
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats() async {
@@ -519,13 +621,35 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
       Result.success(null);
 }
 
+class _CountingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  int recordActivityCount = 0;
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    recordActivityCount++;
+    return Result.success(null);
+  }
+}
+
+/// Fires an app-lifecycle transition on the first mounted
+/// [FocusTimerScreen] state (#2277 lifecycle simulation).
+void _fireAppResumed(WidgetTester tester) {
+  final state = tester.state(find.byType(FocusTimerScreen).first) as dynamic;
+  state.didChangeAppLifecycleState(AppLifecycleState.resumed);
+}
+
 Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
   await tester.tap(finder);
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, PlanAdherenceOrchestrator? planOverride}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -538,7 +662,7 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
-      planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      planOrchestratorProvider.overrideWith((ref) => planOverride ?? _FakePlanOrchestrator()),
       // Async callbacks resolve the real id via studentIdProvider.future
       // when the synchronous value is empty (#765); the fake service
       // resolves immediately so timer flows never touch real Hive.
@@ -1372,6 +1496,160 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.poppedRoutes, isEmpty);
+    });
+  });
+
+  group('FocusTimerScreen - stale tick/cap/owner regressions (#2277/#2278/#2279)', () {
+    testWidgets('paused gap is not reconciled after resume (#2277)', (tester) async {
+      final service = _LifecycleTimerService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(1000);
+      await tester.pump();
+      await _scrollTap(tester, find.text('Pause'));
+      await tester.pump();
+
+      // Real wall-clock time passes while the session is paused
+      // (DateTime.now is not advanced by tester.pump), then the
+      // session is resumed through the real button.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 3)),
+      );
+      await _scrollTap(tester, find.text('Resume'));
+      await tester.pump();
+
+      // Returning to the foreground must not credit the paused gap.
+      _fireAppResumed(tester);
+      await tester.pump();
+
+      expect(service.reconciledMs, isEmpty);
+    });
+
+    testWidgets('background gap is reconciled after screen recreation (#2277)', (tester) async {
+      final service = _LifecycleTimerService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      // Screen is destroyed while the app sits in the background;
+      // the last service tick was 5 minutes ago.
+      await tester.pumpWidget(const SizedBox.shrink());
+      service.lastTickTimeForTest =
+          DateTime.now().subtract(const Duration(minutes: 5));
+
+      // A fresh screen instance seeds its baseline from the service.
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      _fireAppResumed(tester);
+      await tester.pump();
+
+      expect(service.reconciledMs, hasLength(1));
+      expect(service.reconciledMs.single, inInclusiveRange(240000, 310000));
+    });
+
+    testWidgets('mid-session cap check runs in a second consecutive session (#2278)', (tester) async {
+      final service = _LifecycleTimerService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      expect(service.midSessionCapCheckCount, 1);
+
+      // Sub-minute ticks do not re-check within the same session.
+      service.emitTick(61000);
+      await tester.pump();
+      expect(service.midSessionCapCheckCount, 1);
+
+      // End session 1, skip the break, start session 2.
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Break Time!'), findsOneWidget);
+      await _scrollTap(tester, find.byIcon(Icons.skip_next));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      // One minute into session 2 the cap check must run again even
+      // though session 1 already reached a 60s baseline.
+      service.emitTick(60000);
+      await tester.pump();
+      expect(service.midSessionCapCheckCount, 2);
+    });
+
+    testWidgets('two mounted instances handle one completion once (#2279)', (tester) async {
+      final service = _LifecycleTimerService();
+      final orchestrator = _CountingPlanOrchestrator();
+      await tester.pumpWidget(_wrapApp(
+        const Column(
+          children: [
+            Expanded(child: FocusTimerScreen()),
+            Expanded(child: FocusTimerScreen()),
+          ],
+        ),
+        serviceOverride: service,
+        planOverride: orchestrator,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await service.startSession(plannedDurationMinutes: 25);
+      await tester.pump();
+      await service.completeSession();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Exactly one adherence record and one break lifecycle.
+      expect(orchestrator.recordActivityCount, 1);
+      expect(find.text('Break Time!'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

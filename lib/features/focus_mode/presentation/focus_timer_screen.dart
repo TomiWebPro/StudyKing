@@ -54,6 +54,17 @@ class FocusTimerScreen extends ConsumerStatefulWidget {
 
 class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('FocusTimerScreen');
+
+  /// Single-owner guard for side-effecting timer callbacks (#2279):
+  /// the screen can be mounted twice at once (focus tab root in
+  /// main.dart plus the pushed [AppRoutes.focusMode] route), and the
+  /// shared [StudyTimerService] invokes every registered callback.
+  /// Exactly one mounted instance owns completion handling (adherence
+  /// record + break lifecycle) and the mid-session cap dialog; the
+  /// others ignore those callbacks. Keyed weakly by service instance
+  /// so a disposed owner never blocks a surviving instance.
+  static final Expando<_FocusTimerScreenState> _callbackOwners =
+      Expando<_FocusTimerScreenState>('FocusTimerScreen.callbackOwner');
   late final StudyTimerService _service;
 
   bool _initialized = false;
@@ -89,6 +100,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   bool _statsError = false;
 
   int _lastMidSessionCapCheckMs = 0;
+  String? _capCheckSessionId;
   bool _starting = false;
   bool _capDialogOpen = false;
 
@@ -100,6 +112,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _service = ref.read(studyTimerServiceProvider);
+    // Seed the reconciliation baseline from the service so background
+    // time is still reconciled when this screen instance is recreated
+    // mid-session (#2277); the service tick timestamp survives us.
+    _syncLastTickBaseline();
     if (widget.defaultDurationMinutes != null && widget.defaultDurationMinutes! > 0) {
       _selectedMinutes = widget.defaultDurationMinutes!;
     }
@@ -118,13 +134,47 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
   }
 
+  /// Refreshes [_lastTickMs] from the service's own tick timestamp.
+  /// The service resets that timestamp on session start and on
+  /// resume and clears it on pause/complete/cancel, so paused and
+  /// pre-session gaps are never measured from a stale tick (#2277).
+  void _syncLastTickBaseline() {
+    _lastTickMs = _service.lastTickTime?.millisecondsSinceEpoch ?? 0;
+  }
+
+  /// Claims side-effecting callback ownership for [_service], or
+  /// reports that another mounted instance already owns it (#2279).
+  bool _claimCallbackOwnership() {
+    final owner = _callbackOwners[_service];
+    if (owner == null || identical(owner, this)) {
+      _callbackOwners[_service] = this;
+      return true;
+    }
+    return false;
+  }
+
+  void _releaseCallbackOwnership() {
+    if (identical(_callbackOwners[_service], this)) {
+      _callbackOwners[_service] = null;
+    }
+  }
+
   void _reconcileBackgroundTime() {
-    if (!_service.hasActiveSession || _lastTickMs <= 0) return;
+    // Only an actively running session accrues background time:
+    // a paused session must not be credited the paused gap (#2277).
+    if (!_service.hasActiveSession || _service.isPaused) return;
+    // Prefer the service's tick timestamp (survives recreation and
+    // is reset on start/resume); fall back to the last tick this
+    // instance observed only when the service has none.
+    final serviceTickMs = _service.lastTickTime?.millisecondsSinceEpoch;
+    if (serviceTickMs != null) _lastTickMs = serviceTickMs;
+    if (_lastTickMs <= 0) return;
     final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
     if (expectedMs > 2000) {
       final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
       final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
       _service.reconcileElapsedMs(clampedMs);
+      _syncLastTickBaseline();
       if (_service.elapsedMs >= maxPlannedMs) {
         _service.completeSession();
       }
@@ -231,6 +281,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _onSessionComplete(Session session) {
     if (!mounted) return;
+    // Two mounted instances share the singleton service and both
+    // receive this callback; only the owner records adherence and
+    // starts the break lifecycle (#2279).
+    if (!_claimCallbackOwnership()) {
+      _logger.w(
+        'Ignoring duplicate session-complete callback for ${session.id}: '
+        'another FocusTimerScreen instance owns completion handling',
+      );
+      return;
+    }
+    _lastTickMs = 0;
+    _lastMidSessionCapCheckMs = 0;
+    _capCheckSessionId = null;
     setState(() {
       _completedSession = session;
       _inBreak = true;
@@ -345,9 +408,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _onTick(int elapsedMs) {
     if (mounted) {
-      _lastTickMs = DateTime.now().millisecondsSinceEpoch;
+      _lastTickMs = _service.lastTickTime?.millisecondsSinceEpoch ??
+          DateTime.now().millisecondsSinceEpoch;
+      // The cap throttle compares against this session's elapsedMs,
+      // so a baseline from a previous session must never carry over
+      // (#2278): reset it whenever the session changes.
+      final sessionId = _service.currentSession?.id;
+      if (sessionId != null && sessionId != _capCheckSessionId) {
+        _capCheckSessionId = sessionId;
+        _lastMidSessionCapCheckMs = 0;
+      }
       setState(() {});
-      if (elapsedMs - _lastMidSessionCapCheckMs >= msPerMinute) {
+      if (elapsedMs - _lastMidSessionCapCheckMs >= msPerMinute &&
+          _claimCallbackOwnership()) {
         _lastMidSessionCapCheckMs = elapsedMs;
         _checkMidSessionCap();
       }
@@ -499,6 +572,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
         return;
       }
+      // Fresh session: restart the reconciliation baseline at the
+      // service's start tick and the per-minute cap throttle at 0,
+      // so neither a pre-session gap nor the previous session's
+      // elapsed baseline leaks into this session (#2277, #2278).
+      _syncLastTickBaseline();
+      _lastMidSessionCapCheckMs = 0;
+      _capCheckSessionId = _service.currentSession?.id;
       if (_sessionType != FocusSessionType.freeFocus) {
         await _captureMasteryBefore();
       }
@@ -647,6 +727,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _breakTimer?.cancel();
     _service.removeOnSessionComplete(_onSessionComplete);
     _service.removeOnTick(_onTick);
+    _releaseCallbackOwnership();
     super.dispose();
   }
 
@@ -682,6 +763,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         );
         return false;
       }
+      _syncLastTickBaseline();
       setState(() {});
       await _loadStats();
     }
@@ -1401,8 +1483,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               isPaused: _service.isPaused,
               isActive: true,
               reduceMotion: ref.watch(settingsProvider).reduceMotion,
-              onPause: () => setState(() { _service.pauseSession(); }),
-              onResume: () => setState(() { _service.resumeSession(); }),
+              onPause: () => setState(() {
+                _service.pauseSession();
+                // Pausing clears the service tick timestamp; syncing
+                // here keeps the paused gap out of reconciliation.
+                _syncLastTickBaseline();
+              }),
+              onResume: () => setState(() {
+                _service.resumeSession();
+                // Resume re-bases the tick clock; sync so the paused
+                // interval is measured from now, not the pre-pause tick.
+                _syncLastTickBaseline();
+              }),
               onComplete: () async {
                 final result = await _service.completeSession();
                 if (result.isFailure && mounted) {
@@ -1426,6 +1518,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   );
                   return;
                 }
+                _syncLastTickBaseline();
                 setState(() {});
                 _loadStats();
               },
