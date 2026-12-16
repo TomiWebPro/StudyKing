@@ -4,6 +4,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/utils/ssrf_host_guard.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -13,6 +14,7 @@ import 'package:studyking/features/ingestion/services/page_metadata.dart';
 class WebScraper {
   final http.Client _httpClient;
   final ScrapeCache? _cache;
+  final SsrfHostGuard _ssrfGuard;
   final Duration politenessDelay;
   static const _maxResponseBytes = 8 * 1024 * 1024;
   static final Logger _logger = const Logger('WebScraper');
@@ -26,9 +28,11 @@ class WebScraper {
   WebScraper({
     http.Client? httpClient,
     ScrapeCache? cache,
+    SsrfHostResolver? hostResolver,
     this.politenessDelay = Duration.zero,
-  })  : _httpClient = httpClient ?? http.Client(),
-        _cache = cache;
+  }) : _httpClient = httpClient ?? http.Client(),
+       _ssrfGuard = SsrfHostGuard(hostResolver: hostResolver),
+       _cache = cache;
 
   Future<Result<ScrapedPage>> fetchPageContent(String url) async {
     try {
@@ -36,7 +40,9 @@ class WebScraper {
       if ((uri.scheme != 'http' && uri.scheme != 'https') ||
           uri.host.isEmpty ||
           uri.userInfo.isNotEmpty) {
-        return Result.failure('Invalid URL: enter an HTTP or HTTPS web address');
+        return Result.failure(
+          'Invalid URL: enter an HTTP or HTTPS web address',
+        );
       }
 
       if (_cache != null) {
@@ -49,53 +55,89 @@ class WebScraper {
 
       await _enforcePoliteness();
 
-      final request = http.Request('GET', uri);
-      request.headers['User-Agent'] = ApiConfig.userAgent;
-      final response = await _httpClient.send(request).timeout(Timeouts.apiCall);
-      if (response.statusCode != 200) {
-        await response.stream.listen(null).cancel();
-        return Result.failure(
-          'Failed to fetch page (status code: ${response.statusCode})',
-        );
-      }
-      if ((response.contentLength ?? 0) > _maxResponseBytes) {
-        await response.stream.listen(null).cancel();
-        return Result.failure('Web page exceeds the download size limit');
-      }
-      final mediaType = _tryParseMediaType(response.headers['content-type']);
-      if (mediaType != null && !_isSupportedMediaType(mediaType)) {
-        await response.stream.listen(null).cancel();
-        final mimeType = mediaType.mimeType.normalized;
-        _logger.w('Rejected unsupported Content-Type: $mimeType');
-        return Result.failure('Unsupported content type: $mimeType');
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
-        if (bytes.length + chunk.length > _maxResponseBytes) {
+      // SSRF guard: redirects are followed manually (followRedirects =
+      // false) so every hop is re-validated against the shared host guard
+      // before a request is sent to it, mirroring OcrExtractor's bounded
+      // download. At most 5 redirect hops are followed.
+      var current = uri;
+      for (var hop = 0; hop <= 5; hop++) {
+        if (!await _ssrfGuard.isAllowedPublicUrl(current)) {
+          _logger.w('Blocked web scrape URL by host guard: ${current.host}');
+          return Result.failure(
+            'Blocked URL: only public HTTP/HTTPS addresses can be fetched',
+          );
+        }
+        final request = http.Request('GET', current);
+        request.headers['User-Agent'] = ApiConfig.userAgent;
+        request.followRedirects = false;
+        final response = await _httpClient
+            .send(request)
+            .timeout(Timeouts.apiCall);
+        final isRedirectStatus =
+            response.statusCode == 301 ||
+            response.statusCode == 302 ||
+            response.statusCode == 303 ||
+            response.statusCode == 307 ||
+            response.statusCode == 308;
+        if (isRedirectStatus) {
+          final location = response.headers['location'];
+          await response.stream.listen(null).cancel();
+          if (location == null || location.isEmpty) {
+            return Result.failure(
+              'Failed to fetch page (status code: ${response.statusCode})',
+            );
+          }
+          if (hop == 5) {
+            return Result.failure('Failed to fetch page (too many redirects)');
+          }
+          current = current.resolve(location);
+          continue;
+        }
+        if (response.statusCode != 200) {
+          await response.stream.listen(null).cancel();
+          return Result.failure(
+            'Failed to fetch page (status code: ${response.statusCode})',
+          );
+        }
+        if ((response.contentLength ?? 0) > _maxResponseBytes) {
+          await response.stream.listen(null).cancel();
           return Result.failure('Web page exceeds the download size limit');
         }
-        bytes.add(chunk);
-      }
-      final body = _decodeBody(bytes.takeBytes(), mediaType);
-      final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
-      final extracted =
-          isPlainText ? body.trim() : DocumentExtractor.stripHtmlToText(body);
-      if (extracted.isEmpty) {
-        return Result.failure(
-          'No readable content found on the page',
-        );
-      }
+        final mediaType = _tryParseMediaType(response.headers['content-type']);
+        if (mediaType != null && !_isSupportedMediaType(mediaType)) {
+          await response.stream.listen(null).cancel();
+          final mimeType = mediaType.mimeType.normalized;
+          _logger.w('Rejected unsupported Content-Type: $mimeType');
+          return Result.failure('Unsupported content type: $mimeType');
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
+          if (bytes.length + chunk.length > _maxResponseBytes) {
+            return Result.failure('Web page exceeds the download size limit');
+          }
+          bytes.add(chunk);
+        }
+        final body = _decodeBody(bytes.takeBytes(), mediaType);
+        final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
+        final extracted = isPlainText
+            ? body.trim()
+            : DocumentExtractor.stripHtmlToText(body);
+        if (extracted.isEmpty) {
+          return Result.failure('No readable content found on the page');
+        }
 
-      final metadata = isPlainText
-          ? const PageMetadata()
-          : DocumentExtractor.extractPageMetadata(body);
-      final page = ScrapedPage(content: extracted, metadata: metadata);
+        final metadata = isPlainText
+            ? const PageMetadata()
+            : DocumentExtractor.extractPageMetadata(body);
+        final page = ScrapedPage(content: extracted, metadata: metadata);
 
-      if (_cache != null) {
-        await _cache.put(url, page);
+        if (_cache != null) {
+          await _cache.put(url, page);
+        }
+
+        return Result.success(page);
       }
-
-      return Result.success(page);
+      return Result.failure('Failed to fetch page (too many redirects)');
     } catch (e) {
       _logger.w('Web scrape error', e);
       return Result.failure(e.toString());
