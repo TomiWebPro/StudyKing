@@ -279,7 +279,7 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   int saveSessionCalls = 0;
 
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
     return Result.success([session]);
   }
 

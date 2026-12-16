@@ -102,14 +102,10 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
 
   // #2673 moved `_loadDueCounts` to the grouped query; the error-path
   // test (#2708) only exercises its error branch if this throws too.
-  @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
-
-  // The due-counts row loads through the single-pass grouped API (#2673),
-  // so the error path must be driven from this call too (#2708).
+  // #2673 moved `_loadDueCounts` to the grouped query; the error-path
+  // test (#2708) only exercises its error branch if this throws too.
+  // The due-counts row loads through the single-pass grouped API, so a
+  // single throwing override covers both call sites.
   @override
   Future<Result<Map<String, int>>> getPracticeCountsBySubject(
       List<String> subjectIds) async {

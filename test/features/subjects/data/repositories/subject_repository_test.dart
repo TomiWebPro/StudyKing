@@ -94,6 +94,26 @@ class _FailingSubjectRepository extends SubjectRepository {
   }
 }
 
+/// Stubs `get` to drive the real `addTopicToSubject`/
+/// `removeTopicFromSubject` implementations (not the fake overrides):
+/// an already-present topic short-circuits, and a throwing [get] must be
+/// caught and reported as a failure.
+class _TopicMutationSubjectRepository extends SubjectRepository {
+  final bool throwOnGet;
+  final Subject? stored;
+
+  _TopicMutationSubjectRepository({this.throwOnGet = false, this.stored});
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<Subject?>> get(String id) async {
+    if (throwOnGet) throw StateError('get failed');
+    return Result.success(stored);
+  }
+}
+
 class TestSubjectAdapter extends TypeAdapter<Subject> {
   @override
   final int typeId = 11;
@@ -1071,6 +1091,38 @@ void main() {
         expect(subject.data!.topicIds, ['topic-1']);
       });
 
+      // #1129: concurrent read-modify-write cycles must not lose updates.
+      test('concurrent addTopicToSubject calls both persist (no lost update)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          repository.addTopicToSubject('1', 'topic-3'),
+          repository.addTopicToSubject('1', 'topic-4'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, containsAll(['topic-1', 'topic-2', 'topic-3', 'topic-4']));
+        expect(subject.data!.topicIds.length, 4);
+      });
+
+      test('concurrent add + remove never loses the other operation', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          repository.addTopicToSubject('1', 'topic-3'),
+          repository.removeTopicFromSubject('1', 'topic-1'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, ['topic-2', 'topic-3']);
+      });
+
       test('supports getWithTopics after init', () async {
         final repository = SubjectRepository();
         await repository.init();
@@ -1162,6 +1214,28 @@ void main() {
         final result = await repo.getByCode('MISSING');
         expect(result.isSuccess, isTrue);
         expect(result.data, isNull);
+      });
+    });
+
+    group('topic mutation error paths (real implementation)', () {
+      test('addTopicToSubject returns success when topic already present', () async {
+        final repo = _TopicMutationSubjectRepository(
+          stored: createTestSubject(id: 's1', topicIds: ['t1']),
+        );
+        final result = await repo.addTopicToSubject('s1', 't1');
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('addTopicToSubject returns failure when get throws', () async {
+        final repo = _TopicMutationSubjectRepository(throwOnGet: true);
+        final result = await repo.addTopicToSubject('s1', 't1');
+        expect(result.isFailure, isTrue);
+      });
+
+      test('removeTopicFromSubject returns failure when get throws', () async {
+        final repo = _TopicMutationSubjectRepository(throwOnGet: true);
+        final result = await repo.removeTopicFromSubject('s1', 't1');
+        expect(result.isFailure, isTrue);
       });
     });
   });
