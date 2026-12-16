@@ -44,15 +44,75 @@ class LlmTaskService {
     return tasks;
   }
 
+  /// Tasks whose spend counts toward portal totals (#889). Aggregated
+  /// parent tasks (agent turns and idle prep runs) carry the sum of their
+  /// per-call child tasks, which remain in [LlmTaskManager.tasks]; counting
+  /// both would double-count the same physical spend. Parents keep their
+  /// summed tokens for per-task display but are excluded here.
+  List<LlmTask> get _tasksCountedInTotals {
+    final aggregateIds = _aggregatedParentIds(_manager.tasks);
+    return _manager.tasks
+        .where((t) => !aggregateIds.contains(t.id))
+        .toList();
+  }
+
+  static Set<String> _aggregatedParentIds(List<LlmTask> tasks) {
+    final ids = <String>{};
+    for (final task in tasks) {
+      if (task.isAggregatedParent || _isLegacyAggregatedParent(task, tasks)) {
+        ids.add(task.id);
+      }
+    }
+    return ids;
+  }
+
+  /// Heuristic for parents persisted before the [LlmTask.isAggregatedParent]
+  /// flag existed: an idle parent's children carry `sessionId == parent.id`
+  /// (the prep attribution stamp), and an agent parent's children were
+  /// created inside its start..end window. Both are recognised only when
+  /// the children's tokens and cost sum exactly to the parent's, so
+  /// genuine leaf tasks (completed sequentially, empty window) are never
+  /// excluded.
+  static bool _isLegacyAggregatedParent(LlmTask task, List<LlmTask> tasks) {
+    if (task.tokensUsed <= 0 && task.estimatedCost <= 0) return false;
+    final end = task.endTime;
+    if (end == null) return false;
+
+    bool sumsMatch(Iterable<LlmTask> children) {
+      var tokens = 0;
+      var cost = 0.0;
+      for (final child in children) {
+        tokens += child.tokensUsed;
+        cost += child.estimatedCost;
+      }
+      return tokens == task.tokensUsed &&
+          tokens > 0 &&
+          (cost - task.estimatedCost).abs() < 1e-9;
+    }
+
+    final attributed = tasks.where(
+      (t) => t.id != task.id && t.sessionId == task.id,
+    );
+    if (attributed.isNotEmpty && sumsMatch(attributed)) return true;
+
+    final inWindow = tasks.where(
+      (t) =>
+          t.id != task.id &&
+          !t.startTime.isBefore(task.startTime) &&
+          !t.startTime.isAfter(end),
+    );
+    return inWindow.isNotEmpty && sumsMatch(inWindow);
+  }
+
   int get totalTokenUsage =>
-      _manager.tasks.fold(0, (sum, t) => sum + t.tokensUsed);
+      _tasksCountedInTotals.fold(0, (sum, t) => sum + t.tokensUsed);
 
   double get totalEstimatedCost =>
-      _manager.tasks.fold(0.0, (sum, t) => sum + t.estimatedCost);
+      _tasksCountedInTotals.fold(0.0, (sum, t) => sum + t.estimatedCost);
 
   Map<String, int> get tokenUsageByFeature {
     final usage = <String, int>{};
-    for (final task in _manager.tasks) {
+    for (final task in _tasksCountedInTotals) {
       usage[task.feature] = (usage[task.feature] ?? 0) + task.tokensUsed;
     }
     return usage;
@@ -60,7 +120,7 @@ class LlmTaskService {
 
   Map<String, int> get tokenUsageByTaskType {
     final usage = <String, int>{};
-    for (final task in _manager.tasks) {
+    for (final task in _tasksCountedInTotals) {
       final key = task.taskType ?? 'unknown';
       usage[key] = (usage[key] ?? 0) + task.tokensUsed;
     }
@@ -69,7 +129,7 @@ class LlmTaskService {
 
   Map<String, double> get costByFeature {
     final cost = <String, double>{};
-    for (final task in _manager.tasks) {
+    for (final task in _tasksCountedInTotals) {
       cost[task.feature] = (cost[task.feature] ?? 0) + task.estimatedCost;
     }
     return cost;
@@ -93,6 +153,16 @@ class LlmTaskService {
 
   void completeTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
     _manager.completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
+  }
+
+  /// Completes a parent task whose totals aggregate its per-call children
+  /// and flags it so portal totals count the children once (#889).
+  void completeAggregatedTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
+    _manager.completeAggregatedTask(
+      taskId,
+      tokensUsed: tokensUsed,
+      estimatedCost: estimatedCost,
+    );
   }
 
   void failTask(String taskId, String error) => _manager.failTask(taskId, error);

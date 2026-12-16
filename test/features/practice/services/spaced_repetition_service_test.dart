@@ -568,6 +568,50 @@ void main() {
     });
   });
 
+  group('SpacedRepetitionService.getPracticeCountsBySubject', () {
+    late FakeQuestionRepository questionRepo;
+    late SpacedRepetitionService service;
+
+    setUp(() {
+      questionRepo = FakeQuestionRepository();
+      service = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: FakeAttemptRepository(),
+      );
+    });
+
+    test('counts match per-subject getPracticeQuestions lengths (#2673)',
+        () async {
+      questionRepo._storage['new'] = _makeQuestion('new');
+      questionRepo._storage['due'] =
+          _makeQuestion('due', nextReview: DateTime(2020, 1, 1));
+      questionRepo._storage['future'] =
+          _makeQuestion('future', nextReview: DateTime(2099, 1, 1));
+      questionRepo._storage['phys-due'] = _makeQuestion(
+        'phys-due',
+        subjectId: 'physics',
+        nextReview: DateTime(2020, 1, 1),
+      );
+
+      final grouped =
+          await service.getPracticeCountsBySubject(['math', 'physics', 'empty']);
+      final mathCount = (await service.getPracticeQuestions('math'))
+          .data!
+          .length;
+      final physicsCount = (await service.getPracticeQuestions('physics'))
+          .data!
+          .length;
+
+      expect(grouped.isSuccess, isTrue);
+      expect(grouped.data, {
+        'math': mathCount,
+        'physics': physicsCount,
+        'empty': 0,
+      });
+      expect(grouped.data!['math'], 2);
+    });
+  });
+
   group('SpacedRepetitionService closed-box guard', () {
     late SpacedRepetitionService service;
 
@@ -602,6 +646,13 @@ void main() {
     test('getSubjectDueCount returns typed boxClosed instead of StateError',
         () async {
       final result = await service.getSubjectDueCount('math');
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+
+    test('getPracticeCountsBySubject returns typed boxClosed (#2673)',
+        () async {
+      final result = await service.getPracticeCountsBySubject(['math']);
       expect(result.isFailure, isTrue);
       expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
     });

@@ -14,5 +14,7 @@ final allSessionsProvider = FutureProvider<Result<List<Session>>>((ref) {
 });
 
 final todayStatsProvider = FutureProvider<Result<Map<String, dynamic>>>((ref) {
-  return ref.watch(sessionRepositoryProvider).getTodayStats();
+  // Generic all-types today stats: explicit type: null (#2686). A
+  // type-specific summary must use getTodayStats(type: ...) directly.
+  return ref.watch(sessionRepositoryProvider).getTodayStats(type: null);
 });

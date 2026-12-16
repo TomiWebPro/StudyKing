@@ -169,24 +169,35 @@ class PlannerService {
   /// starting that calendar day (booked lessons). Completed/ended sessions
   /// are excluded: their actual minutes count separately and must not be
   /// double-counted against the cap.
-  Future<int> _plannedMinutesOn(DateTime day, {String? excludeSessionId}) async {
+  ///
+  /// A failed session read is a failure, never 0 minutes: reporting an
+  /// unreadable day as empty would let the daily-cap gate book on top of
+  /// an unknown schedule (#2048).
+  Future<Result<int>> _plannedMinutesOn(DateTime day,
+      {String? excludeSessionId}) async {
     final result = await sessionRepo.getAll();
     if (result.isFailure) {
       _logger.w(
-        'Failed to load sessions while checking planned minutes for ${day.dateOnly}',
+        'Failed to load sessions while checking planned minutes for '
+        '${day.dateOnly} (read failure, not an empty day)',
         result.error,
       );
-      return 0;
+      return Result.failure(result.error);
     }
     final target = day.dateOnly;
     var total = 0;
     for (final s in result.data ?? const <Session>[]) {
       if (s.id == excludeSessionId) continue;
-      if (s.completed || s.endTime != null) continue;
+      if (s.completed ||
+          s.endTime != null ||
+          s.status == SessionStatus.cancelled ||
+          s.status == SessionStatus.completed) {
+        continue;
+      }
       if (s.startTime.dateOnly != target) continue;
       total += s.plannedDurationMinutes ?? 0;
     }
-    return total;
+    return Result.success(total);
   }
 
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -683,6 +694,33 @@ class PlannerService {
     }
   }
 
+  /// Planned end of [session]: its recorded [Session.endTime] when present,
+  /// otherwise start + planned duration. Legacy sessions without a planned
+  /// duration fall back to the recent-session window (1h) so their
+  /// scheduled/missed classification keeps the pre-#2627 threshold.
+  DateTime _plannedEnd(Session session) {
+    final endTime = session.endTime;
+    if (endTime != null) return endTime;
+    final minutes = session.plannedDurationMinutes ??
+        Timeouts.recentSessionWindow.inMinutes;
+    return session.startTime.add(Duration(minutes: minutes));
+  }
+
+  /// A lesson that must never appear as scheduled/missed, block a booking,
+  /// or count planned minutes: finished, ended, or cancelled (#2288).
+  bool _isInactiveLesson(Session session) =>
+      session.completed ||
+      session.endTime != null ||
+      session.status == SessionStatus.cancelled ||
+      session.status == SessionStatus.completed;
+
+  /// Whether [session] is still running at [now]: explicitly in progress,
+  /// or not yet past its planned end (a long lesson must not flip to
+  /// missed mid-run, #2627).
+  bool _isStillRunning(Session session, DateTime now) =>
+      session.status == SessionStatus.inProgress ||
+      !_plannedEnd(session).isBefore(now);
+
   Future<Result<bool>> scheduleLesson({
     required String topicId,
     required String topicTitle,
@@ -690,13 +728,32 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    // Set once the primary session save lands (#1861): from that point the
+    // booking has happened, so no later secondary failure (lesson-state
+    // write, reminder arming, prep enqueue) may report the booking as
+    // failed — a pending action must never be revertible once its side
+    // effect landed, or a retry would book a second session.
+    String? savedSessionId;
     try {
       await sessionRepo.init();
       // Daily-cap gate (#814): never book workload that pushes the day's
       // already-planned minutes past the student's configured cap.
       final capMinutes = _resolveDailyCapMinutes();
       if (capMinutes > 0) {
-        final alreadyPlanned = await _plannedMinutesOn(scheduledTime);
+        final plannedResult = await _plannedMinutesOn(scheduledTime);
+        if (plannedResult.isFailure) {
+          _logger.w(
+            'scheduleLesson refused: could not read planned minutes for '
+            '${scheduledTime.dateOnly}',
+            plannedResult.error,
+          );
+          return Result.failure(
+            'Failed to load sessions while checking planned minutes; '
+            'booking refused: '
+            '${plannedResult.error ?? 'session read failed'}',
+          );
+        }
+        final alreadyPlanned = plannedResult.data ?? 0;
         if (alreadyPlanned + durationMinutes > capMinutes) {
           _logger.w(
             'scheduleLesson blocked by daily cap: ${alreadyPlanned}min already '
@@ -709,6 +766,31 @@ class PlannerService {
             '($alreadyPlanned minutes already planned that day)',
           );
         }
+      }
+      // Conflict gate (#2287): refuse to persist a booking that overlaps
+      // an existing lesson, whatever the caller (booking sheet checks
+      // up-front, but agent tools / executors call this directly). A
+      // failed conflict check must not book blind, so it propagates.
+      final conflictResult = await hasSchedulingConflict(
+        startTime: scheduledTime,
+        durationMinutes: durationMinutes,
+      );
+      if (conflictResult.isFailure) {
+        _logger.w(
+          'scheduleLesson conflict check failed; nothing was booked',
+          conflictResult.error,
+        );
+        return Result.failure(conflictResult.error);
+      }
+      if (conflictResult.data ?? false) {
+        _logger.w(
+          'scheduleLesson blocked by scheduling conflict at '
+          '${scheduledTime.toIso8601String()} for $durationMinutes minutes',
+        );
+        return Result.failure(
+          'Scheduling conflict: a lesson already occupies '
+          '${scheduledTime.toIso8601String()} for $durationMinutes minutes',
+        );
       }
       final session = Session(
         id: const Uuid().v4(),
@@ -723,8 +805,13 @@ class PlannerService {
       );
       final result = await sessionRepo.save(session.id, session);
       if (!result.isSuccess) {
-        return Result.success(false);
+        _logger.w(
+          'Failed to save scheduled session ${session.id}',
+          result.error,
+        );
+        return Result.failure(result.error ?? 'Failed to save session');
       }
+      savedSessionId = session.id;
       var lessonStateSaved = true;
       Session finalSession = session;
       if (lessonAgentService != null && topicId.isNotEmpty) {
@@ -745,7 +832,7 @@ class PlannerService {
           }
         } else {
           try {
-            final lesson = await lessonAgentService!.generateLesson(
+            final lessonResult = await lessonAgentService!.generateLesson(
               subjectId: subjectId,
               topicId: topicId,
               topicTitle: topicTitle,
@@ -757,6 +844,13 @@ class PlannerService {
               feature: PrepCategory.lessonPrep.taskTypeKey,
               taskType: PrepCategory.lessonPrep.taskTypeKey,
             );
+            if (lessonResult.isFailure) {
+              _logger.w(
+                'Lesson generation failed',
+                lessonResult.error,
+              );
+            }
+            final lesson = lessonResult.data;
             finalSession = lesson != null
                 ? session.copyWith(
                     lessonIds: [lesson.id],
@@ -779,11 +873,38 @@ class PlannerService {
       }
 
       // Arm an OS-level one-shot reminder so the lesson notification
-      // fires even while the app is backgrounded or terminated.
-      await _armLessonReminder(finalSession);
+      // fires even while the app is backgrounded or terminated. A reminder
+      // failure is secondary: the session is already persisted, so it must
+      // not fail the booking (#1861).
+      try {
+        await _armLessonReminder(finalSession);
+      } catch (e) {
+        _logger.w(
+          'Failed to arm lesson reminder for booked session ${session.id}',
+          e,
+        );
+      }
 
-      return Result.success(lessonStateSaved);
+      if (!lessonStateSaved) {
+        _logger.w(
+          'Lesson-state write failed for booked session ${session.id}; '
+          'the booking itself was already persisted, so it is reported '
+          'as scheduled and must not be retried as a new booking',
+        );
+      }
+      return Result.success(true);
     } catch (e) {
+      if (savedSessionId != null) {
+        // The session was already saved before this secondary failure:
+        // reporting failure here would restore the pending action and a
+        // retry would book a duplicate session (#1861).
+        _logger.w(
+          'Secondary failure after session $savedSessionId was saved; '
+          'reporting the booking as scheduled instead of failing it',
+          e,
+        );
+        return Result.success(true);
+      }
       _logger.w('Failed to schedule lesson', e);
       return Result.failure(e.toString());
     }
@@ -826,10 +947,13 @@ class PlannerService {
   ) async {
     try {
       final booked = (await sessionRepo.get(session.id)).data;
-      if (booked == null || booked.completed || booked.lessonReady == true) {
+      if (booked == null ||
+          booked.completed ||
+          booked.status == SessionStatus.cancelled ||
+          booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
-      final lesson = await lessonAgentService!.generateLesson(
+      final lessonResult = await lessonAgentService!.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
         topicTitle: topicTitle,
@@ -837,16 +961,20 @@ class PlannerService {
         feature: PrepCategory.lessonPrep.taskTypeKey,
         taskType: PrepCategory.lessonPrep.taskTypeKey,
       );
-      if (lesson == null) {
+      if (lessonResult.isFailure || lessonResult.data == null) {
         return {
           'success': false,
-          'error': 'Lesson generation returned no lesson',
+          'error': lessonResult.error ?? 'Lesson generation returned no lesson',
         };
       }
+      final lesson = lessonResult.data!;
 
       final currentResult = await sessionRepo.get(session.id);
       final current = currentResult.data;
-      if (current == null || current.completed || current.lessonReady == true) {
+      if (current == null ||
+          current.completed ||
+          current.status == SessionStatus.cancelled ||
+          current.lessonReady == true) {
         return {'success': false, 'error': 'Session changed during preparation'};
       }
       final lessonIds = [...current.lessonIds];
@@ -938,7 +1066,13 @@ class PlannerService {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
-      final cancelled = result.data!.copyWith(completed: true);
+      // Persist as cancelled, not completed (#2288): completed sessions
+      // are credited in today's stats/history, so a cancelled lesson
+      // must record completed:false with SessionStatus.cancelled.
+      final cancelled = result.data!.copyWith(
+        completed: false,
+        status: SessionStatus.cancelled,
+      );
       final ns = _notificationService;
       if (ns != null) {
         final cancelResult = await ns.cancelLessonReminder(cancelled.id);
@@ -967,10 +1101,23 @@ class PlannerService {
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
       if (capMinutes > 0) {
-        final alreadyPlanned = await _plannedMinutesOn(
+        final plannedResult = await _plannedMinutesOn(
           newStartTime,
           excludeSessionId: sessionId,
         );
+        if (plannedResult.isFailure) {
+          _logger.w(
+            'rescheduleLesson refused: could not read planned minutes for '
+            '${newStartTime.dateOnly}',
+            plannedResult.error,
+          );
+          return Result.failure(
+            'Failed to load sessions while checking planned minutes; '
+            'reschedule refused: '
+            '${plannedResult.error ?? 'session read failed'}',
+          );
+        }
+        final alreadyPlanned = plannedResult.data ?? 0;
         if (alreadyPlanned + durationMinutes > capMinutes) {
           _logger.w(
             'rescheduleLesson blocked by daily cap: ${alreadyPlanned}min '
@@ -983,6 +1130,33 @@ class PlannerService {
             '($alreadyPlanned minutes already planned that day)',
           );
         }
+      }
+      // Conflict gate (#2287): the moved lesson must not land on top of
+      // another lesson (its own current slot is excluded, so an
+      // idempotent retry to the same time still succeeds). On conflict
+      // the original booking is left untouched.
+      final conflictResult = await hasSchedulingConflict(
+        startTime: newStartTime,
+        durationMinutes: durationMinutes,
+        excludeSessionId: sessionId,
+      );
+      if (conflictResult.isFailure) {
+        _logger.w(
+          'rescheduleLesson conflict check failed for $sessionId; '
+          'original booking untouched',
+          conflictResult.error,
+        );
+        return Result.failure(conflictResult.error);
+      }
+      if (conflictResult.data ?? false) {
+        _logger.w(
+          'rescheduleLesson blocked by scheduling conflict for $sessionId '
+          'at ${newStartTime.toIso8601String()} for $durationMinutes minutes',
+        );
+        return Result.failure(
+          'Scheduling conflict: a lesson already occupies '
+          '${newStartTime.toIso8601String()} for $durationMinutes minutes',
+        );
       }
       final rescheduled = result.data!.copyWith(
         startTime: newStartTime,
@@ -1029,11 +1203,12 @@ class PlannerService {
       final result = await sessionRepo.getAll();
       if (result.isFailure) return Result.success([]);
       final now = DateTime.now();
+      // Classify by the planned end, not the start (#2627): a lesson is
+      // scheduled until its end passes, so a 120-minute lesson started
+      // 70 minutes ago is still scheduled (and an in-progress lesson
+      // stays scheduled however long it runs).
       final lessons = result.data!
-          .where((s) =>
-              !s.completed &&
-              s.endTime == null &&
-              !s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
+          .where((s) => !_isInactiveLesson(s) && _isStillRunning(s, now))
           .toList()
         ..sort((a, b) => a.startTime.compareTo(b.startTime));
       return Result.success(lessons);
@@ -1049,11 +1224,14 @@ class PlannerService {
       final result = await sessionRepo.getAll();
       if (result.isFailure) return Result.success([]);
       final now = DateTime.now();
+      // Missed only once the planned end has passed and the lesson is
+      // not in progress (#2627): in-progress sessions are never missed,
+      // even if they overrun their planned end.
       final lessons = result.data!
           .where((s) =>
-              !s.completed &&
-              s.endTime == null &&
-              s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
+              !_isInactiveLesson(s) &&
+              s.status != SessionStatus.inProgress &&
+              _plannedEnd(s).isBefore(now))
           .toList()
         ..sort((a, b) => b.startTime.compareTo(a.startTime));
       return Result.success(lessons);
@@ -1070,7 +1248,20 @@ class PlannerService {
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
       for (final session in missed) {
-        final dismissed = session.copyWith(completed: true);
+        // Defense in depth (#2627): never dismiss a session that is
+        // still running, even if it somehow reached the missed list.
+        if (_isStillRunning(session, DateTime.now())) {
+          _logger.w(
+            'Skipping dismiss for still-running lesson ${session.id}',
+          );
+          continue;
+        }
+        // Dismissed lessons did not happen (#2288): persist cancelled
+        // with completed:false, never completed:true.
+        final dismissed = session.copyWith(
+          completed: false,
+          status: SessionStatus.cancelled,
+        );
         final saveResult = await sessionRepo.save(dismissed.id, dismissed);
         if (saveResult.isFailure) {
           _logger.w(
@@ -1105,6 +1296,15 @@ class PlannerService {
       }
       final action = actionResult.data;
       if (action == null) return Result.success(false);
+      if (action.studentId != studentId) {
+        _logger.w(
+          'Pending action $actionId belongs to another student; '
+          'refusing to execute it for $studentId',
+        );
+        return Result.failure(
+          'Pending action $actionId does not belong to the current student',
+        );
+      }
       if (action.status != 'pending') {
         _logger.w(
             'Pending action $actionId is ${action.status}, not pending; refusing to execute again');
@@ -1169,6 +1369,24 @@ class PlannerService {
   Future<Result<bool>> dismissPendingAction(String actionId) async {
     try {
       await pendingActionRepo.init();
+      final actionResult = await pendingActionRepo.get(actionId);
+      if (actionResult.isFailure) {
+        _logger.w(
+          'Failed to load pending action $actionId before dismissing it',
+          actionResult.error,
+        );
+        return Result.failure(actionResult.error);
+      }
+      final action = actionResult.data;
+      if (action != null && action.studentId != studentId) {
+        _logger.w(
+          'Pending action $actionId belongs to another student; '
+          'refusing to dismiss it for $studentId',
+        );
+        return Result.failure(
+          'Pending action $actionId does not belong to the current student',
+        );
+      }
       final rejectedResult = await pendingActionRepo.markRejected(actionId);
       if (rejectedResult.isFailure) {
         _logger.w(
@@ -1192,11 +1410,18 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to load sessions while checking scheduling conflicts; '
+          'refusing to report the slot as free',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       for (final session in sessions) {
-        if (session.completed || session.endTime != null) continue;
+        if (_isInactiveLesson(session)) continue;
         if (session.id == excludeSessionId) continue;
         final plannedDur = session.plannedDurationMinutes ?? durationMinutes;
         final sessionEnd = session.startTime
@@ -1360,6 +1585,53 @@ class PlannerService {
     }
   }
 
+  /// Sets the plan's daily question target to [newTargetQuestionsPerDay]
+  /// and persists it (#1864). Mirrors [adjustPace]'s load/copyWith/save
+  /// path for minutes, but touches only the question target so a
+  /// questions-only change (or the exact question half of a combined
+  /// change, applied after [adjustPace] has rescaled proportionally) is
+  /// actually written instead of merely reported.
+  Future<Result<void>> updateTargetQuestionsPerDay(
+    int newTargetQuestionsPerDay,
+  ) async {
+    try {
+      if (newTargetQuestionsPerDay <= 0) {
+        _logger.w(
+          'updateTargetQuestionsPerDay rejected non-positive target: '
+          '$newTargetQuestionsPerDay',
+        );
+        return Result.failure('newTargetQuestionsPerDay must be positive');
+      }
+      await planRepo.init();
+      final result = await planRepo.loadPlan(studentId);
+      final plan = result.data;
+      if (plan == null) {
+        _logger.w(
+          'updateTargetQuestionsPerDay found no plan for student '
+          '$studentId; nothing was written',
+        );
+        return Result.failure('No plan found for student $studentId');
+      }
+
+      final updatedPlan = plan.copyWith(
+        targetQuestionsPerDay: newTargetQuestionsPerDay,
+      );
+      final saveResult = await planRepo.savePlan(updatedPlan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'updateTargetQuestionsPerDay failed to save plan '
+          '${updatedPlan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('updateTargetQuestionsPerDay failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Updates a single [SyllabusGoal.targetHoursPerDay] for [subjectId] and
   /// recomputes the plan's global daily target as the sum of all per-subject
   /// goals (the same convention used at plan creation), rescaling daily plans
@@ -1390,7 +1662,9 @@ class PlannerService {
           subjectTitle: goal.subjectTitle,
           syllabusCode: goal.syllabusCode,
           targetDays: goal.targetDays,
-          targetHoursPerDay: targetHoursPerDay.round(),
+          // Clamp into the validated per-subject range so no caller
+          // can persist a goal the pace slider cannot represent.
+          targetHoursPerDay: targetHoursPerDay.round().clamp(1, 8),
         );
       }).toList();
 

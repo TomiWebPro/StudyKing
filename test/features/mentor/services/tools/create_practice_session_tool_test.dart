@@ -273,6 +273,53 @@ void main() {
       expect(result['questionIds'], unorderedEquals(['qMath', 'qHist']));
     });
 
+    test('at_risk with empty subjectId behaves like omitted (#1044)',
+        () async {
+      final atRisk = [
+        QuestionMasteryState.initial(
+          studentId: 'student-1',
+          questionId: 'qMath',
+          now: DateTime.now(),
+        ),
+        QuestionMasteryState.initial(
+          studentId: 'student-1',
+          questionId: 'qHist',
+          now: DateTime.now(),
+        ),
+      ];
+      mastery.atRisk = atRisk;
+      questionRepo.setQuestions([
+        _q('qMath', 'math', 'algebra', 3),
+        _q('qHist', 'history', 'rome', 3),
+      ]);
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      for (final value in ['', '   ']) {
+        final result = await tool.execute({
+          'mode': 'at_risk',
+          'subjectId': value,
+        });
+        expect(result['success'], isTrue, reason: 'subjectId="$value"');
+        expect(result['questionIds'],
+            unorderedEquals(['qMath', 'qHist']),
+            reason: 'subjectId="$value" must not filter to a literal empty subject');
+      }
+
+      // A real (padded) subjectId still scopes.
+      final scoped = await tool.execute({
+        'mode': 'at_risk',
+        'subjectId': ' MATH ',
+      });
+      expect(scoped['questionIds'], equals(['qMath']));
+    });
+
     test('topic_focus mode filters by topic and subject', () async {
       questionRepo.setQuestions([
         _q('q1', 's1', 't1', 1),

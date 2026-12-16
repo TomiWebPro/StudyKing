@@ -530,7 +530,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   ) async {
     final l10n = _localizations(context);
     final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
-    var editableDuration = proposal.durationMinutes;
+    // Proposals can carry up to 480 minutes (see
+    // MentorService._extractDurationMinutes), but the slider spans
+    // 5-180 in 5-minute divisions. Clamp and snap the initial value
+    // onto that grid so the Slider's value>=min && value<=max assert
+    // cannot fire, and reuse the same snap for every later change so
+    // the confirmed duration is always the booked duration.
+    int snapDuration(int value) =>
+        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+    var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
       context: context,
@@ -559,8 +567,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.remove_circle_outline),
                           tooltip: l10n.decreaseDuration,
                           onPressed: editableDuration > 5
-                              ? () =>
-                                    setDialogState(() => editableDuration -= 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration - 5,
+                                    ),
+                                  )
                               : null,
                         ),
                         Expanded(
@@ -571,7 +582,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                             divisions: 35,
                             label: l10n.minutesValue(editableDuration),
                             onChanged: (v) => setDialogState(
-                              () => editableDuration = v.round(),
+                              () => editableDuration = snapDuration(v.round()),
                             ),
                           ),
                         ),
@@ -579,8 +590,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.add_circle_outline),
                           tooltip: l10n.increaseDuration,
                           onPressed: editableDuration < 180
-                              ? () =>
-                                    setDialogState(() => editableDuration += 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration + 5,
+                                    ),
+                                  )
                               : null,
                         ),
                       ],
@@ -598,7 +612,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               child: Text(l10n.cancel),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(editableDuration),
+              onPressed: () =>
+                  Navigator.of(ctx).pop(snapDuration(editableDuration)),
               child: Text(l10n.confirm),
             ),
           ],
@@ -613,7 +628,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         topicId: proposal.topicId,
         subjectId: proposal.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration,
+        durationMinutes: resultDuration.clamp(5, 180).toInt(),
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess

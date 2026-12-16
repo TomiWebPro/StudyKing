@@ -204,6 +204,53 @@ void main() {
       expect(fake.recordedAddSubjectGoals.first.subjectId, 'biology-hl');
     });
 
+    test('confirming succeeds when numbers are re-sent as strings', () async {
+      final tool = buildTool();
+
+      // Proposal sent with a raw-spelled id and a string-encoded integer;
+      // the proposal actually displayed (and fingerprinted) is normalized.
+      final proposal = await tool.execute({
+        'subjectId': '  Biology-HL ',
+        'targetDays': '90',
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['proposal']['targetDays'], 90);
+      expect(proposal['proposal']['targetHoursPerDay'], 1);
+
+      // Confirmation re-sends the displayed values as proper JSON types,
+      // omitting the defaulted targetHoursPerDay/subjectTitle fields.
+      final result = await tool.execute({
+        'subjectId': 'biology-hl',
+        'targetDays': 90,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+      expect(fake.recordedAddSubjectGoals.first.subjectId, 'biology-hl');
+      expect(fake.recordedAddSubjectGoals.first.targetDays, 90);
+      expect(fake.recordedAddSubjectGoals.first.targetHoursPerDay, 1);
+    });
+
+    test('omitting a field the proposal set explicitly is rejected', () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+
+      // targetDays was proposed as 90; omitting it would silently apply
+      // the 30-day default, which is a different proposal.
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
     test('returns failure when subjectId is empty', () async {
       final tool = buildTool();
 

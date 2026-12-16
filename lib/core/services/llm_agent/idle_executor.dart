@@ -838,7 +838,10 @@ class IdleExecutor {
         }
       }
       if (taskId.isNotEmpty) {
-        manager?.completeTask(
+        // Flagged as aggregated (#889): the parent carries this run's summed
+        // spend for display, but portal totals count the per-call children
+        // (which remain on the manager) once instead of parent + children.
+        manager?.completeAggregatedTask(
           taskId,
           tokensUsed: totalTokens,
           estimatedCost: totalCost,

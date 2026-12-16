@@ -231,7 +231,7 @@ class TutorService {
     }
   }
 
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
@@ -435,17 +435,17 @@ class TutorService {
       }
     } catch (e) {
       await _rollbackFailedLessonStart(session, scheduledSessionId, e);
-      rethrow;
+      return Result.failure(e.toString());
     }
     if (lessonPlanError != null) {
       // No plan could be built or the lesson could not be
-      // persisted; roll the session back and propagate the
+      // persisted; roll the session back and return the
       // failure to the caller.
       final error = StateError(lessonPlanError);
       await _rollbackFailedLessonStart(session, scheduledSessionId, error);
-      return Future.error(error);
+      return Result.failure(lessonPlanError);
     }
-    return manager;
+    return Result.success(manager);
   }
 
   Future<void> _injectMasteryContext(
