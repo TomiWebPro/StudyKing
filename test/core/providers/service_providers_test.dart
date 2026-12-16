@@ -19,7 +19,7 @@ void main() {
       expect(service, isNotNull);
     });
 
-    test('studentIdValueProvider returns empty string before init', () async {
+    test('first action on a fresh launch resolves the real student id via studentIdProvider.future (#765)', () async {
       final fakeIdService = FakeStudentIdService();
       final container = ProviderContainer(
         overrides: [
@@ -27,8 +27,30 @@ void main() {
         ],
       );
       addTearDown(() => container.dispose());
-      final value = container.read(studentIdValueProvider);
-      expect(value, '');
+      // The pattern async callbacks use: the synchronous value is empty
+      // on the first read before the future resolves, so awaiting the
+      // future must yield the real id (never '') and warm the sync view.
+      var value = container.read(studentIdValueProvider);
+      if (value.isEmpty) {
+        value = await container.read(studentIdProvider.future);
+      }
+      expect(fakeIdService.initCalled, isTrue,
+          reason: 'awaiting the future must initialize the id service');
+      expect(value, 'test-student');
+      expect(container.read(studentIdValueProvider), 'test-student',
+          reason: 'after resolution the synchronous provider is warm');
+    });
+
+    test('studentIdProvider resolves through the injected service (behavioral wiring)', () async {
+      final fakeIdService = FakeStudentIdService()..setStudentId('student-42');
+      final container = ProviderContainer(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(fakeIdService),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      expect(await container.read(studentIdProvider.future), 'student-42');
+      expect(container.read(studentIdValueProvider), 'student-42');
     });
 
     test('same studentIdService instance across reads', () {

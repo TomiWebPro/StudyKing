@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/constants/app_radius.dart';
-import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -9,13 +7,14 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class PlanAdherenceCard extends StatelessWidget {
   final double averageAdherence;
   final double weeklyAdherence;
-  final int daysSinceLastActivity;
 
+  // No welcome-back/absence message here: the screen-level AbsenceBanner
+  // owns that text (#1741), so rendering it in both places showed the
+  // identical message twice on the dashboard.
   const PlanAdherenceCard({
     super.key,
     required this.averageAdherence,
     required this.weeklyAdherence,
-    this.daysSinceLastActivity = 0,
   });
 
   @override
@@ -25,33 +24,6 @@ class PlanAdherenceCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(icon: Icons.event_note, title: l10n.planAdherence),
-        if (daysSinceLastActivity >= 1) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.tertiaryContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  size: AppIconSize.small,
-                  color: Theme.of(context).colorScheme.tertiary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  l10n.welcomeBackDays(daysSinceLastActivity),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.tertiary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
         Row(
           children: [
             Expanded(

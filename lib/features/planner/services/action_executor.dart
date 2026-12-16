@@ -1,4 +1,3 @@
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -71,25 +70,28 @@ class ActionExecutor {
   }
 
   Future<Result<bool>> _executeReschedule(PendingActionModel action) async {
-    // Mentor-produced reschedules carry the id on the action itself while the
-    // payload may also hold it; resolve both before mutating anything.
-    final sessionId =
-        action.sessionId ?? action.payload['sessionId'] as String?;
+    // Producers (MentorScheduleHandler, long-term memory) store the id on
+    // the model field; only legacy rows carry it in the payload.
+    final payloadSessionId = action.payload['sessionId'];
+    final sessionId = (action.sessionId != null && action.sessionId!.isNotEmpty)
+        ? action.sessionId
+        : (payloadSessionId is String && payloadSessionId.isNotEmpty
+            ? payloadSessionId
+            : null);
     final topicId = action.payload['topicId'] as String?;
     final subjectId = action.payload['subjectId'] as String?;
     final topicTitle = action.topicTitle;
     final scheduledTimeStr = action.payload['scheduledTime'] as String?;
 
-    // Validate the full replacement before touching the original session.
+    // Validate every replacement field before cancelling anything, so
+    // invalid replacement data never loses the original lesson.
     if (topicId == null ||
         topicId.isEmpty ||
         subjectId == null ||
         subjectId.isEmpty ||
-        scheduledTimeStr == null) {
-      _logger.w(
-        'Missing required fields for reschedule action: '
-        'topicId=$topicId, subjectId=$subjectId, scheduledTime=$scheduledTimeStr',
-      );
+        scheduledTimeStr == null ||
+        scheduledTimeStr.isEmpty) {
+      _logger.w('Missing required fields for reschedule action: topicId=$topicId, subjectId=$subjectId, scheduledTime=$scheduledTimeStr');
       return Result.failure('Missing required fields for reschedule action');
     }
 
@@ -99,43 +101,67 @@ class ActionExecutor {
       return Result.failure('Invalid scheduledTime: $scheduledTimeStr');
     }
 
-    final durationMinutes =
-        (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
+    final durationMinutes = (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
 
-    // Snapshot the original so it can be restored if the replacement fails.
-    Session? original;
-    if (sessionId != null) {
-      final originalResult = await _plannerService.getSession(sessionId);
-      original = originalResult.data;
-      if (originalResult.isFailure || original == null) {
-        _logger.w(
-          'Cannot reschedule missing session $sessionId; aborting without booking',
-        );
-        return Result.failure(
-          'Original session $sessionId not found; reschedule aborted',
-        );
+    // Re-check validity inside the executor, before anything is touched:
+    // the replacement must be in the future and must not collide with
+    // another lesson (the session being moved is excluded). A stale or
+    // edited pending action must never lose the original lesson.
+    if (!scheduledTime.isAfter(DateTime.now())) {
+      _logger.w('Reschedule action ${action.id} scheduledTime is not in the future: $scheduledTimeStr');
+      return Result.failure('scheduledTime must be in the future: $scheduledTimeStr');
+    }
+    try {
+      final conflictResult = await _plannerService.hasSchedulingConflict(
+        startTime: scheduledTime,
+        durationMinutes: durationMinutes,
+        excludeSessionId: sessionId,
+      );
+      if (conflictResult.isFailure) {
+        _logger.w('Failed to check scheduling conflict for reschedule of $sessionId: ${conflictResult.error}');
+        return Result.failure(conflictResult.error);
       }
+      if (conflictResult.data ?? false) {
+        _logger.w('Reschedule of $sessionId to $scheduledTimeStr conflicts with an existing lesson');
+        return Result.failure('Reschedule conflicts with an existing lesson');
+      }
+    } catch (e) {
+      _logger.w('Failed to check scheduling conflict for reschedule of $sessionId', e);
+      return Result.failure(e.toString());
+    }
+
+    if (sessionId != null) {
+      // Move the lesson in place through the atomic rescheduleLesson: it
+      // runs its daily-cap check (excluding this session) before saving, so
+      // a failed rebooking leaves the original lesson active and untouched.
+      // The previous cancel-first order could lose the original when the
+      // replacement booking failed, and a retry would cancel the same
+      // already-cancelled lesson again. An in-place move is also idempotent:
+      // retrying an accepted reschedule rewrites the same session, it can
+      // never create a duplicate lesson.
       try {
-        final cancelResult = await _plannerService.cancelLesson(sessionId);
-        if (cancelResult.isFailure) {
-          _logger.w('Failed to cancel lesson $sessionId: ${cancelResult.error}');
-          return Result.failure(cancelResult.error);
+        final result = await _plannerService.rescheduleLesson(
+          sessionId: sessionId,
+          newStartTime: scheduledTime,
+          durationMinutes: durationMinutes,
+        );
+        if (result.isFailure) {
+          _logger.w('Failed to reschedule lesson $sessionId: ${result.error}');
+          return Result.failure(result.error);
         }
-        if (!(cancelResult.data ?? false)) {
-          _logger.w(
-            'Cancel reported no change for lesson $sessionId; '
-            'aborting reschedule without booking',
-          );
-          return Result.failure(
-            'Could not cancel session $sessionId; reschedule aborted',
-          );
+        if (result.data != true) {
+          _logger.w('rescheduleLesson did not move lesson $sessionId (data=${result.data}); leaving the original untouched');
+          return Result.failure('Failed to reschedule lesson $sessionId');
         }
+        return Result.success(true);
       } catch (e) {
-        _logger.w('Failed to cancel lesson $sessionId', e);
+        _logger.w('Failed to reschedule lesson $sessionId', e);
         return Result.failure(e.toString());
       }
     }
 
+    // No original session to move: booking the replacement is the whole
+    // reschedule (legacy payloads without a session id).
     try {
       final result = await _plannerService.scheduleLesson(
         topicId: topicId,
@@ -146,44 +172,12 @@ class ActionExecutor {
       );
       if (result.isFailure) {
         _logger.w('Failed to schedule lesson during reschedule: ${result.error}');
-        await _restoreOriginal(original);
         return Result.failure(result.error);
-      }
-      if (!(result.data ?? false)) {
-        _logger.w('Replacement booking reported no change; restoring original');
-        await _restoreOriginal(original);
       }
       return Result.success(result.data ?? false);
     } catch (e) {
       _logger.w('Failed to schedule lesson during reschedule', e);
-      await _restoreOriginal(original);
       return Result.failure(e.toString());
-    }
-  }
-
-  /// Re-saves a snapshot taken before a destructive reschedule so a failed
-  /// replacement never silently loses the original lesson. Best-effort: a
-  /// failed restore is logged loudly and still surfaces the booking failure.
-  Future<void> _restoreOriginal(Session? original) async {
-    if (original == null) return;
-    try {
-      final restoreResult = await _plannerService.sessionRepo.save(
-        original.id,
-        original,
-      );
-      if (restoreResult.isFailure) {
-        _logger.w(
-          'Failed to restore original session ${original.id} '
-          'after failed reschedule',
-          restoreResult.error,
-        );
-      }
-    } catch (e) {
-      _logger.w(
-        'Failed to restore original session ${original.id} '
-        'after failed reschedule',
-        e,
-      );
     }
   }
 

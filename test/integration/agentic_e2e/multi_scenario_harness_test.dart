@@ -187,8 +187,8 @@ void main() {
           'Proceeding with empty arguments.',
         ],
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
-        passVerifier: (r) => r.toolCalls.length == 1 && r.content.isNotEmpty && r.error == null,
-        description: 'Malformed JSON args degrade gracefully',
+        passVerifier: (r) => r.toolCalls.isEmpty && r.content.isNotEmpty && r.error == null,
+        description: 'Malformed JSON args are not executed',
       ),
       _ScenarioDef(
         name: 'unknown_tool_error',

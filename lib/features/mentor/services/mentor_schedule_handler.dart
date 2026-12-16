@@ -93,31 +93,94 @@ class MentorScheduleHandler {
     return Result.failure(msg);
   }
 
+  /// Resolves a student-confirmed [proposal] to concrete topic/subject ids.
+  ///
+  /// Resolution is deterministic only (AGENTS.md: no fuzzy/keyword matching
+  /// over user intent): an explicit proposal topicId wins, otherwise the
+  /// UI-confirmed topic title must match exactly one known topic title under
+  /// normalized equality. Substring/score matching is deliberately NOT used:
+  /// "algebra" must never silently book "Algebra Basics" (or "Linear
+  /// Algebra"). Returns null when the topic is absent, ambiguous, or would
+  /// resolve to an empty id — the caller must then book nothing.
+  Future<({String topicId, String subjectId})?> _resolveTopicIds(
+    ScheduleProposal proposal,
+  ) async {
+    final proposalTopicId = proposal.topicId?.trim() ?? '';
+    final proposalSubjectId = proposal.subjectId?.trim() ?? '';
+
+    if (proposalTopicId.isNotEmpty && proposalSubjectId.isNotEmpty) {
+      return (topicId: proposalTopicId, subjectId: proposalSubjectId);
+    }
+
+    final title = proposal.topicTitle.normalized;
+    // 'general' is the no-topic sentinel from proposal extraction: with no
+    // explicit topicId there is no candidate to resolve, so fail closed
+    // instead of booking an orphan session with empty ids.
+    if (proposalTopicId.isEmpty && (title.isEmpty || title == 'general')) {
+      _logger.w(
+        'confirmSchedule: no topic selected (topicTitle="${proposal.topicTitle}")',
+      );
+      return null;
+    }
+
+    await _database.topicRepository.init();
+    final allTopicsResult = await _database.topicRepository.getAll();
+    if (allTopicsResult.isFailure) {
+      _logger.w(
+        'confirmSchedule: failed to load topics: ${allTopicsResult.error}',
+      );
+      return null;
+    }
+    final allTopics = allTopicsResult.data ?? [];
+
+    if (proposalTopicId.isNotEmpty) {
+      final byId =
+          allTopics.where((t) => t.id == proposalTopicId).firstOrNull;
+      if (byId == null) {
+        _logger.w('confirmSchedule: unknown topicId "$proposalTopicId"');
+        return null;
+      }
+      final subjectId =
+          proposalSubjectId.isNotEmpty ? proposalSubjectId : byId.subjectId;
+      if (subjectId.isEmpty) {
+        _logger.w(
+          'confirmSchedule: topic "$proposalTopicId" has no subjectId',
+        );
+        return null;
+      }
+      return (topicId: proposalTopicId, subjectId: subjectId);
+    }
+
+    final exactMatches =
+        allTopics.where((t) => t.title.normalized == title).toList();
+    if (exactMatches.length != 1) {
+      _logger.w(
+        'confirmSchedule: topicTitle "${proposal.topicTitle}" matched '
+        '${exactMatches.length} topics exactly (expected exactly 1); refusing to guess',
+      );
+      return null;
+    }
+    final match = exactMatches.first;
+    if (match.id.isEmpty || match.subjectId.isEmpty) {
+      _logger.w(
+        'confirmSchedule: matched topic "${match.title}" has empty id/subjectId',
+      );
+      return null;
+    }
+    return (topicId: match.id, subjectId: match.subjectId);
+  }
+
   Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
-    String? topicId;
-    String? subjectId;
-    if (proposal.topicTitle.isNotEmpty && proposal.topicTitle != 'general') {
-      await _database.topicRepository.init();
-      final allTopicsResult = await _database.topicRepository.getAll();
-      final allTopics = allTopicsResult.data ?? [];
-      final normalizedTitle = proposal.topicTitle.normalized;
-      final matches = allTopics
-          .where((t) => t.title.normalized == normalizedTitle)
-          .toList();
-      if (matches.length != 1) {
-        final msg = l10n.mentorScheduleFail;
-        await _memory.addAssistantMessage(msg);
-        _logger.w(
-          'Topic "${proposal.topicTitle}" matched ${matches.length} topics; '
-          'refusing to book without a unique match',
-        );
-        return Result.failure(msg);
-      }
-      topicId = matches.single.id;
-      subjectId = matches.single.subjectId;
+    final resolved = await _resolveTopicIds(proposal);
+    if (resolved == null) {
+      final msg = l10n.mentorScheduleTopicNotFound(proposal.topicTitle);
+      await _memory.addAssistantMessage(msg);
+      return Result.failure(msg);
     }
+    final topicId = resolved.topicId;
+    final subjectId = resolved.subjectId;
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: proposal.proposedTime,
@@ -142,16 +205,6 @@ class MentorScheduleHandler {
         localizedDateTime(nextFree, _localeName),
       );
       await _memory.addAssistantMessage(msg);
-      return Result.failure(msg);
-    }
-
-    if (topicId == null || subjectId == null) {
-      final msg = l10n.mentorScheduleFail;
-      await _memory.addAssistantMessage(msg);
-      _logger.w(
-        'No topic match for "${proposal.topicTitle}"; '
-        'refusing to book a session with empty ids',
-      );
       return Result.failure(msg);
     }
 
@@ -208,24 +261,54 @@ class MentorScheduleHandler {
   }
 
   Future<Result<String>> _suggestRescheduleInner(String sessionId) async {
-    final sessionResult = await _database.tutorSessionRepository.getSession(sessionId);
-    final session = sessionResult.data;
-    if (session == null) {
-      final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
-      await _memory.addSystemMessage(msg);
-      return Result.failure(msg);
+    // Callers pass planner `Session` ids (see `getScheduledLessons`):
+    // resolve them against the planner sessions first. The
+    // tutor-sessions box is only a legacy fallback — `TutorSession`
+    // ids are minted independently and never coincide with planner ids.
+    final plannerResult = await _plannerService.getSession(sessionId);
+    final plannerSession = plannerResult.data;
+
+    final String topicTitle;
+    final String? topicId;
+    final String? subjectId;
+    final DateTime startTime;
+    final int durationMinutes;
+    if (plannerSession != null) {
+      topicTitle = plannerSession.tutorMetadata?.topicTitle ??
+          plannerSession.topicId ??
+          '';
+      topicId = plannerSession.topicId;
+      subjectId = plannerSession.subjectId;
+      startTime = plannerSession.startTime;
+      durationMinutes = plannerSession.plannedDurationMinutes ??
+          defaultSessionDurationMinutes;
+    } else {
+      final sessionResult =
+          await _database.tutorSessionRepository.getSession(sessionId);
+      final session = sessionResult.data;
+      if (session == null) {
+        final msg =
+            lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
+        await _memory.addSystemMessage(msg);
+        return Result.failure(msg);
+      }
+      topicTitle = session.topicTitle;
+      topicId = session.topicId;
+      subjectId = session.subjectId;
+      startTime = session.startTime;
+      durationMinutes = session.plannedDurationMinutes;
     }
 
     final existingLessonsResult = await _plannerService.getScheduledLessons();
     final existingLessons = existingLessonsResult.data ?? [];
     final nextFree = _findNextFreeSlot(
       existingLessons.where((l) => l.id != sessionId).toList(),
-      session.plannedDurationMinutes,
+      durationMinutes,
     );
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: nextFree,
-      durationMinutes: session.plannedDurationMinutes,
+      durationMinutes: durationMinutes,
       excludeSessionId: sessionId,
     );
 
@@ -241,7 +324,7 @@ class MentorScheduleHandler {
 
     if (hasConflictResult.data ?? false) {
       final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNoFreeSlot(
-        session.topicTitle,
+        topicTitle,
       );
       await _memory.addSystemMessage(msg);
       return Result.failure(msg);
@@ -252,15 +335,15 @@ class MentorScheduleHandler {
       id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
       studentId: studentId,
       actionType: PendingActionType.reschedule.name,
-      topicTitle: session.topicTitle,
+      topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
         'sessionId': sessionId,
-        'topicId': session.topicId,
-        'subjectId': session.subjectId,
+        'topicId': topicId,
+        'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),
-        'durationMinutes': session.plannedDurationMinutes,
-        'originalSessionStart': session.startTime.toIso8601String(),
+        'durationMinutes': durationMinutes,
+        'originalSessionStart': startTime.toIso8601String(),
       },
     );
     await _pendingActionRepo.init();
@@ -274,7 +357,7 @@ class MentorScheduleHandler {
     }
 
     final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
-      session.topicTitle,
+      topicTitle,
       localizedDateTime(nextFree, _localeName),
     );
     await _memory.addSystemMessage(msg);

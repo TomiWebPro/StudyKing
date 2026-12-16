@@ -79,4 +79,33 @@ void main() {
       expect(AgentTool.intArg({'days': ''}, 'days'), isNull);
     });
   });
+
+  group('AgentTool.boundedIntArg', () {
+    int bounded(Map<String, dynamic> args) => AgentTool.boundedIntArg(
+          args,
+          'limit',
+          fallback: 10,
+          min: 1,
+          max: 50,
+        );
+
+    test('clamps negative and zero values to min without throwing', () {
+      expect(bounded({'limit': -5}), equals(1));
+      expect(bounded({'limit': 0}), equals(1));
+    });
+
+    test('clamps oversized values to max', () {
+      expect(bounded({'limit': 1000000}), equals(50));
+    });
+
+    test('returns fallback when absent or unparseable', () {
+      expect(bounded({}), equals(10));
+      expect(bounded({'limit': 'not-a-number'}), equals(10));
+    });
+
+    test('passes in-range values through unchanged', () {
+      expect(bounded({'limit': 25}), equals(25));
+      expect(bounded({'limit': '7'}), equals(7));
+    });
+  });
 }

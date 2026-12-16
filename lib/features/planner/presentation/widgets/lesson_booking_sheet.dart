@@ -43,7 +43,10 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   // Mutable: availability defaults (new bookings) and the time picker
   // both update it after initState, so it cannot be `late final`.
   late TimeOfDay _selectedTime;
-  late final DateTime _selectedDate;
+  // Not final: the date picker callback reassigns it after initState
+  // (like _selectedTime above), and a second assignment to a
+  // `late final` field throws LateInitializationError.
+  late DateTime _selectedDate;
   int _durationMinutes = 30;
   bool _isScheduling = false;
   bool _hasConflict = false;

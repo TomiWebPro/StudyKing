@@ -24,6 +24,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
@@ -89,9 +90,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   void initState() {
     super.initState();
     _load();
-    _searchController.addListener(() {
-      setState(() {});
-    });
   }
 
   @override
@@ -102,6 +100,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _error = null;
@@ -113,6 +112,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       await _questionRepo.init();
 
       final sourceResult = await _sourceRepo.get(widget.sourceId);
+      if (sourceResult.isFailure) {
+        _logger.w('Failed to load source ${widget.sourceId}: ${sourceResult.error}');
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _error = _SourceLoadError.somethingWentWrong;
+          });
+        }
+        return;
+      }
       final source = sourceResult.data;
       if (source == null) {
         if (mounted) {
@@ -133,12 +142,32 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       List<Topic> topics = [];
       if (source.subjectId.isNotEmpty) {
         final topicsResult = await _topicRepo.getBySubject(source.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w('Failed to load topics for source ${source.id}: ${topicsResult.error}');
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _error = _SourceLoadError.somethingWentWrong;
+            });
+          }
+          return;
+        }
         topics = topicsResult.data ?? [];
       }
 
       List<Question> questions = [];
       if (source.generatedQuestionIds.isNotEmpty) {
         final allQuestionsResult = await _questionRepo.getAll();
+        if (allQuestionsResult.isFailure) {
+          _logger.w('Failed to load questions for source ${source.id}: ${allQuestionsResult.error}');
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _error = _SourceLoadError.somethingWentWrong;
+            });
+          }
+          return;
+        }
         final allQuestions = allQuestionsResult.data ?? [];
         questions = allQuestions.where((q) => source.generatedQuestionIds.contains(q.id)).toList();
       }
@@ -263,6 +292,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   }
 
   Future<void> _reprocess() async {
+    if (_isReprocessing) return;
     final l10n = AppLocalizations.of(context)!;
     final source = _source;
     if (source == null) return;
@@ -299,7 +329,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         ),
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted || _isReprocessing) return;
     _keepOldQuestions = keepOld;
 
     setState(() {
@@ -325,14 +355,25 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         classificationModelId: classificationModelId,
         summarizationModelId: summarizationModelId,
         generationModelId: generationModelId,
-        generateQuestions: source.generatedQuestionIds.isNotEmpty,
+        // Always regenerate questions on reprocess: a source whose
+        // question stage failed (empty bank) must be able to retry it,
+        // and an existing bank is regenerated too (keep-old only controls
+        // whether the old IDs are deleted via oldQuestionIds above).
+        generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
         oldQuestionIds: oldIds,
       );
 
-      if (result.isSuccess && mounted) {
+      if (!mounted) return;
+      if (result.isSuccess) {
+        await _load();
+      } else {
+        _logger.w('Reprocess failed for ${source.id}: ${result.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
         await _load();
       }
     } catch (e) {
@@ -366,7 +407,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
 
   Future<void> _classifyNow() async {
     final source = _source;
-    if (source == null || _topics.isEmpty) return;
+    if (source == null || _topics.isEmpty || _isReprocessing) return;
 
     final pipeline = ref.read(contentPipelineProvider);
     final topicTitles = _topics.map((t) => t.title).toList();
@@ -384,7 +425,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     setState(() => _isReprocessing = true);
 
     try {
-      await pipeline.reprocessSource(
+      final result = await pipeline.reprocessSource(
         source,
         classificationModelId: classificationModelId,
         summarizationModelId: summarizationModelId,
@@ -395,9 +436,22 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
       );
+      if (!mounted) return;
+      if (result.isFailure) {
+        _logger.w('Classify now failed for ${source.id}: ${result.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        return;
+      }
       await _load();
     } catch (e) {
-      _logger.w('Reprocess failed', e);
+      _logger.w('Classify now failed', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isReprocessing = false);
     }
@@ -423,6 +477,46 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       return l10n.sourcePage(end);
     }
     return null;
+  }
+
+  /// Renders [text] with every case-insensitive occurrence of the
+  /// (already normalized) [normalizedQuery] highlighted.
+  Widget _buildHighlightedText(
+    BuildContext context,
+    String text,
+    String normalizedQuery,
+  ) {
+    const baseStyle = TextStyle(fontFamily: 'monospace', fontSize: 13);
+    if (normalizedQuery.isEmpty) return Text(text, style: baseStyle);
+    final theme = Theme.of(context);
+    final highlightStyle = baseStyle.copyWith(
+      backgroundColor: theme.colorScheme.primaryContainer,
+      color: theme.colorScheme.onPrimaryContainer,
+      fontWeight: FontWeight.bold,
+    );
+    final lower = text.toLowerCase();
+    final spans = <InlineSpan>[];
+    var start = 0;
+    while (start < text.length) {
+      final index = lower.indexOf(normalizedQuery, start);
+      if (index == -1) {
+        spans.add(TextSpan(text: text.substring(start), style: baseStyle));
+        break;
+      }
+      if (index > start) {
+        spans.add(
+          TextSpan(text: text.substring(start, index), style: baseStyle),
+        );
+      }
+      final end = index + normalizedQuery.length > text.length
+          ? text.length
+          : index + normalizedQuery.length;
+      spans.add(
+        TextSpan(text: text.substring(index, end), style: highlightStyle),
+      );
+      start = end;
+    }
+    return RichText(text: TextSpan(style: baseStyle, children: spans));
   }
 
   /// Renders the figures (charts, diagrams, images) discovered during
@@ -473,6 +567,19 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final status = source.statusEnum;
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
     final chunks = SourceChunk.parse(source.chunks);
+    final searchQuery = _searchController.text.normalized;
+    final isSearching = searchQuery.isNotEmpty;
+    final filteredChunks = isSearching
+        ? chunks
+            .where(
+              (chunk) =>
+                  chunk.text.normalized.contains(searchQuery) ||
+                  (chunk.heading ?? '').normalized.contains(searchQuery),
+            )
+            .toList()
+        : chunks;
+    final extractedTextHasMatch =
+        source.extractedText.normalized.contains(searchQuery);
 
     return Scaffold(
       appBar: AppBar(
@@ -482,9 +589,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: l10n.reprocess,
-              onPressed: _reprocess,
+              onPressed: _isReprocessing ? null : _reprocess,
             ),
           PopupMenuButton<String>(
+            enabled: !_isReprocessing,
             onSelected: (value) {
               switch (value) {
                 case 'reprocess':
@@ -573,7 +681,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             ),
                             icon: const Icon(Icons.refresh, size: 18),
                             label: Text(l10n.retry),
-                            onPressed: _reprocess,
+                            onPressed: _isReprocessing ? null : _reprocess,
                           ),
                         ),
                       ],
@@ -599,7 +707,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                           ),
                         if (topic == null && _topics.isNotEmpty)
                           TextButton(
-                            onPressed: _classifyNow,
+                            onPressed: _isReprocessing ? null : _classifyNow,
                             child: Text(l10n.classifyNow),
                           ),
                       ],
@@ -687,6 +795,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                       children: [
                         TextField(
                           controller: _searchController,
+                          onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             hintText: l10n.searchInText,
                             prefixIcon: const Icon(Icons.search, size: 20),
@@ -703,12 +812,23 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             child: SingleChildScrollView(
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
-                              child: source.extractedText.isNotEmpty
-                                  ? Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13))
-                                  : Text(
+                              child: source.extractedText.isEmpty
+                                  ? Text(
                                       l10n.noExtractedText,
                                       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                                    ),
+                                    )
+                                  : isSearching && !extractedTextHasMatch
+                                      ? Text(
+                                          l10n.noSearchMatches,
+                                          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                                        )
+                                      : isSearching
+                                          ? _buildHighlightedText(
+                                              context,
+                                              source.extractedText,
+                                              searchQuery,
+                                            )
+                                          : Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
                             ),
                           ),
                         ),
@@ -721,7 +841,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 _buildFiguresSection(source, l10n),
 
                 const SizedBox(height: 16),
-                _SectionHeader(title: l10n.sourceContentCount(chunks.length)),
+                _SectionHeader(title: l10n.sourceContentCount(filteredChunks.length)),
                 if (chunks.isEmpty)
                   Card(
                     child: Padding(
@@ -732,8 +852,18 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                       ),
                     ),
                   )
+                else if (filteredChunks.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        l10n.noSearchMatches,
+                        style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                  )
                 else
-                  ...chunks.asMap().entries.map((entry) {
+                  ...filteredChunks.asMap().entries.map((entry) {
                     final chunk = entry.value;
                     final pageLabel = _formatPageLabel(context, chunk);
                     final hasHeading = chunk.heading != null && chunk.heading!.isNotEmpty;
@@ -850,7 +980,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
-                    onPressed: _reprocess,
+                    onPressed: _isReprocessing ? null : _reprocess,
                     icon: const Icon(Icons.refresh),
                     label: Text(l10n.reprocess),
                   ),
@@ -859,7 +989,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: () => _confirmDelete(),
+                    onPressed: _isReprocessing ? null : () => _confirmDelete(),
                     icon: Icon(Icons.delete, color: theme.colorScheme.error),
                     label: Text(l10n.delete),
                     style: OutlinedButton.styleFrom(side: BorderSide(color: theme.colorScheme.error)),
@@ -874,24 +1004,37 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
 
   void _showTopicPicker() {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(l10n.selectTopic, style: Theme.of(ctx).textTheme.titleMedium),
-          ),
-          ..._topics.map((t) => ListTile(
-                title: Text(t.title),
-                trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _updateTopic(t.id);
-                },
-              )),
-        ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(l10n.selectTopic, style: Theme.of(ctx).textTheme.titleMedium),
+            ),
+            Flexible(
+              child: ListView(
+                children: [
+                  ..._topics.map((t) => ListTile(
+                        title: Text(t.title),
+                        trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _updateTopic(t.id);
+                        },
+                      )),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -915,6 +1058,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   }
 
   Future<void> _confirmDelete() async {
+    if (_isReprocessing) return;
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -931,11 +1075,26 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted || _isReprocessing) return;
 
     final source = _source;
     if (source == null) return;
+    // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
+    // singleton) so it cannot re-save this source by id after the delete
+    // and resurrect the deleted record.
+    try {
+      ref.read(contentPipelineProvider).cancel();
+    } catch (e) {
+      _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
+    }
     final result = await _sourceRepo.delete(widget.sourceId);
+    if (result.isFailure && mounted) {
+      _logger.w('Failed to delete source ${widget.sourceId}: ${result.error}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     if (result.isSuccess && mounted) {
       final messenger = ScaffoldMessenger.of(context);
       messenger.showSnackBar(

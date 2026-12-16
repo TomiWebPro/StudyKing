@@ -71,7 +71,13 @@ class SearchSourcesTool extends AgentTool {
     }
 
     final subjectId = (args['subjectId'] as String?)?.trim() ?? '';
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
 
     final studentId = _studentIdService.getStudentId().data ?? '';
     if (studentId.isEmpty) {
