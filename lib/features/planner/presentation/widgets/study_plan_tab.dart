@@ -123,6 +123,25 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         final topicsResult = await topicRepo.getBySubject(
           entry.selectedSubjectId!,
         );
+        if (topicsResult.isFailure) {
+          // A failed read is not an empty subject: never tell the student to
+          // create topics that may already exist (#2130).
+          _logger.w(
+            'Failed to load topics for ${entry.selectedSubjectId}',
+            topicsResult.error,
+          );
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10nGen.failedToLoadTopics),
+              action: SnackBarAction(
+                label: l10nGen.retry,
+                onPressed: () => _generatePlan(),
+              ),
+            ),
+          );
+          return;
+        }
         final topics = topicsResult.data ?? [];
         if (topics.isEmpty) {
           final subjectName =
@@ -209,6 +228,25 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     final topicRepo = ref.read(topicRepositoryProvider);
     await topicRepo.init();
     final topicsResult = await topicRepo.getBySubject(selectedSubject.id);
+    if (topicsResult.isFailure) {
+      // A failed read is not an empty subject: never offer "Add Topic" for a
+      // subject whose topics merely could not be read (#2130).
+      _logger.w(
+        'Failed to load topics for ${selectedSubject.id}',
+        topicsResult.error,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10nGen.failedToLoadTopics),
+          action: SnackBarAction(
+            label: l10nGen.retry,
+            onPressed: () => _generatePlan(),
+          ),
+        ),
+      );
+      return;
+    }
     final hasTopics = (topicsResult.data ?? []).isNotEmpty;
     if (!hasTopics) {
       if (!mounted) return;

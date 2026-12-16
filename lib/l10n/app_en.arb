@@ -4931,6 +4931,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nothing to redistribute",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Study pace",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Study pace adjusted successfully",
@@ -5280,6 +5284,10 @@
   "failedToLoadSubjects": "Failed to load subjects",
   "@failedToLoadSubjects": {
     "description": "Error message when subjects fail to load"
+  },
+  "failedToLoadTopics": "Failed to load topics",
+  "@failedToLoadTopics": {
+    "description": "Error message when a subject's topics cannot be read"
   },
   "insufficientAttemptsForWeakAreas": "Need at least {minAttempts} attempted questions for {subjectName} to identify weak areas",
   "@insufficientAttemptsForWeakAreas": {

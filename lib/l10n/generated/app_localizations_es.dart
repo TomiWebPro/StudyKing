@@ -3797,6 +3797,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Error al redistribuir el trabajo pendiente';
 
   @override
+  String get nothingToRedistribute => 'Nada que redistribuir';
+
+  @override
   String get studyPace => 'Ritmo de estudio';
 
   @override
@@ -4048,6 +4051,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get failedToLoadSubjects => 'Error al cargar las materias';
+
+  @override
+  String get failedToLoadTopics => 'Error al cargar los temas';
 
   @override
   String insufficientAttemptsForWeakAreas(String subjectName, int minAttempts) {
