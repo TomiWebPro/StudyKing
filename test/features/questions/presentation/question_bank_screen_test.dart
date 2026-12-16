@@ -1930,6 +1930,38 @@ void main() {
       expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
     });
 
+    testWidgets('comma-joined multi-choice key preloads every option (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'multi-key-q',
+          text: 'Pick the primes',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha', 'Beta', 'Gamma', 'Delta'],
+          // One stored key holding the whole selection (the grading format):
+          // the dialog must preload both options, not wipe them.
+          markscheme: Markscheme(correctAnswer: 'Beta,Delta'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the primes'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [false, true, false, true]);
+    });
+
     testWidgets('removing an option shifts multi-choice correct set (#1003)',
         (tester) async {
       final stored = [multiChoiceQuestion()];

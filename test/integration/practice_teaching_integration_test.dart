@@ -132,9 +132,20 @@ void main() {
         createdAt: now.subtract(const Duration(days: 30)),
         updatedAt: now.subtract(const Duration(days: 30)),
       );
+      final q4 = Question(
+        id: 'q4',
+        text: 'What is 3+3?',
+        type: QuestionType.typedAnswer,
+        subjectId: subjectId,
+        topicId: 'arithmetic',
+        markscheme: Markscheme(correctAnswer: '6', explanation: '3+3=6'),
+        createdAt: now.subtract(const Duration(days: 30)),
+        updatedAt: now.subtract(const Duration(days: 30)),
+      );
       questionRepo.addQuestion(q1);
       questionRepo.addQuestion(q2);
       questionRepo.addQuestion(q3);
+      questionRepo.addQuestion(q4);
 
       // Set up incorrect attempts (mistakes) — never answered correctly
       final attemptRepo = _FakeAttemptRepo();
@@ -157,7 +168,9 @@ void main() {
         userAnswer: '10',
       ));
 
-      // q3 has a correct answer followed by incorrect — should NOT appear
+      // q3 is correct then wrong: the newer mistake is unresolved (#1888:
+      // only a correct attempt NEWER than the newest incorrect clears it),
+      // so q3 stays pending.
       attemptRepo.addAttempt(StudentAttempt(
         id: 'a3_correct',
         studentId: studentId,
@@ -175,6 +188,26 @@ void main() {
         isCorrect: false,
         timestamp: now.subtract(const Duration(days: 1)),
         userAnswer: '2',
+      ));
+      // q4 is wrong then correct: the correct attempt is newer than the
+      // mistake, so it is cleared and must NOT appear.
+      attemptRepo.addAttempt(StudentAttempt(
+        id: 'a4_wrong',
+        studentId: studentId,
+        questionId: 'q4',
+        subjectId: subjectId,
+        isCorrect: false,
+        timestamp: now.subtract(const Duration(days: 2)),
+        userAnswer: '5',
+      ));
+      attemptRepo.addAttempt(StudentAttempt(
+        id: 'a4_correct',
+        studentId: studentId,
+        questionId: 'q4',
+        subjectId: subjectId,
+        isCorrect: true,
+        timestamp: now.subtract(const Duration(hours: 1)),
+        userAnswer: '6',
       ));
 
       // Wire through the container using the real provider
@@ -194,14 +227,16 @@ void main() {
         subjectId: subjectId,
       );
 
-      // q1 and q2 should be pending mistakes (last attempt incorrect,
-      // no prior correct attempt). q3 should NOT be pending (had correct).
-      expect(pendingMistakes.data!.length, 2);
+      // q1 and q2 are pending (last attempt incorrect, no correct since).
+      // q3 is pending (wrong after correct, #1888). q4 is cleared (correct
+      // after wrong).
+      expect(pendingMistakes.data!.length, 3);
       final mistakeQuestionIds =
           pendingMistakes.data!.map((m) => m.question.id).toSet();
       expect(mistakeQuestionIds, contains('q1'));
       expect(mistakeQuestionIds, contains('q2'));
-      expect(mistakeQuestionIds, isNot(contains('q3')));
+      expect(mistakeQuestionIds, contains('q3'));
+      expect(mistakeQuestionIds, isNot(contains('q4')));
 
       // Verify mistake details
       for (final mistake in pendingMistakes.data!) {
@@ -211,9 +246,9 @@ void main() {
 
       // Extract re-teach questions
       final redoQuestions = mistakeService.extractRedoQuestions(pendingMistakes.data!);
-      expect(redoQuestions.length, 2);
+      expect(redoQuestions.length, 3);
       expect(redoQuestions.map((q) => q.id).toSet(),
-          equals({'q1', 'q2'}));
+          equals({'q1', 'q2', 'q3'}));
 
       container.dispose();
     });

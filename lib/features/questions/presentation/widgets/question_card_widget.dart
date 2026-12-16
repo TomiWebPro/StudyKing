@@ -12,7 +12,7 @@ import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../core/providers/service_providers.dart' show visionInterpretationServiceProvider;
 import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/multi_answer_key.dart';
 import 'single_answer_widget.dart';
 import 'canvas_drawing_widget.dart';
 import 'graph_drawing_widget.dart';
@@ -60,15 +60,17 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     _localAnswer = widget.currentAnswer;
     _textController = TextEditingController(text: widget.currentAnswer ?? '');
     _essayController = TextEditingController(text: widget.currentAnswer ?? '');
-    if (widget.question.type == QuestionType.multiChoice &&
-        widget.currentAnswer != null &&
-        widget.currentAnswer!.isNotEmpty) {
-      _multiSelected
-        ..clear()
-        // Canonical separator is ','; '||' restores answers persisted
-        // by older versions that joined multi-select answers with it.
-        ..addAll(widget.currentAnswer!.split(RegExp(r'\|\||,')).map((e) => e.trim()).where((e) => e.isNotEmpty));
+    if (widget.question.type == QuestionType.multiChoice) {
+      _restoreMultiSelection(widget.currentAnswer);
     }
+  }
+
+  /// Restores [_multiSelected] from a stored multi-answer key, binding each
+  /// label to the exact current option text through the shared encoding.
+  void _restoreMultiSelection(String? answer) {
+    _multiSelected
+      ..clear()
+      ..addAll(resolveMultiAnswerSelection(answer, widget.question.options));
   }
 
   @override
@@ -79,12 +81,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
       _textController.text = widget.currentAnswer ?? '';
       _essayController.text = widget.currentAnswer ?? '';
       if (widget.question.type == QuestionType.multiChoice) {
-        _multiSelected
-          ..clear()
-          ..addAll((widget.currentAnswer ?? '')
-              .split(RegExp(r'\|\||,'))
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty));
+        _restoreMultiSelection(widget.currentAnswer);
       }
     }
   }
@@ -285,9 +282,8 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                         } else {
                           _multiSelected.remove(option);
                         }
-                        // Canonical grading separator (see
-                        // AnswerValidationService.validateMCQAnswer).
-                        _localAnswer = _multiSelected.join(',');
+                        _localAnswer =
+                            serializeMultiAnswerKey(_multiSelected);
                       });
                       widget.onAnswerChanged?.call(_localAnswer);
                     },
@@ -484,17 +480,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     final correct = _getCorrectAnswer();
     if (correct == null || _localAnswer == null) return false;
     if (widget.question.type == QuestionType.multiChoice) {
-      final selected = _localAnswer!
-          .split(RegExp(r'\|\||,'))
-          .map((e) => e.normalized)
-          .where((e) => e.isNotEmpty)
-          .toSet();
-      final expected = correct
-          .split(RegExp(r'\|\||,'))
-          .map((e) => e.normalized)
-          .where((e) => e.isNotEmpty)
-          .toSet();
-      return selected.length == expected.length && selected.containsAll(expected);
+      return multiAnswerKeysEqual(_localAnswer, correct);
     }
     return AnswerComparator.areEquivalent(_localAnswer!, correct);
   }

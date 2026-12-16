@@ -8,6 +8,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/multi_answer_key.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import '../data/models/question_model.dart';
 
@@ -489,19 +490,10 @@ class QuestionAnswerValidator {
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
         );
       case QuestionType.multiChoice:
-        // Canonical separator is ',' (the markscheme/grading format and
-        // what both multi-choice widgets now emit). '||' is accepted for
-        // answers persisted by older widget versions that joined with it.
-        List<String> parseChoices(String raw) => raw
-            .split(RegExp(r'\|\||,'))
-            .map((a) => a.normalized)
-            .where((a) => a.isNotEmpty)
-            .toList();
-        final userAnswers = parseChoices(userAnswer);
-        final correctAnswers = parseChoices(markscheme.correctAnswer);
-        final isAllCorrect = userAnswers.isNotEmpty &&
-            userAnswers.every((a) => correctAnswers.contains(a)) &&
-            correctAnswers.every((a) => userAnswers.contains(a));
+        // One canonical key encoding for generation, grading and widgets;
+        // it accepts both ',' and the legacy '||' separator.
+        final isAllCorrect = multiAnswerKeySet(userAnswer).isNotEmpty &&
+            multiAnswerKeysEqual(userAnswer, markscheme.correctAnswer);
         return ValidationResult(
           isCorrect: isAllCorrect,
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.someAnswersIncorrect(''),
