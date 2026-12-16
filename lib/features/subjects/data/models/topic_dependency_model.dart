@@ -134,6 +134,7 @@ class TopicDependency extends HiveObject {
     double? masteryThreshold,
     bool? isRequired,
     String? parentTopicId,
+    bool clearParentTopicId = false,
     int? sortOrder,
   }) {
     return TopicDependency(
@@ -146,7 +147,8 @@ class TopicDependency extends HiveObject {
       estimatedMinutes: estimatedMinutes ?? this.estimatedMinutes,
       masteryThreshold: masteryThreshold ?? this.masteryThreshold,
       isRequired: isRequired ?? this.isRequired,
-      parentTopicId: parentTopicId ?? this.parentTopicId,
+      parentTopicId:
+          clearParentTopicId ? null : parentTopicId ?? this.parentTopicId,
       sortOrder: sortOrder ?? this.sortOrder,
     );
   }
