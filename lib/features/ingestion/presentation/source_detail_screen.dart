@@ -494,27 +494,32 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       color: theme.colorScheme.onPrimaryContainer,
       fontWeight: FontWeight.bold,
     );
-    final lower = text.toLowerCase();
+    // Search the original text (not a lowercased copy): lowercasing can
+    // expand some code points (e.g. 'İ' -> 'i\u0307'), which would make
+    // indices into the lowercased string invalid for [text] and could throw
+    // a RangeError. Match offsets from a case-insensitive regex over [text]
+    // are indices into [text] by definition.
     final spans = <InlineSpan>[];
     var start = 0;
-    while (start < text.length) {
-      final index = lower.indexOf(normalizedQuery, start);
-      if (index == -1) {
-        spans.add(TextSpan(text: text.substring(start), style: baseStyle));
-        break;
-      }
-      if (index > start) {
+    for (final match in RegExp(
+      RegExp.escape(normalizedQuery),
+      caseSensitive: false,
+    ).allMatches(text)) {
+      if (match.start > start) {
         spans.add(
-          TextSpan(text: text.substring(start, index), style: baseStyle),
+          TextSpan(text: text.substring(start, match.start), style: baseStyle),
         );
       }
-      final end = index + normalizedQuery.length > text.length
-          ? text.length
-          : index + normalizedQuery.length;
       spans.add(
-        TextSpan(text: text.substring(index, end), style: highlightStyle),
+        TextSpan(
+          text: text.substring(match.start, match.end),
+          style: highlightStyle,
+        ),
       );
-      start = end;
+      start = match.end;
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start), style: baseStyle));
     }
     return RichText(text: TextSpan(style: baseStyle, children: spans));
   }

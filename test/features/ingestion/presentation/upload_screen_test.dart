@@ -401,6 +401,18 @@ class _DelayedBulkService extends BulkIngestionService {
   }
 }
 
+/// Service fake exposing a fixed job list (e.g. a cancelled job restored
+/// from persistence) without running any pipeline work.
+class _FixedJobsBulkService extends BulkIngestionService {
+  _FixedJobsBulkService(this._fixedJobs)
+      : super(pipeline: _FakeContentPipeline(), idleExecutor: _SyncIdleExecutor());
+
+  final List<BulkIngestionJob> _fixedJobs;
+
+  @override
+  List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
+}
+
 /// A [FilePickerPlatform] fake that returns a configurable number of files.
 class _FakeMultiFilePicker extends FilePickerPlatform {
   final int fileCount;
@@ -1571,6 +1583,34 @@ void main() {
 
         expect(find.text('Background Queue'), findsOneWidget);
         expect(find.text('provider-job.pdf'), findsOneWidget);
+      });
+
+      testWidgets('cancelled job renders cancel icon, not pending (#2812)',
+          (tester) async {
+        final cancelledJob = BulkIngestionJob(
+          id: 'job-cancelled',
+          fileName: 'cancelled.pdf',
+          title: 'Cancelled',
+          filePath: '/test/cancelled.pdf',
+          sourceType: SourceType.pdf,
+          studentId: 'test-student',
+          classificationModelId: 'test-model',
+          summarizationModelId: 'test-model',
+          generationModelId: 'test-model',
+        )..status = BulkJobStatus.cancelled;
+        final bulkService = _FixedJobsBulkService([cancelledJob]);
+
+        await tester.pumpWidget(
+            _buildWidgetWithBulkService(bulkService: bulkService));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Background Queue'), findsOneWidget);
+        expect(find.text('cancelled.pdf'), findsOneWidget);
+        expect(find.byIcon(Icons.cancel), findsOneWidget);
+        expect(find.byIcon(Icons.schedule), findsNothing);
+        expect(find.text('Cancel'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.byIcon(Icons.close), findsNothing);
       });
     });
   });

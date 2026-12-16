@@ -1252,6 +1252,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final isFailed = job.isFailed;
     final isRunning = job.isRunning;
     final isPending = job.isPending;
+    final isCancelled = job.isCancelled;
     final theme = Theme.of(context);
     final errorForeground = theme.colorScheme.onErrorContainer;
 
@@ -1265,6 +1266,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           .colorScheme
           .primaryContainer
           .withValues(alpha: 0.3);
+    } else if (isCancelled) {
+      bgColor = Theme.of(context).colorScheme.surfaceContainerHighest;
     } else if (isPending) {
       bgColor = Theme.of(context).colorScheme.surfaceContainerHighest;
     }
@@ -1276,6 +1279,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       statusIcon = Icons.error;
     } else if (isRunning) {
       statusIcon = Icons.sync;
+    } else if (isCancelled) {
+      statusIcon = Icons.cancel;
     } else {
       statusIcon = Icons.schedule;
     }
@@ -1296,7 +1301,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 size: 20,
                 color: isFailed
                     ? errorForeground
-                    : theme.colorScheme.primary,
+                    : isCancelled
+                        ? theme.colorScheme.onSurfaceVariant
+                        : theme.colorScheme.primary,
               ),
               const SizedBox(width: 8),
               Expanded(
