@@ -554,6 +554,46 @@ void main() {
           expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
         }
       });
+
+      test('attempt rows neutralize formula prefixes in question and subject IDs',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockAttemptRepo.attempts = [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'student1',
+            questionId: '=HYPERLINK("http://evil","x")',
+            subjectId: '+cmd|\'/C calc\'!A0',
+            timestamp: DateTime(2026, 1, 1),
+          ),
+          StudentAttempt(
+            id: 'a2',
+            studentId: 'student1',
+            questionId: '@evil',
+            subjectId: '-minus',
+            timestamp: DateTime(2026, 1, 2),
+          ),
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final attemptsHeader = lines.indexWhere(
+            (l) => l == 'Question ID,Subject ID,Correct,Time (s),Timestamp');
+        expect(attemptsHeader, isNot(-1));
+        final first = parseCsvRow(lines[attemptsHeader + 1]);
+        expect(first[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(first[1], "'+cmd|'/C calc'!A0");
+        final second = parseCsvRow(lines[attemptsHeader + 2]);
+        expect(second[0], "'@evil");
+        expect(second[1], "'-minus");
+        for (final c in [...first.sublist(0, 2), ...second.sublist(0, 2)]) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
+      });
     });
 
     group('exportComprehensivePDF', () {
