@@ -20,6 +20,12 @@ import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/utils/clock.dart';
+
+/// Injectable clock for practice timing (question start / timeSpentMs),
+/// so widget tests can advance time deterministically instead of relying
+/// on wall-clock `DateTime.now()`.
+final practiceClockProvider = Provider<Clock>((ref) => SystemClock());
 
 final attemptRepositoryProvider = Provider<AttemptRepository>((ref) {
   return AttemptRepository();
@@ -89,7 +95,6 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     masteryGraphService: ref.watch(masteryGraphServiceProvider),
     srEngine: ref.watch(spacedRepetitionEngineProvider),
     attemptRepo: ref.watch(attemptRepositoryProvider),
-    questionMasteryRepo: ref.watch(questionMasteryStateRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
   );

@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
 
@@ -252,6 +253,42 @@ class QuestionVariantService {
       return null;
     }
 
+    // Choice variants are unanswerable when no option matches the
+    // (untrusted, LLM-supplied) correctAnswer. Require exactly one
+    // normalized match per correct answer and remap to the canonical
+    // option text, so a case/whitespace-different answer still persists
+    // (pointing at the real option) while a paraphrase that matches no
+    // option is skipped. Multi-choice answers may carry several choices
+    // separated by ',' (the grading format) or '||' (the practice-card
+    // format); each piece must match exactly one option.
+    var effectiveCorrectAnswer = correctAnswer;
+    if (_requiresOptions(source.type)) {
+      final pieces = source.type == QuestionType.multiChoice
+          ? correctAnswer
+              .split(RegExp(r'\|\||,'))
+              .map((piece) => piece.trim())
+              .where((piece) => piece.isNotEmpty)
+              .toList()
+          : [correctAnswer];
+      final canonical = <String>[];
+      var matchesExactlyOneEach = pieces.isNotEmpty;
+      for (final piece in pieces) {
+        final matches =
+            options.where((option) => option.normalized == piece.normalized).toList();
+        if (matches.length != 1) {
+          matchesExactlyOneEach = false;
+          break;
+        }
+        canonical.add(matches.single);
+      }
+      if (!matchesExactlyOneEach) {
+        _logger.w(
+            'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
+        return null;
+      }
+      effectiveCorrectAnswer = canonical.join(',');
+    }
+
     final now = DateTime.now();
     final id = IdGenerator.generate('qv');
     final text = _stringField(raw, 'text', fallback: source.text);
@@ -274,7 +311,7 @@ class QuestionVariantService {
       allowedAnswerTypes: source.allowedAnswerTypes,
       markscheme: Markscheme(
         questionId: id,
-        correctAnswer: correctAnswer,
+        correctAnswer: effectiveCorrectAnswer,
         acceptableAnswers: const [],
         explanation: explanation.isNotEmpty ? explanation : null,
       ),

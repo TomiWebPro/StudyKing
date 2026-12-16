@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 class GetWeakTopicsTool extends AgentTool {
   final MasteryGraphService _masteryService;
@@ -34,10 +35,13 @@ class GetWeakTopicsTool extends AgentTool {
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     final studentId = _studentIdService.getStudentId().data ?? '';
-    final subjectId = args['subjectId'] as String?;
+    // Normalize so padded/case-variant ids (" math ", "Math") match the
+    // exact-match repository filter; empty means all subjects.
+    final normalizedSubjectId =
+        (args['subjectId']?.toString() ?? '').normalized;
     final weakResult = await _masteryService.getWeakTopics(
       studentId,
-      subjectId: subjectId != null && subjectId.isNotEmpty ? subjectId : null,
+      subjectId: normalizedSubjectId.isEmpty ? null : normalizedSubjectId,
     );
     final atRiskResult = await _masteryService.getAtRiskQuestions(studentId);
 

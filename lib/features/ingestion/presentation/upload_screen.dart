@@ -49,6 +49,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   String? _selectedSubjectId;
   List<Subject> _subjects = [];
+  bool _subjectsLoadFailed = false;
   bool _isUploading = false;
   _UploadError? _error;
   String _errorDetail = '';
@@ -66,6 +67,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   int _processingStageIndex = 0;
   int _processingTotalStages = 6;
   final Stopwatch _processingStopwatch = Stopwatch();
+  final GlobalKey _backgroundQueueKey = GlobalKey();
 
   @override
   void initState() {
@@ -102,20 +104,54 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final repo = ref.read(subjectRepositoryProvider);
       await repo.init();
       final subjectsResult = await repo.getAll();
-      if (mounted) {
+      if (!mounted) return;
+      if (subjectsResult.isFailure) {
+        // A failed read must not be rendered as an empty picker: keep the
+        // current/preselected subject untouched (it is only sanitized
+        // against a successfully loaded list) and surface an inline
+        // error with retry instead of silently saving subjectId: ''.
+        _logger.w(
+          'Failed to load subjects: ${subjectsResult.error}',
+        );
         setState(() {
-          // Reserve the empty ID for None and keep only the first of each ID.
-          final ids = {''};
-          _subjects = [
-            for (final subject in subjectsResult.data ?? <Subject>[])
-              if (ids.add(subject.id)) subject,
-          ];
-          final requested = _selectedSubjectId ?? widget.preselectedSubjectId;
-          _selectedSubjectId = ids.contains(requested) ? requested : null;
+          _subjectsLoadFailed = true;
+          _selectedSubjectId =
+              _selectedSubjectId ?? widget.preselectedSubjectId;
         });
+        return;
       }
+      setState(() {
+        _subjectsLoadFailed = false;
+        // Reserve the empty ID for None and keep only the first of each ID.
+        final ids = {''};
+        _subjects = [
+          for (final subject in subjectsResult.data ?? <Subject>[])
+            if (ids.add(subject.id)) subject,
+        ];
+        final requested = _selectedSubjectId ?? widget.preselectedSubjectId;
+        _selectedSubjectId = ids.contains(requested) ? requested : null;
+      });
     } catch (e) {
       _logger.w('Failed to load subjects: $e');
+      if (mounted) {
+        setState(() {
+          _subjectsLoadFailed = true;
+          _selectedSubjectId =
+              _selectedSubjectId ?? widget.preselectedSubjectId;
+        });
+      }
+    }
+  }
+
+  /// Maps a raw pipeline failure to its user-friendly localized message
+  /// (#944) so codes such as `DUPLICATE:<id>:<title>` never reach the UI.
+  /// Falls back to the raw message if the pipeline cannot be resolved.
+  String _friendlyUploadError(Object? error) {
+    try {
+      return _getPipeline().userFriendlyError(error ?? '');
+    } catch (e) {
+      _logger.w('Failed to map upload error to a friendly message', e);
+      return '$error';
     }
   }
 
@@ -221,6 +257,24 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// Scrolls the background-queue section into view (used by the
+  /// "View queue" snackbar action). The section is only in the tree when
+  /// the bulk service has jobs, so a missing context is logged rather
+  /// than silently ignored.
+  void _scrollToBackgroundQueue() {
+    final queueContext = _backgroundQueueKey.currentContext;
+    if (queueContext == null) {
+      _logger.w('View queue tapped but background queue section is not '
+          'visible (no jobs or not built).');
+      return;
+    }
+    Scrollable.ensureVisible(
+      queueContext,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
+  }
+
   /// Enqueues selected files into the background queue via
   /// [BulkIngestionService]. Shows a snackbar with the count and allows
   /// the student to navigate away — processing continues in the background.
@@ -314,9 +368,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         duration: Timeouts.snackbarSuccess,
         action: SnackBarAction(
           label: l10n.viewQueue,
-          onPressed: () {
-            // Scroll to the background queue section
-          },
+          onPressed: _scrollToBackgroundQueue,
         ),
         showCloseIcon: true,
       ),
@@ -365,6 +417,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final content = _useUrlInput
         ? _urlController.text.trim()
         : _contentController.text.trim();
+
+    // The title is required on every path, including bulk file upload,
+    // which returns before the legacy required-fields guard below.
+    if (title.normalized.isEmpty) {
+      setState(() => _error = _UploadError.fillRequiredFields);
+      return;
+    }
 
     // If files are selected and the background service is available, enqueue
     // them for off-period processing. Otherwise fall through to the legacy
@@ -420,7 +479,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               : SourceType.externalResource;
       final sourceType = _isSyllabus ? SourceType.syllabus : inferredType;
 
-      if (fullPipeline || _generateQuestions || _generateLessons || _generateFlashcards) {
+      // Save Only (fullPipeline: false) must never run the LLM pipeline,
+      // even when generation toggles are on (several default to on). The
+      // toggles only shape the full-pipeline path.
+      if (fullPipeline) {
         // Per-task model routing: classification, summarization and
         // generation each resolve through the model router (honoring
         // any per-task configuration) instead of always using the
@@ -536,7 +598,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = result.error ?? '';
+            _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -562,7 +624,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = result.error ?? '';
+            _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -588,13 +650,21 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       });
       if (mounted) {
         final sourceId = _lastSourceId;
+        // Capture the NavigatorState and the practice arguments now: the
+        // snackbars are owned by the root ScaffoldMessenger and can
+        // outlive this route, so their actions must not use this State's
+        // context (defunct after leaving the screen) or re-read mutable
+        // state at tap time.
+        final navigator = Navigator.of(context);
+        final selectedSubjectId = _selectedSubjectId ?? '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.contentUploadedSuccessfully),
             duration: Timeouts.snackbarSuccess,
             action: SnackBarAction(
               label: l10n.contentLibrary,
-              onPressed: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
+              onPressed: () =>
+                  navigator.pushNamed(AppRoutes.contentLibrary),
             ),
             showCloseIcon: true,
           ),
@@ -606,11 +676,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               duration: Timeouts.snackbarSuccess,
               action: SnackBarAction(
                 label: l10n.startPractice,
-                onPressed: () => Navigator.pushNamed(
-                  context,
+                onPressed: () => navigator.pushNamed(
                   AppRoutes.practiceSession,
                   arguments: PracticeSessionArgs(
-                    subjectId: _selectedSubjectId ?? '',
+                    subjectId: selectedSubjectId,
                     sourceId: sourceId,
                   ),
                 ),
@@ -627,7 +696,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
-        _errorDetail = '';
+        _errorDetail = _friendlyUploadError(e);
         _isUploading = false;
         _processingStage = null;
         _processingStageDescription = '';
@@ -763,6 +832,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   items: [
                     DropdownMenuItem(
                         value: '', child: Text(l10n.none)),
+                    // While a failed load preserves a preselection that is
+                    // not in the (not yet loaded) list, keep a placeholder
+                    // item so the dropdown value stays valid instead of
+                    // silently falling back to None.
+                    if (_selectedSubjectId != null &&
+                        _selectedSubjectId!.isNotEmpty &&
+                        !_subjects.any((s) => s.id == _selectedSubjectId))
+                      DropdownMenuItem(
+                        value: _selectedSubjectId,
+                        child: Text(_selectedSubjectId!),
+                      ),
                     ..._subjects.map((s) => DropdownMenuItem(
                           value: s.id,
                           child: Text(s.name),
@@ -775,6 +855,29 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   },
                 ),
               ),
+              if (_subjectsLoadFailed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline,
+                          color: Theme.of(context).colorScheme.error,
+                          size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.somethingWentWrong,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadSubjects,
+                        child: Text(l10n.retry),
+                      ),
+                    ],
+                  ),
+                ),
               const SizedBox(height: 16),
 
               FocusTraversalOrder(
@@ -1118,25 +1221,28 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (jobs.isEmpty) return const SizedBox.shrink();
 
     final l10n = AppLocalizations.of(context)!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          l10n.backgroundQueue,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: jobs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final job = jobs[index];
-            return _buildJobTile(job);
-          },
-        ),
-      ],
+    return Container(
+      key: _backgroundQueueKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.backgroundQueue,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: jobs.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final job = jobs[index];
+              return _buildJobTile(job);
+            },
+          ),
+        ],
+      ),
     );
   }
 

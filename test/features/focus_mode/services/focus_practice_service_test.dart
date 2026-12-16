@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -11,7 +10,6 @@ import 'package:studyking/features/focus_mode/services/focus_practice_service.da
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
 
 class _FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> _storage = {};
@@ -107,25 +105,6 @@ class _FakeAttemptRepository extends AttemptRepository {
   }
 }
 
-class _FakeSessionRepo extends SessionRepository {
-  final Map<String, Session> _storage = {};
-  bool shouldThrow = false;
-  final List<Session> savedSessions = [];
-
-  @override
-  Future<Result<void>> save(String key, Session item) async {
-    savedSessions.add(item);
-    if (shouldThrow) return Result.failure('Save error');
-    _storage[key] = item;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<Session?>> get(String id) async {
-    return Result.success(_storage[id]);
-  }
-}
-
 class _FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> _weakTopics;
 
@@ -168,17 +147,13 @@ void main() {
     late SpacedRepetitionService srService;
     late FocusPracticeService service;
 
-    late _FakeSessionRepo fakeSessionRepo;
-
     setUp(() {
       fakeQuestionRepo = _FakeQuestionRepository();
       fakeMasteryGraphService = _FakeMasteryGraphService();
       srService = _FakeSpacedRepetitionService(questionRepo: fakeQuestionRepo);
-      fakeSessionRepo = _FakeSessionRepo();
       service = FocusPracticeService(
         srService: srService,
         masteryGraphService: fakeMasteryGraphService,
-        sessionRepository: fakeSessionRepo,
         questionRepository: fakeQuestionRepo,
       );
     });
@@ -284,7 +259,6 @@ void main() {
         service = FocusPracticeService(
           srService: fakeSr,
           masteryGraphService: fakeMasteryGraphService,
-          sessionRepository: fakeSessionRepo,
           questionRepository: fakeQuestionRepo,
         );
 
@@ -303,7 +277,6 @@ void main() {
         final throwingService = FocusPracticeService(
           srService: brokenSrService,
           masteryGraphService: fakeMasteryGraphService,
-          sessionRepository: fakeSessionRepo,
           questionRepository: throwingRepo,
         );
 
@@ -312,85 +285,6 @@ void main() {
         final questions = result.data!;
 
         expect(questions, isEmpty);
-      });
-    });
-
-    group('startPracticeSession', () {
-      test('creates a focus session', () async {
-        final result = await service.startPracticeSession(
-          studentId: 'student-1',
-          durationMinutes: 25,
-        );
-
-        expect(result.isSuccess, isTrue);
-        final session = result.data!;
-        expect(session.id, isNotEmpty);
-        expect(session.studentId, 'student-1');
-        expect(session.type, SessionType.focus);
-        expect(session.plannedDurationMinutes, 25);
-      });
-
-      test('creates session with default duration when not specified', () async {
-        final result = await service.startPracticeSession(
-          studentId: 'student-1',
-        );
-
-        expect(result.isSuccess, isTrue);
-        expect(result.data!.plannedDurationMinutes, 25);
-      });
-    });
-
-    group('endPracticeSession', () {
-      test('updates session with completion status', () async {
-        final startResult = await service.startPracticeSession(
-          studentId: 'student-1',
-        );
-        final session = startResult.data!;
-
-        await service.endPracticeSession(
-          session,
-          questionsAnswered: 10,
-          correctAnswers: 7,
-        );
-
-        final savedResult = await fakeSessionRepo.get(session.id);
-        final saved = savedResult.data;
-        expect(saved, isNotNull);
-        expect(saved!.completed, isTrue);
-        expect(saved.status, SessionStatus.completed);
-        expect(saved.endTime, isNotNull);
-        expect(saved.questionsAnswered, 10);
-        expect(saved.correctAnswers, 7);
-      });
-
-      test('handles save failure gracefully', () async {
-        final startResult = await service.startPracticeSession(
-          studentId: 'student-1',
-        );
-        final session = startResult.data!;
-
-        fakeSessionRepo.shouldThrow = true;
-
-        final result = await service.endPracticeSession(
-          session,
-          questionsAnswered: 5,
-          correctAnswers: 3,
-        );
-
-        expect(result.isFailure, isTrue);
-      });
-    });
-
-    group('startPracticeSession', () {
-      test('propagates failure when save fails', () async {
-        fakeSessionRepo.shouldThrow = true;
-
-        final result = await service.startPracticeSession(
-          studentId: 'student-1',
-        );
-
-        expect(result.isFailure, isTrue);
-        expect(result.error, 'Save error');
       });
     });
 
@@ -502,33 +396,5 @@ void main() {
       });
     });
 
-    group('error-state: start/end practice session', () {
-      test('startPracticeSession propagates failure when save fails', () async {
-        fakeSessionRepo.shouldThrow = true;
-
-        final result = await service.startPracticeSession(
-          studentId: 'student-1',
-        );
-
-        expect(result.isFailure, isTrue);
-        expect(result.error, 'Save error');
-      });
-
-      test('endPracticeSession does not throw when save fails', () async {
-        final startResult = await service.startPracticeSession(
-          studentId: 'student-1',
-        );
-        final session = startResult.data!;
-
-        fakeSessionRepo.shouldThrow = true;
-
-        final result = await service.endPracticeSession(
-          session,
-          questionsAnswered: 5,
-          correctAnswers: 3,
-        );
-        expect(result.isFailure, isTrue);
-      });
-    });
   });
 }

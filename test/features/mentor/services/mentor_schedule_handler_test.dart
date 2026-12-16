@@ -51,6 +51,9 @@ class _FakePlannerService extends PlannerService {
   bool _scheduleResult = true;
   int scheduleCallCount = 0;
   String? lastScheduledTopicTitle;
+  String? lastScheduledTopicId;
+  String? lastScheduledSubjectId;
+  int? lastScheduledDurationMinutes;
 
   _FakePlannerService() : super(fixedStudentId: 'test-student');
 
@@ -83,6 +86,9 @@ class _FakePlannerService extends PlannerService {
   }) async {
     scheduleCallCount++;
     lastScheduledTopicTitle = topicTitle;
+    lastScheduledTopicId = topicId;
+    lastScheduledSubjectId = subjectId;
+    lastScheduledDurationMinutes = durationMinutes;
     return Result.success(_scheduleResult);
   }
 }
@@ -145,6 +151,24 @@ MentorScheduleHandler _createHandler({
   );
 }
 
+MentorScheduleHandler _handlerWithTopics(
+  _FakePlannerService planner,
+  List<Topic> topics,
+) {
+  final topicRepo = _FakeTopicRepo()..setTopics(topics);
+  final db = DatabaseService(
+    topicRepository: topicRepo,
+    questionRepository: QuestionRepository(),
+    attemptRepository: AttemptRepository(),
+    lessonRepository: LessonRepository(),
+    sessionRepository: _FakeSessionRepo(),
+    subjectRepository: SubjectRepository(),
+    conversationRepository: ConversationRepository(),
+    tutorSessionRepository: _FakeTutorSessionRepo(),
+  );
+  return _createHandler(database: db, plannerService: planner);
+}
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting();
@@ -190,12 +214,38 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await handler.confirmSchedule(proposal);
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('scheduled'));
         expect(planner.scheduleCallCount, equals(1));
+        expect(planner.lastScheduledTopicId, equals('topic-1'));
+        expect(planner.lastScheduledSubjectId, equals('subject-1'));
+      });
+
+      test('books exactly the confirmed proposal duration', () async {
+        // The confirmation dialog clamps out-of-range proposals onto
+        // its 5-180 slider grid before popping; whatever duration it
+        // confirms must be the duration booked here, unchanged.
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        planner.setScheduleResult(true);
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+          durationMinutes: 180,
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isSuccess, isTrue);
+        expect(planner.lastScheduledDurationMinutes, equals(180));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {
@@ -205,6 +255,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await handler.confirmSchedule(proposal);
@@ -221,6 +273,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await handler.confirmSchedule(proposal);
@@ -520,61 +574,156 @@ void main() {
     });
 
     group('confirmSchedule - topic matching', () {
-      test('looks up topicId when topicTitle is not general', () async {
-        final topicRepo = _FakeTopicRepo();
-        topicRepo.setTopics([
-          Topic(id: 'math-topic', title: 'Algebra Basics', subjectId: 'math', description: 'Basic algebra', syllabusText: 'Algebra'),
+      Topic topic(String id, String title, String subjectId) => Topic(
+            id: id,
+            title: title,
+            subjectId: subjectId,
+            description: '',
+            syllabusText: title,
+          );
+
+      _FakePlannerService readyPlanner() => _FakePlannerService()
+        ..setHasConflict(false)
+        ..setScheduleResult(true);
+
+      ScheduleProposal proposalFor(String topicTitle, {String? topicId, String? subjectId}) {
+        return ScheduleProposal(
+          topicTitle: topicTitle,
+          topicId: topicId,
+          subjectId: subjectId,
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+      }
+
+      test('exact normalized title match resolves topicId and subjectId', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('math-topic', 'Algebra Basics', 'math'),
         ]);
-        final db = DatabaseService(
-          topicRepository: topicRepo,
-          questionRepository: QuestionRepository(),
-          attemptRepository: AttemptRepository(),
-          lessonRepository: LessonRepository(),
-          sessionRepository: _FakeSessionRepo(),
-          subjectRepository: SubjectRepository(),
-          conversationRepository: ConversationRepository(),
-          tutorSessionRepository: _FakeTutorSessionRepo(),
-        );
-        final planner = _FakePlannerService();
-        planner.setHasConflict(false);
-        planner.setScheduleResult(true);
-        final handler = _createHandler(database: db, plannerService: planner);
 
-        final proposal = ScheduleProposal(
-          topicTitle: 'Algebra Basics',
-          proposedTime: DateTime.now().add(const Duration(hours: 2)),
-        );
-        await handler.confirmSchedule(proposal);
+        // Case/whitespace differences still count as the exact same title.
+        final result =
+            await handler.confirmSchedule(proposalFor('  algebra basics '));
+
+        expect(result.isSuccess, isTrue);
         expect(planner.scheduleCallCount, equals(1));
-        expect(planner.lastScheduledTopicTitle, equals('Algebra Basics'));
+        expect(planner.lastScheduledTopicId, equals('math-topic'));
+        expect(planner.lastScheduledSubjectId, equals('math'));
       });
 
-      test('does not look up topics when topic title is general', () async {
-        final planner = _FakePlannerService();
-        planner.setHasConflict(false);
-        planner.setScheduleResult(true);
-        final handler = _createHandler(plannerService: planner);
+      test('substring title never books (no fuzzy first-hit match)', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('t-basics', 'Algebra Basics', 'math'),
+          topic('t-linear', 'Linear Algebra', 'math'),
+        ]);
 
-        final proposal = ScheduleProposal(
-          topicTitle: 'general',
-          proposedTime: DateTime.now().add(const Duration(hours: 2)),
-        );
-        await handler.confirmSchedule(proposal);
-        expect(planner.scheduleCallCount, equals(1));
+        final result = await handler.confirmSchedule(proposalFor('algebra'));
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('find a topic called'));
+        expect(planner.scheduleCallCount, equals(0),
+            reason: '"algebra" must not guess Algebra Basics or Linear Algebra');
       });
 
-      test('returns fail message when exception occurs', () async {
-        final handler = _createHandler();
+      test('unmatched title never books', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('math-topic', 'Algebra Basics', 'math'),
+        ]);
 
-        // Force an exception by passing invalid data
-        final proposal = ScheduleProposal(
-          topicTitle: 'test',
-          proposedTime: DateTime.now().add(const Duration(hours: 2)),
-        );
+        final result =
+            await handler.confirmSchedule(proposalFor('Chemistry'));
 
-        // Unknown topic should not cause crash, just proceed with empty IDs
-        final result = await handler.confirmSchedule(proposal);
-        expect(result, isA<Result<String>>());
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('ambiguous exact title (duplicate topics) never books', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('t1', 'Algebra', 'math'),
+          topic('t2', 'Algebra', 'science'),
+        ]);
+
+        final result =
+            await handler.confirmSchedule(proposalFor('Algebra'));
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('general sentinel with no ids never books an orphan session', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('math-topic', 'Algebra Basics', 'math'),
+        ]);
+
+        final result =
+            await handler.confirmSchedule(proposalFor('general'));
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('explicit proposal topicId is preferred and resolves subjectId', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('math-topic', 'Algebra Basics', 'math'),
+          topic('chem-topic', 'Organic Chemistry', 'chemistry'),
+        ]);
+
+        // Title deliberately does not match the id's topic: the id wins.
+        final result = await handler.confirmSchedule(proposalFor(
+          'Organic Chemistry',
+          topicId: 'math-topic',
+        ));
+
+        expect(result.isSuccess, isTrue);
+        expect(planner.scheduleCallCount, equals(1));
+        expect(planner.lastScheduledTopicId, equals('math-topic'));
+        expect(planner.lastScheduledSubjectId, equals('math'));
+      });
+
+      test('explicit topicId + subjectId book without any topic lookup match', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, const []);
+
+        final result = await handler.confirmSchedule(proposalFor(
+          'Anything',
+          topicId: 'custom-topic',
+          subjectId: 'custom-subject',
+        ));
+
+        expect(result.isSuccess, isTrue);
+        expect(planner.lastScheduledTopicId, equals('custom-topic'));
+        expect(planner.lastScheduledSubjectId, equals('custom-subject'));
+      });
+
+      test('unknown explicit topicId without subjectId never books', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('math-topic', 'Algebra Basics', 'math'),
+        ]);
+
+        final result = await handler.confirmSchedule(proposalFor(
+          'Algebra Basics',
+          topicId: 'missing-topic',
+        ));
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('unknown topic fails gracefully instead of proceeding with empty IDs', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, const []);
+
+        final result = await handler.confirmSchedule(proposalFor('test'));
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('test'));
+        expect(planner.scheduleCallCount, equals(0));
       });
     });
 

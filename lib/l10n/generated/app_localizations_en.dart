@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3223,6 +3222,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get regeneratePlan => 'Regenerate Plan';
 
   @override
+  String get regeneratePlanConfirm =>
+      'Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.';
+
+  @override
   String get viewAllLessons => 'View All Lessons';
 
   @override
@@ -3394,7 +3397,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count topics that need improvement. Focus on strengthening these areas.',
-      one: 'You have 1 topic that needs improvement. Focus on strengthening this area.',
+      one:
+          'You have 1 topic that needs improvement. Focus on strengthening this area.',
     );
     return '$_temp0';
   }
@@ -3781,6 +3785,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get redistribute => 'Redistribute';
 
   @override
+  String get redistributeConfirm =>
+      'Redistribute your missed workload? This will change your upcoming schedule.';
+
+  @override
   String topicCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4053,7 +4061,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'I noticed you had $count late-night study sessions. Remember that rest is important for effective learning!',
-      one: 'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
+      one:
+          'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
     );
     return '$_temp0';
   }
@@ -4065,7 +4074,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count questions approaching their review date. Time for a revision session!',
-      one: 'You have 1 question approaching its review date. Time for a revision session!',
+      one:
+          'You have 1 question approaching its review date. Time for a revision session!',
     );
     return '$_temp0';
   }
@@ -4175,6 +4185,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mentorScheduleFail =>
       'I was unable to schedule the lesson. Please try again or check your planner.';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
+  }
 
   @override
   String toolScheduleLessonResult(String topicTitle) {
@@ -5444,7 +5459,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String mentorContextPlanAdherence(String percent) {
-    return 'Plan adherence: $percent%';
+    return 'Plan adherence: $percent';
   }
 
   @override
@@ -6152,6 +6167,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get saveOnly => 'Save Only';
 
   @override
+  String get saveAndAddAnother => 'Save and add another';
+
+  @override
   String get proceedAnyway => 'Proceed Anyway';
 
   @override
@@ -6744,6 +6762,15 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorUnreadableFile =>
       'Could not read this file. Make sure it\'s a valid PDF or document.';
+
+  @override
+  String get pipelineErrorDuplicate =>
+      'This content was already uploaded. It was not uploaded again.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'This content was already uploaded as "$title". It was not uploaded again.';
+  }
 
   @override
   String get pipelineStageExtracting => 'Extracting text from content...';
