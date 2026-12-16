@@ -208,10 +208,15 @@ class _FakeTopicRepo extends TopicRepository {
 }
 
 class _FakeQuestionRepo extends QuestionRepository {
-  final List<Question> _questions;
+  final Map<String, Question> _questions;
+  final Set<String> failDeleteIds = {};
   bool failOnGetAll = false;
+  bool failOnGet = false;
+  bool deleteShouldFail = false;
+  bool createShouldFail = false;
 
-  _FakeQuestionRepo([this._questions = const []]);
+  _FakeQuestionRepo([List<Question> questions = const []])
+      : _questions = {for (final q in questions) q.id: q};
 
   @override
   Future<void> init() async {}
@@ -219,11 +224,30 @@ class _FakeQuestionRepo extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getAll() async {
     if (failOnGetAll) return Result.failure('Hive read failed');
-    return Result.success(List.from(_questions));
+    return Result.success(_questions.values.toList());
   }
 
   @override
-  Future<Result<void>> delete(String key) async => Result.success(null);
+  Future<Result<Question?>> get(String key) async {
+    if (failOnGet) return Result.failure('Hive read failed');
+    return Result.success(_questions[key]);
+  }
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    if (createShouldFail) return Result.failure('Hive write failed');
+    _questions[question.id] = question;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    if (deleteShouldFail || failDeleteIds.contains(key)) {
+      return Result.failure('Hive write failed');
+    }
+    _questions.remove(key);
+    return Result.success(null);
+  }
 }
 
 Widget _buildWidget({
@@ -262,6 +286,7 @@ Widget _buildWidget({
 Future<void> _pumpDetailOverHome(
   WidgetTester tester, {
   required _FakeSourceRepo sourceRepo,
+  QuestionRepository? questionRepo,
   ContentPipeline? pipeline,
 }) async {
   await tester.pumpWidget(ProviderScope(
@@ -284,7 +309,7 @@ Future<void> _pumpDetailOverHome(
                     sourceRepo: sourceRepo,
                     subjectRepo: _FakeSubjectRepo(),
                     topicRepo: _FakeTopicRepo(),
-                    questionRepo: _FakeQuestionRepo(),
+                    questionRepo: questionRepo ?? _FakeQuestionRepo(),
                   ),
                 ),
               );
@@ -301,16 +326,25 @@ Future<void> _pumpDetailOverHome(
 }
 
 /// Runs the overflow-menu delete flow: open menu, tap Delete, confirm dialog.
+/// Optionally ticks "also delete questions" before confirming.
 /// Ends with pumpAndSettle so the popped route's exit animation completes and
 /// the delete SnackBar (re-hosted by the still-mounted root Scaffold) is
 /// on-screen and hittable.
-Future<void> _deleteSourceViaMenu(WidgetTester tester) async {
+Future<void> _deleteSourceViaMenu(
+  WidgetTester tester, {
+  bool alsoDeleteQuestions = false,
+}) async {
   await tester.tap(find.byIcon(Icons.more_vert));
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
   await tester.tap(find.text('Delete').last);
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
+  if (alsoDeleteQuestions) {
+    await tester.tap(find.widgetWithText(
+        CheckboxListTile, 'Also delete questions generated from this source'));
+    await tester.pump();
+  }
   await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
   await tester.pumpAndSettle();
 }
@@ -694,6 +728,147 @@ void main() {
       final restored = await sourceRepo.get('src1');
       expect(restored.data, isNull);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+  });
+
+  group('SourceDetailScreen - delete source with questions (#2606)', () {
+    Source sourceWithQuestions() => Source(
+          id: 'src1',
+          title: 'Physics Textbook',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          generatedQuestionIds: ['sq1', 'sq2'],
+          createdAt: DateTime(2024, 1, 15),
+        );
+
+    Question question(String id) => Question(
+          id: id,
+          text: 'Question $id',
+          type: QuestionType.typedAnswer,
+          subjectId: 'sub1',
+          topicId: '',
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+
+    testWidgets(
+        'also-delete-questions deletes them and Undo restores source and questions',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')]);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+
+      expect(find.text('Source deleted'), findsOneWidget);
+      expect((await questionRepo.getAll()).data!, isEmpty);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      // Undo restores exactly what the dialog removed: the source AND both
+      // of its questions.
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('not opting in keeps the questions in the bank',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')]);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester);
+
+      expect(find.text('Source deleted'), findsOneWidget);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('failed source delete keeps every question untouched',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      sourceRepo.setFailOnDelete(true);
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')]);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('question delete failure is surfaced and only deleted '
+        'questions are restorable', (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')])
+        ..failDeleteIds.add('sq2');
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+
+      // The failure is surfaced, not silent...
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // ...sq1 was destroyed, sq2 was not.
+      expect((await questionRepo.getAll()).data!.map((q) => q.id), ['sq2']);
+
+      // After the warning's display time, the queued source-deleted message
+      // (with its Undo action) appears.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('Undo drops unrestorable question ids from the restored source',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')])
+        ..createShouldFail = true;
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+      expect(find.text('Source deleted'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      // The questions could not be recreated, so the restored source must
+      // not keep referencing them.
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      expect(restored.data!.generatedQuestionIds, isEmpty);
+      expect((await questionRepo.getAll()).data!, isEmpty);
     });
   });
 

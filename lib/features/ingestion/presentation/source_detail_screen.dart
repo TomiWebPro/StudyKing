@@ -1098,25 +1098,45 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   Future<void> _confirmDelete() async {
     if (_isReprocessing) return;
     final l10n = AppLocalizations.of(context)!;
+    final source = _source;
+    if (source == null) return;
+    final hasQuestions = source.generatedQuestionIds.isNotEmpty;
+    var alsoDeleteQuestions = false;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.deleteSourceTitle),
-        content: Text(l10n.deleteSourceBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: AppTheme.destructiveButtonStyle(ctx),
-            child: Text(l10n.delete),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInnerState) => AlertDialog(
+          title: Text(l10n.deleteSourceTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.deleteSourceBody),
+              if (hasQuestions) ...[
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  title: Text(l10n.alsoDeleteQuestions),
+                  value: alsoDeleteQuestions,
+                  onChanged: (v) => setInnerState(() => alsoDeleteQuestions = v ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ],
+            ],
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: AppTheme.destructiveButtonStyle(ctx),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
       ),
     );
     if (confirmed != true || !mounted || _isReprocessing) return;
 
-    final source = _source;
-    if (source == null) return;
     // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
     // singleton) so it cannot re-save this source by id after the delete
     // and resurrect the deleted record.
@@ -1125,6 +1145,29 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     } catch (e) {
       _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
     }
+
+    // Snapshot the questions before deleting anything so Undo can recreate
+    // them (#2606). A failed snapshot leaves that question untouched
+    // (skipped below) rather than deleting it unrecoverably.
+    final questionsToDelete = <Question>[];
+    if (alsoDeleteQuestions) {
+      for (final qId in source.generatedQuestionIds) {
+        try {
+          final getResult = await _questionRepo.get(qId);
+          if (getResult.isFailure) {
+            _logger.w('Failed to load question $qId before delete', getResult.error);
+            continue;
+          }
+          final question = getResult.data;
+          if (question != null) questionsToDelete.add(question);
+        } catch (e) {
+          _logger.w('Failed to load question $qId before delete', e);
+        }
+      }
+    }
+
+    // Delete the source FIRST: if this fails the source stays and its
+    // questions must not already be destroyed.
     final result = await _sourceRepo.delete(widget.sourceId);
     if (result.isFailure && mounted) {
       _logger.w('Failed to delete source ${widget.sourceId}: ${result.error}');
@@ -1135,15 +1178,87 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     }
     if (result.isSuccess && mounted) {
       final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final errorColor = Theme.of(context).colorScheme.error;
+      // Delete the snapshotted questions (only those actually destroyed are
+      // restorable through Undo).
+      final deletedQuestions = <Question>[];
+      var failedQuestionDeletes = 0;
+      if (alsoDeleteQuestions) {
+        for (final question in questionsToDelete) {
+          try {
+            final deleteResult = await _questionRepo.delete(question.id);
+            if (deleteResult.isFailure) {
+              failedQuestionDeletes++;
+              _logger.w('Failed to delete question ${question.id}', deleteResult.error);
+            } else {
+              deletedQuestions.add(question);
+            }
+          } catch (e) {
+            failedQuestionDeletes++;
+            _logger.w('Failed to delete question ${question.id}', e);
+          }
+        }
+        if (failedQuestionDeletes > 0) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: errorColor,
+            ),
+          );
+        }
+      }
       messenger.showSnackBar(
         SnackBar(
           content: Text(l10n.sourceDeleted),
           action: SnackBarAction(
             label: l10n.undo,
             onPressed: () async {
-              final recreateResult = await _sourceRepo.create(source);
+              // Recreate the questions first so a restored source never
+              // references a destroyed bank. Only ids actually restored
+              // stay referenced if some recreates fail.
+              final restoredIds = <String>{};
+              var restoreFailed = false;
+              for (final question in deletedQuestions) {
+                try {
+                  final recreateQuestion = await _questionRepo.create(question);
+                  if (recreateQuestion.isFailure) {
+                    restoreFailed = true;
+                    _logger.w('Failed to restore deleted question ${question.id}',
+                        recreateQuestion.error);
+                  } else {
+                    restoredIds.add(question.id);
+                  }
+                } catch (e) {
+                  restoreFailed = true;
+                  _logger.w('Failed to restore deleted question ${question.id}', e);
+                }
+              }
+              final sourceToRestore = restoreFailed
+                  ? source.copyWith(
+                      generatedQuestionIds: source.generatedQuestionIds
+                          .where(restoredIds.contains)
+                          .toList(),
+                    )
+                  : source;
+              final recreateResult = await _sourceRepo.create(sourceToRestore);
               if (recreateResult.isFailure) {
                 _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
+                // Best effort: do not leave restored questions orphaned
+                // behind a source that could not be restored.
+                for (final question in deletedQuestions) {
+                  if (!restoredIds.contains(question.id)) continue;
+                  try {
+                    final cleanup = await _questionRepo.delete(question.id);
+                    if (cleanup.isFailure) {
+                      _logger.w('Failed to clean up question ${question.id} '
+                          'after source restore failure', cleanup.error);
+                    }
+                  } catch (e) {
+                    _logger.w('Failed to clean up question ${question.id} '
+                        'after source restore failure', e);
+                  }
+                }
                 messenger.showSnackBar(
                   SnackBar(content: Text(l10n.somethingWentWrong)),
                 );
@@ -1152,7 +1267,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           ),
         ),
       );
-      Navigator.pop(context);
+      navigator.pop();
     }
   }
 }
