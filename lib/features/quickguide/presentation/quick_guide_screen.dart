@@ -48,11 +48,26 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   ConversationMemory _getMemory() {
     if (_memory != null) return _memory!;
     final llm = _getLlmService();
+    // Resolved here (synchronously, before any await) and captured by the
+    // summarizer: the summarizer runs asynchronously inside
+    // ConversationMemory, where reading `ref` could outlive this State.
+    final modelId = _resolveModelId();
     _memory = ConversationMemory(
       sessionId: 'quickguide',
-      summarizer: (messages) => _summarizeMessages(messages, llm),
+      summarizer: (messages) =>
+          _summarizeMessages(messages, llm, modelId: modelId),
     );
     return _memory!;
+  }
+
+  /// The model every Quick Guide LLM call must use: the saved selection,
+  /// then the screen's default, then the provider default. An empty id is
+  /// rejected by [LlmService] before any provider is called (#2014).
+  String _resolveModelId() {
+    final savedModel = ref.read(selectedModelProvider);
+    if (savedModel.isNotEmpty) return savedModel;
+    if (widget.defaultModelId.isNotEmpty) return widget.defaultModelId;
+    return defaultModelForProvider(ref.read(llmProviderProvider));
   }
 
   List<ConversationMessage> _messages = [];
@@ -166,13 +181,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
 
       final effectiveSystem = widget.systemPrompt ?? '${l10n.quickGuideSystemPrompt}\n$studyVisualGuide';
-      final savedModel = ref.read(selectedModelProvider);
-      final provider = ref.read(llmProviderProvider);
-      final effectiveModelId = savedModel.isNotEmpty
-          ? savedModel
-          : (widget.defaultModelId.isNotEmpty
-              ? widget.defaultModelId
-              : defaultModelForProvider(provider));
+      final effectiveModelId = _resolveModelId();
 
       await for (final chunk in llm.chatStream(
         message: text,
@@ -240,8 +249,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   static Future<String?> _summarizeMessages(
     List<ConversationMessage> messages,
-    LlmService llmService,
-  ) async {
+    LlmService llmService, {
+    required String modelId,
+  }) async {
     final convMaps = ConversationMemory.fromConversationMessages(messages);
     if (convMaps.isEmpty) return null;
 
@@ -253,13 +263,18 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       message: 'Summarise the key points from this conversation. '
           'Be concise: list topics, questions, and decisions made.\n\n'
           '$messagesStr',
-      modelId: '',
+      modelId: modelId,
       systemPrompt: 'You compress conversation history into a short summary '
           'that preserves context for an AI tutor. Output 1-3 sentences.',
       feature: 'conversation_memory_compression',
     );
 
-    if (result.isFailure) return null;
+    if (result.isFailure) {
+      // Without this log the compression failure is invisible and the
+      // memory silently degrades to dropping the oldest messages.
+      _logger.w('Conversation summarization failed: ${result.error}');
+      return null;
+    }
     return result.data;
   }
 
@@ -384,10 +399,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (_getLlmService().config.apiKey.isEmpty)
-              _buildApiKeyBanner(l10n, theme),
-            if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
-              const ModeNavigationWidget(),
+            // Everything above the input scrolls with the message list:
+            // on short viewports (landscape phone, 2x text scale) the
+            // fixed children used to overflow the Column (#1613).
             Expanded(
               child: _messages.isEmpty
                   ? _buildEmptyState(l10n)
@@ -395,18 +409,21 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
                       messages: _messages,
                       scrollController: _scrollController,
                       reduceMotion: reduceMotion,
+                      header: _buildScrollableHeader(l10n, theme),
+                      footer: _showSuggestions && !_hasInteracted
+                          ? Padding(
+                              padding: EdgeInsets.only(
+                                bottom:
+                                    MediaQuery.paddingOf(context).bottom + 8,
+                              ),
+                              child: SuggestedPromptsWidget(
+                                prompts: _suggestedPrompts,
+                                onSelectPrompt: _selectPrompt,
+                              ),
+                            )
+                          : null,
                     ),
             ),
-            if (_showSuggestions && !_hasInteracted)
-              Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.paddingOf(context).bottom + 8,
-                ),
-                child: SuggestedPromptsWidget(
-                  prompts: _suggestedPrompts,
-                  onSelectPrompt: _selectPrompt,
-                ),
-              ),
             ConversationInput(
               controller: _textController,
               focusNode: _inputFocusNode,
@@ -424,6 +441,23 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     );
   }
 
+  /// API-key banner and mode navigation, rendered as the message list
+  /// header so they scroll (and can be scrolled past) instead of taking
+  /// fixed height from the Column.
+  Widget? _buildScrollableHeader(AppLocalizations l10n, ThemeData theme) {
+    final showBanner = _getLlmService().config.apiKey.isEmpty;
+    final showModeNav =
+        _showSuggestions && !_hasInteracted && widget.showModeNavigation;
+    if (!showBanner && !showModeNav) return null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showBanner) _buildApiKeyBanner(l10n, theme),
+        if (showModeNav) const ModeNavigationWidget(),
+      ],
+    );
+  }
+
   Widget _buildEmptyState(AppLocalizations l10n) {
     return EmptyStateWidget(
       icon: Icons.auto_awesome,
@@ -437,16 +471,19 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: theme.colorScheme.errorContainer.withValues(alpha: 0.3),
-      child: Row(
+      // Wrap, not Row: at 2x text scale the "configure" button alone is
+      // wider than a phone viewport, so it must be able to move to its
+      // own run instead of overflowing (#1613).
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
         children: [
           Icon(Icons.key, color: theme.colorScheme.error, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              l10n.apiKeyRequired,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
+          Text(
+            l10n.apiKeyRequired,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
             ),
           ),
           TextButton(

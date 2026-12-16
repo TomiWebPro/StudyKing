@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -98,6 +99,18 @@ class _AppErrorWidget extends StatelessWidget {
 
   const _AppErrorWidget({required this.details, this.onRetry});
 
+  /// Names the failure: the concrete exception in debug builds, where it
+  /// is actionable; a generic localized message in release builds, where
+  /// raw exception text could leak internals. Without localizations the
+  /// English fallback is used (#1625).
+  String _errorDescription(AppLocalizations? l10n) {
+    final exception = details.exceptionAsString();
+    if (kDebugMode && exception.isNotEmpty && l10n != null) {
+      return l10n.errorWithMessage(exception);
+    }
+    return l10n?.errorUnexpected ?? 'An unexpected error occurred.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -134,8 +147,7 @@ class _AppErrorWidget extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  l10n?.errorWithMessage('') ??
-                      'An unexpected error occurred.',
+                  _errorDescription(l10n),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
