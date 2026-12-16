@@ -480,17 +480,24 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     final correct = _getCorrectAnswer();
     if (correct == null || _localAnswer == null) return false;
     if (widget.question.type == QuestionType.multiChoice) {
-      final selected = _localAnswer!
-          .split('||')
+      // Canonical key is comma-joined in correctAnswer (#2765); the user
+      // answer is '||'-joined by the practice cards. Accept both
+      // delimiters and union legacy acceptableAnswers extras.
+      List<String> splitMulti(String value) => value
+          .split(RegExp(r'\|\||,'))
           .map((e) => e.normalized)
           .where((e) => e.isNotEmpty)
-          .toSet();
-      final expected = correct
-          .split(',')
-          .map((e) => e.normalized)
-          .where((e) => e.isNotEmpty)
-          .toSet();
-      return selected.length == expected.length && selected.containsAll(expected);
+          .toList();
+      final selected = splitMulti(_localAnswer!).toSet();
+      final expected = <String>{
+        ...splitMulti(correct),
+        for (final acceptable
+            in widget.question.markscheme?.acceptableAnswers ?? const <String>[])
+          ...splitMulti(acceptable),
+      };
+      return selected.isNotEmpty &&
+          selected.length == expected.length &&
+          selected.containsAll(expected);
     }
     return AnswerComparator.areEquivalent(_localAnswer!, correct);
   }

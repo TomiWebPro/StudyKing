@@ -188,6 +188,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       .where((s) => s.isNotEmpty)
       .toList();
 
+  /// All correct option texts of a multi-choice [markscheme] (#2765).
+  ///
+  /// Canonical keys comma-join every correct option into `correctAnswer`;
+  /// legacy keys stored the first option there and the rest in
+  /// `acceptableAnswers`. Union both (and both delimiters) so either form
+  /// preloads correctly.
+  List<String> _multiChoiceCorrectTexts(Markscheme markscheme) {
+    final texts = <String>{};
+    for (final piece in [
+      ...markscheme.correctAnswer.split(RegExp(r'\|\||,')),
+      ...markscheme.acceptableAnswers.expand(
+        (a) => a.split(RegExp(r'\|\||,')),
+      ),
+    ]) {
+      final trimmed = piece.trim();
+      if (trimmed.isNotEmpty) texts.add(trimmed);
+    }
+    return texts.toList();
+  }
+
   /// Finds [text] in [options] ignoring case/outer whitespace, so a stored
   /// markscheme answer still preloads its option after minor formatting drift.
   int _indexOfOption(List<String> options, String text) {
@@ -619,7 +639,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   Future<void> _editQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final textController = TextEditingController(text: question.text);
-    final explanationController = TextEditingController(text: question.explanation ?? '');
+    // The explanation field is the dialog's view of both
+    // question.explanation and markscheme.explanation (#2764): start from
+    // question.explanation, falling back to the markscheme's so an
+    // untouched save preserves the markscheme explanation.
+    final initialExplanationText =
+        question.explanation ?? question.markscheme?.explanation ?? '';
+    final explanationController =
+        TextEditingController(text: initialExplanationText);
     final optionControllers = question.options.map((o) => TextEditingController(text: o)).toList();
     if (optionControllers.isEmpty) {
       optionControllers.add(TextEditingController());
@@ -643,10 +670,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         selectedCorrectOption = optIdx;
       }
       if (question.type == QuestionType.multiChoice) {
-        for (final text in [
-          correct,
-          ...question.markscheme!.acceptableAnswers,
-        ]) {
+        for (final text in _multiChoiceCorrectTexts(question.markscheme!)) {
           final idx = _indexOfOption(question.options, text);
           if (idx >= 0) selectedCorrectOptions.add(idx);
         }
@@ -784,7 +808,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            if (v != null) answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -838,6 +865,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
+                                      if (selectedCorrectOptions.isNotEmpty) {
+                                        answerKeyError = false;
+                                      }
                                     });
                                   },
                                 ),
@@ -879,6 +909,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       icon: const Icon(Icons.add, size: 18),
                       label: Text(l10n.addOption),
                     ),
+                    if (answerKeyError)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          l10n.correctAnswerRequired,
+                          style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                        ),
+                      ),
                     const Divider(),
                   ],
                   if (!_isChoiceType(selectedType)) ...[
@@ -928,6 +966,28 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               FilledButton(
                 onPressed: () {
                   final isMulti = selectedType == QuestionType.multiChoice.name;
+                  // #2766: choice questions need a selected correct option
+                  // (exactly one for single, at least one for multi) before
+                  // saving, otherwise the existing key would be wiped.
+                  final choiceKeyMissing =
+                      (selectedType == QuestionType.singleChoice.name &&
+                          (selectedCorrectOption == null ||
+                              selectedCorrectOption! >=
+                                  optionControllers.length ||
+                              optionControllers[selectedCorrectOption!]
+                                  .text
+                                  .trim()
+                                  .isEmpty)) ||
+                      (isMulti &&
+                          (selectedCorrectOptions.isEmpty ||
+                              selectedCorrectOptions.every((i) =>
+                                  i < 0 ||
+                                  i >= optionControllers.length ||
+                                  optionControllers[i].text.trim().isEmpty)));
+                  if (choiceKeyMissing) {
+                    setInnerState(() => answerKeyError = true);
+                    return;
+                  }
                   if (!_isChoiceType(selectedType) &&
                       correctAnswerController.text.trim().isEmpty) {
                     setInnerState(() => answerKeyError = true);
@@ -987,48 +1047,97 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final correctOptions = (result['correctOptions'] as List<dynamic>?)?.cast<int>();
       final sourceIds = (result['sourceIds'] as List<dynamic>?)?.cast<String>() ?? selectedSourceIds.toList();
 
+      final explanationText = (result['explanation'] as String?)?.trim() ?? '';
+
+      // #2764: derive the saved markscheme from the existing one instead
+      // of rebuilding it from scratch, preserving steps, points and
+      // (unless the explanation field was emptied/changed) explanation.
+      // #2765: multi-choice keys are stored canonically comma-joined in
+      // correctAnswer, matching QuestionVariantService and the graders.
+      final existingMarkscheme = question.markscheme;
+      final String? markschemeExplanation;
+      if (existingMarkscheme == null) {
+        markschemeExplanation =
+            explanationText.isEmpty ? null : explanationText;
+      } else if (explanationText != initialExplanationText.trim()) {
+        markschemeExplanation =
+            explanationText.isEmpty ? null : explanationText;
+      } else {
+        markschemeExplanation = existingMarkscheme.explanation;
+      }
+
+      Markscheme deriveMarkscheme(
+        String correctAnswer,
+        List<String> acceptableAnswers,
+      ) =>
+          Markscheme(
+            questionId: question.id,
+            correctAnswer: correctAnswer,
+            acceptableAnswers: acceptableAnswers,
+            explanation: markschemeExplanation,
+            markschemePoints: existingMarkscheme?.markschemePoints,
+            steps: existingMarkscheme?.steps ?? const [],
+          );
+
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = Markscheme(correctAnswer: options[correctOption]);
+        markscheme = deriveMarkscheme(options[correctOption], const []);
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
-            .where((i) => i < options.length)
+            .where((i) => i >= 0 && i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(
-            correctAnswer: correctTexts.first,
-            acceptableAnswers: correctTexts.skip(1).toList(),
-          );
+          markscheme = deriveMarkscheme(correctTexts.join(','), const []);
         }
       } else {
         final correctText = (result['correctAnswerText'] as String?)?.trim() ?? '';
         if (correctText.isNotEmpty) {
-          markscheme = Markscheme(
-            correctAnswer: correctText,
-            acceptableAnswers: _parseAcceptableAnswers(
+          markscheme = deriveMarkscheme(
+            correctText,
+            _parseAcceptableAnswers(
               result['acceptableAnswersText'] as String?,
             ),
           );
         }
       }
 
-      final explanationText = (result['explanation'] as String?)?.trim() ?? '';
+      final editedType = QuestionType.values.firstWhere(
+        (t) => t.name == result['type'],
+        orElse: () => question.type,
+      );
+
+      // #2766 defensive guard: a choice question must never be saved
+      // keyless (e.g. the selected option was the one emptied) — abort
+      // the save so the existing key in the repository is not wiped.
+      if (_isChoiceType(editedType.name) && markscheme == null) {
+        _logger.w(
+          'Refusing to save choice question ${question.id} without a correct option',
+        );
+        if (mounted) {
+          await Future<void>.delayed(Duration.zero);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.correctAnswerRequired)),
+          );
+        }
+        return;
+      }
+
       final updated = question.copyWith(
         text: result['text'] as String? ?? question.text,
         subjectId: result['subjectId'] as String? ?? question.subjectId,
         topicId: result['topicId'] as String? ?? question.topicId,
-        type: QuestionType.values.firstWhere(
-          (t) => t.name == result['type'],
-          orElse: () => question.type,
-        ),
+        type: editedType,
         difficulty: difficultyValue,
         options: options,
         sourceIds: sourceIds,
         markscheme: markscheme,
-        // The dialog is the complete markscheme/explanation state: an empty
-        // explanation (or no valid correct option) must clear the stored
-        // value instead of silently resurrecting the old one (#872, #1004).
+        // An empty question explanation must clear the stored value
+        // instead of silently resurrecting the old one (#872). The
+        // markscheme itself is derived from the existing one above
+        // (#2764), so clearMarkscheme only fires for a non-choice
+        // question saved without any correct answer text.
         clearMarkscheme: markscheme == null,
         explanation: explanationText.isEmpty ? null : explanationText,
         clearExplanation: explanationText.isEmpty,
@@ -1117,18 +1226,29 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       final options = remapped.options;
 
+      final questionId = IdGenerator.generate('question');
+      final explanationText = explanationController.text.trim();
+      final markschemeExplanation =
+          explanationText.isEmpty ? null : explanationText;
+
       Markscheme? markscheme;
       if (remapped.correctOption != null && remapped.correctOption! < options.length) {
-        markscheme = Markscheme(correctAnswer: options[remapped.correctOption!]);
+        markscheme = Markscheme(
+          questionId: questionId,
+          correctAnswer: options[remapped.correctOption!],
+          explanation: markschemeExplanation,
+        );
       } else if (remapped.correctOptions.isNotEmpty) {
         final correctTexts = remapped.correctOptions
-            .where((i) => i < options.length)
+            .where((i) => i >= 0 && i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
+          // Canonical multi-choice encoding (#2765): comma-joined.
           markscheme = Markscheme(
-            correctAnswer: correctTexts.first,
-            acceptableAnswers: correctTexts.skip(1).toList(),
+            questionId: questionId,
+            correctAnswer: correctTexts.join(','),
+            explanation: markschemeExplanation,
           );
         }
       } else if (!_isChoiceType(selectedType)) {
@@ -1145,15 +1265,31 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           return;
         }
         markscheme = Markscheme(
+          questionId: questionId,
           correctAnswer: correctText,
           acceptableAnswers: _parseAcceptableAnswers(
             acceptableAnswersController.text,
           ),
+          explanation: markschemeExplanation,
         );
       }
 
+      // #2766 defensive guard: never persist a choice question with no
+      // correct option selected (markscheme would stay null).
+      if (_isChoiceType(selectedType) && markscheme == null) {
+        _logger.w(
+          'Refusing to create choice question without a correct option selected',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.correctAnswerRequired)),
+          );
+        }
+        return;
+      }
+
       final question = Question(
-        id: IdGenerator.generate('question'),
+        id: questionId,
         text: textController.text.trim(),
         subjectId: selectedSubjectId,
         topicId: TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
@@ -1326,7 +1462,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            if (v != null) answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -1380,6 +1519,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
+                                      if (selectedCorrectOptions.isNotEmpty) {
+                                        answerKeyError = false;
+                                      }
                                     });
                                   },
                                 ),
@@ -1422,6 +1564,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                         icon: const Icon(Icons.add, size: 18),
                         label: Text(l10n.addOption),
                       ),
+                      if (answerKeyError)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            l10n.correctAnswerRequired,
+                            style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                          ),
+                        ),
                       const Divider(),
                     ],
                     if (!_isChoiceType(selectedType)) ...[
@@ -1483,6 +1633,28 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 FilledButton(
                   onPressed: () {
                     if (textController.text.trim().isEmpty) return;
+                    // #2766: require exactly one selected option for
+                    // singleChoice and at least one for multiChoice,
+                    // with the same inline answerKeyError as non-choice.
+                    final choiceKeyMissing =
+                        (selectedType == QuestionType.singleChoice.name &&
+                            (selectedCorrectOption == null ||
+                                selectedCorrectOption! >=
+                                    optionControllers.length ||
+                                optionControllers[selectedCorrectOption!]
+                                    .text
+                                    .trim()
+                                    .isEmpty)) ||
+                        (selectedType == QuestionType.multiChoice.name &&
+                            (selectedCorrectOptions.isEmpty ||
+                                selectedCorrectOptions.every((i) =>
+                                    i < 0 ||
+                                    i >= optionControllers.length ||
+                                    optionControllers[i].text.trim().isEmpty)));
+                    if (choiceKeyMissing) {
+                      setInnerState(() => answerKeyError = true);
+                      return;
+                    }
                     if ((selectedType == QuestionType.singleChoice.name ||
                         selectedType == QuestionType.multiChoice.name) &&
                         optionControllers.any((c) => c.text.trim().isEmpty)) {

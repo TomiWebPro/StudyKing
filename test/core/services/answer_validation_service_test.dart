@@ -546,6 +546,40 @@ void main() {
       expect(result.isCorrect, isTrue);
     });
 
+    test('validateMCQAnswer multi-choice accepts practice || delimiter (#2765)', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'A,C');
+      expect(
+        service.validateWithMarkscheme('A||C', QuestionType.multiChoice, markscheme).isCorrect,
+        isTrue,
+      );
+      expect(
+        service.validateWithMarkscheme('A', QuestionType.multiChoice, markscheme).isCorrect,
+        isFalse,
+      );
+    });
+
+    test('validateMCQAnswer multi-choice unions legacy acceptableAnswers key (#2765)', () {
+      // Legacy bank encoding: first correct option in correctAnswer,
+      // the rest in acceptableAnswers.
+      final markscheme = Markscheme(
+        questionId: 'q1',
+        correctAnswer: 'A',
+        acceptableAnswers: const ['C'],
+      );
+      expect(
+        service.validateWithMarkscheme('A,C', QuestionType.multiChoice, markscheme).isCorrect,
+        isTrue,
+      );
+      expect(
+        service.validateWithMarkscheme('A||C', QuestionType.multiChoice, markscheme).isCorrect,
+        isTrue,
+      );
+      expect(
+        service.validateWithMarkscheme('A', QuestionType.multiChoice, markscheme).isCorrect,
+        isFalse,
+      );
+    });
+
     test('validateMathExpression normalizes spaces', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'x=2');
       final result = service.validateWithMarkscheme('x = 2', QuestionType.mathExpression, markscheme);

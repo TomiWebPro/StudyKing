@@ -1315,7 +1315,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(correctAnswer: correctTexts.first, acceptableAnswers: correctTexts.skip(1).toList());
+          // Canonical multi-choice encoding (#2765): comma-joined in
+          // correctAnswer, matching QuestionVariantService.
+          markscheme = Markscheme(correctAnswer: correctTexts.join(','));
         }
       } else {
         final correctAnswerText = correctAnswerController.text.trim();

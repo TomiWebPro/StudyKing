@@ -489,9 +489,24 @@ class QuestionAnswerValidator {
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
         );
       case QuestionType.multiChoice:
-        final userAnswers = userAnswer.split(',').map((a) => a.normalized).toList();
-        final correctAnswers = markscheme.correctAnswer.split(',').map((a) => a.normalized).toList();
-        final isAllCorrect = userAnswers.every((a) => correctAnswers.contains(a)) &&
+        // Canonical key: comma-joined in correctAnswer (#2765). Practice
+        // cards join the submitted answer with '||', so accept both
+        // delimiters for the user answer. Legacy keys stored extra correct
+        // options in acceptableAnswers; union them so those questions
+        // still grade correctly until re-saved in canonical form.
+        List<String> splitMulti(String value) => value
+            .split(RegExp(r'\|\||,'))
+            .map((a) => a.normalized)
+            .where((a) => a.isNotEmpty)
+            .toList();
+        final userAnswers = splitMulti(userAnswer);
+        final correctAnswers = <String>{
+          ...splitMulti(markscheme.correctAnswer),
+          for (final acceptable in markscheme.acceptableAnswers)
+            ...splitMulti(acceptable),
+        }.toList();
+        final isAllCorrect = userAnswers.isNotEmpty &&
+            userAnswers.every((a) => correctAnswers.contains(a)) &&
             correctAnswers.every((a) => userAnswers.contains(a));
         return ValidationResult(
           isCorrect: isAllCorrect,
