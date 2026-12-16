@@ -189,8 +189,11 @@ class ActionExecutor {
     }
 
     try {
+      // Scope regeneration to the planner's current student, never the
+      // action payload's student (#2044): a stale/forged action must not
+      // regenerate another student's plan.
       final result = await _plannerService.planOrchestrator.suggestRegeneration(
-        studentId: action.studentId,
+        studentId: _plannerService.studentId,
         adjustmentFactor: adjustmentFactor,
       );
       if (result.isFailure) {

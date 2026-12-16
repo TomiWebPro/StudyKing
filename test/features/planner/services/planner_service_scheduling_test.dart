@@ -115,6 +115,20 @@ void main() {
       );
       expect(result.isFailure, isTrue);
     });
+
+    test('returns failure (with the save reason) when the session save '
+        'returns failure', () async {
+      sessionRepo.returnFailureOnSave = true;
+      final result = await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now(),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save session failure'));
+      expect(result.data, isNull);
+    });
   });
 
   group('daily cap gate (#814)', () {
@@ -227,6 +241,54 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(result.error, contains('daily study cap'));
       final stored = (await sessionRepo.get('movable-1')).data!;
+      expect(stored.startTime, original);
+    });
+
+    test('a failed session read blocks booking (cap gate fails closed, '
+        '#2048) and writes no session', () async {
+      sessionRepo.returnFailureOnGetAll = true;
+      final result = await cappedService(60).scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+        durationMinutes: 30,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get all failure'));
+      sessionRepo.returnFailureOnGetAll = false;
+      expect((await sessionRepo.getAll()).data, isEmpty,
+          reason: 'an unreadable day must never be booked as empty');
+    });
+
+    test('a failed session read blocks rescheduling (cap gate fails '
+        'closed, #2048) and keeps the old slot', () async {
+      final original = DateTime.now().add(const Duration(days: 5));
+      final movable = Session(
+        id: 'movable-read-fail',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-movable',
+        type: SessionType.tutoring,
+        startTime: original,
+        plannedDurationMinutes: 30,
+        completed: false,
+        tutorMetadata: const TutorMetadata(topicTitle: 'Movable'),
+      );
+      await sessionRepo.save(movable.id, movable);
+      sessionRepo.returnFailureOnGetAll = true;
+
+      final result = await cappedService(60).rescheduleLesson(
+        sessionId: 'movable-read-fail',
+        newStartTime: DateTime.now().add(const Duration(days: 2)),
+        durationMinutes: 30,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get all failure'));
+      sessionRepo.returnFailureOnGetAll = false;
+      final stored = (await sessionRepo.get('movable-read-fail')).data!;
       expect(stored.startTime, original);
     });
   });
@@ -946,13 +1008,16 @@ void main() {
       expect(conflict.data, isFalse);
     });
 
-    test('returns false when getAll returns failure', () async {
+    test('returns failure when getAll returns failure (#2033/#2048)', () async {
       sessionRepo.returnFailureOnGetAll = true;
       final conflict = await service.hasSchedulingConflict(
         startTime: DateTime.now(),
         durationMinutes: 30,
       );
-      expect(conflict.data, isFalse);
+      expect(conflict.isFailure, isTrue);
+      expect(conflict.error, contains('get all failure'));
+      expect(conflict.data, isNull,
+          reason: 'a failed read must never be reported as "no conflict"');
     });
 
     test('returns failure when getAll throws', () async {

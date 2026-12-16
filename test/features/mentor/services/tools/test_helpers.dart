@@ -251,6 +251,10 @@ class FakeTopicDependencyRepository extends TopicDependencyRepository {
 class FakePlannerService extends PlannerService {
   PersonalLearningPlan? plan;
   bool scheduleResult = true;
+
+  /// When non-null, [scheduleLesson] returns this failure reason instead
+  /// of a success result (mirrors PlannerService daily-cap/save failures).
+  String? scheduleFailure;
   int scheduleLessonCallCount = 0;
   DateTime? lastScheduledTime;
   int? lastScheduledDurationMinutes;
@@ -357,6 +361,8 @@ class FakePlannerService extends PlannerService {
     scheduleLessonCallCount++;
     lastScheduledTime = scheduledTime;
     lastScheduledDurationMinutes = durationMinutes;
+    final failure = scheduleFailure;
+    if (failure != null) return Result.failure(failure);
     return Result.success(scheduleResult);
   }
 
