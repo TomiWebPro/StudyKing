@@ -333,7 +333,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   body: PlanAdherenceCard(
                     averageAdherence: adherenceData.averageAdherence,
                     weeklyAdherence: adherenceData.weeklyAdherence,
-                    daysSinceLastActivity: daysSinceLastActivity,
                     currentStreak: adherenceSummary?.currentStreak ?? 0,
                     bestStreak: adherenceSummary?.bestStreak ?? 0,
                     lowAdherenceDays: adherenceSummary?.lowAdherenceDays ?? 0,

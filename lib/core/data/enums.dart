@@ -73,7 +73,11 @@ enum GeneratedBy {
 ///
 /// - `pending`: artefact was auto-created and has not yet been reviewed/approved.
 /// - `approved`: artefact has been validated and is trustworthy.
+/// - `needsReview`: automated validation flagged problems; a human must
+///   review/fix before the artefact is trusted (#2746). Appended after
+///   `approved` so stored indices 0/1 keep their meaning.
 enum ValidationStatus {
   pending,
   approved,
+  needsReview,
 }

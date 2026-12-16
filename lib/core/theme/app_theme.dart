@@ -239,7 +239,10 @@ class AppTheme {
               ? null
               : states.contains(WidgetState.selected)
               ? colorScheme.onPrimary
-              : colorScheme.onSurfaceVariant,
+              // Off-state thumb must stay >=3:1 against the outline track
+              // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
+              // (dark). The surface color clears 4:1 in both themes.
+              : colorScheme.surface,
         ),
       ),
       checkboxTheme: CheckboxThemeData(
@@ -260,7 +263,13 @@ class AppTheme {
       sliderTheme: SliderThemeData(
         trackHeight: 4,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+        // The slider sizes itself to the overlay's preferred height
+        // (2 * overlayRadius), so the radius must stay at the 48dp
+        // Material touch target (56dp with large touch targets) even
+        // though the visual thumb remains 8dp (#995).
+        overlayShape: RoundSliderOverlayShape(
+          overlayRadius: largeTouchTargets ? 28 : 24,
+        ),
         activeTrackColor: colorScheme.primary,
         inactiveTrackColor: colorScheme.outlineVariant,
       ),

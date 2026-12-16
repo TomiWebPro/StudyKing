@@ -19,6 +19,7 @@ import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
@@ -104,6 +105,30 @@ class _FailingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Returns a [Result.failure] instead of throwing (#2786).
+class _ResultFailureQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    return Result.failure('load failed');
+  }
+}
+
+Question _canvasQuestion({String id = 'q1'}) {
+  final now = DateTime(2024, 1, 1);
+  return Question(
+    id: id,
+    text: 'Canvas question $id?',
+    type: QuestionType.canvas,
+    difficulty: 1,
+    subjectId: 'sub1',
+    topicId: 't1',
+    markscheme: Markscheme(questionId: id, correctAnswer: 'Answer $id'),
+    options: const [],
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
 /// Hand-written fake whose [getBySubject] future only completes when the
 /// test explicitly resolves it, so a test can pop the screen while the
 /// repository call is still in flight.
@@ -179,7 +204,6 @@ class _PendingMasteryRecorder extends MasteryRecorder {
     attemptRepo: AttemptRepository(),
     masteryGraphService: MasteryGraphService(),
     srEngine: SpacedRepetitionEngine(),
-    questionMasteryRepo: QuestionMasteryStateRepository(),
     questionRepo: QuestionRepository(),
   );
 
@@ -772,8 +796,9 @@ void main() {
   group('auto-submit', () {
     Widget buildAppWithCapturingService(
       _CapturingExamSessionService service,
-      List<Question> questions,
-    ) {
+      List<Question> questions, {
+      MasteryRecorder? masteryRecorder,
+    }) {
       return ProviderScope(
         overrides: [
           questionRepositoryProvider.overrideWithValue(
@@ -781,7 +806,9 @@ void main() {
           ),
           examSessionServiceProvider.overrideWithValue(service),
           sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
-          masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+          masteryRecorderProvider.overrideWith(
+            (ref) => masteryRecorder ?? _FakeMasteryRecorder(),
+          ),
           studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
         ],
         child: MaterialApp(
@@ -862,6 +889,54 @@ void main() {
       expect(results, hasLength(2));
       expect(results.where((r) => r.wasSkipped), hasLength(2));
       expect(results.map((r) => r.question.id).toList(), ['q1', 'q2']);
+    });
+
+    testWidgets('timer expiry during a pending submit yields exactly one real result (#2778)',
+        (tester) async {
+      final examService = _CapturingExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      final recorder = _PendingMasteryRecorder();
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      expect(recorder.attempts, 1);
+
+      // Timer expires while the mastery write is still in flight.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Auto-submit must await the pending submit, not finish yet.
+      expect(examService.capturedResults, isNull);
+
+      recorder.completeSuccess();
+      await tester.pumpAndSettle();
+
+      expect(recorder.attempts, 1);
+      expect(examService.capturedAutoSubmitted, isTrue);
+      final results = examService.capturedResults!;
+      expect(results, hasLength(2));
+      final q1Results = results.where((r) => r.question.id == 'q1').toList();
+      expect(q1Results, hasLength(1));
+      expect(q1Results.single.wasSkipped, isFalse);
+      expect(q1Results.single.userAnswer, 'Answer q1');
+      final skipped = results.where((r) => r.wasSkipped).toList();
+      expect(skipped, hasLength(1));
+      expect(skipped.single.question.id, 'q2');
     });
   });
 
@@ -1192,6 +1267,21 @@ void main() {
             debugPrint = original;
           }
         });
+
+        testWidgets('Result.failure load shows error dialog, not no-questions dialog (#2786)',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(
+            questions: [_typedQuestion(id: 'q1')],
+            questionRepository: _ResultFailureQuestionRepository(),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+          expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+          expect(find.text('No Questions Available'), findsNothing);
+        });
       });
 
       group('null markscheme', () {
@@ -1209,6 +1299,100 @@ void main() {
           await _answerQuestion(tester, 'any answer');
 
           expect(find.text('Incorrect'), findsOneWidget);
+        });
+
+        testWidgets('answer with null markscheme records no mastery attempt (#2787)',
+            (tester) async {
+          final now = DateTime(2024, 1, 1);
+          final keyless = Question(
+            id: 'q-no', text: 'No markscheme?', type: QuestionType.typedAnswer,
+            subjectId: 'sub1', topicId: 't1', markscheme: null, options: [],
+            createdAt: now, updatedAt: now,
+          );
+          final recorder = _FailingMasteryRecorder();
+          await tester.pumpWidget(_buildTestApp(
+            questions: [keyless, _typedQuestion(id: 'q2')],
+            masteryRecorder: recorder,
+          ));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await _answerQuestion(tester, 'any answer');
+          await tester.pumpAndSettle();
+
+          // Feedback shows, no mastery/SM-2 attempt was recorded, and the
+          // student can move on to the next question.
+          expect(find.text('Incorrect'), findsOneWidget);
+          expect(recorder.attempts, 0);
+          await _goNext(tester);
+          expect(find.text('Text question q2?'), findsOneWidget);
+          expect(recorder.attempts, 0);
+        });
+      });
+
+      group('canvas state reset (#2785)', () {
+        testWidgets('advancing to next canvas question clears strokes and preview state',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(questions: [
+            _canvasQuestion(id: 'q1'),
+            _canvasQuestion(id: 'q2'),
+          ]));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Canvas is empty'), findsWidgets);
+          final firstCanvasState =
+              tester.state(find.byType(CanvasDrawingWidget));
+
+          // Draw a stroke on the first canvas question.
+          final canvasCenter =
+              tester.getCenter(find.byType(CanvasDrawingWidget));
+          final gesture = await tester.startGesture(canvasCenter);
+          await gesture.moveBy(const Offset(40, 0));
+          await gesture.moveBy(const Offset(40, 10));
+          await gesture.up();
+          await tester.pump();
+
+          expect(find.text('Drawing with 1 stroke'), findsOneWidget);
+
+          // Answer via the recognized-text callback (the card-test path),
+          // submit, and advance.
+          final canvasWidget =
+              tester.widget<CanvasDrawingWidget>(find.byType(CanvasDrawingWidget));
+          canvasWidget.onTextRecognized?.call('firstanswer12');
+          await tester.pump();
+          // The tall canvas pushes Submit below the fold in the ListView,
+          // so scroll it into view first.
+          await tester.scrollUntilVisible(
+            find.text('Submit Answer'),
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pump();
+          await tester.tap(find.text('Submit Answer'));
+          await tester.pumpAndSettle();
+
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          // Return to the top of the new question (no gesture, so no new
+          // stroke is drawn on the second canvas).
+          tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position
+              .jumpTo(0);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Canvas question q2?'), findsAtLeastNWidgets(1));
+          expect(find.text('Canvas is empty'), findsWidgets);
+          expect(find.text('Drawing with 1 stroke'), findsNothing);
+          expect(find.textContaining('Recognized from image:'), findsNothing);
+          expect(
+            find.text('Could not read the image. Please try again or type your answer.'),
+            findsNothing,
+          );
+          final secondCanvasState =
+              tester.state(find.byType(CanvasDrawingWidget));
+          expect(identical(firstCanvasState, secondCanvasState), isFalse);
         });
       });
 

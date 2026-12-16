@@ -231,7 +231,7 @@ class TutorService {
     }
   }
 
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
@@ -435,17 +435,17 @@ class TutorService {
       }
     } catch (e) {
       await _rollbackFailedLessonStart(session, scheduledSessionId, e);
-      rethrow;
+      return Result.failure(e.toString());
     }
     if (lessonPlanError != null) {
       // No plan could be built or the lesson could not be
-      // persisted; roll the session back and propagate the
+      // persisted; roll the session back and return the
       // failure to the caller.
       final error = StateError(lessonPlanError);
       await _rollbackFailedLessonStart(session, scheduledSessionId, error);
-      return Future.error(error);
+      return Result.failure(lessonPlanError);
     }
-    return manager;
+    return Result.success(manager);
   }
 
   Future<void> _injectMasteryContext(
@@ -1015,7 +1015,7 @@ class TutorService {
     Session? scheduled;
     try {
       final scheduledLessons =
-          await _database.sessionRepository.getScheduledLessons();
+          await _database.sessionRepository.getScheduledLessons(fallbackSession.studentId);
       if (scheduledLessons.isFailure) {
         _logger.w(
           'Failed to load scheduled lessons for prep',
@@ -1536,9 +1536,13 @@ class TutorService {
     return Result.success(null);
   }
 
-  Future<Result<TutorSession?>> getActiveSession() async {
+  /// The most recent in-progress tutor session for [studentId], if any.
+  ///
+  /// Student-scoped and deterministic (newest first) so resuming never picks
+  /// another profile's session from the shared box (#2659).
+  Future<Result<TutorSession?>> getActiveSession(String studentId) async {
     final result =
-        await _database.tutorSessionRepository.getActiveSessions();
+        await _database.tutorSessionRepository.getActiveSessions(studentId);
     if (result.isFailure) {
       _logger.w('Failed to load active session', result.error);
       return Result.failure(result.error);

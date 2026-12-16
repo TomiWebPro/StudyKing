@@ -246,7 +246,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSessionRepository extends SessionRepository {
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     return Result.success([]);
   }
 }

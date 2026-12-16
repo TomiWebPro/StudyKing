@@ -503,6 +503,7 @@ void main() {
     late _FakeAttemptRepo2 fakeAttemptRepo;
     late _FakeQuestionRepo2 fakeQuestionRepo;
     late _FakeLlmAnswerEvaluator fakeEvaluator;
+    late _FakeQMasteryRepo fakeQMasteryRepo;
     late MasteryRecorder recorder;
 
     Question buildRichQuestion(QuestionType type) => Question(
@@ -520,7 +521,9 @@ void main() {
         );
 
     setUp(() {
-      fakeMasteryGraph = _FakeMasteryGraphSvc();
+      fakeQMasteryRepo = _FakeQMasteryRepo();
+      fakeMasteryGraph =
+          _FakeMasteryGraphSvc(questionMasteryRepo: fakeQMasteryRepo);
       fakeEngine = _FakeSrEngine();
       fakeAttemptRepo = _FakeAttemptRepo2();
       fakeQuestionRepo = _FakeQuestionRepo2();
@@ -561,7 +564,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -617,7 +620,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -644,7 +647,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -1017,7 +1020,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
-  _FakeMasteryGraphSvc() : super();
+  _FakeMasteryGraphSvc({super.questionMasteryRepo});
 
   @override
   Future<Result<void>> recordAttempt({
@@ -1036,6 +1039,24 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');
+    return Result.success(null);
+  }
+}
+
+/// Capturing question-mastery repo fake: records the last state passed to
+/// [updateQuestionMasteryState] so manual-review tests can assert that no
+/// question-mastery mutation was persisted (#863).
+class _FakeQMasteryRepo extends QuestionMasteryStateRepository {
+  QuestionMasteryState? lastUpdatedState;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> updateQuestionMasteryState(
+    QuestionMasteryState state,
+  ) async {
+    lastUpdatedState = state;
     return Result.success(null);
   }
 }

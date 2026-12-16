@@ -1085,6 +1085,40 @@ void main() {
 
       expect(find.byType(OutlinedButton), findsOneWidget);
     });
+
+    // Separate tests per mode: re-pumping MaterialApp with a new theme
+    // animates between themes (AnimatedTheme), which makes the measured
+    // slider height depend on animation progress.
+    for (final (large, minHeight) in [(false, 48.0), (true, 56.0)]) {
+      testWidgets(
+          'slider hit height is at least ${minHeight}dp '
+          'when largeTouchTargets=$large (#995)', (tester) async {
+        final theme = AppTheme.lightTheme(largeTouchTargets: large);
+        // The visual thumb stays small; only the overlay (touch target)
+        // grows so _RenderSlider's preferred height meets the minimum.
+        final thumb = theme.sliderTheme.thumbShape as RoundSliderThumbShape;
+        expect(thumb.enabledThumbRadius, 8);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  Slider(value: 0.5, onChanged: (_) {}),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final size = tester.getSize(find.byType(Slider));
+        expect(size.height, greaterThanOrEqualTo(minHeight),
+            reason: 'slider hit height ${size.height}dp is below '
+                '${minHeight}dp (largeTouchTargets=$large)');
+      });
+    }
   });
 
   group('AppTheme edge cases', () {
