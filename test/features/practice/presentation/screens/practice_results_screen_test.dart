@@ -431,6 +431,67 @@ void main() {
         expect(find.text('Answer Source'), findsNothing);
         expect(find.text('Topic Breakdown'), findsOneWidget);
       });
+
+      testWidgets('review card headers read Question N regardless of correctness (#751)', (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          PracticeResultsScreen(
+            totalQuestions: 2,
+            correctAnswers: 1,
+            onPracticeAgain: () {},
+            reviewQuestions: [
+              QuestionReviewData(
+                question: makeQuestion('q1'),
+                userAnswer: '4',
+                correctAnswer: '4',
+                isCorrect: true,
+              ),
+              QuestionReviewData(
+                question: makeQuestion('q2', model: 'ai-model'),
+                userAnswer: '5',
+                correctAnswer: '4',
+                isCorrect: false,
+              ),
+            ],
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Review Mistakes'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Question 1'), findsOneWidget);
+        expect(find.text('Question 2'), findsOneWidget);
+        expect(find.text('Correct Answers 1'), findsNothing);
+        expect(find.text('Correct Answers 2'), findsNothing);
+        // Answer row keeps the Correct Answer label for incorrect cards.
+        expect(find.text('Correct Answer: 4'), findsOneWidget);
+      });
+
+      testWidgets('review card headers read Pregunta N in Spanish (#751)', (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          PracticeResultsScreen(
+            totalQuestions: 1,
+            correctAnswers: 0,
+            onPracticeAgain: () {},
+            reviewQuestions: [
+              QuestionReviewData(
+                question: makeQuestion('q2', model: 'ai-model'),
+                userAnswer: '5',
+                correctAnswer: '4',
+                isCorrect: false,
+              ),
+            ],
+          ),
+          locale: const Locale('es'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Revisar errores'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pregunta 1'), findsOneWidget);
+        expect(find.text('Respuestas correctas 1'), findsNothing);
+      });
     });
   });
 }

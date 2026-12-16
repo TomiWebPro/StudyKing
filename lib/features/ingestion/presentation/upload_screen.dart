@@ -66,14 +66,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   int _processingStageIndex = 0;
   int _processingTotalStages = 6;
   final Stopwatch _processingStopwatch = Stopwatch();
+  final GlobalKey _backgroundQueueKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _loadSubjects();
     // Subscribe to the background queue so the UI rebuilds as jobs transition
-    // through states (pending → running → completed/failed). Only subscribe
-    // when the service is injected via the widget constructor — reading from
+    // through states (pending → running → completed/failed) when the service
+    // is injected via the widget constructor. The provider-backed service
+    // (production path, constructor parameter null) is watched in [build]
+    // via `ref.watch(bulkIngestionServiceProvider)` instead — reading from
     // the provider during initState (in tests without an override) can
     // create a real service that then gets disposed, causing use-after-free.
     widget.bulkIngestionService?.addListener(_onBulkIngestionChanged);
@@ -114,6 +117,18 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
     } catch (e) {
       _logger.w('Failed to load subjects: $e');
+    }
+  }
+
+  /// Maps a raw pipeline failure to its user-friendly localized message
+  /// (#944) so codes such as `DUPLICATE:<id>:<title>` never reach the UI.
+  /// Falls back to the raw message if the pipeline cannot be resolved.
+  String _friendlyUploadError(Object? error) {
+    try {
+      return _getPipeline().userFriendlyError(error ?? '');
+    } catch (e) {
+      _logger.w('Failed to map upload error to a friendly message', e);
+      return '$error';
     }
   }
 
@@ -219,6 +234,24 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// Scrolls the background-queue section into view (used by the
+  /// "View queue" snackbar action). The section is only in the tree when
+  /// the bulk service has jobs, so a missing context is logged rather
+  /// than silently ignored.
+  void _scrollToBackgroundQueue() {
+    final queueContext = _backgroundQueueKey.currentContext;
+    if (queueContext == null) {
+      _logger.w('View queue tapped but background queue section is not '
+          'visible (no jobs or not built).');
+      return;
+    }
+    Scrollable.ensureVisible(
+      queueContext,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
+  }
+
   /// Enqueues selected files into the background queue via
   /// [BulkIngestionService]. Shows a snackbar with the count and allows
   /// the student to navigate away — processing continues in the background.
@@ -263,7 +296,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (!mounted) return;
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
-      final sourceType = _inferSourceType(fileName);
+      final sourceType =
+          _isSyllabus ? SourceType.syllabus : _inferSourceType(fileName);
       return BulkUploadFile(
         filePath: f.path,
         fileName: fileName,
@@ -311,9 +345,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         duration: Timeouts.snackbarSuccess,
         action: SnackBarAction(
           label: l10n.viewQueue,
-          onPressed: () {
-            // Scroll to the background queue section
-          },
+          onPressed: _scrollToBackgroundQueue,
         ),
         showCloseIcon: true,
       ),
@@ -357,10 +389,18 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
+    if (_isUploading) return;
     final title = _titleController.text.trim();
     final content = _useUrlInput
         ? _urlController.text.trim()
         : _contentController.text.trim();
+
+    // The title is required on every path, including bulk file upload,
+    // which returns before the legacy required-fields guard below.
+    if (title.normalized.isEmpty) {
+      setState(() => _error = _UploadError.fillRequiredFields);
+      return;
+    }
 
     // If files are selected and the background service is available, enqueue
     // them for off-period processing. Otherwise fall through to the legacy
@@ -375,7 +415,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           setState(() => _error = _UploadError.fillRequiredFields);
           return;
         }
-        await _enqueueBulkFiles(studentId, fullPipeline: fullPipeline);
+        setState(() => _isUploading = true);
+        try {
+          await _enqueueBulkFiles(studentId, fullPipeline: fullPipeline);
+        } finally {
+          if (mounted) setState(() => _isUploading = false);
+        }
         return;
       }
       // No bulk service — fall through to legacy single-file processing.
@@ -411,7 +456,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               : SourceType.externalResource;
       final sourceType = _isSyllabus ? SourceType.syllabus : inferredType;
 
-      if (fullPipeline || _generateQuestions || _generateLessons || _generateFlashcards) {
+      // Save Only (fullPipeline: false) must never run the LLM pipeline,
+      // even when generation toggles are on (several default to on). The
+      // toggles only shape the full-pipeline path.
+      if (fullPipeline) {
         // Per-task model routing: classification, summarization and
         // generation each resolve through the model router (honoring
         // any per-task configuration) instead of always using the
@@ -527,7 +575,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = result.error ?? '';
+            _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -553,7 +601,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = result.error ?? '';
+            _errorDetail = _friendlyUploadError(result.error);
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -618,7 +666,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
-        _errorDetail = '';
+        _errorDetail = _friendlyUploadError(e);
         _isUploading = false;
         _processingStage = null;
         _processingStageDescription = '';
@@ -661,6 +709,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    // Watch the provider-backed bulk service (a ChangeNotifierProvider) so
+    // the screen rebuilds when jobs transition, even when the service was
+    // not constructor-injected. A constructor-injected service is covered
+    // by the listener registered in initState.
+    if (widget.bulkIngestionService == null) {
+      try {
+        ref.watch(bulkIngestionServiceProvider);
+      } catch (e) {
+        _logger.w('BulkIngestionService not available via provider: $e', e);
+      }
+    }
     return PopScope(
       canPop: !_isUploading,
       // Navigation is blocked only during a foreground (single-file) upload.
@@ -1098,25 +1157,28 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (jobs.isEmpty) return const SizedBox.shrink();
 
     final l10n = AppLocalizations.of(context)!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          l10n.backgroundQueue,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: jobs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final job = jobs[index];
-            return _buildJobTile(job);
-          },
-        ),
-      ],
+    return Container(
+      key: _backgroundQueueKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.backgroundQueue,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: jobs.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final job = jobs[index];
+              return _buildJobTile(job);
+            },
+          ),
+        ],
+      ),
     );
   }
 

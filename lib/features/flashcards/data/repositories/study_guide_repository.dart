@@ -14,7 +14,7 @@ class StudyGuideRepository extends Repository<StudyGuide> {
       await openBox(HiveBoxNames.studyGuides);
       return Result.success(null);
     } catch (e) {
-      _logger.w('Failed to initialize study guides box', e);
+      _logger.w('Failed to initialize ${HiveBoxNames.studyGuides} box', e);
       return Result.failure(e.toString());
     }
   }

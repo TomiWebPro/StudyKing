@@ -379,28 +379,52 @@ class ConversationManager {
       return;
     }
 
+    // Captured before any evaluation below mutates [phase] (#862): a turn
+    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
+    // detection must not run on its text afterwards.
+    final beganInExercisePhase = phase == ConversationPhase.exercise;
+
     { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
     if (phase == ConversationPhase.exercise) {
       final result = await _evaluateExerciseResponse(content);
-      await _memory.addSystemMessage(
-        jsonEncode({
-          'type': 'evaluation',
-          'score': result.score,
-          'explanation': result.explanation,
-          if (result.partialCredit != null)
-            'partialCredit': result.partialCredit,
-          if (result.conceptBreakdown != null)
-            'conceptBreakdown': result.conceptBreakdown,
-        }),
-      );
+      await _persistEvaluationResult(result);
     } else if (phase == ConversationPhase.feedback) {
-      if (_consecutiveIncorrect >= 2) {
-        _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
-        phase = ConversationPhase.adaptiveReview;
+      final lower = content.normalized;
+      final isUnderstandingSignal =
+          _getContinueKeywords().any((k) => lower.contains(k));
+      final isConfusionSignal =
+          _getConfusionKeywords().any((k) => lower.contains(k));
+      // While an exercise question is still pending, a further student
+      // answer (not a continue/confusion signal, and not a request for a
+      // new exercise) is another exercise answer: evaluate it against the
+      // pending question instead of treating it as plain chat, so every
+      // answer in the exercise block is recorded for lesson-end mastery/SM-2.
+      // The pending question is cleared only when the student signals
+      // understanding/continuation.
+      if (_lastExerciseQuestion.isNotEmpty &&
+          !isUnderstandingSignal &&
+          !isConfusionSignal &&
+          !_isExerciseRequest(content)) {
+        _logTransition(
+          phase,
+          ConversationPhase.exercise,
+          'pending exercise question re-entry',
+        );
+        phase = ConversationPhase.exercise;
+        final result = await _evaluateExerciseResponse(content);
+        await _persistEvaluationResult(result);
       } else {
-        _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
-        phase = ConversationPhase.teaching;
+        if (isUnderstandingSignal && !isConfusionSignal) {
+          _lastExerciseQuestion = '';
+        }
+        if (_consecutiveIncorrect >= 2) {
+          _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
+          phase = ConversationPhase.adaptiveReview;
+        } else {
+          _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
+          phase = ConversationPhase.teaching;
+        }
       }
     } else if (phase == ConversationPhase.adaptiveReview) {
       _adaptiveReviewExchanges++;
@@ -424,7 +448,17 @@ class ConversationManager {
     //     prompt, and (2) the capture block below runs with the flag
     //     already set, storing the generated exercise question (not the
     //     follow-up teaching reply) in _lastExerciseQuestion.
-    _detectExerciseRequest(content);
+    //
+    // Skipped when the turn began in the exercise phase (#862): that turn
+    // was an answer to the pending exercise (already evaluated above), so
+    // a keyword inside the answer text (e.g. "I practiced this before")
+    // must not re-enter the exercise phase or overwrite
+    // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
+    // exercise requests from teaching/adaptiveReview/feedback turns still
+    // run detection below as before.
+    if (!beganInExercisePhase) {
+      _detectExerciseRequest(content);
+    }
     _updateConfusionSignal(content);
     final paceFeedback = _updatePaceFeedback(content);
 
@@ -512,6 +546,20 @@ class ConversationManager {
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
+    } else if (phase != ConversationPhase.closing &&
+        _assistantReplyPosesExercise(assistantContent)) {
+      // #1007: the tutor posed an exercise inline during a normal lesson
+      // turn (the student never typed an exercise keyword). Enter the
+      // exercise phase and capture the reply as the pending question so
+      // the student's next message is graded against it — otherwise
+      // exerciseCount/mastery never move in the normal lesson flow.
+      _logTransition(
+        phase,
+        ConversationPhase.exercise,
+        'tutor-posed inline exercise detected in assistant reply',
+      );
+      phase = ConversationPhase.exercise;
+      _lastExerciseQuestion = assistantContent;
     }
 
     if (enableVoiceOutput) {
@@ -664,11 +712,15 @@ class ConversationManager {
     required String systemPrompt,
     required String feature,
   }) {
+    // #861: both downstream paths append [userMessage] to the request
+    // themselves (AgentLoop.runStream builds `history + userMessage`, and
+    // LlmService._buildMessages appends `message` after the memory
+    // history). The current student message was already persisted into
+    // [_memory] at the start of the turn, so it must be dropped from the
+    // history snapshot or the LLM receives it twice on every turn.
+    final history = _historyWithoutCurrentUserMessage(userMessage);
     final agentLoop = _agentLoop;
     if (agentLoop != null) {
-      final history = ConversationMemory.fromConversationMessages(
-        _memory.getHistory(),
-      );
       return agentLoop.runStream(
         userMessage: userMessage,
         studentId: studentId,
@@ -682,11 +734,35 @@ class ConversationManager {
     return _llmService.chatStream(
       message: userMessage,
       modelId: _modelId,
-      memory: _memory,
+      history: history,
       systemPrompt: systemPrompt,
       feature: feature,
       sessionId: sessionId,
     );
+  }
+
+  /// Conversation history for one live turn with the just-persisted current
+  /// student message removed (#861), so the single `userMessage` argument
+  /// downstream is the only copy sent to the LLM.
+  ///
+  /// Scans from the end and removes only the LAST matching user entry: an
+  /// exercise-evaluation system message appended after the student message
+  /// must not hide it, and an identical message sent on an earlier turn
+  /// must be retained.
+  List<Map<String, String>> _historyWithoutCurrentUserMessage(
+    String userMessage,
+  ) {
+    final history = ConversationMemory.fromConversationMessages(
+      _memory.getHistory(),
+    );
+    for (var i = history.length - 1; i >= 0; i--) {
+      if (history[i]['role'] == 'user' &&
+          history[i]['content'] == userMessage) {
+        history.removeAt(i);
+        break;
+      }
+    }
+    return history;
   }
 
   /// Records a completed tool call as a system message in conversation memory so
@@ -726,6 +802,11 @@ class ConversationManager {
     exerciseCount++;
 
     EvaluationResult result;
+    // Whether the evaluator actually graded this answer. A failed or
+    // throwing evaluator still yields a neutral placeholder score for
+    // pacing/UI, but the recorded exercise is marked unevaluable so lesson
+    // end skips mastery/SM-2 write-through for it.
+    var evaluable = true;
     try {
       final evalResult = await _exerciseEvaluator.evaluate(
         question: _lastExerciseQuestion,
@@ -735,6 +816,7 @@ class ConversationManager {
       );
       if (evalResult.isFailure) {
         _logger.w('Exercise evaluation failed: ${evalResult.error}');
+        evaluable = false;
         final l10n = lookupAppLocalizations(Locale(localeName));
         result = EvaluationResult(
           score: 0.5,
@@ -745,6 +827,7 @@ class ConversationManager {
       }
     } catch (e, st) {
       _logger.w('Exercise evaluation threw unexpected error', e, st);
+      evaluable = false;
       final l10n = lookupAppLocalizations(Locale(localeName));
       result = EvaluationResult(
         score: 0.5,
@@ -753,7 +836,7 @@ class ConversationManager {
     }
 
     lastEvaluationResult = result;
-    _recordEvaluatedExercise(content, result);
+    _recordEvaluatedExercise(content, result, evaluable: evaluable);
 
     if (result.score >= _masteryThreshold) {
       correctCount++;
@@ -778,12 +861,36 @@ class ConversationManager {
     return result;
   }
 
-  void _recordEvaluatedExercise(String studentAnswer, EvaluationResult result) {
+  /// Persists the latest evaluation as a system message so later turns (and
+  /// the tutor prompt built from history) can see the score and explanation.
+  Future<void> _persistEvaluationResult(EvaluationResult result) async {
+    final memResult = await _memory.addSystemMessage(
+      jsonEncode({
+        'type': 'evaluation',
+        'score': result.score,
+        'explanation': result.explanation,
+        if (result.partialCredit != null)
+          'partialCredit': result.partialCredit,
+        if (result.conceptBreakdown != null)
+          'conceptBreakdown': result.conceptBreakdown,
+      }),
+    );
+    if (memResult.isFailure) {
+      _logger.w('Failed to persist evaluation result: ${memResult.error}');
+    }
+  }
+
+  void _recordEvaluatedExercise(
+    String studentAnswer,
+    EvaluationResult result, {
+    bool evaluable = true,
+  }) {
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: _clock.now(),
+      evaluable: evaluable,
     ));
     if (_evaluatedExercises.length > _maxRecordedExercises) {
       _evaluatedExercises.removeRange(
@@ -901,17 +1008,48 @@ class ConversationManager {
     return _continueKeywordsByLocale[localeName] ?? _continueKeywordsByLocale['en']!;
   }
 
-  void _detectExerciseRequest(String content) {
+  bool _isExerciseRequest(String content) {
     final lower = content.normalized;
     if (!_exerciseKeywordsByLocale.containsKey(localeName)) {
       _logger.w('No exercise keywords for locale $localeName, falling back to en');
     }
     final exerciseKeywords = _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
-    if (exerciseKeywords.any((k) => lower.contains(k))) {
+    return exerciseKeywords.any((k) => lower.contains(k));
+  }
+
+  void _detectExerciseRequest(String content) {
+    if (_isExerciseRequest(content)) {
       _logTransition(phase, ConversationPhase.exercise, 'keyword detected in student message');
       phase = ConversationPhase.exercise;
       _pendingExerciseQuestionCapture = true;
     }
+  }
+
+  /// Markers that turn an exercise keyword in the TUTOR's reply into a
+  /// posed exercise (#1007): a direct question (`?`) or an imperative
+  /// framing ("try …", "your turn: solve …"). Keyword alone is not
+  /// enough — teaching prose like "practice helps you learn" must not
+  /// grade the student's next message.
+  static const Map<String, List<String>> _exercisePoseMarkersByLocale = {
+    'en': ['?', 'try ', 'your turn', 'solve', 'calculate', 'compute'],
+    'es': ['?', 'tu turno', 'resuelve', 'calcula', 'intenta'],
+  };
+
+  /// Whether an assistant reply actually poses an exercise to the student
+  /// (#1007): it contains an exercise keyword for the lesson locale AND a
+  /// question/imperative pose marker. Detected on the assistant message
+  /// because the tutor prompt asks the model to run planned exercises
+  /// inline during teaching, so in a normal lesson the exercise is posed
+  /// while the phase is teaching/feedback and the student's next answer
+  /// would otherwise never be evaluated.
+  bool _assistantReplyPosesExercise(String assistantContent) {
+    if (assistantContent.trim().isEmpty) return false;
+    if (!_isExerciseRequest(assistantContent)) return false;
+    final lower = assistantContent.normalized;
+    final markers =
+        _exercisePoseMarkersByLocale[localeName] ??
+            _exercisePoseMarkersByLocale['en']!;
+    return markers.any((m) => lower.contains(m));
   }
 
   List<String> _getConfusionKeywords() {

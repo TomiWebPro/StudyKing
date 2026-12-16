@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load lesson progress.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load lesson progress.'**
+  String get lessonStatusesLoadFailed;
+
   /// Create a learning roadmap to organize your goals and track milestones.
   ///
   /// In en, this message translates to:
@@ -775,6 +781,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Correct Answers'**
   String get correctAnswers;
+
+  /// Review card header for a question, regardless of correctness
+  ///
+  /// In en, this message translates to:
+  /// **'Question {number}'**
+  String questionNumber(int number);
 
   /// Label for accuracy stat
   ///
@@ -5420,6 +5432,12 @@ abstract class AppLocalizations {
   /// **'Regenerate Plan'**
   String get regeneratePlan;
 
+  /// Confirmation message before regenerating (overwriting) the current study plan
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.'**
+  String get regeneratePlanConfirm;
+
   /// Button to view all scheduled lessons
   ///
   /// In en, this message translates to:
@@ -6367,6 +6385,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Redistribute'**
   String get redistribute;
+
+  /// Confirmation message before redistributing missed workload over the upcoming schedule
+  ///
+  /// In en, this message translates to:
+  /// **'Redistribute your missed workload? This will change your upcoming schedule.'**
+  String get redistributeConfirm;
 
   /// Pluralized topic count
   ///
@@ -8639,6 +8663,12 @@ abstract class AppLocalizations {
   /// **'Search in text'**
   String get searchInText;
 
+  /// Placeholder when a source text search has no matches
+  ///
+  /// In en, this message translates to:
+  /// **'No matches found in this source'**
+  String get noSearchMatches;
+
   /// Placeholder when no extracted text exists
   ///
   /// In en, this message translates to:
@@ -8966,7 +8996,7 @@ abstract class AppLocalizations {
   /// Label for plan adherence in mentor context
   ///
   /// In en, this message translates to:
-  /// **'Plan adherence: {percent}%'**
+  /// **'Plan adherence: {percent}'**
   String mentorContextPlanAdherence(String percent);
 
   /// Label for low adherence warning in mentor context
@@ -10011,6 +10041,12 @@ abstract class AppLocalizations {
   /// **'Save Only'**
   String get saveOnly;
 
+  /// Checkbox label to save and reopen the create dialog for another question
+  ///
+  /// In en, this message translates to:
+  /// **'Save and add another'**
+  String get saveAndAddAnother;
+
   /// Button label to proceed despite a warning
   ///
   /// In en, this message translates to:
@@ -11001,6 +11037,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: duplicate upload with no known title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded. It was not uploaded again.'**
+  String get pipelineErrorDuplicate;
+
+  /// Content pipeline error: duplicate upload, naming the existing source title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
+  String pipelineErrorDuplicateTitle(String title);
+
   /// Content pipeline progress stage: extracting text
   ///
   /// In en, this message translates to:
@@ -11426,6 +11474,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'In a browser, API keys are kept only for this session.'**
   String get webSessionKeys;
+
+  /// Label for the optional acceptable answers field for non-choice questions
+  ///
+  /// In en, this message translates to:
+  /// **'Acceptable answers (comma-separated, optional)'**
+  String get acceptableAnswersLabel;
+
+  /// Validation message shown when a non-choice question is saved without a correct answer
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the correct answer'**
+  String get correctAnswerRequired;
+
+  /// Import feedback reporting saved and failed question counts
+  ///
+  /// In en, this message translates to:
+  /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
+  String questionsSavedFailedCount(int saved, int failed);
 }
 
 class _AppLocalizationsDelegate

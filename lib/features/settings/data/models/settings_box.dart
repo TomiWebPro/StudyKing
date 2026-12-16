@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import '../../../../core/constants/app_api_config.dart';
 
 part 'settings_box.g.dart';
@@ -11,6 +12,7 @@ class SettingsBox {
   static const int defaultSessionDurationMinutes = 30;
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
+  static const String defaultOcrMode = 'hybrid';
 
   late String apiKey;
 
@@ -106,6 +108,9 @@ class SettingsBox {
   @HiveField(31)
   late bool weeklyDigestEnabled;
 
+  @HiveField(32)
+  late String ocrMode;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -139,6 +144,7 @@ class SettingsBox {
     this.backupBaseUrl = '',
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
+    this.ocrMode = defaultOcrMode,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -149,6 +155,8 @@ class SettingsBox {
   void setThemeMode(ThemeMode mode) {
     themeMode = mode.index;
   }
+
+  OcrMode get ocrModeEnum => OcrMode.fromString(ocrMode);
 
   Map<String, dynamic> toJson() {
     return {
@@ -182,6 +190,7 @@ class SettingsBox {
       'backupBaseUrl': backupBaseUrl,
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
+      'ocrMode': ocrMode,
     };
   }
 
@@ -257,6 +266,9 @@ class SettingsBox {
       weeklyDigestEnabled: json['weeklyDigestEnabled'] is bool
           ? json['weeklyDigestEnabled'] as bool
           : true,
+      ocrMode: json['ocrMode'] is String
+          ? OcrMode.fromString(json['ocrMode'] as String).name
+          : defaultOcrMode,
     );
   }
 
@@ -293,6 +305,7 @@ class SettingsBox {
     String? backupBaseUrl,
     String? backupModel,
     bool? weeklyDigestEnabled,
+    String? ocrMode,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -327,6 +340,7 @@ class SettingsBox {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
+      ocrMode: ocrMode ?? this.ocrMode,
     );
   }
 

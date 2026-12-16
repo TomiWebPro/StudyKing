@@ -9,6 +9,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -17,7 +18,6 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ContentLibraryScreen extends ConsumerStatefulWidget {
@@ -40,6 +40,11 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   List<Subject> _subjects = [];
   bool _isLoading = true;
   bool _loadFailed = false;
+
+  /// Questions deleted together with a source, keyed by source id, so the
+  /// Undo snackbar can recreate them instead of restoring a source that
+  /// still references a destroyed question bank.
+  final Map<String, List<Question>> _deletedQuestionsBySourceId = {};
 
   String _subjectFilter = '';
   Set<String> _typeFilters = {};
@@ -72,6 +77,25 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       await subjectsRepo.init();
       final subjectsResult = await subjectsRepo.getAll();
       final sourcesResult = await _sourceRepo.getAll();
+      // Repository.getAll reports Hive failures as Result.failure instead of
+      // throwing, so the catch below never runs for a failed read. Branch on
+      // the Result so a failed sources load shows ErrorRetryWidget instead
+      // of the empty state.
+      if (sourcesResult.isFailure) {
+        _logger.w('Failed to load sources: ${sourcesResult.error}');
+        if (mounted) {
+          setState(() {
+            _loadFailed = true;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+      // Subjects are best-effort: the list stays usable (without subject
+      // names/filter entries) when only the subjects load fails.
+      if (subjectsResult.isFailure) {
+        _logger.w('Failed to load subjects: ${subjectsResult.error}');
+      }
       if (mounted) {
         setState(() {
           _sources = sourcesResult.data ?? [];
@@ -167,7 +191,15 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     return result;
   }
 
-  Future<void> _deleteSource(Source source) async {
+  /// Single confirmation + delete for a swipe.
+  ///
+  /// Used as the tile's `confirmDismiss`: shows the only delete dialog,
+  /// deletes any opted-in questions, then deletes the source. Returns
+  /// `true` only when the source delete succeeded, so the Dismissible
+  /// animates out and `onDismissed` can synchronously remove the row.
+  /// Cancelling or a failed delete returns `false`: the row snaps back,
+  /// stays in `_sources`, and no dismissed-Dismissible assertion can fire.
+  Future<bool> _confirmAndDeleteSource(Source source) async {
     final l10n = AppLocalizations.of(context)!;
     final deleteQuestions = source.generatedQuestionIds.isNotEmpty;
     bool alsoDeleteQuestions = false;
@@ -210,21 +242,84 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         ),
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
 
-    if (alsoDeleteQuestions) {
-      var failedQuestionDeletes = 0;
-      for (final qId in source.generatedQuestionIds) {
-        final deleteResult = await _questionRepo.delete(qId);
-        if (deleteResult.isFailure) {
-          failedQuestionDeletes++;
-          _logger.w('Failed to delete question $qId', deleteResult.error);
+    try {
+      // Snapshot the questions before deleting anything so Undo can
+      // recreate them. A failed snapshot leaves that question untouched
+      // (skipped below) rather than deleting it unrecoverably.
+      final questionsToDelete = <Question>[];
+      if (alsoDeleteQuestions) {
+        for (final qId in source.generatedQuestionIds) {
+          try {
+            final getResult = await _questionRepo.get(qId);
+            if (getResult.isFailure) {
+              _logger.w('Failed to load question $qId before delete',
+                  getResult.error);
+              continue;
+            }
+            final question = getResult.data;
+            if (question != null) questionsToDelete.add(question);
+          } catch (e) {
+            _logger.w('Failed to load question $qId before delete', e);
+          }
         }
       }
-      if (failedQuestionDeletes > 0 && mounted) {
-        // Repository.delete reports write failures as Result.failure (it
-        // does not throw), so the checked result — not an exception —
-        // is the realistic failure path.
+
+      // Delete the source FIRST: if this fails the row stays and its
+      // questions must not already be destroyed.
+      final result = await _sourceRepo.delete(source.id);
+      if (result.isFailure) {
+        _logger.w('Failed to delete source ${source.id}: ${result.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+        return false;
+      }
+
+      if (alsoDeleteQuestions) {
+        var failedQuestionDeletes = 0;
+        final deletedQuestions = <Question>[];
+        for (final question in questionsToDelete) {
+          try {
+            final deleteResult = await _questionRepo.delete(question.id);
+            if (deleteResult.isFailure) {
+              failedQuestionDeletes++;
+              _logger.w('Failed to delete question ${question.id}',
+                  deleteResult.error);
+            } else {
+              deletedQuestions.add(question);
+            }
+          } catch (e) {
+            failedQuestionDeletes++;
+            _logger.w('Failed to delete question ${question.id}', e);
+          }
+        }
+        // Only questions actually destroyed are stashed for Undo.
+        if (deletedQuestions.isNotEmpty) {
+          _deletedQuestionsBySourceId[source.id] = deletedQuestions;
+        }
+        if (failedQuestionDeletes > 0 && mounted) {
+          // Repository.delete reports write failures as Result.failure (it
+          // does not throw), so the checked result — not an exception —
+          // is the realistic failure path.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+      }
+      return true;
+    } catch (e) {
+      _logger.w('Failed to delete source ${source.id}', e);
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.somethingWentWrong),
@@ -232,39 +327,90 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
           ),
         );
       }
+      return false;
     }
+  }
 
-    final result = await _sourceRepo.delete(source.id);
-    if (result.isSuccess && mounted) {
-      setState(() {
-        _sources.removeWhere((s) => s.id == source.id);
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.sourceDeleted),
-          action: SnackBarAction(
-            label: l10n.undo,
-            onPressed: () async {
-              final recreateResult = await _sourceRepo.create(source);
-              if (recreateResult.isFailure) {
-                _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
-                  );
+  /// Removes the row after a successful swipe dismissal (the repository
+  /// delete already succeeded in [_confirmAndDeleteSource]) and offers Undo.
+  void _handleSourceDismissed(Source source) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      _sources.removeWhere((s) => s.id == source.id);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.sourceDeleted),
+        action: SnackBarAction(
+          label: l10n.undo,
+          onPressed: () async {
+            final deletedQuestions =
+                _deletedQuestionsBySourceId[source.id] ?? const <Question>[];
+            // Recreate the questions first so a restored source never
+            // references a destroyed bank. Only ids actually restored
+            // stay referenced if some recreates fail.
+            final restoredIds = <String>{};
+            var restoreFailed = false;
+            for (final question in deletedQuestions) {
+              try {
+                final recreateQuestion =
+                    await _questionRepo.create(question);
+                if (recreateQuestion.isFailure) {
+                  restoreFailed = true;
+                  _logger.w('Failed to restore deleted question '
+                      '${question.id}', recreateQuestion.error);
+                } else {
+                  restoredIds.add(question.id);
                 }
-                return;
+              } catch (e) {
+                restoreFailed = true;
+                _logger.w('Failed to restore deleted question '
+                    '${question.id}', e);
+              }
+            }
+            final sourceToRestore = restoreFailed
+                ? source.copyWith(
+                    generatedQuestionIds: source.generatedQuestionIds
+                        .where(restoredIds.contains)
+                        .toList(),
+                  )
+                : source;
+            final recreateResult = await _sourceRepo.create(sourceToRestore);
+            if (recreateResult.isFailure) {
+              _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
+              // Best effort: do not leave restored questions orphaned
+              // behind a source that could not be restored.
+              for (final question in deletedQuestions) {
+                if (!restoredIds.contains(question.id)) continue;
+                try {
+                  final cleanup = await _questionRepo.delete(question.id);
+                  if (cleanup.isFailure) {
+                    _logger.w('Failed to clean up question ${question.id} '
+                        'after source restore failure', cleanup.error);
+                  }
+                } catch (e) {
+                  _logger.w('Failed to clean up question ${question.id} '
+                      'after source restore failure', e);
+                }
               }
               if (mounted) {
-                setState(() {
-                  _sources.add(source);
-                });
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.somethingWentWrong)),
+                );
               }
-            },
-          ),
+              return;
+            }
+            _deletedQuestionsBySourceId.remove(source.id);
+            if (mounted) {
+              setState(() {
+                _sources.add(sourceToRestore);
+              });
+            }
+          },
         ),
-      );
-    }
+      ),
+    );
   }
 
   @override
@@ -342,7 +488,8 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                         arguments: source.id,
                                       );
                                     },
-                                    onDelete: () => _deleteSource(source),
+                                    onConfirmDismiss: () => _confirmAndDeleteSource(source),
+                                    onDismissed: () => _handleSourceDismissed(source),
                                   );
                                 },
                               ),
@@ -418,97 +565,136 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   }
 
   void _showSubjectFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSubjects),
-            trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _subjectFilter = '');
-            },
-          ),
-          ..._subjects.map((s) => ListTile(
-                title: Text(s.name),
-                trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  setState(() => _subjectFilter = s.id);
-                },
-              )),
-        ],
-      ),
-    );
-  }
-
-  void _showTypeFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setInnerState) => Column(
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: Text(l10n.allTypes),
-              trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
+              title: Text(l10n.allSubjects),
+              trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);
-                setState(() => _typeFilters = {});
+                setState(() => _subjectFilter = '');
               },
             ),
-            ...SourceType.values.map((t) => CheckboxListTile(
-                  title: Text(sourceTypeLabel(t, l10n)),
-                  value: _typeFilters.contains(t.name),
-                  onChanged: (val) {
-                    setInnerState(() {
-                      if (val == true) {
-                        setState(() => _typeFilters = {..._typeFilters, t.name});
-                      } else {
-                        setState(() => _typeFilters = {..._typeFilters}..remove(t.name));
-                      }
-                    });
-                  },
-                  controlAffinity: ListTileControlAffinity.platform,
-                )),
+            Flexible(
+              child: ListView(
+                children: [
+                  ..._subjects.map((s) => ListTile(
+                        title: Text(s.name),
+                        trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() => _subjectFilter = s.id);
+                        },
+                      )),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  void _showStatusFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
+  void _showTypeFilter(AppLocalizations l10n) {
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setInnerState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(l10n.allStatuses),
-              trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _statusFilters = {});
-              },
-            ),
-            ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
-                  title: Text(processingStatusLabel(s, l10n)),
-                  value: _statusFilters.contains(s.name),
-                  onChanged: (val) {
-                    setInnerState(() {
-                      if (val == true) {
-                        setState(() => _statusFilters = {..._statusFilters, s.name});
-                      } else {
-                        setState(() => _statusFilters = {..._statusFilters}..remove(s.name));
-                      }
-                    });
-                  },
-                  controlAffinity: ListTileControlAffinity.platform,
-                )),
-          ],
+        builder: (ctx, setInnerState) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(l10n.allTypes),
+                trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _typeFilters = {});
+                },
+              ),
+              Flexible(
+                child: ListView(
+                  children: [
+                    ...SourceType.values.map((t) => CheckboxListTile(
+                          title: Text(sourceTypeLabel(t, l10n)),
+                          value: _typeFilters.contains(t.name),
+                          onChanged: (val) {
+                            setInnerState(() {
+                              if (val == true) {
+                                setState(() => _typeFilters = {..._typeFilters, t.name});
+                              } else {
+                                setState(() => _typeFilters = {..._typeFilters}..remove(t.name));
+                              }
+                            });
+                          },
+                          controlAffinity: ListTileControlAffinity.platform,
+                        )),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showStatusFilter(AppLocalizations l10n) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInnerState) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(l10n.allStatuses),
+                trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _statusFilters = {});
+                },
+              ),
+              Flexible(
+                child: ListView(
+                  children: [
+                    ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
+                          title: Text(processingStatusLabel(s, l10n)),
+                          value: _statusFilters.contains(s.name),
+                          onChanged: (val) {
+                            setInnerState(() {
+                              if (val == true) {
+                                setState(() => _statusFilters = {..._statusFilters, s.name});
+                              } else {
+                                setState(() => _statusFilters = {..._statusFilters}..remove(s.name));
+                              }
+                            });
+                          },
+                          controlAffinity: ListTileControlAffinity.platform,
+                        )),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -524,7 +710,13 @@ class _SourceListTile extends StatelessWidget {
   final Color statusColor;
   final String statusLabel;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
+
+  /// Shows the single delete confirmation, performs the repository delete,
+  /// and returns true only on success (see `_confirmAndDeleteSource`).
+  final Future<bool> Function() onConfirmDismiss;
+
+  /// Removes the row once dismissal is confirmed successful.
+  final VoidCallback onDismissed;
 
   const _SourceListTile({
     required this.source,
@@ -533,7 +725,8 @@ class _SourceListTile extends StatelessWidget {
     required this.statusColor,
     required this.statusLabel,
     required this.onTap,
-    required this.onDelete,
+    required this.onConfirmDismiss,
+    required this.onDismissed,
   });
 
   @override
@@ -550,25 +743,8 @@ class _SourceListTile extends StatelessWidget {
         color: theme.colorScheme.error,
         child: Icon(Icons.delete, color: theme.colorScheme.onError),
       ),
-      confirmDismiss: (_) async {
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(l10n.deleteSourceTitle),
-            content: Text(l10n.deleteSourceBody),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: AppTheme.destructiveButtonStyle(ctx),
-                child: Text(l10n.delete),
-              ),
-            ],
-          ),
-        );
-        return confirmed == true;
-      },
-      onDismissed: (_) => onDelete(),
+      confirmDismiss: (_) => onConfirmDismiss(),
+      onDismissed: (_) => onDismissed(),
       child: Semantics(
         button: true,
         label: '${source.title}${subjectName != null ? ", $subjectName" : ""}, $statusLabel',
