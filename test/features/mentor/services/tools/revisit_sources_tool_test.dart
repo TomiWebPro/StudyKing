@@ -173,6 +173,87 @@ void main() {
         expect(result['sources'], isEmpty);
       });
 
+      // #2023/#2057: negative/zero/huge limit & offset must not throw
+      // RangeError, yield an empty page with hasMore, or bypass the cap.
+      test('clamps limit -5 and 0 to 1 without throwing (#2023)', () async {
+        final tool = RevisitSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        for (final value in [-5, 0]) {
+          final result = await tool.execute({'limit': value});
+          expect(result['success'], isTrue, reason: 'limit=$value');
+          expect(result['limit'], 1, reason: 'limit=$value');
+          expect(result['sourceCount'], 1, reason: 'limit=$value');
+          expect(result['hasMore'], isTrue, reason: 'limit=$value');
+        }
+      });
+
+      test('clamps negative offset to 0 without throwing (#2023)', () async {
+        final tool = RevisitSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'limit': 10, 'offset': -5});
+
+        expect(result['success'], isTrue);
+        expect(result['offset'], 0);
+        expect(result['sourceCount'], 3);
+        expect((result['sources'] as List)[0]['id'], 'new');
+      });
+
+      test('clamps limit 10^6 to shared cap 50 and absent to 10 (#2057)',
+          () async {
+        final tool = RevisitSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+
+        final huge = await tool.execute({'limit': 1000000});
+        expect(huge['success'], isTrue);
+        expect(huge['limit'], 50);
+
+        final absent = await tool.execute({});
+        expect(absent['limit'], 10);
+        expect(absent['sourceCount'], 3);
+      });
+
+      test('clamps limit 10^6 to at most 50 items when >50 sources exist',
+          () async {
+        for (var i = 0; i < 60; i++) {
+          sourceRepo.add(Source(
+            id: 'bulk-$i',
+            title: 'Bulk $i',
+            type: SourceType.pdf,
+            chunks: '[]',
+            studentId: 'student-1',
+            subjectId: 'math',
+            createdAt: DateTime(2024, 7, 1).add(Duration(days: i)),
+          ));
+        }
+        final tool = RevisitSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'limit': 1000000});
+
+        expect(result['sourceCount'], 50);
+        expect(result['hasMore'], isTrue);
+      });
+
+      test('clamps offset 10^6 to <=10000 without throwing (#2057)', () async {
+        final tool = RevisitSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'limit': 10, 'offset': 1000000});
+
+        expect(result['success'], isTrue);
+        expect(result['offset'], 10000);
+        expect(result['sourceCount'], 0);
+        expect(result['hasMore'], isFalse);
+      });
+
       test('filters by subjectId when provided', () async {
         final tool = RevisitSourcesTool(
           sourceRepo: sourceRepo,
