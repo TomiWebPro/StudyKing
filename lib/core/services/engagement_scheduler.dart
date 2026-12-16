@@ -805,7 +805,7 @@ class EngagementScheduler {
       double todayHours = 0;
       final sessionRepo = _sessionRepository;
       if (sessionRepo != null) {
-        final todayMsResult = await sessionRepo.getTodayDurationMs();
+        final todayMsResult = await sessionRepo.getTodayDurationMs(studentId);
         if (todayMsResult.isFailure) {
           _logger.w('Failed to get today study duration for overwork nudge: ${todayMsResult.error}');
           return Result.failure(

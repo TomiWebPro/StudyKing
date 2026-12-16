@@ -393,7 +393,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
     final start = DateTime(date.year, date.month, date.day);

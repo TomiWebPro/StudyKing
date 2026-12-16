@@ -1594,6 +1594,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionDeleted => 'Session deleted';
 
   @override
+  String get sessionRunningCannotDelete =>
+      'This session is still running. Stop the timer before deleting it.';
+
+  @override
   String get undo => 'Undo';
 
   @override
@@ -4189,6 +4193,19 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mentorScheduleFail =>
       'I was unable to schedule the lesson. Please try again or check your planner.';
+
+  @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'I couldn\'t schedule the lesson: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'I couldn\'t book the lesson: it would exceed your $cap-minute daily study cap ($planned minutes are already planned for that day). Try a shorter lesson or another day.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Topic for this lesson';
 
   @override
   String mentorScheduleTopicNotFound(String topic) {

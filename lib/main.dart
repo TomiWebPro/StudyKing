@@ -44,6 +44,9 @@ import 'core/services/plan_adherence_orchestrator.dart';
 import 'core/data/repositories/engagement_nudge_repository.dart';
 import 'core/data/repositories/plan_adherence_repository.dart';
 import 'features/planner/services/planner_service.dart';
+import 'features/planner/providers/planner_providers.dart'
+    show plannerServiceProvider;
+import 'features/teaching/data/models/tutor_session_model.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
@@ -64,12 +67,6 @@ final Logger _mainLogger = const Logger('App');
 EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
-final _appInitNotifier = ValueNotifier<bool>(false);
-
-/// Whether app initialization (Hive, DB, etc.) has completed.
-/// Widgets can listen to this to switch from splash to main screen.
-bool get isAppInitialized => _appInitNotifier.value;
-ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
 
 /// Bounded budget for the whole post-launch startup sequence (#2268).
 /// A startup that exceeds it lands on the visible error state instead of
@@ -244,7 +241,14 @@ void main() async {
 /// unopened boxes. Optional subsystems (scheduler, locale persistence,
 /// secure-storage reads) log their [Result] failures without failing
 /// startup.
-Future<Result<void>> _runAppInitialization() async {
+///
+/// [onSettingsLoaded] receives the persisted settings as soon as they are
+/// loaded, so the caller can apply them explicitly to the settings
+/// controller (#1790) instead of relying on provider creation order.
+Future<Result<void>> _runAppInitialization({
+  void Function(SettingsBox)? onSettingsLoaded,
+}) async {
+  SettingsBox? settings;
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
@@ -327,12 +331,12 @@ Future<Result<void>> _runAppInitialization() async {
 
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
-    SettingsBox? settings;
     if (settingsResult.isSuccess) {
       settings = settingsResult.data!;
-      // Pre-load settings into the controller to avoid an async race where the
-      // widget tree renders with default settings before _loadSettings() completes.
-      preloadSettings(settings);
+      // Hand the loaded settings to the caller, which applies them
+      // explicitly to the SettingsController (#1790) so startup settings
+      // do not depend on provider creation order.
+      onSettingsLoaded?.call(settings);
       final secureKeyResult = await secureApiKeyService.getApiKey();
       if (secureKeyResult.isFailure) {
         _mainLogger.w(
@@ -608,9 +612,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupLaunched) return;
     _startupLaunched = true;
     _startupStateNotifier.value = AppStartupState.initializing;
-    _appInitNotifier.value = false;
 
-    final initializer = widget.startupInitializer ?? _runAppInitialization;
+    final initializer = widget.startupInitializer ??
+        () => _runAppInitialization(
+              onSettingsLoaded: (settings) {
+                if (!mounted) return;
+                ref
+                    .read(settingsProvider.notifier)
+                    .applyPreloadedSettings(settings);
+              },
+            );
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
@@ -631,7 +642,6 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
-            _appInitNotifier.value = true;
             setState(() => _initialized = true);
             _startAutoBackupTimer();
           })
@@ -875,6 +885,12 @@ class AppMediaQueryOverrides extends StatelessWidget {
         boldText: boldText,
         highContrast: highContrast,
         disableAnimations: disableAnimations,
+        // Documented contract (docs/core/theme.md): the combined system
+        // text scale is clamped to the 1.0–2.0 range.
+        textScaler: MediaQuery.textScalerOf(context).clamp(
+          minScaleFactor: 1.0,
+          maxScaleFactor: 2.0,
+        ),
       ),
       child: child,
     );
@@ -1039,15 +1055,18 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService.shared
-          .getDaysSinceLastActivity();
+      final daysSinceLastActivity =
+          ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
       if (l10n == null) return;
 
-      final studentId = StudentIdService.shared.getStudentId().data ?? '';
-      final plannerService = PlannerService();
+      final studentId = _resolveStudentId();
+      // The provider-built service carries the app's locale, clock and
+      // repository wiring; a bare `PlannerService()` would silently drop
+      // them (#2649).
+      final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
       final plan = planResult.data;
       if (plan == null) return;
@@ -1072,10 +1091,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (needsExtension == true && mounted) {
-        await plannerService.planService.extendPlan(
+        // extendPlan reports "no daily plans" / failed save as a failure
+        // Result; discarding it made a failed catch-up look successful
+        // (#2649).
+        final extendResult = await plannerService.planService.extendPlan(
           studentId,
           daysSinceLastActivity,
         );
+        if (extendResult.isFailure) {
+          _mainLogger.w('Failed to extend plan: ${extendResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.failedToExtendPlan)),
+            );
+          }
+        }
       }
     } catch (e) {
       _mainLogger.w('Plan auto-extension check failed: $e');
@@ -1085,7 +1115,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final activeResult = await db.tutorSessionRepository.getActiveSessions();
+      final studentId = await ref.read(studentIdProvider.future);
+      final activeResult =
+          await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
@@ -1116,24 +1148,63 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (action == 'discard' && mounted) {
-        final cancelled = session.copyWith(
-          status: SessionStatus.cancelled,
-          endTime: DateTime.now(),
-        );
-        await db.tutorSessionRepository.saveSession(cancelled);
+        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
     }
   }
 
+  /// Persists the discard of an orphaned session and keeps the dialog state
+  /// honest: a failed write is surfaced with a retry instead of silently
+  /// coming back as the same "Incomplete Lesson Found" dialog on the next
+  /// launch (#2650).
+  Future<void> _cancelOrphanedSession(
+    TutorSessionRepository repository,
+    TutorSession session,
+    AppLocalizations l10n,
+  ) async {
+    final cancelled = session.copyWith(
+      status: SessionStatus.cancelled,
+      endTime: DateTime.now(),
+    );
+    final saveResult = await repository.saveSession(cancelled);
+    if (saveResult.isSuccess) return;
+    _mainLogger.w(
+      'Failed to persist orphaned session cancel: ${saveResult.error}',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(saveResult.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => _cancelOrphanedSession(repository, session, l10n),
+        ),
+      ),
+    );
+  }
+
+  /// The student id for this shell: the [MainScreen.fixedStudentId] test
+  /// seam wins, otherwise the shared service through its provider. A
+  /// failed read is logged and yields '' instead of being swallowed as a
+  /// silent empty id (#2647).
+  String _resolveStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    if (result.isFailure) {
+      _mainLogger.w('Failed to read student id: ${result.error}');
+      return '';
+    }
+    return result.data ?? '';
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(
-          studentId: StudentIdService.shared.getStudentId().data ?? '',
-        ),
+        rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(
@@ -1163,10 +1234,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    final reduceMotion =
-        ref.watch(settingsProvider).reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
-
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
     // of staying up until manually dismissed.
@@ -1177,27 +1244,35 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
-    // Per-tab error boundary (#856): a build error inside a tab shows the
-    // retryable fallback in the tab body while the shell navigation keeps
-    // working. KeyedSubtree keeps the boundary per-tab (fresh on switch).
-    final bodyContent = reduceMotion
-        ? KeyedSubtree(
-            key: ValueKey(_selectedIndex),
-            child: ErrorBoundary(
-              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
-            ),
-          )
-        : AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeIn,
-            switchOutCurve: Curves.easeOut,
-            child: KeyedSubtree(
-              key: ValueKey(_selectedIndex),
-              child: ErrorBoundary(
-                child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+    // Keep every tab's Navigator mounted (#2635): replacing the child (the
+    // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
+    // after the switch animation, so a route pushed in tab A was lost once
+    // the user visited tab B and came back. Offstage hides without
+    // unmounting, TickerMode parks animation work in hidden tabs, and
+    // ExcludeFocus keeps hidden tabs out of the focus tree (the same
+    // semantics IndexedStack applies). This trades the 200 ms switch
+    // animation for stack preservation.
+    final bodyContent = Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < _tabNavigators.length; i++)
+          Offstage(
+            offstage: i != _selectedIndex,
+            child: TickerMode(
+              enabled: i == _selectedIndex,
+              child: ExcludeFocus(
+                excluding: i != _selectedIndex,
+                // Per-tab error boundary (#856): a build error inside a tab
+                // shows the retryable fallback in the tab body while the
+                // shell navigation keeps working.
+                child: ErrorBoundary(
+                  child: RepaintBoundary(child: _tabNavigators[i]),
+                ),
               ),
             ),
-          );
+          ),
+      ],
+    );
 
     return StudyKingShell(
       selectedIndex: _selectedIndex,

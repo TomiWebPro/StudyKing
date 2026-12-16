@@ -1999,6 +1999,10 @@
   "@sessionDeleted": {
     "description": "Snackbar message when session is deleted"
   },
+  "sessionRunningCannotDelete": "Esta sesión aún está en curso. Detén el temporizador antes de eliminarla.",
+  "@sessionRunningCannotDelete": {
+    "description": "Snackbar mostrado al intentar eliminar una sesión cuyo temporizador sigue activo"
+  },
   "undo": "Deshacer",
   "@undo": {
     "description": "Undo action label"
@@ -5489,6 +5493,22 @@
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
   },
+  "mentorScheduleFailWithReason": "No pude programar la lección: {reason}",
+  "@mentorScheduleFailWithReason": {
+    "description": "Message when scheduling a lesson fails with an actionable reason from the planner",
+    "placeholders": {
+      "reason": { "type": "String" }
+    }
+  },
+  "mentorScheduleCapExceeded": "No pude reservar la lección: superaría su límite diario de estudio de {cap} minutos ({planned} minutos ya están planificados para ese día). Pruebe con una lección más corta u otro día.",
+  "@mentorScheduleCapExceeded": {
+    "description": "Message when a lesson booking is refused because of the daily study cap",
+    "placeholders": {
+      "cap": { "type": "int" },
+      "planned": { "type": "int" }
+    }
+  },
+  "mentorSchedulePickTopic": "Tema de esta lección",
   "mentorScheduleTopicNotFound": "No encontré un tema llamado \"{topic}\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.",
   "@mentorScheduleTopicNotFound": {
     "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",

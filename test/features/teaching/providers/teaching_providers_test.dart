@@ -74,10 +74,13 @@ class _FakeTutorSessionRepository extends TutorSessionRepository {
   }
 
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
     if (throwOnGet) return Result.failure('simulated error');
     return Result.success(
-      sessions.where((s) => s.status == SessionStatus.inProgress).toList(),
+      sessions
+          .where((s) =>
+              s.studentId == studentId && s.status == SessionStatus.inProgress)
+          .toList(),
     );
   }
 
@@ -420,7 +423,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(tutorServiceProvider);
-      final active = await service.getActiveSession();
+      final active = await service.getActiveSession('stu-1');
       expect(active.isSuccess, isTrue);
       expect(active.data, isNotNull);
       expect(active.data!.id, 'active-1');
@@ -456,7 +459,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(tutorServiceProvider);
-      final active = await service.getActiveSession();
+      final active = await service.getActiveSession('stu-1');
       expect(active.isSuccess, isTrue);
       expect(active.data, isNull);
     });
@@ -632,7 +635,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(tutorServiceProvider);
-      final active = await service.getActiveSession();
+      final active = await service.getActiveSession('stu-1');
       expect(active.isFailure, isTrue);
       expect(active.error, 'simulated error');
     });
