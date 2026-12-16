@@ -4964,6 +4964,18 @@ abstract class AppLocalizations {
   /// **'Refresh stats'**
   String get refreshStats;
 
+  /// Title of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session storage is unavailable'**
+  String get focusStorageUnavailable;
+
+  /// Body of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Your practice results can\'t be saved right now. Check the device storage and try again.'**
+  String get focusStorageUnavailableBody;
+
   /// Error message when starting a session fails
   ///
   /// In en, this message translates to:
