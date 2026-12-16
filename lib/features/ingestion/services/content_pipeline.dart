@@ -42,6 +42,7 @@ class ContentPipeline {
   final DocumentExtractor _documentExtractor;
   final WebScraper _webScraper;
   final ChunkedContentProcessor _chunkedProcessor;
+  final SubjectRepository _subjectRepository;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -59,6 +60,7 @@ class ContentPipeline {
     DocumentExtractor? documentExtractor,
     WebScraper? webScraper,
     ChunkedContentProcessor? chunkedProcessor,
+    SubjectRepository? subjectRepository,
     required String transcriptionModelId,
     required String localeName,
     AsrEngine? asrEngine,
@@ -75,10 +77,16 @@ class ContentPipeline {
         _webScraper = webScraper ?? WebScraper(),
         _chunkedProcessor = chunkedProcessor ??
             ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
+        _subjectRepository = subjectRepository ?? SubjectRepository(),
         _localeName = localeName,
         _feature = feature;
 
   bool _cancelled = false;
+
+  /// Generated questions whose repository create failed during the current
+  /// run (#826). Reset at the start of each question-generation stage and
+  /// surfaced on the source instead of silently dropping the questions.
+  int _failedQuestionSaveCount = 0;
 
   void cancel() {
     _cancelled = true;
@@ -154,6 +162,18 @@ class ContentPipeline {
   String userFriendlyError(dynamic error) {
     final l10n = _l10n;
     final msg = error.toString();
+    // Duplicate uploads are reported internally as
+    // `DUPLICATE:<sourceId>:<title>` (#944); never surface the raw code
+    // or source id to the user. The title itself may contain colons, so
+    // only the first two separators are structural.
+    if (msg.startsWith('DUPLICATE:')) {
+      final parts = msg.split(':');
+      final duplicateTitle =
+          parts.length > 2 ? parts.sublist(2).join(':').trim() : '';
+      return duplicateTitle.isEmpty
+          ? l10n.pipelineErrorDuplicate
+          : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
+    }
     if (msg.contains('TimeoutException') || msg.contains('timed out')) {
       return l10n.pipelineErrorTimeout;
     }
@@ -212,21 +232,58 @@ class ContentPipeline {
           );
         }
       }
-      source = Source(
-        id: sourceId,
-        title: title,
-        type: type,
-        content: content,
-        subjectId: subjectId,
-        topicId: topicId,
-        syllabusId: syllabusId,
-        sourceUrl: sourceUrl,
-        studentId: studentId,
-        language: language,
-        processingStatus: ProcessingStatus.pending.name,
-        createdAt: DateTime.now(),
-        contentHash: contentHash,
-      );
+      // #1898: a reprocess must start from the stored source so topic /
+      // syllabus links, createdAt and already-generated artefacts survive
+      // unless this run regenerates them. Building a fresh Source here
+      // wiped all of those when save() replaced the stored row.
+      Source? existingSource;
+      if (existingSourceId != null) {
+        final existingResult = await _sourceRepository.get(existingSourceId);
+        if (existingResult.isFailure) {
+          _logger.w(
+            'Failed to load existing source $existingSourceId for '
+            'reprocess; falling back to the refreshed fields only',
+            existingResult.error,
+          );
+        } else {
+          existingSource = existingResult.data;
+        }
+      }
+      source = existingSource != null
+          ? existingSource.copyWith(
+              title: title,
+              type: type,
+              content: content,
+              subjectId:
+                  subjectId.isNotEmpty ? subjectId : existingSource.subjectId,
+              topicId: topicId.isNotEmpty ? topicId : existingSource.topicId,
+              syllabusId: syllabusId.isNotEmpty
+                  ? syllabusId
+                  : existingSource.syllabusId,
+              sourceUrl: sourceUrl,
+              studentId:
+                  studentId.isNotEmpty ? studentId : existingSource.studentId,
+              language:
+                  language.isNotEmpty ? language : existingSource.language,
+              processingStatus: ProcessingStatus.pending.name,
+              contentHash: contentHash,
+              errorMessage: '',
+            )
+          : Source(
+              id: sourceId,
+              title: title,
+              type: type,
+              content: content,
+              subjectId: subjectId,
+              topicId: topicId,
+              syllabusId: syllabusId,
+              sourceUrl: sourceUrl,
+              studentId: studentId,
+              language: language,
+              processingStatus: ProcessingStatus.pending.name,
+              createdAt: DateTime.now(),
+              contentHash: contentHash,
+            );
       final persistResult = existingSourceId != null
           ? await _sourceRepository.save(sourceId, source)
           : await _sourceRepository.create(source);
@@ -243,9 +300,12 @@ class ContentPipeline {
       return Result.failure(e.toString());
     }
 
-    try {
-      Source updated = source;
+    // Tracks staged progress across the pipeline so the failure handler
+    // below can persist what was already extracted instead of rewriting
+    // the pristine `source` and wiping staged artefacts (#339).
+    Source updated = source;
 
+    try {
       if (_cancelled) return Result.failure('Pipeline cancelled');
       onProgress?.call(ProcessingStatus.extracting, _l10n.pipelineStageExtracting);
       updated = _updateStatus(updated, ProcessingStatus.extracting);
@@ -268,7 +328,10 @@ class ContentPipeline {
           extractionMethod: extractionResult.extractionMethod,
           extractedText: '',
           chunks: '',
-          figuresJson: '',
+          // #1898: a failed reprocess must not wipe figures from the
+          // stored source; they are only replaced when a run regenerates
+          // them (fresh sources have '' here anyway).
+          figuresJson: updated.figuresJson,
           extractionMeta: jsonEncode(extractionResult.toMetaJson()),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
@@ -288,11 +351,37 @@ class ContentPipeline {
         );
       }
 
+      final textToClassify = extractionResult.text.isNotEmpty
+          ? extractionResult.text
+          : content;
+
+      // Resolve the effective chunks before the first save so the persisted
+      // chunk index always matches the chunks actually processed below
+      // (#827): oversized extraction chunks are re-split, and extraction
+      // paths that carry no chunks (pasted/HTML/OCR text) get chunks derived
+      // from the text instead of persisting an empty index.
+      final chunks =
+          extractionResult.chunks.isNotEmpty &&
+                  extractionResult.chunks.every(
+                    (c) =>
+                        c.text.length <=
+                        ChunkedContentProcessor.maxCharsPerChunk,
+                  )
+              ? extractionResult.chunks
+              // An oversized extraction chunk would become one giant prompt
+              // (and bypass the per-chunk ceiling), so re-split it instead of
+              // trusting it.
+              : _chunkedProcessor.splitIntoChunks(textToClassify);
+
       updated = updated.copyWith(
         extractedText: extractionResult.text,
         extractionMethod: extractionResult.extractionMethod,
-        chunks: extractionResult.chunksToJson(),
-        figuresJson: extractionResult.figuresToJson(),
+        chunks: _chunksToJson(chunks),
+        // #1898: keep stored figures when this extraction found none;
+        // only replace them when the run actually regenerates figures.
+        figuresJson: extractionResult.figures.isNotEmpty
+            ? extractionResult.figuresToJson()
+            : updated.figuresJson,
         extractionMeta: jsonEncode(extractionResult.toMetaJson()),
       );
       final extractionSave = await _saveSource(updated);
@@ -300,14 +389,6 @@ class ContentPipeline {
         return Result.failure(extractionSave.error);
       }
       _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
-
-      final textToClassify = extractionResult.text.isNotEmpty
-          ? extractionResult.text
-          : content;
-
-      final chunks = extractionResult.chunks.isNotEmpty
-          ? extractionResult.chunks
-          : _chunkedProcessor.splitIntoChunks(textToClassify);
 
       _chunkedProcessor.reset();
 
@@ -403,19 +484,7 @@ class ContentPipeline {
       if (generateQuestions) {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
-
-        if (oldQuestionIds.isNotEmpty) {
-          for (final oldId in oldQuestionIds) {
-            final deleteResult = await _questionRepository.delete(oldId);
-            if (deleteResult.isFailure) {
-              _logger.w(
-                'Failed to delete stale question $oldId',
-                deleteResult.error,
-              );
-              return Result.failure(deleteResult.error);
-            }
-          }
-        }
+        _failedQuestionSaveCount = 0;
 
         List<String> questionIds;
         if (chunks.length > 1) {
@@ -442,6 +511,44 @@ class ContentPipeline {
           );
         }
 
+        // Surface failed question persists (#826): a discarded create
+        // Result must never let the source complete as if every generated
+        // question reached the bank.
+        final failedQuestionSaves = _failedQuestionSaveCount;
+        if (failedQuestionSaves > 0) {
+          _logger.w(
+            '$failedQuestionSaves generated question(s) failed to persist '
+            'for source $sourceId',
+          );
+          if (questionIds.isEmpty && oldQuestionIds.isEmpty) {
+            final failureMessage =
+                'All generated questions failed to persist '
+                '($failedQuestionSaves) for source $sourceId.';
+            final failed = _withExtractionMeta(
+              updated.copyWith(
+                errorMessage: failureMessage,
+                processingStatus: ProcessingStatus.failed.name,
+              ),
+              'failedQuestionSaveCount',
+              failedQuestionSaves,
+            );
+            final failedSave = await _saveSource(failed);
+            if (failedSave.isFailure) {
+              return Result.failure(failedSave.error);
+            }
+            return Result.failure(failureMessage);
+          }
+          updated = _withExtractionMeta(
+            updated.copyWith(
+              errorMessage:
+                  '$failedQuestionSaves generated question(s) failed to persist; '
+                  'partial results generated.',
+            ),
+            'failedQuestionSaveCount',
+            failedQuestionSaves,
+          );
+        }
+
         if (questionIds.isNotEmpty) {
           updated = updated.copyWith(
             generatedQuestionIds: questionIds,
@@ -450,31 +557,52 @@ class ContentPipeline {
           if (questionsSave.isFailure) {
             return Result.failure(questionsSave.error);
           }
+          // Two-phase replacement (#338): the new bank is generated and
+          // persisted BEFORE any stale question is removed, so a failed
+          // regeneration can never empty the bank. Only delete stale ids
+          // that were actually superseded by the new bank.
+          for (final oldId in oldQuestionIds) {
+            if (questionIds.contains(oldId)) continue;
+            final deleteResult = await _questionRepository.delete(oldId);
+            if (deleteResult.isFailure) {
+              _logger.w(
+                'Failed to delete stale question $oldId',
+                deleteResult.error,
+              );
+              return Result.failure(deleteResult.error);
+            }
+          }
+        } else if (oldQuestionIds.isNotEmpty) {
+          // Regeneration produced nothing: keep the existing bank linked,
+          // record the failure, and do not mark the source completed (#338).
+          final bankKeptMessage = 'Question regeneration produced no '
+              'questions; keeping the existing question bank.'
+              '${failedQuestionSaves > 0 ? ' $failedQuestionSaves generated question(s) also failed to persist.' : ''}';
+          updated = updated.copyWith(
+            generatedQuestionIds: List<String>.from(oldQuestionIds),
+            errorMessage: bankKeptMessage,
+          );
+          final bankSave = await _saveSource(updated);
+          if (bankSave.isFailure) {
+            return Result.failure(bankSave.error);
+          }
+          _logger.w(
+            'Question regeneration produced no questions for source '
+            '${updated.id}; keeping ${oldQuestionIds.length} existing '
+            'question(s)',
+          );
+          final failed = updated.copyWith(
+            processingStatus: ProcessingStatus.failed.name,
+          );
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            return Result.failure(failedSave.error);
+          }
+          return Result.failure(bankKeptMessage);
         }
         _logger.d(
           'Stage 4 complete: ${questionIds.length} questions generated',
         );
-
-        // Surface partial failures from chunk-level LLM processing.
-        // Instead of silently marking as completed, record the failure count
-        // in extractionMeta and surface errorMessage so the student sees a
-        // signal (agent_must_read.md §9: content must not be blindly trusted).
-        final failedChunks = _chunkedProcessor.failedChunkCount;
-        if (failedChunks > 0) {
-          final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
-              ? updated.extractionMeta
-              : '{}') as Map<String, dynamic>;
-          currentMeta['failedChunkCount'] = failedChunks;
-          updated = updated.copyWith(
-            extractionMeta: jsonEncode(currentMeta),
-            errorMessage: '$failedChunks chunk(s) failed during LLM processing '
-                'after retries; partial results generated.',
-          );
-          _logger.w(
-            'Partial failure: $failedChunks chunk(s) failed after retries '
-            'for source ${updated.id}',
-          );
-        }
 
         if (_cancelled) return Result.failure('Pipeline cancelled');
         onProgress?.call(ProcessingStatus.validating, _l10n.pipelineStageValidatingQuestions);
@@ -494,62 +622,232 @@ class ContentPipeline {
       }
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (generateLessons && _lessonAgentService != null && updated.topicId.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
-        final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-        await _lessonAgentService.generateLessonFromSource(
-          subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
-          topicId: updated.topicId,
-          topicTitle: title,
-          sourceContent: textForLesson,
-          localeName: _localeName,
-        );
-        _logger.d('Stage 5 complete: lesson generated from source');
-      }
-
-      if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (generateSlideDecks && _slideDeckGenerator != null && updated.topicId.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingSlideDeck);
-        final textForSlideDeck = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-        final slideDeckResult = await _slideDeckGenerator.generateSlideDeck(
-          subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
-          topicId: updated.topicId,
-          topicTitle: title,
-          sourceContent: textForSlideDeck,
-          localeName: _localeName,
-        );
-        if (slideDeckResult.isSuccess) {
-          _logger.d('Stage 6 complete: slide deck generated from source');
-        } else {
-          _logger.w(
-            'Stage 6 failed: slide deck was not persisted: '
-            '${slideDeckResult.error}',
+      if (generateLessons) {
+        if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
+          onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
+          final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+          final lesson = await _lessonAgentService.generateLessonFromSource(
+            subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
+            topicId: updated.topicId,
+            topicTitle: title,
+            sourceContent: textForLesson,
+            localeName: _localeName,
           );
+          if (lesson == null) {
+            // #825: a null lesson (LLM failure, empty blocks, or a failed
+            // repository create) must not be reported as a completed lesson.
+            // Record a partial-failure marker on the source instead.
+            const lessonFailureMessage =
+                'Lesson generation failed for this source; no lesson was generated.';
+            _logger.w(
+              'Stage 5 failed: lesson generation returned no lesson '
+              'for source ${updated.id}',
+            );
+            final recorded = await _recordStageProblem(
+              updated,
+              'lessonGenerationFailed',
+              true,
+              lessonFailureMessage,
+            );
+            if (recorded.isFailure) {
+              return Result.failure(recorded.error);
+            }
+            updated = recorded.data!;
+          } else {
+            _logger.d('Stage 5 complete: lesson generated from source');
+          }
+        } else {
+          // #1849: a requested stage that cannot run must not fall through
+          // to silent success; record a skip marker + errorMessage.
+          const skipMessage =
+              'Lesson generation skipped for this source; no lesson was generated.';
+          final reason = updated.topicId.isEmpty
+              ? 'noTopic'
+              : 'generatorUnavailable';
+          _logger.w('Stage 5 skipped ($reason): ${updated.id}');
+          onProgress?.call(
+            ProcessingStatus.generatingQuestions,
+            skipMessage,
+          );
+          final recorded = await _recordStageProblem(
+            updated,
+            'lessonGenerationSkipped',
+            reason,
+            skipMessage,
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
         }
       }
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
-      if (generateFlashcards && _flashcardGenerator != null && updated.topicId.isNotEmpty) {
-        onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
-        updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
-        final textForFlashcards = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-        final flashcardResult = await _flashcardGenerator.generateFlashcards(
-          content: textForFlashcards,
-          sourceId: sourceId,
-          topicId: updated.topicId,
-          subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
-          modelId: generationModelId,
-          localeName: _localeName,
-        );
-        if (flashcardResult.isSuccess) {
-          final flashcardIds = flashcardResult.data!.map((f) => f.id).toList();
-          updated = updated.copyWith(generatedFlashcardIds: flashcardIds);
-          final flashcardsSave = await _saveSource(updated);
-          if (flashcardsSave.isFailure) {
-            return Result.failure(flashcardsSave.error);
+      if (generateSlideDecks) {
+        if (_slideDeckGenerator != null && updated.topicId.isNotEmpty) {
+          onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingSlideDeck);
+          final textForSlideDeck = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+          final slideDeckResult = await _slideDeckGenerator.generateSlideDeck(
+            subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
+            topicId: updated.topicId,
+            topicTitle: title,
+            sourceContent: textForSlideDeck,
+            localeName: _localeName,
+          );
+          if (slideDeckResult.isSuccess) {
+            _logger.d('Stage 6 complete: slide deck generated from source');
+          } else {
+            // #1901: a failed slide deck must leave a partial-failure
+            // marker on the source, not just a log line.
+            const slideDeckFailureMessage =
+                'Slide deck generation failed for this source; no slide deck was generated.';
+            _logger.w(
+              'Stage 6 failed: slide deck was not persisted: '
+              '${slideDeckResult.error}',
+            );
+            final recorded = await _recordStageProblem(
+              updated,
+              'slideDeckGenerationFailed',
+              true,
+              slideDeckFailureMessage,
+            );
+            if (recorded.isFailure) {
+              return Result.failure(recorded.error);
+            }
+            updated = recorded.data!;
           }
+        } else {
+          const skipMessage =
+              'Slide deck generation skipped for this source; no slide deck was generated.';
+          final reason = updated.topicId.isEmpty
+              ? 'noTopic'
+              : 'generatorUnavailable';
+          _logger.w('Stage 6 skipped ($reason): ${updated.id}');
+          onProgress?.call(
+            ProcessingStatus.generatingQuestions,
+            skipMessage,
+          );
+          final recorded = await _recordStageProblem(
+            updated,
+            'slideDeckGenerationSkipped',
+            reason,
+            skipMessage,
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
         }
-        _logger.d('Stage 7 complete: ${flashcardResult.data?.length ?? 0} flashcards generated from source');
+      }
+
+      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (generateFlashcards) {
+        if (_flashcardGenerator != null && updated.topicId.isNotEmpty) {
+          onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
+          updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
+          final textForFlashcards = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+          final flashcardResult = await _flashcardGenerator.generateFlashcards(
+            content: textForFlashcards,
+            sourceId: sourceId,
+            topicId: updated.topicId,
+            subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
+            modelId: generationModelId,
+            localeName: _localeName,
+          );
+          if (flashcardResult.isSuccess) {
+            final flashcardIds = flashcardResult.data!.map((f) => f.id).toList();
+            updated = updated.copyWith(generatedFlashcardIds: flashcardIds);
+            final flashcardsSave = await _saveSource(updated);
+            if (flashcardsSave.isFailure) {
+              return Result.failure(flashcardsSave.error);
+            }
+            // #1901: "Stage 7 complete" is logged only on success.
+            _logger.d('Stage 7 complete: ${flashcardResult.data?.length ?? 0} flashcards generated from source');
+          } else {
+            const flashcardFailureMessage =
+                'Flashcard generation failed for this source; no flashcards were generated.';
+            _logger.w(
+              'Stage 7 failed: flashcards were not generated: '
+              '${flashcardResult.error}',
+            );
+            final recorded = await _recordStageProblem(
+              updated,
+              'flashcardGenerationFailed',
+              true,
+              flashcardFailureMessage,
+            );
+            if (recorded.isFailure) {
+              return Result.failure(recorded.error);
+            }
+            updated = recorded.data!;
+          }
+        } else {
+          const skipMessage =
+              'Flashcard generation skipped for this source; no flashcards were generated.';
+          final reason = updated.topicId.isEmpty
+              ? 'noTopic'
+              : 'generatorUnavailable';
+          _logger.w('Stage 7 skipped ($reason): ${updated.id}');
+          onProgress?.call(
+            ProcessingStatus.generatingFlashcards,
+            skipMessage,
+          );
+          final recorded = await _recordStageProblem(
+            updated,
+            'flashcardGenerationSkipped',
+            reason,
+            skipMessage,
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        }
+      }
+
+      // Surface chunk-level LLM failures regardless of which optional
+      // stages were requested (#681). Previously this ran only inside the
+      // generateQuestions branch, so with generateQuestions: false a
+      // failing LLM still completed with no topic, summary or error.
+      // Partial failures keep the failure count in extractionMeta and
+      // complete; when nothing was produced at all, refuse to complete.
+      final failedChunks = _chunkedProcessor.failedChunkCount;
+      if (failedChunks > 0) {
+        final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
+            ? updated.extractionMeta
+            : '{}') as Map<String, dynamic>;
+        currentMeta['failedChunkCount'] = failedChunks;
+        final nothingProduced = updated.topicId.isEmpty &&
+            updated.summary.isEmpty &&
+            updated.generatedQuestionIds.isEmpty;
+        if (nothingProduced) {
+          final failureMessage =
+              '$failedChunks chunk(s) failed during LLM processing after '
+              'retries; no topic, summary or questions were generated.';
+          updated = updated.copyWith(
+            extractionMeta: jsonEncode(currentMeta),
+            errorMessage: failureMessage,
+            processingStatus: ProcessingStatus.failed.name,
+          );
+          final failedSave = await _saveSource(updated);
+          if (failedSave.isFailure) {
+            return Result.failure(failedSave.error);
+          }
+          _logger.w(
+            'Pipeline produced no topic, summary or questions for source '
+            '${updated.id}: $failedChunks chunk(s) failed after retries',
+          );
+          return Result.failure(failureMessage);
+        }
+        updated = updated.copyWith(
+          extractionMeta: jsonEncode(currentMeta),
+          errorMessage: '$failedChunks chunk(s) failed during LLM processing '
+              'after retries; partial results generated.',
+        );
+        _logger.w(
+          'Partial failure: $failedChunks chunk(s) failed after retries '
+          'for source ${updated.id}',
+        );
       }
 
       if (_cancelled) return Result.failure('Pipeline cancelled');
@@ -566,11 +864,20 @@ class ContentPipeline {
       final userMsg = userFriendlyError(e);
       _logger.w('Pipeline failed', e);
       try {
-        final failed = source.copyWith(
+        // Persist the staged `updated` source (not the pristine `source`)
+        // so extraction/summary/topic artefacts saved by earlier stages
+        // survive a late failure (#339).
+        final failed = updated.copyWith(
           processingStatus: ProcessingStatus.failed.name,
           errorMessage: userMsg,
         );
-        await _saveSource(failed);
+        final failedSave = await _saveSource(failed);
+        if (failedSave.isFailure) {
+          _logger.w(
+            'Failed to persist failure status for source ${source.id}',
+            failedSave.error,
+          );
+        }
         return Result.failure(userMsg);
       } catch (e2) {
         _logger.w('Failed to save failed source', e2);
@@ -608,6 +915,10 @@ class ContentPipeline {
       summarizationModelId: summarizationModelId,
       generationModelId: generationModelId,
       subjectId: source.subjectId,
+      // #1898: forward the stored links so a reprocess without
+      // possibleTopics cannot clear the topic/syllabus.
+      topicId: source.topicId,
+      syllabusId: source.syllabusId,
       sourceUrl: source.sourceUrl,
       language: source.language,
       possibleTopics: possibleTopics,
@@ -643,6 +954,57 @@ class ContentPipeline {
     return source.copyWith(processingStatus: status.name);
   }
 
+  /// Serialises the effective chunk list for persistence (#827). Empty lists
+  /// persist as `''`, matching the [SourceChunk] storage convention.
+  static String _chunksToJson(List<SourceChunk> chunks) {
+    if (chunks.isEmpty) return '';
+    return jsonEncode(chunks.map((c) => c.toJson()).toList());
+  }
+
+  /// Returns [source] with [key] set in its `extractionMeta` JSON, preserving
+  /// any existing meta entries. Malformed meta is logged and replaced.
+  Source _withExtractionMeta(Source source, String key, Object? value) {
+    Map<String, dynamic> meta;
+    try {
+      final decoded = jsonDecode(
+        source.extractionMeta.isNotEmpty ? source.extractionMeta : '{}',
+      );
+      meta = decoded is Map<String, dynamic>
+          ? Map<String, dynamic>.from(decoded)
+          : <String, dynamic>{};
+    } catch (e) {
+      _logger.w('Failed to decode extractionMeta for source ${source.id}', e);
+      meta = <String, dynamic>{};
+    }
+    meta[key] = value;
+    return source.copyWith(extractionMeta: jsonEncode(meta));
+  }
+
+  /// Records a partial stage failure/skip (#1901, #1849) on [source]:
+  /// appends [message] to any existing errorMessage, sets [markerKey] in
+  /// extractionMeta and persists the result. Returns the persisted source
+  /// on success so later stages keep building on the marked copy.
+  Future<Result<Source>> _recordStageProblem(
+    Source source,
+    String markerKey,
+    Object? markerValue,
+    String message,
+  ) async {
+    final combinedMessage = source.errorMessage.isEmpty
+        ? message
+        : '${source.errorMessage} $message';
+    final marked = _withExtractionMeta(
+      source.copyWith(errorMessage: combinedMessage),
+      markerKey,
+      markerValue,
+    );
+    final saveResult = await _saveSource(marked);
+    if (saveResult.isFailure) {
+      return Result.failure(saveResult.error);
+    }
+    return Result.success(marked);
+  }
+
   Future<Result<void>> _saveSource(Source source) async {
     final result = await _sourceRepository.save(source.id, source);
     if (result.isFailure) {
@@ -651,26 +1013,84 @@ class ContentPipeline {
     return result;
   }
 
-  Future<String> _resolveClassifiedTopic(
-    String classifiedTopicName,
-    List<String> possibleTopics,
+  /// Picks the topic title an LLM/classification answer refers to (#682).
+  ///
+  /// An exact normalized match always wins, regardless of list order.
+  /// Otherwise containment in either direction is accepted and the
+  /// longest (most specific) candidate wins; ties break on the
+  /// normalized title so the result never depends on insertion order.
+  String? _bestMatchingTitle(String needle, Iterable<String> candidates) {
+    final normalizedNeedle = needle.normalized;
+    if (normalizedNeedle.isEmpty) return null;
+
+    String? bestContainment;
+    var bestContainmentLength = -1;
+    for (final candidate in candidates) {
+      final normalizedCandidate = candidate.normalized;
+      if (normalizedCandidate.isEmpty) continue;
+      if (normalizedCandidate == normalizedNeedle) return candidate;
+      if (normalizedCandidate.contains(normalizedNeedle) ||
+          normalizedNeedle.contains(normalizedCandidate)) {
+        final length = normalizedCandidate.length;
+        if (length > bestContainmentLength ||
+            (length == bestContainmentLength &&
+                bestContainment != null &&
+                normalizedCandidate.compareTo(
+                      bestContainment.normalized,
+                    ) <
+                    0)) {
+          bestContainment = candidate;
+          bestContainmentLength = length;
+        }
+      }
+    }
+    return bestContainment;
+  }
+
+  /// Repository counterpart of [_bestMatchingTitle] (#682): an exact
+  /// normalized title match always wins; otherwise the longest stored
+  /// title containing [topicTitle] wins (ties break on title, then id),
+  /// so the result never depends on Hive insertion order.
+  Topic? _bestMatchingTopic(String topicTitle, List<Topic> topics) {
+    final normalizedNeedle = topicTitle.normalized;
+    if (normalizedNeedle.isEmpty) return null;
+
+    Topic? bestContainment;
+    var bestContainmentLength = -1;
+    for (final topic in topics) {
+      final normalizedTitle = topic.title.normalized;
+      if (normalizedTitle.isEmpty) continue;
+      if (normalizedTitle == normalizedNeedle) return topic;
+      if (normalizedTitle.contains(normalizedNeedle)) {
+        final length = normalizedTitle.length;
+        if (length > bestContainmentLength ||
+            (length == bestContainmentLength &&
+                bestContainment != null &&
+                (normalizedTitle.compareTo(
+                      bestContainment.title.normalized,
+                    ) <
+                    0 ||
+                    (normalizedTitle == bestContainment.title.normalized &&
+                        topic.id.compareTo(bestContainment.id) < 0)))) {
+          bestContainment = topic;
+          bestContainmentLength = length;
+        }
+      }
+    }
+    return bestContainment;
+  }
+
+  /// Returns the id of the stored topic matching [topicTitle], or
+  /// auto-creates and links a new one under [subjectId] when allowed.
+  Future<String> _findOrCreateTopicId(
+    String topicTitle,
     String subjectId,
+    String description,
   ) async {
-    if (classifiedTopicName.isEmpty) return '';
-
-    final matchedTopic = possibleTopics.where(
-      (t) => classifiedTopicName.normalized.contains(t.normalized) ||
-          t.normalized.contains(classifiedTopicName.normalized),
-    );
-    if (matchedTopic.isEmpty) return '';
-
     try {
       final topicsResult = await _topicRepository.getAll();
-      final topics = topicsResult.data ?? [];
-      final topicTitle = matchedTopic.first;
-      final topicMatch = topics.where(
-        (t) => t.title.normalized.contains(topicTitle.normalized),
-      ).firstOrNull;
+      final topicMatch =
+          _bestMatchingTopic(topicTitle, topicsResult.data ?? []);
       if (topicMatch != null) return topicMatch.id;
 
       if (subjectId.isNotEmpty) {
@@ -678,7 +1098,7 @@ class ContentPipeline {
           id: IdGenerator.generate('topic'),
           subjectId: subjectId,
           title: topicTitle,
-          description: 'Auto-created from content classification',
+          description: description,
           syllabusText: '',
         );
         final createResult = await _topicRepository.create(newTopic);
@@ -690,17 +1110,44 @@ class ContentPipeline {
           // Do not link or return a topic id that was never persisted.
           return '';
         }
-        final subjRepo = SubjectRepository();
-        await subjRepo.init();
-        await subjRepo.addTopicToSubject(subjectId, newTopic.id);
+        await _subjectRepository.init();
+        final linkResult = await _subjectRepository.addTopicToSubject(
+          subjectId,
+          newTopic.id,
+        );
+        if (linkResult.isFailure) {
+          _logger.w(
+            'Failed to link auto-created topic "$topicTitle" to subject $subjectId',
+            linkResult.error,
+          );
+          return '';
+        }
         _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
         return newTopic.id;
       }
     } catch (e) {
-      _logger.w('Failed to resolve classified topic', e);
+      _logger.w('Failed to resolve topic "$topicTitle"', e);
     }
 
     return '';
+  }
+
+  Future<String> _resolveClassifiedTopic(
+    String classifiedTopicName,
+    List<String> possibleTopics,
+    String subjectId,
+  ) async {
+    if (classifiedTopicName.isEmpty) return '';
+
+    final topicTitle =
+        _bestMatchingTitle(classifiedTopicName, possibleTopics);
+    if (topicTitle == null) return '';
+
+    return _findOrCreateTopicId(
+      topicTitle,
+      subjectId,
+      'Auto-created from content classification',
+    );
   }
 
   Future<List<String>> _generateQuestionsChunked({
@@ -726,15 +1173,18 @@ class ContentPipeline {
         final qData = chunkResult.questionData;
         final text = qData['text'] as String? ?? '';
 
+        // #1903: validate before dedupe. Marking a text as seen before
+        // validation dropped a later valid question with the same text
+        // when the first occurrence was invalid. A text is only marked
+        // seen once it has been validated and persisted (below).
+        if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
+          _logger.w('Skipping invalid question: $text');
+          continue;
+        }
+
         final normalizedText = text.normalized;
         if (seenTexts.contains(normalizedText)) {
           _logger.d('Skipping duplicate question: $text');
-          continue;
-        }
-        seenTexts.add(normalizedText);
-
-        if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
-          _logger.w('Skipping invalid question: $text');
           continue;
         }
 
@@ -775,7 +1225,15 @@ class ContentPipeline {
         );
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
+          // #1903: only a persisted question occupies the seen slot.
+          seenTexts.add(normalizedText);
           questionIds.add(qId);
+        } else {
+          _failedQuestionSaveCount++;
+          _logger.w(
+            'Failed to persist generated question $qId for source $sourceId',
+            result.error,
+          );
         }
       }
     } catch (e) {
@@ -816,49 +1274,14 @@ class ContentPipeline {
       final response = result.data!;
 
       final cleaned = response.trim();
-      final validTopic = possibleTopics.where(
-        (t) => cleaned.normalized.contains(t.normalized) ||
-            t.normalized.contains(cleaned.normalized),
+      final topicTitle = _bestMatchingTitle(cleaned, possibleTopics);
+      if (topicTitle == null) return '';
+
+      return await _findOrCreateTopicId(
+        topicTitle,
+        subjectId,
+        'Auto-created from syllabus upload',
       );
-      if (validTopic.isEmpty) return '';
-
-      try {
-        final topicsResult = await _topicRepository.getAll();
-        final topics = topicsResult.data ?? [];
-        final topicTitle = validTopic.first;
-        final topicMatch = topics.where(
-          (t) => t.title.normalized.contains(topicTitle.normalized),
-        ).firstOrNull;
-        if (topicMatch != null) return topicMatch.id;
-
-        if (subjectId.isNotEmpty) {
-          final newTopic = Topic(
-            id: IdGenerator.generate('topic'),
-            subjectId: subjectId,
-            title: topicTitle,
-            description: 'Auto-created from syllabus upload',
-            syllabusText: '',
-          );
-          final createResult = await _topicRepository.create(newTopic);
-          if (createResult.isFailure) {
-            _logger.w(
-              'Failed to auto-create topic "$topicTitle" under subject $subjectId',
-              createResult.error,
-            );
-            // Do not link or return a topic id that was never persisted.
-            return '';
-          }
-          final subjRepo = SubjectRepository();
-          await subjRepo.init();
-          await subjRepo.addTopicToSubject(subjectId, newTopic.id);
-          _logger.i('Auto-created topic "$topicTitle" under subject $subjectId');
-          return newTopic.id;
-        }
-      } catch (e) {
-        _logger.w('Failed to look up topic by title', e);
-      }
-
-      return '';
     } catch (e) {
       _logger.w('Classification failed', e);
       return '';
@@ -909,12 +1332,48 @@ class ContentPipeline {
 
       if (topicNames.isEmpty) return [];
 
+      // Dedupe within the extracted list first so the same syllabus name
+      // stated twice does not create two topics (#340).
+      final seenNames = <String>{};
+      final uniqueNames = <String>[];
+      for (final name in topicNames) {
+        if (seenNames.add(name.normalized)) uniqueNames.add(name);
+      }
+
       final createdIds = <String>[];
       await _topicRepository.init();
-      final subjRepo = SubjectRepository();
-      await subjRepo.init();
+      final existingResult = await _topicRepository.getAll();
+      if (existingResult.isFailure) {
+        _logger.w(
+          'Failed to load existing topics for syllabus dedupe',
+          existingResult.error,
+        );
+      }
+      final existingTopics = existingResult.data ?? <Topic>[];
+      await _subjectRepository.init();
 
-      for (final name in topicNames) {
+      for (final name in uniqueNames) {
+        final normalized = name.normalized;
+        // Reuse the existing topic when the normalized title already
+        // exists under this subject instead of creating a duplicate (#340).
+        final existingMatch = existingTopics.where(
+          (t) => t.subjectId == subjectId && t.title.normalized == normalized,
+        ).firstOrNull;
+        if (existingMatch != null) {
+          final reuseLink = await _subjectRepository.addTopicToSubject(
+            subjectId,
+            existingMatch.id,
+          );
+          if (reuseLink.isFailure) {
+            _logger.w(
+              'Failed to link existing syllabus topic "$name" to subject $subjectId',
+              reuseLink.error,
+            );
+            continue;
+          }
+          createdIds.add(existingMatch.id);
+          continue;
+        }
         final topic = Topic(
           id: IdGenerator.generate('topic'),
           subjectId: subjectId,
@@ -932,7 +1391,19 @@ class ContentPipeline {
           // linked to the subject or returned to the caller.
           continue;
         }
-        await subjRepo.addTopicToSubject(subjectId, topic.id);
+        final linkResult = await _subjectRepository.addTopicToSubject(
+          subjectId,
+          topic.id,
+        );
+        if (linkResult.isFailure) {
+          _logger.w(
+            'Failed to link syllabus topic "$name" to subject $subjectId',
+            linkResult.error,
+          );
+          // The topic was created but never linked; do not report it as
+          // an extracted topic for this subject (#340).
+          continue;
+        }
         createdIds.add(topic.id);
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
       }
@@ -1068,6 +1539,12 @@ class ContentPipeline {
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
           questionIds.add(qId);
+        } else {
+          _failedQuestionSaveCount++;
+          _logger.w(
+            'Failed to persist generated question $qId for source $sourceId',
+            result.error,
+          );
         }
       }
     } catch (e) {

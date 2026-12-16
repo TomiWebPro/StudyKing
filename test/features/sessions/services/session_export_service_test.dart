@@ -1,14 +1,40 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
-import '../../../core/utils/csv_utils_test.dart'
-    show parseFirstCsvRecord;
+import '../../../core/utils/csv_utils_test.dart' show parseFirstCsvRecord;
+
+/// Extracts the text strings rendered into a PDF document's content
+/// streams so tests can assert on what the export actually drew.
+/// Mirrors the helper in progress_export_service_test.dart.
+List<String> _extractPdfStrings(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final strings = <String>[];
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  for (final match in streamRegex.allMatches(raw)) {
+    final segment = match.group(1)!;
+    try {
+      final content = latin1.decode(zlib.decode(latin1.encode(segment)));
+      for (final m in RegExp(r'\(((?:[^()\\]|\\.)*)\)').allMatches(content)) {
+        strings.add(m.group(1)!
+            .replaceAll(r'\(', '(')
+            .replaceAll(r'\)', ')')
+            .replaceAll(r'\\', '\\'));
+      }
+    } catch (e) {
+      // Streams that are not zlib-deflated (e.g. metadata) carry no
+      // rendered text; skip them.
+      debugPrint('Skipping non-deflate PDF stream: $e');
+    }
+  }
+  return strings;
+}
 
 Session _createExportSession({
   String id = 's1',
@@ -271,6 +297,44 @@ void main() {
         final bytes1 = await SessionExportService.sessionsToPDF([session], l10n);
         final bytes2 = await SessionExportService.sessionsToPDF([], l10n);
         expect(bytes1, isNot(equals(bytes2)));
+      });
+
+      // #1119: the user-facing PDF must show subject names, not raw IDs.
+      test('shows subject names instead of raw IDs when names are given', () async {
+        final sessions = [
+          _createExportSession(id: 's1', subjectId: 'subj-uuid-math'),
+          _createExportSession(id: 's2', subjectId: 'subj-uuid-bio'),
+        ];
+        final bytes = await SessionExportService.sessionsToPDF(
+          sessions,
+          l10n,
+          subjectNames: const {
+            'subj-uuid-math': 'Mathematics',
+            'subj-uuid-bio': 'Biology',
+          },
+        );
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('Mathematics'));
+        expect(rendered, contains('Biology'));
+        expect(rendered, isNot(contains('subj-uuid-math')));
+        expect(rendered, isNot(contains('subj-uuid-bio')));
+      });
+
+      test('falls back to the raw ID only when a subject name is missing', () async {
+        final session = _createExportSession(subjectId: 'subj-unknown-42');
+        final bytes = await SessionExportService.sessionsToPDF(
+          [session],
+          l10n,
+          subjectNames: const {'other': 'Other'},
+        );
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('subj-unknown-42'));
+      });
+
+      test('CSV output is unchanged and still uses the raw subject ID', () {
+        final session = _createExportSession(subjectId: 'subj-uuid-math');
+        final csv = SessionExportService.sessionsToCSV([session]);
+        expect(csv, contains('subj-uuid-math'));
       });
     });
 

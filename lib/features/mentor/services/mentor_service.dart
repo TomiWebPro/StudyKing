@@ -4,6 +4,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/features/mentor/services/mentor_keywords.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -230,10 +231,12 @@ class MentorService {
       }
       final context = contextResult.data ?? '';
       final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
-      final history = _memory.getHistory().map((m) => {
-        'role': m.role == MessageRole.student ? 'user' : 'assistant',
-        'content': m.content,
-      }).toList();
+      // Canonical converter: student→user, tutor/mentor→assistant,
+      // system→system (tool results, reschedule notices, compression
+      // summaries), and streaming placeholders are skipped (#1744).
+      final history = ConversationMemory.fromConversationMessages(
+        _memory.getHistory(),
+      );
 
       // Stream the agent's reply progressively so the UI shows a live,
       // word-by-word response while tool calls are executing (vision
@@ -249,7 +252,11 @@ class MentorService {
           if (call.toolName == 'schedule_lesson') {
             agentHandledSchedule = true;
           }
-          final toolMsg = '[${call.toolName}] ${call.result ?? 'executed'}';
+          // Tool results are persisted to conversation memory: redact any key
+          // material (notably the switch_provider API key) so secrets never
+          // reach long-term storage outside the secure credential store.
+          final toolMsg = '[${call.toolName}] '
+              '${redactApiKeyValues(call.result ?? 'executed')}';
           await _memory.addSystemMessage(toolMsg);
         },
       )) {
@@ -337,13 +344,15 @@ class MentorService {
       'appears, so the chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: modify_plan and add_subject_to_plan never '
-      'change the plan on their first call either. They return '
-      'requiresConfirmation=true and a confirmationToken. Present the proposed '
-      'pace/duration/subject change to the student and ask them to explicitly '
-      'confirm. Do NOT say the plan was changed yet. Only after the student '
-      'agrees, call the same tool again with the same arguments plus the '
-      'confirmationToken.';
+      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan and '
+      'add_subject_to_plan never change the plan on their first call either. '
+      'They return requiresConfirmation=true and a confirmationToken. '
+      'Present the proposed new/replacement plan, pace/duration/subject '
+      'change to the student and ask them to explicitly confirm. Do NOT say '
+      'the plan was created or changed yet. Only after the student agrees, '
+      'call the same tool again with the same arguments plus the '
+      'confirmationToken. For create_plan replacing an active plan, the '
+      'arguments must also carry replaceExisting=true.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -544,23 +553,64 @@ class MentorService {
   }
 
   // Returns a Result to keep the public API consistent with the project's
-  // Result<T> convention. It is exception-safe: underlying repo/service
-  // failures degrade to an empty/zeroed report instead of throwing.
+  // Result<T> convention. It is exception-safe: a failed read (stats, weak
+  // topics, recommendations, badges, or completed lessons) is logged and
+  // propagated as the first failure instead of being masked as zero data
+  // (#1738) — `mentor_screen` already renders a failure Result as an error.
   Future<Result<ProgressReport>> getProgressReport() async {
-    return Result.capture(() async {
+    try {
       final statsResult = await _progressTracker.getOverallStats(_studentId);
+      if (statsResult.isFailure) {
+        _logger.w(
+          'Failed to load overall stats for progress report',
+          statsResult.error,
+        );
+        return Result.failure(statsResult.error);
+      }
       final stats = statsResult.data ?? <String, dynamic>{};
+
       final weakResult = await _masteryService.getWeakTopics(_studentId);
-      final recommendationsResult = await _progressTracker.getRecommendations(_studentId);
+      if (weakResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for progress report',
+          weakResult.error,
+        );
+        return Result.failure(weakResult.error);
+      }
+
+      final recommendationsResult =
+          await _progressTracker.getRecommendations(_studentId);
+      if (recommendationsResult.isFailure) {
+        _logger.w(
+          'Failed to load recommendations for progress report',
+          recommendationsResult.error,
+        );
+        return Result.failure(recommendationsResult.error);
+      }
       final recommendations = recommendationsResult.data ?? [];
+
       final badgesResult = await _progressTracker.getBadges(_studentId);
+      if (badgesResult.isFailure) {
+        _logger.w(
+          'Failed to load badges for progress report',
+          badgesResult.error,
+        );
+        return Result.failure(badgesResult.error);
+      }
       final badges = badgesResult.data ?? [];
 
       final completedResult =
           await _database.tutorSessionRepository.getCompletedSessions(_studentId);
+      if (completedResult.isFailure) {
+        _logger.w(
+          'Failed to load completed lessons for progress report',
+          completedResult.error,
+        );
+        return Result.failure(completedResult.error);
+      }
       final completedLessons = completedResult.data?.length ?? 0;
 
-      return ProgressReport(
+      return Result.success(ProgressReport(
         totalAttempts: stats['totalAttempts'] as int? ?? 0,
         correctAttempts: stats['correctAttempts'] as int? ?? 0,
         accuracy: (stats['accuracy'] as num?)?.toDouble() ?? 0.0,
@@ -568,11 +618,14 @@ class MentorService {
         completedLessons: completedLessons,
         weeklyActivity: stats['weeklyActivity'] as int? ?? 0,
         totalStudyTimeHours: (stats['totalStudyTimeHours'] as num?)?.toDouble() ?? 0,
-        weakTopics: weakResult.isSuccess ? weakResult.data! : [],
+        weakTopics: weakResult.data ?? [],
         badges: badges,
         recommendations: recommendations,
-      );
-    }, context: 'getProgressReport');
+      ));
+    } catch (e) {
+      _logger.w('Failed to build progress report', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<MentorAction>> suggestNextAction() async {
