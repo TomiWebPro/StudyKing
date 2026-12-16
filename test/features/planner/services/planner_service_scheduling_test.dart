@@ -247,6 +247,12 @@ void main() {
 
       final remainingLessons = (await service.getScheduledLessons()).data!;
       expect(remainingLessons.where((l) => l.status == SessionStatus.planned), isEmpty);
+
+      // #351: cancellation persists an explicit cancelled status so
+      // the canonical streak rule can exclude it (the completed bool
+      // alone must not mark it as study).
+      final stored = (await service.getSession(lessons.first.id)).data;
+      expect(stored?.status, SessionStatus.cancelled);
     });
 
     test('returns false when session does not exist', () async {
@@ -996,6 +1002,13 @@ void main() {
       await service.dismissAllMissed();
       final missed = (await service.getMissedLessons()).data!;
       expect(missed.where((m) => m.topicId == 'dismiss-topic'), isEmpty);
+
+      // #351: dismissal persists an explicit cancelled status.
+      final stored = (await sessionRepo.getAll()).data!
+          .where((s) => s.topicId == 'dismiss-topic')
+          .toList();
+      expect(stored, hasLength(1));
+      expect(stored.single.status, SessionStatus.cancelled);
     });
 
     test('completes when no missed lessons', () async {

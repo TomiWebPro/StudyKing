@@ -567,6 +567,7 @@ void main() {
             id: 's$i', studentId: 'test-student',
             startTime: now.subtract(Duration(days: i)),
             completed: true,
+            actualDurationMs: 1800000,
           )));
 
           final service = _createService(sessionRepository: sessionRepo);
