@@ -130,6 +130,8 @@ Widget _buildWidget({
   QuestionRepository? questionRepo,
   SubjectRepository? subjectRepo,
   TestNavigatorObserver? navigatorObserver,
+  WidgetBuilder? sourceDetailBuilder,
+  WidgetBuilder? uploadBuilder,
 }) {
   final effectiveQuestionRepo = questionRepo ?? _FakeQuestionRepo();
   return ProviderScope(
@@ -148,13 +150,15 @@ Widget _buildWidget({
         if (settings.name == AppRoutes.sourceDetail) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Source Detail')),
+            builder: sourceDetailBuilder ??
+                (_) => const Scaffold(body: Text('Source Detail')),
           );
         }
         if (settings.name == AppRoutes.upload) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Upload')),
+            builder:
+                uploadBuilder ?? (_) => const Scaffold(body: Text('Upload')),
           );
         }
         return null;
@@ -662,6 +666,118 @@ void main() {
         findsOneWidget,
       );
       expect(find.widgetWithText(CheckboxListTile, 'Failed'), findsOneWidget);
+    });
+  });
+
+  // #2339: returning from a pushed screen must reload, not show stale rows.
+  group('ContentLibraryScreen reload on return (#2339)', () {
+    testWidgets('delete in source detail then pop refreshes library',
+        (tester) async {
+      final navigatorObserver = TestNavigatorObserver();
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        navigatorObserver: navigatorObserver,
+        sourceDetailBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async {
+              await sourceRepo.delete('src1');
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('DeleteAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      await tester.tap(find.text('Physics Textbook'));
+      await tester.pumpAndSettle();
+      expect(find.text('DeleteAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('DeleteAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(
+        navigatorObserver.poppedRoutes.any(
+          (r) => r.settings.name == AppRoutes.sourceDetail,
+        ),
+        isTrue,
+      );
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('upload then pop refreshes empty library', (tester) async {
+      final sourceRepo = _FakeSourceRepo([]);
+      final uploaded = Source(
+        id: 'src-new',
+        title: 'Uploaded Notes',
+        type: SourceType.document,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        createdAt: DateTime(2024, 3, 1),
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        uploadBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async {
+              await sourceRepo.create(uploaded);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('UploadAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources available'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('UploadAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('UploadAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed reload on return surfaces error, not empty state',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        sourceDetailBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () {
+              sourceRepo.setFailureOnGetAll(true);
+              Navigator.pop(ctx);
+            },
+            child: const Text('FailAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      await tester.tap(find.text('Physics Textbook'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('FailAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 
