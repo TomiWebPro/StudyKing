@@ -488,6 +488,36 @@ void main() {
         expect(model.modelPricing.length, 1);
         expect(model.modelPricing['test-model'], updatedPricing);
       });
+
+      // #1674: the price set here must actually reach the usage-cost path,
+      // not sit unused in the model.
+      test('setModelPricing registers the price for UsageRecord cost',
+          () {
+        addTearDown(UsageRecord.clearModelPricing);
+        final model = LLMSettingsModel();
+        const wired = ModelPrice(
+          modelId: 'wired-model',
+          inputPrice: 10,
+          outputPrice: 20,
+          cacheReadPrice: 1,
+          contextWindow: 4096,
+        );
+        model.setModelPricing('wired-model', wired);
+
+        final resolved = UsageRecord.pricingForModel('wired-model');
+        expect(resolved.inputCostPerToken, closeTo(10 / 1000000, 1e-12));
+        expect(resolved.outputCostPerToken, closeTo(20 / 1000000, 1e-12));
+        expect(resolved.cachedInputCostPerToken, closeTo(1 / 1000000, 1e-12));
+      });
+
+      test('pricingForModel falls back to the default for unknown models',
+          () {
+        addTearDown(UsageRecord.clearModelPricing);
+        expect(
+          UsageRecord.pricingForModel('not-registered'),
+          same(UsageRecord.pricingConfig),
+        );
+      });
     });
 
     group('aggregation calculations', () {

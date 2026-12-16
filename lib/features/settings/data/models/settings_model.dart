@@ -89,7 +89,8 @@ class UsageRecord {
     final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
     final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
 
-    final totalCost = UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
+    final totalCost =
+        UsageRecord.calculateTotalCostForModel(modelId, inputTokens, outputTokens, cachedTokens);
 
     return UsageRecord(
       id: id,
@@ -106,10 +107,54 @@ class UsageRecord {
     );
   }
 
+  /// Fallback per-token pricing for models without a registered
+  /// [ModelPrice] (see [pricingForModel]).
   static TokenPricingConfig pricingConfig = TokenPricingConfig();
+
+  /// Per-model prices registered through
+  /// [LLMSettingsModel.setModelPricing]. Model ids map to per-million-token
+  /// [ModelPrice] values; unknown models fall back to [pricingConfig].
+  static final Map<String, ModelPrice> _modelPricing = <String, ModelPrice>{};
+
+  /// Registers the per-million-token prices for [modelId], overriding
+  /// [pricingConfig] for that model's future usage.
+  static void registerModelPricing(String modelId, ModelPrice pricing) {
+    _modelPricing[modelId] = pricing;
+  }
+
+  /// Drops every registered per-model price (tests only).
+  @visibleForTesting
+  static void clearModelPricing() => _modelPricing.clear();
+
+  /// Pricing for [modelId]: its registered [ModelPrice] converted to
+  /// per-token rates, or the documented default [pricingConfig] when the
+  /// model has no registered price.
+  static TokenPricingConfig pricingForModel(String modelId) {
+    final modelPrice = _modelPricing[modelId];
+    if (modelPrice == null) return pricingConfig;
+    return TokenPricingConfig.fromPerMillionTokens(
+      inputPrice: modelPrice.inputPrice,
+      outputPrice: modelPrice.outputPrice,
+      cachedInputPrice: modelPrice.cacheReadPrice,
+    );
+  }
 
   static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
     return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+  }
+
+  /// Cost of a call on [modelId] using its per-model price when known.
+  /// [cachedInputTokens] is a subset of [inputTokens] (OpenAI-style usage
+  /// reporting) and is billed at the cached-input rate, never twice.
+  static double calculateTotalCostForModel(
+    String modelId,
+    int inputTokens,
+    int outputTokens,
+    int cachedInputTokens,
+  ) {
+    final pricing = pricingForModel(modelId);
+    final cached = cachedInputTokens.clamp(0, inputTokens);
+    return pricing.calculateTotalCost(inputTokens - cached, outputTokens, cached);
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
@@ -161,6 +206,9 @@ class LLMSettingsModel extends ChangeNotifier {
 
   void setModelPricing(String modelId, ModelPrice pricing) {
     _modelPricing[modelId] = pricing;
+    // Wire the price into the usage-cost path: LlmUsageMeter prices each
+    // call through UsageRecord.pricingForModel(modelId).
+    UsageRecord.registerModelPricing(modelId, pricing);
     _lastCost = pricing.toString();
     notifyListeners();
   }
