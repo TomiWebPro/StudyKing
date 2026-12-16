@@ -256,7 +256,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final budgetBarsFinder = find.text('Preparation budget');
-      final taskListFinder = find.byType(ListView);
+      final taskListFinder = find.byType(CustomScrollView);
       expect(budgetBarsFinder, findsOneWidget);
       expect(taskListFinder, findsOneWidget);
     });
