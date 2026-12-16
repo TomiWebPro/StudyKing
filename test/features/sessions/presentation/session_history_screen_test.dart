@@ -680,6 +680,54 @@ void main() {
       expect(find.byKey(const Key('s1')), findsOneWidget);
     });
 
+    testWidgets('live in-progress session cannot be deleted, so timer completion cannot resurrect it (#2657)', (tester) async {
+      final now = DateTime.now();
+      final running = Session(
+        id: 'live1', studentId: 'u1', subjectId: 'math',
+        startTime: now.subtract(const Duration(minutes: 5)),
+        endTime: null, completed: false,
+        status: SessionStatus.inProgress,
+        plannedDurationMinutes: 25,
+        actualDurationMs: 0,
+        type: SessionType.focus,
+      );
+      final repo = _FakeSessionRepository(seed: [running]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // While the timer is live, no destructive affordance is offered.
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
+
+      // Swipe-to-delete is refused with an explanation and keeps the row:
+      // deleting it would only remove the Hive entry while the timer keeps
+      // running and re-saves the same id on completion.
+      await tester.drag(find.byKey(const Key('live1')), const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This session is still running. Stop the timer before deleting it.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('live1')), findsOneWidget);
+      expect(repo.sessions, hasLength(1));
+
+      // Timer completion later updates the same record: exactly one row,
+      // completed, never a resurrected duplicate.
+      await repo.save(
+        running.id,
+        running.copyWith(
+          completed: true,
+          status: SessionStatus.completed,
+          endTime: now,
+          actualDurationMs: 300000,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.sessions.where((s) => s.id == 'live1'), hasLength(1));
+      expect(repo.sessions.single.status, SessionStatus.completed);
+    });
+
     testWidgets('undo restore failure is logged and reported (#760)', (tester) async {
       final logs = <String>[];
       final original = debugPrint;
@@ -1127,7 +1175,9 @@ void main() {
       expect(find.byKey(const Key('running1')), findsOneWidget);
       expect(find.text('Not completed'), findsNothing);
       expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
-      expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+      // It is live, so no destructive delete is offered (#2657).
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
     });
 
     testWidgets('in-progress session without planned duration gets the full timer ceiling (#1014)', (tester) async {

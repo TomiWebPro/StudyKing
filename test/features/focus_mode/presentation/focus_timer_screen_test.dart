@@ -83,7 +83,7 @@ class FakeSessionRepository extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success(List.from(_sessions));
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async => Result.success({
     'totalMs': 0,
     'totalSeconds': 0,
     'completedSessions': 0,

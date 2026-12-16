@@ -44,7 +44,7 @@ void main() {
       expect(find.byType(SplashScreen), findsNothing);
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(app.startupState, app.AppStartupState.failed);
-      expect(app.isAppInitialized, isFalse);
+      expect(app.startupState, isNot(app.AppStartupState.ready));
       expect(tester.takeException(), isNull);
     });
 
@@ -60,7 +60,7 @@ void main() {
 
       expect(find.byType(app.StartupErrorScreen), findsOneWidget);
       expect(app.startupState, app.AppStartupState.failed);
-      expect(app.isAppInitialized, isFalse);
+      expect(app.startupState, isNot(app.AppStartupState.ready));
       expect(tester.takeException(), isNull);
     });
 
@@ -82,7 +82,7 @@ void main() {
       expect(find.byType(app.StartupErrorScreen), findsOneWidget);
       expect(find.byType(SplashScreen), findsNothing);
       expect(app.startupState, app.AppStartupState.failed);
-      expect(app.isAppInitialized, isFalse);
+      expect(app.startupState, isNot(app.AppStartupState.ready));
       expect(tester.takeException(), isNull);
     });
   });

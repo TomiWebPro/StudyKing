@@ -106,6 +106,12 @@ Route<dynamic>? _testRoute(RouteSettings settings) {
       settings: settings,
     );
   }
+  if (settings.name == AppRoutes.topicList) {
+    return MaterialPageRoute(
+      builder: (_) => const Scaffold(body: Text('Topic List Mock')),
+      settings: settings,
+    );
+  }
   return null;
 }
 
@@ -415,6 +421,27 @@ void main() {
         observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.subjectSelection),
         isTrue,
       );
+    });
+
+    testWidgets('topics icon in app bar navigates to topic list (#1796)',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo, navigatorObserver: observer));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.topic), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.topic));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic List Mock'), findsOneWidget);
+      expect(
+        observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.topicList),
+        isTrue,
+      );
+      expect(AppRoutes.topicList, '/topic-list');
     });
 
     testWidgets('navigator pops subject selection on system back', (tester) async {
