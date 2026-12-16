@@ -196,6 +196,52 @@ void main() {
   });
 
 
+  group('calendarDayDiff', () {
+    test('counts calendar days, ignoring time of day', () {
+      expect(
+        calendarDayDiff(
+            DateTime(2026, 1, 16, 0, 5), DateTime(2026, 1, 15, 23, 55)),
+        1,
+      );
+      expect(
+        calendarDayDiff(
+            DateTime(2026, 1, 15, 23, 55), DateTime(2026, 1, 16, 0, 5)),
+        -1,
+      );
+    });
+
+    test('returns zero for the same calendar day', () {
+      expect(
+        calendarDayDiff(
+            DateTime(2026, 5, 1, 0, 0), DateTime(2026, 5, 1, 23, 59)),
+        0,
+      );
+    });
+
+    test('crosses month and year boundaries', () {
+      expect(calendarDayDiff(DateTime(2026, 2, 1), DateTime(2026, 1, 31)), 1);
+      expect(calendarDayDiff(DateTime(2026, 1, 1), DateTime(2025, 12, 31)), 1);
+      // 2024 is a leap year.
+      expect(calendarDayDiff(DateTime(2024, 3, 1), DateTime(2024, 2, 28)), 2);
+    });
+
+    test('counts a DST transition day as one calendar day', () {
+      // In a zone with DST the spring-forward day is 23h long. The
+      // calendar count must still be 2, unlike the elapsed-time count
+      // which truncates to 1 across the transition.
+      expect(calendarDayDiff(DateTime(2026, 3, 9), DateTime(2026, 3, 7)), 2);
+      if (DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
+          const Duration(hours: 23)) {
+        expect(
+          DateTime(2026, 3, 9)
+              .difference(DateTime(2026, 3, 7))
+              .inDays,
+          1,
+        );
+      }
+    });
+  });
+
   group('DateTimeX.isSameDay', () {
     test('returns true for same day', () {
       final date1 = DateTime(2026, 1, 15, 10, 30);

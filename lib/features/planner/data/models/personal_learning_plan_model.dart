@@ -346,6 +346,10 @@ class PlanSummary extends HiveObject {
   @HiveField(6)
   final Map<String, dynamic>? workloadDistribution;
 
+  /// Prefer [PlanSummary.fromDailyPlans] whenever the plan's days are at
+  /// hand: [totalQuestions] and [totalMinutes] must be the fold over them.
+  /// This constructor remains for deserialization and for callers that have
+  /// no day rows.
   PlanSummary({
     required this.totalQuestions,
     required this.totalMinutes,
@@ -355,6 +359,31 @@ class PlanSummary extends HiveObject {
     required this.focusAreas,
     this.workloadDistribution,
   });
+
+  /// Builds a summary whose totals are the fold over [dailyPlans]:
+  /// [totalQuestions] is the sum of the days' `targetQuestions` and
+  /// [totalMinutes] the sum of their `targetMinutes`, the invariant summary
+  /// cards and pace calculations rely on. Content fields describe the plan
+  /// itself and are supplied by the caller.
+  factory PlanSummary.fromDailyPlans(
+    List<DailyPlan> dailyPlans, {
+    int newTopics = 0,
+    int reviewTopics = 0,
+    double estimatedCoverage = 0.0,
+    List<String> focusAreas = const [],
+    Map<String, dynamic>? workloadDistribution,
+  }) {
+    return PlanSummary(
+      totalQuestions:
+          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+      totalMinutes: dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      newTopics: newTopics,
+      reviewTopics: reviewTopics,
+      estimatedCoverage: estimatedCoverage,
+      focusAreas: focusAreas,
+      workloadDistribution: workloadDistribution,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'totalQuestions': totalQuestions,
