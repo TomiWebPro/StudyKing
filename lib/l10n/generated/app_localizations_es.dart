@@ -12,6 +12,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
+  String get lessonStatusesLoadFailed =>
+      'No se pudo cargar el progreso de las lecciones.';
+
+  @override
   String get roadmapsEmptyHelp =>
       'Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.';
 
@@ -467,6 +471,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get correctAnswers => 'Respuestas correctas';
+
+  @override
+  String questionNumber(int number) {
+    return 'Pregunta $number';
+  }
 
   @override
   String get accuracy => 'Exactitud';
@@ -2628,6 +2637,10 @@ class AppLocalizationsEs extends AppLocalizations {
       '\n¿Le gustaría reprogramar alguna de estas?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      '¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Su sesión de estudio más reciente fue el $date. ¿Le gustaría programar una nueva lección?';
   }
@@ -3246,6 +3259,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get regeneratePlan => 'Regenerar plan';
 
   @override
+  String get regeneratePlanConfirm =>
+      '¿Regenerar este plan? Su cronograma y ritmo actuales se reemplazarán y esto no se puede deshacer.';
+
+  @override
   String get viewAllLessons => 'Ver todas las lecciones';
 
   @override
@@ -3813,6 +3830,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get redistribute => 'Redistribuir';
 
   @override
+  String get redistributeConfirm =>
+      '¿Redistribuir la carga de trabajo pendiente? Esto cambiará su cronograma próximo.';
+
+  @override
   String topicCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4213,6 +4234,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get mentorScheduleFail =>
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
+  }
 
   @override
   String toolScheduleLessonResult(String topicTitle) {
@@ -5277,6 +5303,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get searchInText => 'Buscar en texto';
 
   @override
+  String get noSearchMatches =>
+      'No se encontraron coincidencias en esta fuente';
+
+  @override
   String get noExtractedText => 'No hay texto extraído disponible';
 
   @override
@@ -5494,7 +5524,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorContextPlanAdherence(String percent) {
-    return 'Adherencia al plan: $percent%';
+    return 'Adherencia al plan: $percent';
   }
 
   @override
@@ -6206,6 +6236,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get saveOnly => 'Solo guardar';
 
   @override
+  String get saveAndAddAnother => 'Guardar y agregar otro';
+
+  @override
   String get proceedAnyway => 'Continuar de todos modos';
 
   @override
@@ -6808,6 +6841,15 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'Este contenido ya se había subido. No se volvió a subir.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'Este contenido ya se había subido como \"$title\". No se volvió a subir.';
+  }
+
+  @override
   String get pipelineStageExtracting => 'Extrayendo texto del contenido...';
 
   @override
@@ -7036,6 +7078,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Cree tarjetas de repaso espaciado';
 
   @override
+  String get generateSlideDecksFromContent =>
+      'Generar presentación de diapositivas desde este contenido';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Crea una presentación de diapositivas capítulo por capítulo desde este material';
+
+  @override
   String get aiProvider => 'Proveedor de IA';
 
   @override
@@ -7076,4 +7126,28 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get webSessionKeys =>
       'En el navegador, las claves de API se guardan solo durante esta sesión.';
+
+  @override
+  String get acceptableAnswersLabel =>
+      'Respuestas aceptables (separadas por comas, opcional)';
+
+  @override
+  String get correctAnswerRequired => 'Ingresa la respuesta correcta';
+
+  @override
+  String questionsSavedFailedCount(int saved, int failed) {
+    String _temp0 = intl.Intl.pluralLogic(
+      saved,
+      locale: localeName,
+      other: '$saved preguntas guardadas',
+      one: '1 pregunta guardada',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      failed,
+      locale: localeName,
+      other: '$failed no se pudieron guardar',
+      one: '1 no se pudo guardar',
+    );
+    return '$_temp0 — $_temp1';
+  }
 }

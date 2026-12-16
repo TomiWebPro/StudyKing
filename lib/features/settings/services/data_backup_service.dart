@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
-import 'package:flutter/foundation.dart' show compute, kIsWeb;
+import 'package:flutter/foundation.dart' show compute, kIsWeb, visibleForTesting;
 import 'package:path/path.dart' as path;
 import 'package:pointycastle/export.dart'
     show HMac, Pbkdf2Parameters, PBKDF2KeyDerivator, SHA256Digest;
@@ -49,6 +49,8 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart'
     show RoadmapModel;
 import 'package:studyking/features/planner/data/models/student_availability_model.dart'
     show StudentAvailabilityModel;
+import 'package:studyking/features/settings/data/models/settings_box.dart'
+    show SettingsBox;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart'
@@ -75,6 +77,23 @@ class DataBackupService {
   static const passwordRequired = 'Backup_password_required';
   static const decryptionFailed = 'Decryption_failed';
 
+  /// Envelope marker added at export to records whose restore type cannot be
+  /// derived from the box name alone. The settings box mixes a SettingsBox
+  /// payload with unrelated raw values (e.g. `prepBudgetCaps`), and
+  /// mastery-improvement metrics export as plain maps while their box is
+  /// typed; without this tag restore cannot tell them apart.
+  static const backupRecordTypeKey = '_backupRecordType';
+
+  /// Tag value for records holding a [SettingsBox] payload.
+  static const settingsBoxRecordType = 'SettingsBox';
+
+  /// Tag value for records holding a [MasteryImprovementMetric] payload.
+  static const masteryMetricRecordType = 'MasteryImprovementMetric';
+
+  /// Keys always emitted by `SettingsBox.toJson`. Used to recognise untagged
+  /// legacy backups, where the settings payload has no [backupRecordTypeKey].
+  static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
+
   /// Collects data from all open Hive boxes into a map of box name → records.
   Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
     final data = <String, List<Map<String, dynamic>>>{};
@@ -89,7 +108,22 @@ class DataBackupService {
       for (final entry in box.toMap().entries) {
         final value = entry.value;
         final Map<String, dynamic> record;
-        if (value is Map) {
+        if (value is SettingsBox) {
+          // Tagged so restore normalises only this payload and leaves
+          // unrelated raw settings values (prepBudgetCaps, quiet hours, ...)
+          // untouched.
+          record = {
+            ...value.toJson(),
+            backupRecordTypeKey: settingsBoxRecordType,
+          };
+        } else if (value is MasteryImprovementMetric) {
+          // The metrics box is typed; restore must rebuild the object from
+          // this map instead of storing the map itself.
+          record = {
+            ...value.toJson(),
+            backupRecordTypeKey: masteryMetricRecordType,
+          };
+        } else if (value is Map) {
           record = Map<String, dynamic>.from(value);
         } else if (value is LearningPreference) {
           record = value.toMap();
@@ -117,25 +151,46 @@ class DataBackupService {
     return data;
   }
 
+  /// Resolves the writable box surface for [name].
+  ///
+  /// A separate method (rather than direct Hive access) so tests can
+  /// substitute a throwing [RestoreTarget] and verify that a mid-restore
+  /// failure leaves every box in its pre-restore state.
+  @visibleForTesting
+  RestoreTarget openRestoreTarget(String name) =>
+      _HiveRestoreTarget(_openBackupBox(name));
+
   /// Validates all selected boxes and records before applying any changes.
+  ///
+  /// When [studentIdRemap] is provided, storage keys derived from the old
+  /// student id are rewritten to the current one: `studentAvailability` and
+  /// `planContext` are keyed by student id, and `agentMemory` keys embed it
+  /// (`agent_fact_<id>_…`, `agent_session_<id>_…`, `agent_sessions_<id>`,
+  /// `agent_profile_<id>`). Without the remap those records would restore
+  /// under the old key and become invisible to the current student.
+  ///
+  /// The write phase is atomic: every touched box is snapshotted first, and
+  /// if any write or stale-record deletion throws, all touched boxes are
+  /// rolled back to their snapshots before the failure is returned.
   Future<Result<void>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
     required Object? Function(String, Map<String, dynamic>) deserialize,
+    ({String previousId, String currentId})? studentIdRemap,
   }) async {
-    final writes = <(_BackupBox<dynamic>, Map<dynamic, dynamic>)>[];
+    final writes = <_RestoreWrite>[];
     try {
       for (final entry in data.entries) {
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
           return Result.failure('Unsupported backup box: ${entry.key}');
         }
-        final backupBox = _openBackupBox(entry.key);
+        final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
           final storedKey = record.remove('_backupKey');
-          final key = switch ((
+          Object? key = switch ((
             entry.key,
             record['studentId'],
             record['topicId'],
@@ -146,9 +201,18 @@ class DataBackupService {
             (HiveBoxNames.questionMasteryStates, String student, _, String question) =>
               '${student}_$question',
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
+            (HiveBoxNames.studentAvailability, String student, _, _) =>
+              student,
             (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
             _ => storedKey ?? record['id'],
           };
+          if (studentIdRemap != null) {
+            key = _reconciledRestoreKey(
+              boxName: entry.key,
+              storedKey: key,
+              remap: studentIdRemap,
+            );
+          }
           if (key is! String && key is! int) {
             // Old backups did not retain the storage key for these records.
             // There is no reliable way to restore them to their original place.
@@ -159,36 +223,124 @@ class DataBackupService {
               (key is int && (key < 0 || key > 0xffffffff))) {
             return Result.failure('Invalid backup key in ${entry.key}');
           }
-          if (merge && backupBox.box.containsKey(key)) continue;
+          if (merge && target.containsKey(key)) continue;
           if (records.containsKey(key)) {
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
           final value = record.containsKey('_backupValue')
               ? _decodeBackupValue(record)
               : deserialize(entry.key, record);
-          if (!backupBox.accepts(value)) {
+          if (!target.accepts(value)) {
             return Result.failure('Invalid backup record in ${entry.key}');
           }
           records[key] = value;
         }
-        writes.add((backupBox, records));
+        writes.add(_RestoreWrite(target, records));
       }
-      // Write all replacement records before removing any stale records.
-      for (final (box, records) in writes) {
-        await box.putAll(records);
-      }
-      if (!merge) {
-        for (final (box, records) in writes) {
-          await box.box.deleteAll(
-            box.box.keys.where((key) => !records.containsKey(key)).toList(),
-          );
-        }
-      }
+      await _applyRestoreWrites(writes, merge: merge);
       return Result.success(null);
     } catch (e, stackTrace) {
       _logger.w('Could not apply backup', e, stackTrace);
       return Result.failure('Could not apply backup: $e');
     }
+  }
+
+  /// Rewrites a validated restore [storedKey] from the previous student id to
+  /// the current one for boxes whose keys embed the student id but whose
+  /// records carry no `studentId` field (`planContext`, `agentMemory`).
+  static Object? _reconciledRestoreKey({
+    required String boxName,
+    required Object? storedKey,
+    required ({String previousId, String currentId}) remap,
+  }) {
+    final (:previousId, :currentId) = remap;
+    if (previousId == currentId) return storedKey;
+    if (boxName == HiveBoxNames.planContext) return currentId;
+    if (boxName == HiveBoxNames.agentMemory && storedKey is String) {
+      return _remapAgentMemoryKey(storedKey, previousId, currentId);
+    }
+    return storedKey;
+  }
+
+  /// Rewrites the student-id segment of an agent-memory storage key.
+  /// Unknown key shapes are returned unchanged.
+  static String _remapAgentMemoryKey(
+    String key,
+    String previousId,
+    String currentId,
+  ) {
+    if (previousId.isEmpty) return key;
+    if (key == 'agent_profile_$previousId') return 'agent_profile_$currentId';
+    if (key == 'agent_sessions_$previousId') {
+      return 'agent_sessions_$currentId';
+    }
+    for (final prefix in ['agent_fact_', 'agent_session_']) {
+      if (!key.startsWith(prefix)) continue;
+      final rest = key.substring(prefix.length);
+      if (rest.startsWith('${previousId}_')) {
+        return '$prefix${currentId}_${rest.substring(previousId.length + 1)}';
+      }
+    }
+    return key;
+  }
+
+  /// Writes all validated records, then removes stale records in overwrite
+  /// mode. Every touched box is snapshotted before the first write; if any
+  /// step throws, touched boxes are restored from their snapshots so the
+  /// database is never left half-restored.
+  static Future<void> _applyRestoreWrites(
+    List<_RestoreWrite> writes, {
+    required bool merge,
+  }) async {
+    final snapshots = <MapEntry<RestoreTarget, Map<dynamic, dynamic>>>[];
+    for (final write in writes) {
+      snapshots.add(
+        MapEntry(write.target, Map<dynamic, dynamic>.from(write.target.readAll())),
+      );
+    }
+    try {
+      // Write all replacement records before removing any stale records.
+      for (final write in writes) {
+        await write.target.writeAll(write.records);
+      }
+      if (!merge) {
+        for (final write in writes) {
+          final current = write.target.readAll();
+          final stale = current.keys
+              .where((key) => !write.records.containsKey(key))
+              .toList();
+          if (stale.isNotEmpty) await write.target.deleteKeys(stale);
+        }
+      }
+    } catch (e) {
+      for (final snapshot in snapshots) {
+        try {
+          await _rollbackRestoreTarget(snapshot.key, snapshot.value);
+        } catch (rollbackError, stackTrace) {
+          _logger.w(
+            'Could not roll back backup box after failed restore',
+            rollbackError,
+            stackTrace,
+          );
+        }
+      }
+      rethrow;
+    }
+  }
+
+  /// Restores a single box to [before]: removes keys added by the failed
+  /// restore, then writes back the original entries (including ones the
+  /// failed restore deleted or overwrote).
+  static Future<void> _rollbackRestoreTarget(
+    RestoreTarget target,
+    Map<dynamic, dynamic> before,
+  ) async {
+    final current = target.readAll();
+    final added = current.keys
+        .where((key) => !before.containsKey(key))
+        .toList();
+    if (added.isNotEmpty) await target.deleteKeys(added);
+    if (before.isNotEmpty) await target.writeAll(before);
   }
 
   Future<Result<void>> clearStudyData() async {
@@ -498,6 +650,67 @@ class DataBackupService {
     }
     return value;
   }
+
+  /// Decodes one settings-box backup record. Only the record tagged
+  /// [settingsBoxRecordType] at export (or, for untagged legacy backups, a
+  /// record shaped like `SettingsBox.toJson`) goes through
+  /// `SettingsBox.fromJson`; every other record — `prepBudgetCaps`,
+  /// quiet-hour values, `llmProvider`, legacy per-key settings — is returned
+  /// unchanged so restore cannot replace it with a default SettingsBox map.
+  /// The envelope tag is stripped and never reaches storage.
+  ///
+  /// A SettingsBox payload is merged onto the current settings record
+  /// ([currentSettings], or the live Hive record when omitted): only keys
+  /// actually present in the backup override current values, so restoring
+  /// an older backup that predates a field cannot reset that field to its
+  /// model default.
+  static Map<String, dynamic> decodeSettingsRecord(
+    Map<String, dynamic> json, {
+    Map<String, dynamic>? currentSettings,
+  }) {
+    final record = Map<String, dynamic>.of(json);
+    final tag = record.remove(backupRecordTypeKey);
+    if (tag == settingsBoxRecordType ||
+        (tag == null && _isSettingsBoxPayload(record))) {
+      final current = currentSettings ?? _currentSettingsRecord();
+      final merged = <String, dynamic>{
+        if (current != null) ...current,
+        ...record,
+      };
+      return SettingsBox.fromJson(merged).toJson();
+    }
+    return record;
+  }
+
+  /// Live `settings` record as a plain map, or null when unavailable
+  /// (box closed/not yet restored), in which case restore falls back to
+  /// model defaults for absent keys.
+  static Map<String, dynamic>? _currentSettingsRecord() {
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return null;
+      final stored = Hive.box(HiveBoxNames.settings).get('settings');
+      if (stored is SettingsBox) return stored.toJson();
+      if (stored is Map) return Map<String, dynamic>.from(stored);
+    } catch (e) {
+      _logger.w('Failed to read current settings for restore merge', e);
+    }
+    return null;
+  }
+
+  /// Decodes one mastery-improvement-metrics backup record back into a
+  /// [MasteryImprovementMetric] so the typed-box `accepts` check passes.
+  /// Handles both tagged exports and untagged legacy maps. The envelope tag
+  /// is stripped and never reaches storage.
+  static MasteryImprovementMetric decodeMasteryMetricRecord(
+    Map<String, dynamic> json,
+  ) {
+    final record = Map<String, dynamic>.of(json)
+      ..remove(backupRecordTypeKey);
+    return MasteryImprovementMetric.fromJson(record);
+  }
+
+  static bool _isSettingsBoxPayload(Map<String, dynamic> record) =>
+      _settingsBoxSentinels.any(record.containsKey);
 }
 
 class _BackupBox<T> {
@@ -509,4 +722,47 @@ class _BackupBox<T> {
 
   Future<void> putAll(Map<dynamic, dynamic> records) =>
       box.putAll(Map<dynamic, T>.from(records));
+}
+
+/// Minimal writable surface used while applying a restore.
+///
+/// Production code adapts Hive boxes ([_HiveRestoreTarget]); tests implement
+/// this interface directly to inject a throwing box and verify rollback.
+abstract interface class RestoreTarget {
+  bool accepts(Object? value);
+  bool containsKey(Object? key);
+  Map<dynamic, dynamic> readAll();
+  Future<void> writeAll(Map<dynamic, dynamic> records);
+  Future<void> deleteKeys(Iterable<dynamic> keys);
+}
+
+class _HiveRestoreTarget implements RestoreTarget {
+  const _HiveRestoreTarget(this._box);
+
+  final _BackupBox<dynamic> _box;
+
+  @override
+  bool accepts(Object? value) => _box.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => _box.box.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() =>
+      Map<dynamic, dynamic>.from(_box.box.toMap());
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      _box.putAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) =>
+      _box.box.deleteAll(keys.toList());
+}
+
+class _RestoreWrite {
+  const _RestoreWrite(this.target, this.records);
+
+  final RestoreTarget target;
+  final Map<dynamic, dynamic> records;
 }

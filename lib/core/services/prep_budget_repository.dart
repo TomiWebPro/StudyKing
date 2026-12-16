@@ -16,6 +16,9 @@ import 'package:studyking/core/utils/logger.dart';
 ///  - `prepBudgetQuietEnd`  : int hour (0–23) or absent (quiet hours off).
 ///  - `prepBudgetDisabledSubjects`: `List<String>` of subject IDs where
 ///    preparation is disabled (per-syllabus opt-in, vision §4.2).
+///  - `prepBudgetWindow`  : `String` ([PrepBudgetWindow.name]) for the
+///    rolling cap window; absent/unknown falls back to
+///    [PrepBudgetWindow.week].
 ///
 /// Using raw keys (rather than HiveFields on [SettingsBox]) keeps this
 /// opt-in feature decoupled from the SettingsBox adapter generation and the
@@ -27,6 +30,7 @@ class PrepBudgetRepository {
   static const String _quietStartKey = 'prepBudgetQuietStart';
   static const String _quietEndKey = 'prepBudgetQuietEnd';
   static const String _disabledSubjectsKey = 'prepBudgetDisabledSubjects';
+  static const String _windowKey = 'prepBudgetWindow';
 
   Box<dynamic>? _box;
 
@@ -45,12 +49,20 @@ class PrepBudgetRepository {
     }
   }
 
-  /// Loads the persisted budget, falling back to [PrepBudget.defaults] on any
-  /// I/O issue so the Settings surface always has something to render.
+  /// Loads the persisted budget.
+  ///
+  /// A successfully opened box with no persisted keys is a first run and
+  /// yields [PrepBudget.defaults]. Any other problem — box not open, or a
+  /// persisted value that fails to decode — is a *failure*, never a
+  /// permissive-defaults success: returning defaults would silently
+  /// re-enable preparation (master switch on, no disabled subjects, no
+  /// quiet hours) for a student who had switched it off (issue #1068).
+  /// Callers must keep their last-known/deny state and surface the error.
   Result<PrepBudget> load() {
     final box = _box;
     if (box == null || !box.isOpen) {
-      return Result.success(PrepBudget.defaults);
+      _logger.w('Failed to load prep budget: settings box not open');
+      return Result.failure('PrepBudgetRepository: settings box not open');
     }
     try {
       final enabled = box.get(_enabledKey, defaultValue: true) as bool? ?? true;
@@ -70,16 +82,18 @@ class PrepBudgetRepository {
       final disabledSubjects = disabledList is List
           ? disabledList.whereType<String>().toSet()
           : <String>{};
+      final window = PrepBudgetWindow.fromName(box.get(_windowKey) as String?);
       return Result.success(PrepBudget(
         enabled: enabled,
         caps: caps,
         quietHoursStart: quietStart?.clamp(0, 23),
         quietHoursEnd: quietEnd?.clamp(0, 23),
         disabledSubjects: disabledSubjects,
+        window: window,
       ));
     } catch (e) {
       _logger.w('Failed to load prep budget from settings box', e);
-      return Result.success(PrepBudget.defaults);
+      return Result.failure('Failed to load prep budget: $e');
     }
   }
 
@@ -111,6 +125,7 @@ class PrepBudgetRepository {
         _disabledSubjectsKey,
         budget.disabledSubjects.toList(),
       );
+      await box.put(_windowKey, budget.window.name);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist prep budget', e);

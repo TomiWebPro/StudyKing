@@ -253,6 +253,9 @@ class FakeTopicRepository extends TopicRepository {
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool throwOnLoad = false;
+  bool failOnLoad = false;
+  bool failOnSave = false;
+  int saveCallCount = 0;
 
   @override
   Future<Result<void>> init() async {
@@ -262,11 +265,14 @@ class _FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     if (throwOnLoad) throw Exception('load failed');
+    if (failOnLoad) return Result.failure('plan load failed');
     return Result.success(_plan);
   }
 
   @override
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
+    saveCallCount++;
+    if (failOnSave) return Result.failure('plan save failed');
     _plan = plan;
     return Result.success(null);
   }
@@ -281,6 +287,7 @@ class _FakePlanRepository extends PlanRepository {
 class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool failOnCreate = false;
+  bool failOnGetByStudent = false;
   String? createError;
 
   @override
@@ -291,12 +298,22 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     if (failOnCreate) {
       return Result.failure(createError ?? 'adherence write failed');
     }
+    // Mirror Hive `put` semantics: same-id writes overwrite instead of
+    // duplicating, so the service's day-record upsert keeps one row.
+    _records.removeWhere((m) => m.id == model.id);
     _records.add(model);
     return Result.success(null);
   }
 
   @override
+  Future<Result<void>> delete(String key) async {
+    _records.removeWhere((m) => m.id == key);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+    if (failOnGetByStudent) return Result.failure('adherence read failed');
     return Result.success(_records.where((m) => m.studentId == studentId).toList()
       ..sort((a, b) => b.date.compareTo(a.date)));
   }
@@ -331,6 +348,41 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<RoadmapModel?>> loadRoadmap(String id) async =>
       Result.success(_roadmaps[id]);
+}
+
+PersonalLearningPlan _testPlan(
+  DateTime base, {
+  int dayCount = 3,
+  int targetMinutes = 60,
+  int targetQuestions = 15,
+}) {
+  return PersonalLearningPlan(
+    studentId: 'student1',
+    generatedAt: base,
+    dailyPlans: [
+      for (var i = 0; i < dayCount; i++)
+        DailyPlan(
+          date: base.add(Duration(days: i)),
+          dayNumber: i + 1,
+          priorityTopics: [],
+          reviewQuestionIds: [],
+          stretchGoalQuestionIds: [],
+          targetQuestions: targetQuestions,
+          targetMinutes: targetMinutes,
+          focus: 'Study',
+        ),
+    ],
+    summary: PlanSummary(
+      totalQuestions: targetQuestions * dayCount,
+      totalMinutes: targetMinutes * dayCount,
+      newTopics: 1,
+      reviewTopics: 0,
+      estimatedCoverage: 0.5,
+      focusAreas: [],
+    ),
+    recommendations: [],
+    planDurationDays: dayCount,
+  );
 }
 
 final _logger = Logger('PlannerPLSPTest');
@@ -1101,7 +1153,58 @@ void main() {
           );
         });
 
-        test('records poor adherence and triggers redistribute', () async {
+        test('returns failure and writes nothing when getByStudent fails', () async {
+          // Issue #2293: a failed read must not be treated as "no records
+          // today" — the day row cannot be computed safely, and no
+          // redistribution may run on partial/unknown actuals.
+          final now = DateTime.now();
+          final yesterday = now.subtract(const Duration(days: 1));
+          await planRepo.savePlan(_testPlan(yesterday, dayCount: 4));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-yesterday',
+            studentId: 'student1',
+            date: yesterday,
+            plannedQuestions: 15,
+            actualQuestions: 0,
+            plannedMinutes: 60,
+            actualMinutes: 0,
+            adherenceScore: 0.0,
+          ));
+
+          adherenceRepo.failOnGetByStudent = true;
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 0,
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'adherence read failed');
+          // Only the seeded yesterday row remains: nothing was written.
+          expect(adherenceRepo.records, hasLength(1));
+          expect(adherenceRepo.records.single.id, 'adh-yesterday');
+          // No redistribution ran on unknown actuals.
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 60);
+          expect(planRepo.storedPlan!.dailyPlans[3].targetMinutes, 60);
+          expect(
+            planRepo.storedPlan!.metadata?['lastRedistributionDate'],
+            isNull,
+          );
+        });
+
+        test('returns failure and writes nothing when plan load fails', () async {
+          planRepo.failOnLoad = true;
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 60,
+          );
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan load failed');
+          expect(adherenceRepo.records, isEmpty);
+        });
+
+        test('records poor adherence without redistributing the in-progress day', () async {
           final now = DateTime.now();
           final futurePlan = PersonalLearningPlan(
             studentId: 'student1',
@@ -1158,6 +1261,329 @@ void main() {
           expect(result.isSuccess, isTrue);
           expect(adherenceRepo.records, hasLength(1));
           expect(adherenceRepo.records.first.adherenceScore, lessThan(0.3));
+          // Today is still in progress: its low aggregate must not
+          // inflate the future days' targets yet.
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 30);
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 30);
+          expect(
+            planRepo.storedPlan!.metadata?['lastRedistributionDate'],
+            isNull,
+          );
+        });
+
+        test('partial day followed by completion leaves future targets unchanged',
+            () async {
+          // Issue #1867 example: a 60 min / 15 question day, first
+          // session 25 minutes with 0 questions scores ~0.167 (< 0.3).
+          // Finishing the remaining 35 minutes the same day must
+          // leave future targets exactly as planned.
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (final i in const <int>[0, 1, 2])
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 180,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 25,
+          );
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 60);
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 60);
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 35,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records.first.adherenceScore, closeTo(1.0, 0.001));
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 60);
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 60);
+          expect(
+            planRepo.storedPlan!.metadata?['lastRedistributionDate'],
+            isNull,
+          );
+        });
+
+        test('first session of the next day redistributes the finalized missed day',
+            () async {
+          // Yesterday finalized with no work done (score 0). Today's
+          // first session defers redistribution to now: the 60 missed
+          // minutes spread over the two future days (cap 30 each).
+          final now = DateTime.now();
+          final yesterday = now.subtract(const Duration(days: 1));
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: yesterday,
+            dailyPlans: [
+              DailyPlan(
+                date: yesterday,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+              DailyPlan(
+                date: now,
+                dayNumber: 2,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+              DailyPlan(
+                date: now.add(const Duration(days: 1)),
+                dayNumber: 3,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+              DailyPlan(
+                date: now.add(const Duration(days: 2)),
+                dayNumber: 4,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 60, totalMinutes: 240,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-yesterday',
+            studentId: 'student1',
+            date: yesterday,
+            plannedQuestions: 15,
+            actualQuestions: 0,
+            plannedMinutes: 60,
+            actualMinutes: 0,
+            adherenceScore: 0.0,
+          ));
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 60,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final stored = planRepo.storedPlan!;
+          // Finalized and today are untouched; future days absorb
+          // 30 each (60 missed, per-day cap = half of 60).
+          expect(stored.dailyPlans[0].targetMinutes, 60);
+          expect(stored.dailyPlans[1].targetMinutes, 60);
+          expect(stored.dailyPlans[2].targetMinutes, 90);
+          expect(stored.dailyPlans[3].targetMinutes, 90);
+          // Summary follows the redistributed targets (issue #1869).
+          expect(stored.summary.totalMinutes, 300);
+          expect(stored.summary.totalQuestions, 60);
+
+          // A second session today must not redistribute yesterday again.
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 10,
+          );
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 90);
+          expect(planRepo.storedPlan!.dailyPlans[3].targetMinutes, 90);
+        });
+
+        test('upserts one day record across sessions summing to the day target',
+            () async {
+          PersonalLearningPlan threeDayPlan(DateTime now) => PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (final i in const <int>[0, 1, 2])
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 180,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+          final now = DateTime.now();
+          await planRepo.savePlan(threeDayPlan(now));
+
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 5,
+            actualMinutes: 20,
+          );
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 2,
+            actualMinutes: 10,
+          );
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 8,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          // One record per day, not one per session.
+          expect(adherenceRepo.records, hasLength(1));
+          final record = adherenceRepo.records.first;
+          expect(record.actualQuestions, equals(15));
+          expect(record.actualMinutes, equals(60));
+          expect(record.plannedQuestions, equals(15));
+          expect(record.plannedMinutes, equals(60));
+          // Day total matches the day target: full score, not ~0.33.
+          expect(record.adherenceScore, closeTo(1.0, 0.001));
+        });
+
+        test('does not redistribute while the day aggregate is on track',
+            () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (final i in const <int>[0, 1, 2])
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 180,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 5,
+            actualMinutes: 20,
+          );
+          // Scored alone this session is ~0.15 (< 0.3) and would have
+          // redistributed pre-fix; the day aggregate is ~0.48, so no-op.
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 2,
+            actualMinutes: 10,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, equals(60));
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, equals(60));
+          expect(
+            planRepo.storedPlan!.metadata?['lastRedistributionDate'],
+            isNull,
+          );
+        });
+
+        test('merges legacy same-day rows into a single record', () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 60,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-1', studentId: 'student1', date: now,
+            plannedQuestions: 15, actualQuestions: 5,
+            plannedMinutes: 60, actualMinutes: 20,
+            adherenceScore: 0.33,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-2', studentId: 'student1', date: now,
+            plannedQuestions: 15, actualQuestions: 2,
+            plannedMinutes: 60, actualMinutes: 10,
+            adherenceScore: 0.15,
+          ));
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 8,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          final record = adherenceRepo.records.first;
+          expect(record.actualQuestions, equals(15));
+          expect(record.actualMinutes, equals(60));
+          expect(record.adherenceScore, closeTo(1.0, 0.001));
         });
 
         test('returns failure when error occurs', () async {
@@ -1325,7 +1751,7 @@ void main() {
           expect(result.isSuccess, isTrue);
         });
 
-        test('caps each day by half of its own target, not the first day\'s',
+        test('caps each day by half of its own target and spills the excess to spare capacity',
             () async {
           final now = DateTime.now();
           final plan = PersonalLearningPlan(
@@ -1371,9 +1797,11 @@ void main() {
             recommendations: [],
           );
 
-          // 90 missed minutes over 2 days -> baseExtraPerDay = 45.
-          // Day 1 can only absorb 15 (half of its 30-minute target);
-          // day 2 absorbs the full 45 (under its 60-minute cap).
+          // 90 missed minutes over 2 days, window capacity 15 + 60
+          // = 75, so 75 is redistributed (issue #1868: the added
+          // total is min(missed, remaining capacity)). The even
+          // split (37/38) caps day 1 at 15; the excess spills to
+          // day 2's spare capacity up to its own 60-minute cap.
           final result = await svc.redistributeMissedWorkload(
             'student1', 90, plan,
             strategy: 'days:2',
@@ -1382,7 +1810,7 @@ void main() {
           expect(result.isSuccess, isTrue);
           final saved = planRepo.storedPlan!;
           expect(saved.dailyPlans[0].targetMinutes, 45); // 30 + 15
-          expect(saved.dailyPlans[1].targetMinutes, 165); // 120 + 45
+          expect(saved.dailyPlans[1].targetMinutes, 180); // 120 + 60
           // Day 3 is outside the 2-day redistribution window.
           expect(saved.dailyPlans[2].targetMinutes, 120);
         });
@@ -1435,9 +1863,9 @@ void main() {
 
           expect(result.isSuccess, isTrue);
           final saved = planRepo.storedPlan!;
-          // baseExtraPerDay = ceil(90 / 3) = 30, capped at
-          // ceil(30 * 0.5) = 15 per day: +15 on each of
-          // the three in-window days.
+          // 90 missed over the first three remaining days, each
+          // capped at ceil(30 * 0.5) = 15 (capacity 45): +15 on
+          // each of the three in-window days.
           expect(saved.dailyPlans[0].targetMinutes, 45); // 2026-03-08
           expect(saved.dailyPlans[1].targetMinutes, 45); // 2026-03-09
           expect(saved.dailyPlans[2].targetMinutes, 45); // 2026-03-10
@@ -1559,10 +1987,232 @@ void main() {
           );
           expect(result.isSuccess, isTrue);
           final stored = planRepo.storedPlan!;
-          // redistributeDays = daysSinceLastActivity.clamp(1, 1) = 1, so
-          // baseExtraPerDay = 30, capped at maxExtraPerDay (30 * 0.5 = 15):
-          // the single remaining day gains 15 minutes.
+          // The window is capped to the single remaining day, whose
+          // capacity is maxExtraPerDay (30 * 0.5 = 15): it gains
+          // 15 of the 30 missed minutes.
           expect(stored.dailyPlans.first.targetMinutes, equals(45));
+        });
+
+        test('distributes exactly the missed minutes: floor plus remainder to first days',
+            () async {
+          // Issue #1868: 10 missed over 3 days -> 4+3+3 = 10, not
+          // ceil(10/3)=4 per day = 12.
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 180,
+              newTopics: 2, reviewTopics: 1,
+              estimatedCoverage: 0.5, focusAreas: ['focus-a'],
+              workloadDistribution: {'mon': 60},
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 10, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [64, 63, 63]);
+          // Summary invariant after redistribution (issue #1869),
+          // with the non-total fields preserved.
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+          expect(
+            saved.summary.totalQuestions,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetQuestions),
+          );
+          expect(saved.summary.totalMinutes, 190);
+          expect(saved.summary.newTopics, 2);
+          expect(saved.summary.reviewTopics, 1);
+          expect(saved.summary.estimatedCoverage, 0.5);
+          expect(saved.summary.focusAreas, ['focus-a']);
+          expect(saved.summary.workloadDistribution, {'mon': 60});
+        });
+
+        test("'all' spreads over remaining days only, not past plan days", () async {
+          // Issue #1868: on a plan with past/today days, 'all' must
+          // divide over the remaining days only.
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 2)),
+            dailyPlans: [
+              DailyPlan(date: now.subtract(const Duration(days: 1)), dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+              DailyPlan(date: now, dayNumber: 2,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+              for (var i = 1; i <= 4; i++)
+                DailyPlan(date: now.add(Duration(days: i)), dayNumber: 2 + i,
+                  priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                  targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+            ],
+            summary: PlanSummary(totalQuestions: 90, totalMinutes: 180, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 6,
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 60, plan,
+            strategy: 'all',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          // 60 over the 4 remaining days = 15/day (each day's cap);
+          // dividing by all 6 plan days would add only 10/day.
+          expect(saved.dailyPlans[0].targetMinutes, 30);
+          expect(saved.dailyPlans[1].targetMinutes, 30);
+          expect(saved.dailyPlans.sublist(2).map((d) => d.targetMinutes),
+              [45, 45, 45, 45]);
+          expect(saved.summary.totalMinutes, 240);
+        });
+
+        test('being away one day does not aim all missed minutes at a single day',
+            () async {
+          // Issue #1868: daysSinceLastActivity == 1 previously
+          // overrode the requested 3-day window entirely.
+          final awayService = PersonalLearningPlanService(
+            planRepository: planRepo,
+            adherenceRepository: adherenceRepo,
+            roadmapRepository: roadmapRepo,
+            config: PlanGenerationConfig(planDurationDays: 3),
+            studentIdService: await _studentIdServiceAwayFor(days: 1),
+          );
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 60,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(totalQuestions: 45, totalMinutes: 180, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await awayService.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(planRepo.storedPlan!.dailyPlans.map((d) => d.targetMinutes),
+              [70, 70, 70]);
+        });
+
+        test('adds only the remaining capacity when missed minutes exceed it',
+            () async {
+          // Issue #1868 example: 1 future day, 90 missed, per-day
+          // cap 15 -> exactly the 15-minute capacity is added.
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(date: now.add(const Duration(days: 1)), dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+            ],
+            summary: PlanSummary(totalQuestions: 15, totalMinutes: 30, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 1,
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 90, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(planRepo.storedPlan!.dailyPlans.single.targetMinutes, 45);
+          expect(planRepo.storedPlan!.summary.totalMinutes, 45);
+        });
+
+        test('redistributeMissedWorkload returns failure when save fails', () async {
+          // Issue #2292: the save Result must be propagated, not discarded.
+          final now = DateTime.now();
+          final plan = _testPlan(now, dayCount: 3);
+          await planRepo.savePlan(plan);
+          planRepo.failOnSave = true;
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:2',
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          // The failed save left the stored plan untouched.
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 60);
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 60);
+        });
+
+        test('redistributeMissedWorkloadForStudent returns failure when plan load fails', () async {
+          // Issue #2292: a failed load is not a missing plan.
+          planRepo.failOnLoad = true;
+          final result = await svc.redistributeMissedWorkloadForStudent(
+            'student1', 30,
+          );
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan load failed');
+        });
+
+        test('redistributeMissedWorkloadForStudent returns success(null) when no plan exists', () async {
+          final result = await svc.redistributeMissedWorkloadForStudent(
+            'student1', 30,
+          );
+          expect(result.isSuccess, isTrue);
+          expect(result.isFailure, isFalse);
+        });
+
+        test('redistributeMissedWorkloadForStudent returns failure when save fails', () async {
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 3));
+          planRepo.failOnSave = true;
+
+          final result = await svc.redistributeMissedWorkloadForStudent(
+            'student1', 30,
+            strategy: 'days:2',
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 60);
         });
       });
 
@@ -1598,6 +2248,62 @@ void main() {
           expect(result.isSuccess, isTrue);
           expect(planRepo.storedPlan!.dailyPlans, hasLength(3));
           expect(planRepo.storedPlan!.planDurationDays, equals(5));
+        });
+
+        test('recomputes summary totals from the extended daily plans', () async {
+          // Issue #1869: extending must not leave PlanSummary at the
+          // pre-extension totals (a 7-day plan at 30 min/day extended
+          // by 7 days kept totalMinutes at 210 instead of 420).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 30,
+              newTopics: 3, reviewTopics: 2,
+              estimatedCoverage: 0.4, focusAreas: ['focus-a'],
+              workloadDistribution: {'mon': 30},
+            ),
+            recommendations: [],
+            planDurationDays: 1,
+            targetMinutesPerDay: 30,
+            targetQuestionsPerDay: 15,
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.extendPlan('student1', 2);
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans, hasLength(3));
+          expect(saved.summary.totalMinutes, 90);
+          expect(saved.summary.totalQuestions, 45);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+          expect(
+            saved.summary.totalQuestions,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetQuestions),
+          );
+          // Non-total summary fields are preserved.
+          expect(saved.summary.newTopics, 3);
+          expect(saved.summary.reviewTopics, 2);
+          expect(saved.summary.estimatedCoverage, 0.4);
+          expect(saved.summary.focusAreas, ['focus-a']);
+          expect(saved.summary.workloadDistribution, {'mon': 30});
         });
 
         test('extends with consecutive calendar dates across spring-forward', () async {
@@ -1647,6 +2353,30 @@ void main() {
         test('returns success when no plan exists', () async {
           final result = await svc.extendPlan('student1', 2);
           expect(result.isSuccess, isTrue);
+          expect(result.isFailure, isFalse);
+        });
+
+        test('returns failure when plan load fails (not success(null))', () async {
+          // Issue #2292: a failed load must not be masked as a missing plan.
+          planRepo.failOnLoad = true;
+          final result = await svc.extendPlan('student1', 2);
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan load failed');
+          expect(planRepo.storedPlan, isNull);
+        });
+
+        test('returns failure when save fails', () async {
+          // Issue #2292: the save Result must be propagated, not discarded.
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 1));
+          planRepo.failOnSave = true;
+
+          final result = await svc.extendPlan('student1', 2);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          // Stored plan is unchanged by the failed save.
+          expect(planRepo.storedPlan!.dailyPlans, hasLength(1));
         });
 
         test('returns failure when plan has no daily plans', () async {

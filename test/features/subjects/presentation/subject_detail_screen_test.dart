@@ -285,12 +285,11 @@ void main() {
     });
 
     testWidgets('history tab shows empty state', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSessionRepo(_FakeSessionRepository([])));
       await tester.pump();
 
       await tester.tap(find.text('History'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
 
       expect(find.text('No sessions yet'), findsOneWidget);
     });
@@ -646,7 +645,7 @@ void main() {
       expect(find.text('Questions'), findsOneWidget);
     });
 
-    testWidgets('history tab shows empty state when sessionRepository throws', (tester) async {
+    testWidgets('history tab shows error state when sessionRepository throws', (tester) async {
       final repo = _FakeSessionRepository.throwing();
       await tester.pumpWidget(_buildTestAppWithSessionRepo(repo));
       await tester.pump();
@@ -654,7 +653,8 @@ void main() {
       await tester.tap(find.text('History'));
       await tester.pumpAndSettle();
 
-      expect(find.text('No sessions yet'), findsOneWidget);
+      expect(find.text('No sessions yet'), findsNothing);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
     });
 
     testWidgets('edit subject navigates to subject selection screen', (tester) async {
