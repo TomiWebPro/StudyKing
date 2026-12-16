@@ -58,6 +58,11 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// question.
   final String? initialPrompt;
 
+  /// Optional id of the practice question the student was stuck on, carried
+  /// from the launching screen via `TutorArgs.contextQuestionId` so the
+  /// session can be correlated with that question (#2073).
+  final String? contextQuestionId;
+
   const TutorScreen({
     super.key,
     required this.topicId,
@@ -67,6 +72,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.tutorService,
     this.scheduledSessionId,
     this.initialPrompt,
+    this.contextQuestionId,
   });
 
   @override
