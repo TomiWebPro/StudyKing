@@ -65,6 +65,27 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     super.dispose();
   }
 
+  /// Awaits the pushed route and reloads on return so deletes, uploads and
+  /// reprocessing done in the pushed screen are reflected instead of the
+  /// stale rows loaded once in [initState] (#2339). A failed reload keeps
+  /// [_load]'s existing behaviour: it logs and surfaces the error-retry
+  /// state rather than masquerading as an empty library.
+  Future<void> _openSourceDetail(String sourceId) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.sourceDetail,
+      arguments: sourceId,
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
+  Future<void> _openUpload() async {
+    await Navigator.pushNamed(context, AppRoutes.upload);
+    if (!mounted) return;
+    await _load();
+  }
+
   Future<void> _load() async {
     setState(() {
       _isLoading = true;
@@ -462,7 +483,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                   ElevatedButton.icon(
                                     icon: const Icon(Icons.cloud_upload),
                                     label: Text(l10n.uploadMaterials),
-                                    onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
+                                    onPressed: () => _openUpload(),
                                   ),
                                 ],
                               ),
@@ -481,13 +502,8 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                     typeIcon: _typeIcon(source.type),
                                     statusColor: _statusColor(source.statusEnum, context),
                                     statusLabel: processingStatusLabel(source.statusEnum, l10n),
-                                    onTap: () {
-                                      Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.sourceDetail,
-                                        arguments: source.id,
-                                      );
-                                    },
+                                    onTap: () => _openSourceDetail(source.id),
+                                    onReprocess: () => _openSourceDetail(source.id),
                                     onConfirmDismiss: () => _confirmAndDeleteSource(source),
                                     onDismissed: () => _handleSourceDismissed(source),
                                   );
@@ -711,6 +727,10 @@ class _SourceListTile extends StatelessWidget {
   final String statusLabel;
   final VoidCallback onTap;
 
+  /// Opens the detail screen from the reprocess action; the owner awaits
+  /// the push and reloads on return, same as [onTap] (#2339).
+  final VoidCallback onReprocess;
+
   /// Shows the single delete confirmation, performs the repository delete,
   /// and returns true only on success (see `_confirmAndDeleteSource`).
   final Future<bool> Function() onConfirmDismiss;
@@ -725,6 +745,7 @@ class _SourceListTile extends StatelessWidget {
     required this.statusColor,
     required this.statusLabel,
     required this.onTap,
+    required this.onReprocess,
     required this.onConfirmDismiss,
     required this.onDismissed,
   });
@@ -797,9 +818,7 @@ class _SourceListTile extends StatelessWidget {
                   IconButton(
                     icon: Icon(Icons.refresh, size: 20, color: theme.colorScheme.error),
                     tooltip: l10n.reprocess,
-                    onPressed: () {
-                      Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: source.id);
-                    },
+                    onPressed: onReprocess,
                   ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),
