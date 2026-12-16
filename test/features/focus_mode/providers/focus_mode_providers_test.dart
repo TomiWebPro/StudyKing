@@ -221,9 +221,12 @@ void main() {
       expect(todayMs.data!, 60000);
     });
 
-    test('propagates getByDate failure through getTodayDurationMs', () async {
+    test('propagates getAll failure through getTodayDurationMs', () async {
+      // SessionRepository.getTodayDurationMs now computes the
+      // interval-clipped today total from getAll() (so running and
+      // cross-midnight sessions count), so its failure surface is getAll.
       final fakeRepo = FakeSessionRepository();
-      fakeRepo.throwOnGetByDate = true;
+      fakeRepo.throwOnGetAll = true;
       final container = ProviderContainer(
         overrides: [
           sessionRepositoryProvider.overrideWithValue(fakeRepo),
@@ -247,7 +250,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      final stats = await service.getTodayStats();
+      final stats = await service.getTodayStats(type: null);
       expect(stats.data ?? {}, isEmpty);
     });
 
@@ -301,7 +304,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      final stats = await service.getTodayStats();
+      final stats = await service.getTodayStats(type: null);
       expect(stats.data!['totalMs'], 1800000);
       expect(stats.data!['completedSessions'], 1);
       expect(stats.data!['totalSessions'], 1);

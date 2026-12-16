@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "lessonStatusesLoadFailed": "No se pudo cargar el progreso de las lecciones.",
+  "@lessonStatusesLoadFailed": {
+    "description": "Could not load lesson progress."
+  },
   "roadmapsEmptyHelp": "Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.",
   "@roadmapsEmptyHelp": {
     "description": "Create a learning roadmap to organize your goals and track milestones."
@@ -509,6 +513,15 @@
   "correctAnswers": "Respuestas correctas",
   "@correctAnswers": {
     "description": "Label for correct answers stat in results"
+  },
+  "questionNumber": "Pregunta {number}",
+  "@questionNumber": {
+    "description": "Review card header for a question, regardless of correctness",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "accuracy": "Exactitud",
   "@accuracy": {
@@ -3313,6 +3326,10 @@
   "@mentorReschedulePrompt": {
     "description": "Prompt asking if user wants to reschedule"
   },
+  "mentorPlanningWhichLesson": "¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:",
+  "@mentorPlanningWhichLesson": {
+    "description": "Clarification question when a planning request does not resolve to a specific scheduled lesson"
+  },
   "mentorRecentSessionOnDate": "Su sesión de estudio más reciente fue el {date}. ¿Le gustaría programar una nueva lección?",
   "@mentorRecentSessionOnDate": {
     "description": "Message showing recent session date",
@@ -4166,6 +4183,10 @@
   "@regeneratePlan": {
     "description": "Button label to regenerate study plan"
   },
+  "regeneratePlanConfirm": "¿Regenerar este plan? Su cronograma y ritmo actuales se reemplazarán y esto no se puede deshacer.",
+  "@regeneratePlanConfirm": {
+    "description": "Confirmation message before regenerating (overwriting) the current study plan"
+  },
   "viewAllLessons": "Ver todas las lecciones",
   "@viewAllLessons": {
     "description": "Button to view all scheduled lessons"
@@ -4933,6 +4954,10 @@
   "@redistribute": {
     "description": "Button label to redistribute workload"
   },
+  "redistributeConfirm": "¿Redistribuir la carga de trabajo pendiente? Esto cambiará su cronograma próximo.",
+  "@redistributeConfirm": {
+    "description": "Confirmation message before redistributing missed workload over the upcoming schedule"
+  },
   "topicCount": "{count, plural, =1{1 tema} other{{count} temas}}",
   "@topicCount": {
     "description": "Pluralized topic count",
@@ -5463,6 +5488,13 @@
   "mentorScheduleFail": "No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.",
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
+  },
+  "mentorScheduleTopicNotFound": "No encontré un tema llamado \"{topic}\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.",
+  "@mentorScheduleTopicNotFound": {
+    "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",
+    "placeholders": {
+      "topic": { "type": "String" }
+    }
   },
   "toolScheduleLessonResult": "Lección programada: {topicTitle}",
   "@toolScheduleLessonResult": {
@@ -6771,6 +6803,10 @@
   "@searchInText": {
     "description": "Hint text for searching within extracted text"
   },
+  "noSearchMatches": "No se encontraron coincidencias en esta fuente",
+  "@noSearchMatches": {
+    "description": "Placeholder when a source text search has no matches"
+  },
   "noExtractedText": "No hay texto extraído disponible",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
@@ -7063,7 +7099,7 @@
       "totalDays": { "type": "int" }
     }
   },
-  "mentorContextPlanAdherence": "Adherencia al plan: {percent}%",
+  "mentorContextPlanAdherence": "Adherencia al plan: {percent}",
   "@mentorContextPlanAdherence": {
     "description": "Label for plan adherence in mentor context",
     "placeholders": {
@@ -7995,6 +8031,10 @@
     "@saveOnly": {
       "description": "Button label to save content without AI processing"
     },
+    "saveAndAddAnother": "Guardar y agregar otro",
+    "@saveAndAddAnother": {
+      "description": "Checkbox label to save and reopen the create dialog for another question"
+    },
     "proceedAnyway": "Continuar de todos modos",
     "@proceedAnyway": {
       "description": "Button label to proceed despite a warning"
@@ -8733,6 +8773,19 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
+  "@pipelineErrorDuplicate": {
+    "description": "Content pipeline error: duplicate upload with no known title"
+  },
+  "pipelineErrorDuplicateTitle": "Este contenido ya se había subido como \"{title}\". No se volvió a subir.",
+  "@pipelineErrorDuplicateTitle": {
+    "description": "Content pipeline error: duplicate upload, naming the existing source title",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "pipelineStageExtracting": "Extrayendo texto del contenido...",
   "@pipelineStageExtracting": {
     "description": "Content pipeline progress stage: extracting text"
@@ -9020,6 +9073,14 @@
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
   },
+  "generateSlideDecksFromContent": "Generar presentación de diapositivas desde este contenido",
+  "@generateSlideDecksFromContent": {
+    "description": "Upload option to generate a slide deck from the uploaded material"
+  },
+  "generateSlideDecksFromContentHint": "Crea una presentación de diapositivas capítulo por capítulo desde este material",
+  "@generateSlideDecksFromContentHint": {
+    "description": "Hint for the upload slide-deck generation option"
+  },
   "aiProvider": "Proveedor de IA",
   "@aiProvider": {
     "description": "Label for the AI provider picker on the API configuration screen"
@@ -9057,5 +9118,21 @@
   "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "confirmEndpoint": "¿Enviar una solicitud de prueba a este destino?",
   "localHttpWarning": "HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.",
-  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión."
+  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión.",
+  "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
+  "@acceptableAnswersLabel": {
+    "description": "Label for the optional acceptable answers field for non-choice questions"
+  },
+  "correctAnswerRequired": "Ingresa la respuesta correcta",
+  "@correctAnswerRequired": {
+    "description": "Validation message shown when a non-choice question is saved without a correct answer"
+  },
+  "questionsSavedFailedCount": "{saved,plural,=1{1 pregunta guardada} other{{saved} preguntas guardadas}} — {failed,plural,=1{1 no se pudo guardar} other{{failed} no se pudieron guardar}}",
+  "@questionsSavedFailedCount": {
+    "description": "Import feedback reporting saved and failed question counts",
+    "placeholders": {
+      "saved": { "type": "int" },
+      "failed": { "type": "int" }
+    }
+  }
 }

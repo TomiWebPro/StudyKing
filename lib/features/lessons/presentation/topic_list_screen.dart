@@ -62,48 +62,54 @@ class _TopicListScreenState extends ConsumerState<TopicListScreen> {
       );
     }
     if (_topics.isEmpty) {
-      return EmptyStateWidget(
-        icon: Icons.folder_off,
-        title: l10n.noTopicsYetAddSome,
-        actionLabel: l10n.addTopic,
-        onAction: () =>
-            Navigator.pushNamed(context, AppRoutes.subjectSelection),
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.topics)),
+        body: EmptyStateWidget(
+          icon: Icons.folder_off,
+          title: l10n.noTopicsYetAddSome,
+          actionLabel: l10n.addTopic,
+          onAction: () =>
+              Navigator.pushNamed(context, AppRoutes.subjectSelection),
+        ),
       );
     }
-    return ListView.builder(
-      padding: ResponsiveUtils.listPadding(context),
-      itemCount: _topics.length,
-      itemBuilder: (context, index) {
-        final t = _topics[index];
-        return Semantics(
-          label:
-              '${l10n.topicTitleLabel}: ${t.title}, ${l10n.topicDescriptionLabel}: ${t.description}',
-          button: true,
-          child: Card(
-            margin: EdgeInsets.only(
-              bottom: ResponsiveUtils.verticalSpacing(context) * 0.75,
-            ),
-            child: ListTile(
-              leading: Icon(
-                Icons.folder,
-                color: Theme.of(context).colorScheme.primary,
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.topics)),
+      body: ListView.builder(
+        padding: ResponsiveUtils.listPadding(context),
+        itemCount: _topics.length,
+        itemBuilder: (context, index) {
+          final t = _topics[index];
+          return Semantics(
+            label:
+                '${l10n.topicTitleLabel}: ${t.title}, ${l10n.topicDescriptionLabel}: ${t.description}',
+            button: true,
+            child: Card(
+              margin: EdgeInsets.only(
+                bottom: ResponsiveUtils.verticalSpacing(context) * 0.75,
               ),
-              title: Text(t.title),
-              subtitle: Text(t.description),
-              trailing: DirectionalChevron(),
-              onTap: () => Navigator.pushNamed(
-                context,
-                AppRoutes.lessonList,
-                arguments: LessonListArgs(
-                  topicId: t.id,
-                  topicTitle: t.title,
-                  subjectId: t.subjectId,
+              child: ListTile(
+                leading: Icon(
+                  Icons.folder,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: Text(t.title),
+                subtitle: Text(t.description),
+                trailing: DirectionalChevron(),
+                onTap: () => Navigator.pushNamed(
+                  context,
+                  AppRoutes.lessonList,
+                  arguments: LessonListArgs(
+                    topicId: t.id,
+                    topicTitle: t.title,
+                    subjectId: t.subjectId,
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+          },
+        ),
     );
   }
 }

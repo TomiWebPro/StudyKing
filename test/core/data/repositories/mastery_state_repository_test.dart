@@ -398,4 +398,60 @@ void main() {
       expect(result.data?['totalAttempts'], 15);
     });
   });
+
+  group('MasteryStateRepository save-failure propagation', () {
+    test('updateMasteryState surfaces a failed write', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.updateMasteryState(_createState());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('getMasteryState surfaces a failed write for a missing key', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('getMasteryState surfaces a failed read instead of a fresh state',
+        () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.failure('Failed to get: box closed'),
+        saveResult: Result.success(null),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box closed'));
+    });
+  });
+}
+
+class _FailingBoxMasteryStateRepository extends MasteryStateRepository {
+  _FailingBoxMasteryStateRepository({
+    required this.getResult,
+    required this.saveResult,
+  });
+
+  final Result<MasteryState?> getResult;
+  final Result<void> saveResult;
+
+  @override
+  Future<Result<MasteryState?>> get(String key) async => getResult;
+
+  @override
+  Future<Result<void>> save(String key, MasteryState item) async => saveResult;
 }

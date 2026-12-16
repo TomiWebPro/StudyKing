@@ -17,6 +17,7 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
@@ -26,11 +27,25 @@ import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 
 class FakeLlmService extends LlmService {
   final String response;
@@ -218,6 +233,39 @@ class FakeChunkedContentProcessor extends ChunkedContentProcessor {
       ];
 }
 
+/// Variant of [FakeChunkedContentProcessor] that performs a real hard-slice
+/// split and records the chunks handed to [generateConsolidatedSummary], so
+/// the pipeline's oversized-chunk re-split gate can be exercised.
+class RecordingChunkedProcessor extends FakeChunkedContentProcessor {
+  List<SourceChunk>? seenChunks;
+
+  RecordingChunkedProcessor(super.classificationResult);
+
+  @override
+  List<SourceChunk> splitIntoChunks(String text) {
+    final out = <SourceChunk>[];
+    var start = 0;
+    while (start < text.length) {
+      final end = (start + ChunkedContentProcessor.maxCharsPerChunk)
+          .clamp(0, text.length);
+      out.add(
+          SourceChunk(chunkIndex: out.length, text: text.substring(start, end)));
+      start = end;
+    }
+    return out;
+  }
+
+  @override
+  Future<Result<String>> generateConsolidatedSummary({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    String? existingTopicTitle,
+  }) async {
+    seenChunks = chunks;
+    return Result.success('fake summary');
+  }
+}
+
 /// Variant of [FakeChunkedContentProcessor] that reports a non-zero
 /// [failedChunkCount] after [generateQuestionsFromChunks] runs, so the
 /// pipeline's partial-failure surfacing can be exercised.
@@ -237,6 +285,55 @@ class PartialFailureChunkedProcessor extends FakeChunkedContentProcessor {
   }) async {
     failedChunkCount = failureCount;
     return [];
+  }
+}
+
+/// Variant whose classification always fails (counting every chunk) and
+/// whose consolidated summary fails too unless [summarySucceeds], so the
+/// pipeline's total/partial LLM-failure gate can be exercised (#681).
+class FailingLlmChunkedProcessor extends FakeChunkedContentProcessor {
+  final bool summarySucceeds;
+
+  FailingLlmChunkedProcessor({this.summarySucceeds = false})
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<ClassificationResult> classifyChunks({
+    required List<SourceChunk> chunks,
+    required List<String> possibleTopics,
+    required String modelId,
+    required String subjectId,
+  }) async {
+    failedChunkCount += chunks.length;
+    return ClassificationResult(topicId: '', confidence: 0);
+  }
+
+  @override
+  Future<Result<String>> generateConsolidatedSummary({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    String? existingTopicTitle,
+  }) async {
+    if (summarySucceeds) return Result.success('fake summary');
+    failedChunkCount += chunks.length;
+    return Result.failure('simulated LLM failure');
+  }
+}
+
+/// Variant of [FakeChunkedContentProcessor] whose consolidated-summary call
+/// throws, simulating a late-stage failure after the extraction stage has
+/// already been saved (#339).
+class ThrowingSummaryChunkedProcessor extends FakeChunkedContentProcessor {
+  ThrowingSummaryChunkedProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<Result<String>> generateConsolidatedSummary({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    String? existingTopicTitle,
+  }) async {
+    throw StateError('simulated late-stage summary failure');
   }
 }
 
@@ -262,6 +359,10 @@ class FakeSourceRepository extends SourceRepository {
   @override
   Future<Result<List<Source>>> getAll() async =>
       Result.success(_store.values.toList());
+
+  @override
+  Future<Result<Source?>> get(String key) async =>
+      Result.success(_store[key]);
 
   Source? getStored(String id) => _store[id];
 }
@@ -299,6 +400,43 @@ class FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<void>> create(Topic topic) async => Result.success(null);
+}
+
+/// TopicRepository that actually stores created topics so syllabus
+/// dedupe can be asserted across repeated runs.
+class StoringTopicRepository extends FakeTopicRepository {
+  final List<Topic> stored = [];
+
+  StoringTopicRepository() : super([]);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    stored.add(topic);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Topic>>> getAll() async =>
+      Result.success(List.of(stored));
+}
+
+/// SubjectRepository whose topic links always fail, to verify the pipeline
+/// does not report topics that were created but never linked.
+class FailingLinkSubjectRepository extends SubjectRepository {
+  FailingLinkSubjectRepository() : super();
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async =>
+      Result.failure('simulated subject link failure');
 }
 
 /// TopicRepository whose writes always fail, to verify the pipeline does
@@ -344,6 +482,206 @@ class RecordingQuestionRepository extends FakeQuestionRepository {
   }
 }
 
+/// QuestionRepository whose creates always fail, to verify generated
+/// questions are surfaced instead of silently dropped (#826).
+class FailingCreateQuestionRepository extends FakeQuestionRepository {
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    attempts++;
+    return Result.failure('simulated question save failure');
+  }
+}
+
+/// QuestionRepository that fails only the first [failures] creates, so
+/// partial-save surfacing can be exercised (#826).
+class FlakyCreateQuestionRepository extends FakeQuestionRepository {
+  final int failures;
+  int attempts = 0;
+
+  FlakyCreateQuestionRepository(this.failures);
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    attempts++;
+    if (attempts <= failures) {
+      return Result.failure('simulated question save failure');
+    }
+    return Result.success(null);
+  }
+}
+
+/// LessonAgentService stub returning a configurable lesson (or a failure
+/// Result when null) from `generateLessonFromSource` (#825, #2743).
+class FakeLessonAgentService extends LessonAgentService {
+  final Lesson? lessonToReturn;
+  int generateFromSourceCalls = 0;
+
+  FakeLessonAgentService(this.lessonToReturn)
+      : super(
+          llmService: FakeLlmService(),
+          modelId: 'm',
+          lessonRepository: LessonRepository(),
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+        );
+
+  @override
+  Future<Result<Lesson>> generateLessonFromSource({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    String feature = 'lesson_agent',
+    String? taskType,
+  }) async {
+    generateFromSourceCalls++;
+    final lesson = lessonToReturn;
+    return lesson == null
+        ? Result.failure('simulated lesson generation failure')
+        : Result.success(lesson);
+  }
+}
+
+/// SlideDeckGenerator stub returning a configurable [Result] (#1901,#1849).
+class FakeSlideDeckGenerator extends SlideDeckGenerator {
+  final Result<List<Lesson>> resultToReturn;
+  int calls = 0;
+
+  FakeSlideDeckGenerator(this.resultToReturn)
+      : super(
+          llmService: FakeLlmService(),
+          modelId: 'm',
+          lessonRepository: LessonRepository(),
+        );
+
+  @override
+  Future<Result<List<Lesson>>> generateSlideDeck({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    SlideDeckStyle style = SlideDeckStyle.detailed,
+  }) async {
+    calls++;
+    return resultToReturn;
+  }
+}
+
+/// FlashcardGenerator stub returning a configurable [Result] (#1901,#1849).
+class FakeFlashcardGenerator extends FlashcardGenerator {
+  final Result<List<Flashcard>> resultToReturn;
+  int calls = 0;
+
+  FakeFlashcardGenerator(this.resultToReturn)
+      : super(
+          llmService: FakeLlmService(),
+          flashcardRepository: FlashcardRepository(),
+        );
+
+  @override
+  Future<Result<List<Flashcard>>> generateFlashcards({
+    required String content,
+    required String sourceId,
+    required String topicId,
+    required String subjectId,
+    required String modelId,
+    String localeName = 'en',
+    int maxCards = 20,
+  }) async {
+    calls++;
+    return resultToReturn;
+  }
+}
+
+/// Chunked processor whose per-chunk question generation returns two valid
+/// questions, exercising the chunked question-save path (#826).
+class ChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
+  ChunkedQuestionsProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      for (var i = 0; i < 2; i++)
+        ChunkQuestionResult(
+          chunkIndex: i,
+          questionData: {
+            'text': 'Chunked question $i',
+            'type': 'singleChoice',
+            'correctAnswer': 'a',
+            'options': ['a', 'b'],
+            'explanation': 'explanation $i',
+          },
+        ),
+    ];
+  }
+}
+
+/// Chunked processor returning an invalid then a valid question with the
+/// same normalized text (#1903): the invalid first occurrence (too few
+/// options) must not block the valid second one as a "duplicate".
+class InvalidThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
+  InvalidThenValidQuestionsProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      ChunkQuestionResult(
+        chunkIndex: 0,
+        questionData: {
+          'text': 'Same Question?',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a'],
+          'explanation': 'too few options',
+        },
+      ),
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': '  same question?  ',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 'valid now',
+        },
+      ),
+      // A genuinely valid duplicate after the persisted one is dropped.
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': 'SAME QUESTION?',
+          'type': 'singleChoice',
+          'correctAnswer': 'b',
+          'options': ['a', 'b'],
+          'explanation': 'duplicate of persisted',
+        },
+      ),
+    ];
+  }
+}
+
 /// QuestionRepository that records every created question so tests can
 /// assert how many questions were actually persisted to the bank.
 class CountingQuestionRepository extends FakeQuestionRepository {
@@ -353,6 +691,50 @@ class CountingQuestionRepository extends FakeQuestionRepository {
   Future<Result<void>> create(Question question) async {
     createdQuestions.add(question);
     return super.create(question);
+  }
+}
+
+/// QuestionRepository that actually stores created questions (so the
+/// pipeline validating stage can re-read them, #2746) and can corrupt the
+/// answer key on persist to simulate an invalid persisted question.
+class StoringQuestionRepository extends FakeQuestionRepository {
+  final Map<String, Question> stored = {};
+  bool corruptAllKeysOnCreate = false;
+  final Set<String> corruptKeyTexts = {};
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    var toStore = question;
+    if (corruptAllKeysOnCreate || corruptKeyTexts.contains(question.text)) {
+      toStore = question.copyWith(
+        markscheme: Markscheme(
+          questionId: question.id,
+          correctAnswer: '',
+          acceptableAnswers: const [],
+          explanation: question.markscheme?.explanation,
+        ),
+      );
+    }
+    stored[question.id] = toStore;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<Question?>> get(String key) async =>
+      Result.success(stored[key]);
+
+  @override
+  Future<Result<void>> setValidationStatus(
+    String questionId,
+    ValidationStatus status,
+  ) async {
+    final question = stored[questionId];
+    if (question == null) return Result.failure('Question_not_found');
+    stored[questionId] = question.copyWith(
+      validationStatus: status,
+      updatedAt: DateTime.now(),
+    );
+    return Result.success(null);
   }
 }
 
@@ -374,6 +756,10 @@ ContentPipeline buildPipeline({
   required FakeTopicRepository topicRepo,
   required FakeWebScraper webScraper,
   QuestionRepository? questionRepository,
+  SubjectRepository? subjectRepository,
+  LessonAgentService? lessonAgentService,
+  SlideDeckGenerator? slideDeckGenerator,
+  FlashcardGenerator? flashcardGenerator,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -381,6 +767,10 @@ ContentPipeline buildPipeline({
     sourceRepository: sourceRepo,
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
+    subjectRepository: subjectRepository,
+    lessonAgentService: lessonAgentService,
+    slideDeckGenerator: slideDeckGenerator,
+    flashcardGenerator: flashcardGenerator,
     documentExtractor: docExtractor,
     webScraper: webScraper,
     chunkedProcessor: chunked,
@@ -545,6 +935,103 @@ void main() {
       expect(src.topicConfidence, '1.00');
       expect(src.summary, 'fake summary');
       expect(src.processingStatus, 'completed');
+    });
+
+    test('caps persisted chunks at the ceiling for oversized pdf content',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final docExtractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+      addTearDown(docExtractor.dispose);
+      final pipeline = buildPipeline(
+        docExtractor: docExtractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final paragraph = 'w' * 2000;
+      final content = List.filled(150, paragraph).join('\n\n');
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: content,
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.extractedText.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      final persisted = SourceChunk.parse(stored.chunks);
+      expect(persisted, isNotEmpty);
+      expect(
+          persisted.fold<int>(0, (sum, c) => sum + c.text.length),
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      for (final chunk in persisted) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk));
+      }
+    });
+
+    test('re-splits a giant extraction chunk instead of one giant prompt',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final giantText = 'g' * (ChunkedContentProcessor.maxCharsPerChunk * 2);
+      final recording = RecordingChunkedProcessor(
+        ClassificationResult(topicId: '', confidence: 0),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: giantText, extractionMethod: 'x', chunks: [
+            SourceChunk(chunkIndex: 0, text: giantText),
+          ]),
+        ),
+        chunked: recording,
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'short content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final seen = recording.seenChunks!;
+      expect(seen.length, greaterThan(1));
+      for (final chunk in seen) {
+        expect(chunk.text.length,
+            lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk));
+      }
     });
 
     test('persists figures from extraction result onto the Source', () async {
@@ -791,26 +1278,30 @@ void main() {
       expect(stored!.processingStatus, isNot(ProcessingStatus.completed.name));
     });
 
-    test('returns failure when stale question deletion fails', () async {
+    test('returns failure when post-regeneration stale question deletion fails',
+        () async {
       final questionRepo = FailingDeleteQuestionRepository();
       final sourceRepo = FakeSourceRepository();
-      final pipeline = buildPipeline(
-        docExtractor: FakeDocumentExtractor(ExtractionResult(
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
           text: 'extracted text',
           extractionMethod: 'pdf_text_direct',
         )),
-        chunked: FakeChunkedContentProcessor(
-          ClassificationResult(topicId: '', confidence: 0),
-        ),
-        sourceRepo: sourceRepo,
-        topicRepo: FakeTopicRepository([]),
         webScraper: FakeWebScraper(
           Result.success(ScrapedPage(
             content: '',
             metadata: const PageMetadata(),
           )),
         ),
-        questionRepository: questionRepo,
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
       );
 
       final result = await pipeline.processFullPipeline(
@@ -829,32 +1320,43 @@ void main() {
       expect(result.error, 'simulated question delete failure');
       // Deletion aborts on the first failed stale question.
       expect(questionRepo.deletedKeys, ['q-old-1']);
-      // The source must not be reported as completed when the
-      // stale-question cleanup fails.
+      // Two-phase replacement (#338): the new bank is persisted before any
+      // stale delete runs, so the source only references questions that
+      // still exist even when the cleanup fails.
       final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
       expect(stored, isNotNull);
-      expect(stored!.processingStatus, isNot(ProcessingStatus.completed.name));
+      expect(stored!.generatedQuestionIds, hasLength(2));
+      expect(stored.generatedQuestionIds, isNot(contains('q-old-1')));
+      expect(stored.generatedQuestionIds, isNot(contains('q-old-2')));
+      // The source must not be reported as completed when the
+      // stale-question cleanup fails.
+      expect(stored.processingStatus, isNot(ProcessingStatus.completed.name));
     });
 
-    test('deletes stale questions before regenerating', () async {
+    test('deletes stale questions only after successful regeneration',
+        () async {
       final questionRepo = RecordingQuestionRepository();
-      final pipeline = buildPipeline(
-        docExtractor: FakeDocumentExtractor(ExtractionResult(
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
           text: 'extracted text',
           extractionMethod: 'pdf_text_direct',
         )),
-        chunked: FakeChunkedContentProcessor(
-          ClassificationResult(topicId: '', confidence: 0),
-        ),
-        sourceRepo: FakeSourceRepository(),
-        topicRepo: FakeTopicRepository([]),
         webScraper: FakeWebScraper(
           Result.success(ScrapedPage(
             content: '',
             metadata: const PageMetadata(),
           )),
         ),
-        questionRepository: questionRepo,
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
       );
 
       final result = await pipeline.processFullPipeline(
@@ -871,6 +1373,10 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(questionRepo.deletedKeys, ['q-old-1']);
+      // The new bank replaces the stale ids; generatedQuestionIds must
+      // never reference a deleted question (#338).
+      expect(result.data!.generatedQuestionIds, hasLength(2));
+      expect(result.data!.generatedQuestionIds, isNot(contains('q-old-1')));
       expect(result.data!.processingStatus, ProcessingStatus.completed.name);
     });
 
@@ -1072,6 +1578,839 @@ void main() {
     });
   });
 
+  // --- stage-failure surfacing (#825, #826, #827) ---
+  group('ContentPipeline stage-failure surfacing (#825,#826,#827)', () {
+    Topic biologyTopic() => Topic(
+          id: 'topic-1',
+          subjectId: '',
+          title: 'Biology',
+          description: '',
+          syllabusText: '',
+        );
+
+    List<SourceChunk> twoChunks() => [
+          SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+          SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+        ];
+
+    FakeWebScraper webScraper() => FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        );
+
+    test('null lesson result is surfaced on the source, not logged complete (#825)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final lessonService = FakeLessonAgentService(null);
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        lessonAgentService: lessonService,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateLessons: true,
+      );
+
+      expect(lessonService.generateFromSourceCalls, 1);
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.errorMessage, contains('Lesson generation failed'));
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.errorMessage, contains('Lesson generation failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['lessonGenerationFailed'], isTrue);
+    });
+
+    test('successful lesson generation leaves no lesson-failure marker (#825)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final lesson = Lesson(
+        id: 'lesson-1',
+        subjectId: '',
+        title: 'T',
+        topicId: 'topic-1',
+        generatedBy: GeneratedBy.ai,
+        createdAt: DateTime(2024, 1, 1),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        lessonAgentService: FakeLessonAgentService(lesson),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateLessons: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.errorMessage, isNot(contains('Lesson generation failed')));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta.containsKey('lessonGenerationFailed'), isFalse);
+    });
+
+    test('all question saves failing surfaces a failure, not silent completion (#826)',
+        () async {
+      final questionRepo = FailingCreateQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(questionRepo.attempts, 2);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('failed to persist'));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, contains('failed to persist'));
+      expect(stored.generatedQuestionIds, isEmpty);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedQuestionSaveCount'], 2);
+    });
+
+    test('chunked-path question save failures surface a failure (#826)', () async {
+      final questionRepo = FailingCreateQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: ChunkedQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(questionRepo.attempts, 2);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('failed to persist'));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedQuestionSaveCount'], 2);
+    });
+
+    test('partial question save failure is surfaced but persisted questions kept (#826)',
+        () async {
+      final questionRepo = FlakyCreateQuestionRepository(1);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.generatedQuestionIds, hasLength(1));
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(
+        stored.errorMessage,
+        contains('1 generated question(s) failed to persist'),
+      );
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedQuestionSaveCount'], 1);
+    });
+
+    test('re-split chunks are persisted exactly as processed (#827)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final giantText = 'g' * (ChunkedContentProcessor.maxCharsPerChunk * 2);
+      final recording = RecordingChunkedProcessor(
+        ClassificationResult(topicId: '', confidence: 0),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: giantText, extractionMethod: 'x', chunks: [
+            SourceChunk(chunkIndex: 0, text: giantText),
+          ]),
+        ),
+        chunked: recording,
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'short content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final seen = recording.seenChunks!;
+      expect(seen.length, greaterThan(1));
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final persisted = SourceChunk.parse(stored.chunks);
+      expect(persisted.length, seen.length);
+      expect(
+        persisted.map((c) => c.text).toList(),
+        seen.map((c) => c.text).toList(),
+      );
+      expect(
+        persisted.map((c) => c.chunkIndex).toList(),
+        seen.map((c) => c.chunkIndex).toList(),
+      );
+    });
+
+    test('extraction without chunks persists chunks derived from the text (#827)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'photosynthesis converts sunlight into energy in plants',
+          extractionMethod: 'direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.textbook,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final persisted = SourceChunk.parse(stored.chunks);
+      expect(persisted.length, 1);
+      expect(persisted.single.text, contains('photosynthesis'));
+    });
+  });
+
+  // --- total/partial LLM failure gate (issue #681) ---
+  // With every LLM stage failing and generateQuestions: false the source
+  // must persist as failed instead of completed; when some stage still
+  // produced content the pipeline completes with failedChunkCount surfaced.
+  group('ContentPipeline all-LLM-failure gate (#681)', () {
+    List<SourceChunk> twoChunks() => [
+      SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+      SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+    ];
+
+    test('fails and persists failed when every LLM stage fails', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FailingLlmChunkedProcessor(),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        // generateQuestions defaults to false: the gate must not depend
+        // on the question branch having run.
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('chunk(s) failed'));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.topicId, isEmpty);
+      expect(stored.summary, isEmpty);
+      expect(stored.generatedQuestionIds, isEmpty);
+      expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+
+    test('completes with failedChunkCount when a stage still produced '
+        'content', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FailingLlmChunkedProcessor(summarySucceeds: true),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(stored.summary, 'fake summary');
+      expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+  });
+
+  // --- topic resolution determinism (issue #682) ---
+  // An exact normalized match must win over a superstring listed first;
+  // without an exact match the longest containment candidate wins,
+  // independent of list/Hive insertion order.
+  group('ContentPipeline topic resolution (#682)', () {
+    Topic topic(String id, String title, {String subjectId = ''}) => Topic(
+      id: id,
+      subjectId: subjectId,
+      title: title,
+      description: '',
+      syllabusText: '',
+    );
+
+    List<SourceChunk> twoChunks() => [
+      SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+      SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+    ];
+
+    test('chunked classification resolves the exact topic, not the '
+        'superstring listed first', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-bio', 'Biology'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Cell Biology', 'Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-bio');
+    });
+
+    test('single-chunk classification resolves the exact topic, not the '
+        'superstring listed first', () async {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('Biology'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-bio', 'Biology'),
+        ]),
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+          ),
+        ),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Cell Biology', 'Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-bio');
+    });
+
+    test('resolves the longest containment match when no exact topic '
+        'exists', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-marine', 'Marine Biology'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Cell Biology', 'Marine Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      // 'Marine Biology' is the longest (most specific) title containing
+      // the classified 'Biology'.
+      expect(result.data!.topicId, 'topic-marine');
+    });
+
+    test('repository lookup prefers the longest containing title when no '
+        'exact stored topic exists', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-cell', 'Cell Biology'),
+          topic('topic-marine', 'Marine Biology'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-marine');
+    });
+
+    test('does not link a same-titled topic from another subject (#2336)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          // Same title under Math listed first: must not win for a
+          // Physics upload.
+          topic('topic-math-algebra', 'Algebra', subjectId: 'math'),
+          topic('topic-physics-algebra', 'Algebra', subjectId: 'physics'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'physics',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-physics-algebra');
+    });
+
+    test('only other-subject topic exists: it is not linked (#2336)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-math-algebra', 'Algebra', subjectId: 'math'),
+        ]),
+        // With no Physics match, resolution tries to auto-create under
+        // Physics; the failing link makes that return '' rather than
+        // falling back to the Math topic.
+        subjectRepository: FailingLinkSubjectRepository(),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'physics',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+    });
+  });
+
+  // --- reprocess integrity (issue #338) ---
+  // Reprocessing must generate and persist the replacement bank before
+  // deleting anything. When regeneration yields no questions, the old
+  // bank stays linked, an error is recorded, and the source is not
+  // marked completed.
+  group('ContentPipeline reprocess integrity (#338)', () {
+    test('reprocess with failing generation keeps the old bank and fails',
+        () async {
+      final questionRepo = RecordingQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        questionRepository: questionRepo,
+      );
+      final existing = Source(
+        id: 'src-1',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        generatedQuestionIds: ['q-old-1'],
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      // The stale bank must not be touched when regeneration yields nothing.
+      expect(questionRepo.deletedKeys, isEmpty);
+      final stored = sourceRepo.getStored('src-1');
+      expect(stored, isNotNull);
+      expect(stored!.generatedQuestionIds, ['q-old-1']);
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, isNotEmpty);
+    });
+  });
+
+  // --- failure-handler integrity (issue #339) ---
+  // A late-stage throw must persist the staged extraction artefacts with a
+  // failed status instead of rewriting the pristine source.
+  group('ContentPipeline failure integrity (#339)', () {
+    test('late-stage failure preserves staged extraction artefacts', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: ThrowingSummaryChunkedProcessor(),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, isNotEmpty);
+      // The extraction stage save must survive the later summary failure.
+      expect(stored.extractedText, 'extracted text');
+      expect(stored.chunks, isNotEmpty);
+    });
+  });
+
+  // --- syllabus link integrity (issue #340) ---
+  // A topic that was created but never linked to the subject must not be
+  // reported as an extracted topic.
+  group('ContentPipeline syllabus link integrity (#340)', () {
+    test('excludes topics whose subject link fails', () async {
+      final topicRepo = StoringTopicRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('["Algebra"]'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: FailingLinkSubjectRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The topic row was created but the subject link failed, so no id
+      // may be reported back or stored on the source.
+      expect(topicRepo.stored, hasLength(1));
+      expect(result.data!.topicId, isEmpty);
+    });
+  });
+
   group('ContentPipeline topic auto-creation failures', () {
     late Directory hiveDir;
 
@@ -1212,6 +2551,70 @@ void main() {
       // returned for it.
       expect(result.data!.topicId, isEmpty);
     });
+
+    test('reprocessing a syllabus twice creates no duplicate topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = SubjectRepository();
+      await subjectRepo.init();
+      await subjectRepo.create(Subject(id: 'sub1', name: 'Maths'));
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('["Algebra", "Geometry"]'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final first = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'syllabus content v1',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(first.isSuccess, isTrue);
+      expect(topicRepo.stored, hasLength(2));
+      final subjectAfterFirst = await subjectRepo.get('sub1');
+      expect(subjectAfterFirst.isSuccess, isTrue);
+      expect(subjectAfterFirst.data, isNotNull);
+      expect(subjectAfterFirst.data!.topicIds, hasLength(2));
+
+      final second = await pipeline.reprocessSource(
+        first.data!,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(second.isSuccess, isTrue);
+      // No new topics may be created and the subject link list must not
+      // grow; the reprocess reuses the existing normalized-title matches.
+      expect(topicRepo.stored, hasLength(2));
+      final subjectAfterSecond = await subjectRepo.get('sub1');
+      expect(subjectAfterSecond.isSuccess, isTrue);
+      expect(subjectAfterSecond.data, isNotNull);
+      expect(subjectAfterSecond.data!.topicIds, hasLength(2));
+      expect(second.data!.topicId, first.data!.topicId);
+    });
   });
 
   group('ContentPipeline.fetchAndScrapeUrl', () {
@@ -1276,6 +2679,20 @@ void main() {
           l10n.pipelineErrorMalformedResponse);
       expect(pipeline.userFriendlyError(Exception('Could not read pdf')),
           l10n.pipelineErrorUnreadableFile);
+      // Duplicate uploads (#944) never leak the raw DUPLICATE:<id>:<title>
+      // code; the existing title is named instead, colons included.
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:Chapter 5'),
+        l10n.pipelineErrorDuplicateTitle('Chapter 5'),
+      );
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:Chapter 5: Part 2'),
+        l10n.pipelineErrorDuplicateTitle('Chapter 5: Part 2'),
+      );
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:'),
+        l10n.pipelineErrorDuplicate,
+      );
       // Unknown errors pass through unchanged.
       expect(pipeline.userFriendlyError(Exception('boom')), 'Exception: boom');
     });
@@ -1296,6 +2713,10 @@ void main() {
           l10n.pipelineErrorMalformedResponse);
       expect(pipeline.userFriendlyError(Exception('Could not read pdf')),
           l10n.pipelineErrorUnreadableFile);
+      expect(
+        pipeline.userFriendlyError('DUPLICATE:src_1734:Chapter 5'),
+        l10n.pipelineErrorDuplicateTitle('Chapter 5'),
+      );
     });
 
     test('reports localized progress stage descriptions', () async {
@@ -1420,6 +2841,409 @@ void main() {
     });
   });
 
+  // --- reprocess preservation, stage failure/skip surfacing, dedupe
+  // ordering (#1898, #1901, #1903, #1849) ---
+  group('ContentPipeline reprocess/stage surfacing (#1898,#1901,#1903,#1849)', () {
+    Topic biologyTopic() => Topic(
+          id: 'topic-1',
+          subjectId: 'sub-1',
+          title: 'Biology',
+          description: '',
+          syllabusText: '',
+        );
+
+    List<SourceChunk> twoChunks() => [
+          SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+          SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+        ];
+
+    FakeWebScraper webScraper() => FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        );
+
+    test('plain reprocess preserves stored topic/syllabus/artefacts (#1898)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+      );
+      final createdAt = DateTime(2024, 1, 2, 3, 4, 5);
+      final existing = Source(
+        id: 'src-1',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        subjectId: 'sub-1',
+        topicId: 'topic-1',
+        syllabusId: 'syl-1',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        generatedQuestionIds: ['q-old'],
+        generatedFlashcardIds: ['fc-old'],
+        figuresJson: '{"sentinel":"figures"}',
+        createdAt: createdAt,
+      );
+      await sourceRepo.create(existing);
+
+      // No possibleTopics: classification cannot re-derive the topic.
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored('src-1')!;
+      expect(stored.topicId, 'topic-1');
+      expect(stored.syllabusId, 'syl-1');
+      expect(stored.createdAt, createdAt);
+      expect(stored.generatedQuestionIds, ['q-old']);
+      expect(stored.generatedFlashcardIds, ['fc-old']);
+      expect(stored.figuresJson, '{"sentinel":"figures"}');
+    });
+
+    test('reprocess via existingSourceId with empty topicId keeps stored '
+        'topic (#1898)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+      );
+      await sourceRepo.create(Source(
+        id: 'src-2',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        topicId: 'topic-9',
+        syllabusId: 'syl-9',
+        generatedFlashcardIds: ['fc-old'],
+      ));
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'extracted text here',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        existingSourceId: 'src-2',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-9');
+      expect(result.data!.syllabusId, 'syl-9');
+      expect(result.data!.generatedFlashcardIds, ['fc-old']);
+    });
+
+    test('failing slide-deck and flashcard generators leave failure markers '
+        '(#1901)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final slideDeckGenerator =
+          FakeSlideDeckGenerator(Result.failure('simulated slide failure'));
+      final flashcardGenerator =
+          FakeFlashcardGenerator(Result.failure('simulated flashcard failure'));
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        slideDeckGenerator: slideDeckGenerator,
+        flashcardGenerator: flashcardGenerator,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateSlideDecks: true,
+        generateFlashcards: true,
+      );
+
+      expect(slideDeckGenerator.calls, 1);
+      expect(flashcardGenerator.calls, 1);
+      // Partial-failure pattern (#825): run completes, but the failures
+      // are persisted on the source instead of a clean success.
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['slideDeckGenerationFailed'], isTrue);
+      expect(meta['flashcardGenerationFailed'], isTrue);
+      expect(stored.errorMessage, contains('Slide deck generation failed'));
+      expect(stored.errorMessage, contains('Flashcard generation failed'));
+      expect(stored.generatedFlashcardIds, isEmpty);
+    });
+
+    test('successful flashcards leave no failure marker (#1901)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final flashcardGenerator = FakeFlashcardGenerator(
+        Result.success([
+          Flashcard(
+            id: 'fc-1',
+            sourceId: 'src-x',
+            topicId: 'topic-1',
+            subjectId: 'sub-1',
+            front: 'Front',
+            back: 'Back',
+            createdAt: DateTime(2024, 1, 1),
+            updatedAt: DateTime(2024, 1, 1),
+          ),
+        ]),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        flashcardGenerator: flashcardGenerator,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateFlashcards: true,
+      );
+
+      expect(flashcardGenerator.calls, 1);
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.generatedFlashcardIds, ['fc-1']);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta.containsKey('flashcardGenerationFailed'), isFalse);
+      expect(stored.errorMessage,
+          isNot(contains('Flashcard generation failed')));
+    });
+
+    test('successful slide-deck generation leaves no failure marker '
+        '(#2741)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final slideDeckGenerator = FakeSlideDeckGenerator(
+        Result.success([
+          Lesson(
+            id: 'deck-1',
+            subjectId: 'sub-1',
+            title: 'Biology Deck',
+            topicId: 'topic-1',
+            blocks: [],
+            createdAt: DateTime(2024, 1, 1),
+          ),
+        ]),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        slideDeckGenerator: slideDeckGenerator,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateSlideDecks: true,
+      );
+
+      expect(slideDeckGenerator.calls, 1);
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta.containsKey('slideDeckGenerationFailed'), isFalse);
+      expect(meta.containsKey('slideDeckGenerationSkipped'), isFalse);
+      expect(stored.errorMessage,
+          isNot(contains('Slide deck generation')));
+    });
+
+    test('requested stages with empty topicId are skipped loudly, not '
+        'silently completed (#1849)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final lessonService = FakeLessonAgentService(null);
+      final slideDeckGenerator = FakeSlideDeckGenerator(Result.success([]));
+      final flashcardGenerator = FakeFlashcardGenerator(Result.success([]));
+      final stages = <String>[];
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+        lessonAgentService: lessonService,
+        slideDeckGenerator: slideDeckGenerator,
+        flashcardGenerator: flashcardGenerator,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        // No possibleTopics and no topicId: topic stays empty.
+        generateLessons: true,
+        generateSlideDecks: true,
+        generateFlashcards: true,
+        onProgress: (status, description) => stages.add(description),
+      );
+
+      // Generators were never called, and that is visible rather than
+      // a silent fully-successful completion.
+      expect(lessonService.generateFromSourceCalls, 0);
+      expect(slideDeckGenerator.calls, 0);
+      expect(flashcardGenerator.calls, 0);
+      expect(stages.any((s) => s.contains('skipped')), isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['lessonGenerationSkipped'], 'noTopic');
+      expect(meta['slideDeckGenerationSkipped'], 'noTopic');
+      expect(meta['flashcardGenerationSkipped'], 'noTopic');
+      expect(stored.errorMessage, contains('skipped'));
+      expect(stored.errorMessage, contains('Flashcard generation skipped'));
+    });
+
+    test('requested stage with null generator is skipped loudly (#1849)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        // No flashcardGenerator supplied.
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateFlashcards: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-1');
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['flashcardGenerationSkipped'], 'generatorUnavailable');
+      expect(stored.errorMessage, contains('Flashcard generation skipped'));
+    });
+
+    test('invalid-then-valid same-text questions keep the valid one (#1903)',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: InvalidThenValidQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Only the valid occurrence persists; the later valid duplicate of
+      // the persisted question is still dropped.
+      expect(questionRepo.createdQuestions, hasLength(1));
+      expect(questionRepo.createdQuestions.single.text.trim(),
+          'same question?');
+      expect(result.data!.generatedQuestionIds, hasLength(1));
+    });
+  });
+
   // --- extraction-error bail (issue: ingestion-media-url-stored-as-content) ---
   // When the extractor returns an error result (e.g. a bare URL that cannot be
   // scraped, or a missing transcript), the pipeline must halt before any
@@ -1524,6 +3348,159 @@ void main() {
       // No LLM stages should have run.
       expect(chunked.classifyCalled, isFalse);
       expect(chunked.summarizeCalled, isFalse);
+    });
+  });
+
+  group('ContentPipeline validating stage & truncation surfacing (#2746,#2742)', () {
+    ContentPipeline pipelineWithQuestions({
+      required FakeSourceRepository sourceRepo,
+      required QuestionRepository questionRepo,
+      ExtractionResult? extraction,
+    }) {
+      return ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(
+          extraction ??
+              ExtractionResult(
+                text: 'extracted text',
+                extractionMethod: 'pdf_text_direct',
+              ),
+        ),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+    }
+
+    Future<Result<Source>> run(
+            ({ContentPipeline pipeline, bool generateQuestions}) args) =>
+        args.pipeline.processFullPipeline(
+          title: 'T',
+          content: 'some content',
+          type: SourceType.pdf,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+          generateQuestions: args.generateQuestions,
+        );
+
+    test('valid persisted questions are transitioned to approved (#2746)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository();
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.stored.length, 2);
+      expect(
+        questionRepo.stored.values
+            .every((q) => q.validationStatus == ValidationStatus.approved),
+        isTrue,
+        reason: 'valid questions must transition pending -> approved',
+      );
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+    });
+
+    test('invalid persisted question (empty key) is flagged needs-review and the source does not silently complete (#2746)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository()
+        ..corruptAllKeysOnCreate = true;
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isFailure, isTrue);
+      expect(
+        questionRepo.stored.values.every(
+          (q) => q.validationStatus == ValidationStatus.needsReview,
+        ),
+        isTrue,
+        reason: 'empty-key persisted questions must be flagged needs-review',
+      );
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(storedSource.processingStatus, ProcessingStatus.failed.name);
+      expect(storedSource.errorMessage, contains('failed validation'));
+      final meta = jsonDecode(storedSource.extractionMeta);
+      expect(meta['questionValidationRejectedCount'], 2);
+    });
+
+    test('partial validation failure annotates the source but completes (#2746)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository()
+        ..corruptKeyTexts.add('Question 1');
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isSuccess, isTrue);
+      final statuses = questionRepo.stored.values
+          .map((q) => (q.text, q.validationStatus))
+          .toList();
+      expect(
+        statuses,
+        contains(('Question 0', ValidationStatus.approved)),
+      );
+      expect(
+        statuses,
+        contains(('Question 1', ValidationStatus.needsReview)),
+      );
+      expect(result.data!.errorMessage, contains('flagged needs-review'));
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+      final meta = jsonDecode(storedSource.extractionMeta);
+      expect(meta['questionValidationNeedsReviewCount'], 1);
+    });
+
+    test('truncation note reaches the persisted source errorMessage (#2742)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: StoringQuestionRepository(),
+        extraction: ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          truncated: true,
+          truncationNote:
+              'Content truncated to 250000 characters (source exceeds token ceiling). Some material may be missing.',
+        ),
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: false));
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.errorMessage,
+        contains('Content truncated to 250000 characters'),
+      );
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(
+        storedSource.errorMessage,
+        contains('Content truncated to 250000 characters'),
+      );
+      expect(storedSource.processingStatus, ProcessingStatus.completed.name);
     });
   });
 }

@@ -19,13 +19,15 @@ Focus Mode combines a Pomodoro-style timer with inline question practice, allowi
 
 ### FocusPracticeService
 
-Manages question selection and session lifecycle for focus-mode practice:
+Manages question selection for focus-mode practice:
 
 - `getDueQuestions(studentId, subjectIds, limit)` — Get questions due for spaced repetition review, prioritizing weak topics
 - `getWeakAreaQuestions(studentId, subjectIds, limit)` — Get questions from topics with accuracy below 60%
 - `getQuestionsForSessionType(sessionType, studentId, subjectIds, limit)` — Route to the appropriate question-fetching strategy based on session type
-- `startPracticeSession(studentId, subjectIds, durationMinutes)` — Create and persist a new `Session` of type `focus`
-- `endPracticeSession(session, questionsAnswered, correctAnswers)` — Mark session as completed with results
+
+Inline practice session lifecycle is owned by `FocusTimerScreen`: it runs
+`InlinePracticeWidget` and persists a `FocusSession` (with the real elapsed
+practice window) via `FocusSessionRepository` on completion (#1794).
 
 ### StudyTimerService (from sessions feature)
 
