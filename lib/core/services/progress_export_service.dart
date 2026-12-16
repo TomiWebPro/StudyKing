@@ -190,6 +190,7 @@ class ProgressExportService {
     List<StudentAttempt> attempts,
     AppLocalizations l10n,
   ) {
+    if (attempts.isEmpty) return '-';
     final sorted = List<StudentAttempt>.of(attempts)
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     return l10n.pdfDateRange(

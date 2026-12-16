@@ -83,7 +83,17 @@ class QuestionExportUtils {
     }
   }
 
-  static Future<void> shareFile(String filePath) async {
-    await SharePlus.instance.share(ShareParams(files: [XFile(filePath)]));
+  static Future<Result<void>> shareFile(
+    String filePath, {
+    SharePlus? sharePlus,
+  }) async {
+    try {
+      await (sharePlus ?? SharePlus.instance)
+          .share(ShareParams(files: [XFile(filePath)]));
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Failed to share exported file $filePath', e, stackTrace);
+      return Result.failure('Failed to share file: $e');
+    }
   }
 }

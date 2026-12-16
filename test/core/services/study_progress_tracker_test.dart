@@ -961,10 +961,44 @@ void main() {
 
         final csv = await tracker.exportProgressCSV('student1');
 
-        expect(csv.data!, contains('Date'));
-        expect(csv.data!, contains('Metric'));
-        expect(csv.data!, contains('Value'));
+        final lines = csv.data!.split('\n');
+        // First column holds the student id, so it must be labelled as such.
+        expect(lines.first, '"Student ID","Metric","Value"');
         expect(csv.data!, contains('student1'));
+      });
+
+      test('section headers match the column count of every row', () async {
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = await tracker.exportProgressCSV('student1');
+
+        final lines = csv.data!.split('\n');
+        final trendHeader =
+            lines.indexOf('"Student ID","Week","Attempts","Accuracy"');
+        final badgeHeader =
+            lines.indexOf('"Student ID","Badge Name","Date Unlocked"');
+        expect(trendHeader, isNot(-1), reason: 'trend header present');
+        expect(badgeHeader, isNot(-1), reason: 'badge header present');
+        // Stats rows: 3 columns under the 3-column first header.
+        for (final line in lines.sublist(1, trendHeader)) {
+          expect(line.split(',').length, 3, reason: line);
+          expect(line, startsWith('"student1","'));
+        }
+        // Trend rows: 4 columns under the 4-column trend header, no stray
+        // space before a comma.
+        for (final line in lines.sublist(trendHeader + 1, badgeHeader)) {
+          expect(line.split(',').length, 4, reason: line);
+          expect(line, startsWith('"student1","'));
+          expect(line, isNot(contains('" ,')));
+        }
+        // Badge rows: 3 columns under the 3-column badge header.
+        for (final line in lines.sublist(badgeHeader + 1)) {
+          expect(line.split(',').length, 3, reason: line);
+          expect(line, startsWith('"student1","'));
+        }
       });
 
       test('weekly trend rows use the ISO week number in the Week column', () async {
@@ -976,7 +1010,7 @@ void main() {
         final csv = await tracker.exportProgressCSV('student1');
 
         final weekStart = now.subtract(const Duration(days: 6));
-        final expectedRow = '"student1",${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)},"1"';
+        final expectedRow = '"student1","${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)}","1"';
         expect(csv.data, contains(expectedRow));
       });
     });
