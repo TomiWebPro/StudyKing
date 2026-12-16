@@ -106,6 +106,8 @@ class _FakeReprocessPipeline extends ContentPipeline {
   bool shouldFail = false;
   int reprocessCalls = 0;
   int cancelCalls = 0;
+  bool? lastGenerateQuestions;
+  List<String>? lastOldQuestionIds;
   Completer<Result<Source>>? gate;
 
   _FakeReprocessPipeline(this._store)
@@ -141,6 +143,9 @@ class _FakeReprocessPipeline extends ContentPipeline {
     List<String>? oldQuestionIds,
   }) async {
     reprocessCalls++;
+    lastGenerateQuestions = generateQuestions;
+    lastOldQuestionIds =
+        oldQuestionIds == null ? null : List<String>.from(oldQuestionIds);
     if (gate != null) {
       final gated = await gate!.future;
       if (gated.isSuccess && gated.data != null) {
@@ -1106,6 +1111,97 @@ void main() {
       expect(pipeline.reprocessCalls, 1);
       expect(find.text('Reprocessed summary'), findsOneWidget);
       expect(find.text('Something went wrong'), findsNothing);
+    });
+  });
+
+  group('SourceDetailScreen - reprocess regenerates questions (#1848)', () {
+    testWidgets(
+        'failed source with empty question bank: Retry passes '
+        'generateQuestions true', (tester) async {
+      final failedSource = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'failed',
+        errorMessage: 'boom',
+        summary: 'Original summary',
+        extractedText: 'Newton laws',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final store = {'src1': failedSource};
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // Tap Retry on the failed-source banner, then confirm the dialog.
+      await tester.ensureVisible(find.text('Retry'));
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(pipeline.lastGenerateQuestions, isTrue);
+      expect(pipeline.lastOldQuestionIds, isEmpty);
+    });
+
+    testWidgets(
+        'source with an existing bank keeps regeneration and old-ID '
+        'semantics', (tester) async {
+      final sourceWithQuestions = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        generatedQuestionIds: ['sq1'],
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final generatedQuestion = Question(
+        id: 'sq1',
+        text: 'What is Newton\'s first law?',
+        type: QuestionType.typedAnswer,
+        difficulty: 2,
+        subjectId: 'sub1',
+        topicId: '',
+        createdAt: DateTime(2024, 1, 15),
+        updatedAt: DateTime(2024, 1, 15),
+      );
+      final store = {'src1': sourceWithQuestions};
+      final pipeline = _FakeReprocessPipeline(store);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo(store),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo([generatedQuestion]),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      // Keep-old unchecked (default): old IDs are passed for deletion.
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.reprocessCalls, 1);
+      expect(pipeline.lastGenerateQuestions, isTrue);
+      expect(pipeline.lastOldQuestionIds, ['sq1']);
     });
   });
 
