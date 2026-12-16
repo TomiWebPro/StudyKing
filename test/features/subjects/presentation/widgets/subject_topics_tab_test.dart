@@ -76,6 +76,7 @@ class _FakeTopicRepository extends TopicRepository {
 class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _storage = {};
   bool throwOnAddTopic = false;
+  bool addTopicReturnsFailure = false;
   bool removeTopicReturnsFailure = false;
   final List<String> addTopicCalls = [];
   final List<String> removeTopicCalls = [];
@@ -89,7 +90,9 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<void>> addTopicToSubject(String subjectId, String topicId) async {
-    if (throwOnAddTopic) return Result.failure('Add topic failed');
+    if (throwOnAddTopic || addTopicReturnsFailure) {
+      return Result.failure('Add topic failed');
+    }
     addTopicCalls.add(topicId);
     final subject = _storage[subjectId];
     if (subject != null) {
@@ -136,6 +139,9 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 
 class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   final Map<String, TopicDependency> _storage = {};
+  final Set<String> failingUpdateTopicIds = {};
+  bool deleteReturnsFailure = false;
+  final List<String> deleteCalls = [];
 
   void seed(TopicDependency dep) => _storage[dep.topicId] = dep;
   TopicDependency? stored(String topicId) => _storage[topicId];
@@ -153,7 +159,18 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
 
   @override
   Future<Result<void>> updateTopicDependency(TopicDependency dependency) async {
+    if (failingUpdateTopicIds.contains(dependency.topicId)) {
+      return Result.failure('write failed');
+    }
     _storage[dependency.topicId] = dependency;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String topicId) async {
+    deleteCalls.add(topicId);
+    if (deleteReturnsFailure) return Result.failure('write failed');
+    _storage.remove(topicId);
     return Result.success(null);
   }
 
@@ -317,6 +334,43 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Topic "New Topic"'), findsOneWidget);
+      // #2353: the created topic must carry this subject's id so the
+      // subject-scoped list (getBySubject) can show it again.
+      final created = await fakeTopicRepo.getBySubject('sub-1');
+      expect(created.data, hasLength(1));
+      expect(created.data!.single.title, 'New Topic');
+      expect(created.data!.single.subjectId, 'sub-1');
+      expect(fakeSubjectRepo.addTopicCalls, [created.data!.single.id]);
+      expect(find.text('New Topic'), findsWidgets);
+    });
+
+    testWidgets('add topic shows failure and no success when subject link fails (#2353)',
+        (tester) async {
+      fakeSubjectRepo.addTopicReturnsFailure = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'New Topic');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // The discarded-Result bug masked this as success before.
+      expect(find.textContaining('Failed to create topic'), findsOneWidget);
+      expect(find.textContaining('Topic "New Topic" created'), findsNothing);
+      // The topic itself was persisted under this subject, so the
+      // reloaded list reflects what is actually stored.
+      final created = await fakeTopicRepo.getBySubject('sub-1');
+      expect(created.data, hasLength(1));
+      expect(created.data!.single.subjectId, 'sub-1');
+      expect(find.text('New Topic'), findsWidgets);
     });
 
     testWidgets('add topic flow lists the new topic after reload',
@@ -912,6 +966,229 @@ void main() {
       expect(fakeDepRepo.stored('t-1')?.prerequisites, contains('t-2'));
       expect(fakeDepRepo.stored('t-2')?.downstreamTopics, contains('t-1'));
       expect(fakeDepRepo.hasRow('t-3'), isFalse);
+    });
+
+    testWidgets('failed downstream write is reported and not shown as success (#508)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      // The downstream write for Geometry (t-2) fails; the primary
+      // write for Algebra (t-1) succeeds.
+      fakeDepRepo.failingUpdateTopicIds.add('t-2');
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+
+      final geometryTile = find.ancestor(
+        of: find.text('Geometry'),
+        matching: find.byType(CheckboxListTile),
+      );
+      await tester.tap(geometryTile);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // Failure surfaces; the buggy fire-and-forget path showed
+      // "Dependencies updated" here.
+      expect(find.textContaining('Failed to update dependencies'),
+          findsOneWidget);
+      expect(find.text('Dependencies updated'), findsNothing);
+      // Primary write persisted, downstream write did not.
+      expect(fakeDepRepo.stored('t-1')?.prerequisites, contains('t-2'));
+      expect(fakeDepRepo.stored('t-2')?.downstreamTopics ?? <String>[],
+          isNot(contains('t-1')));
+      // The reloaded list reflects the persisted graph.
+      expect(find.text('1 prerequisite'), findsWidgets);
+    });
+
+    testWidgets('delete topic removes dependency record, scrubs refs and reparents children (#509)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 'grand-1',
+          subjectId: 'sub-1',
+          title: 'Grandparent',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          childTopicIds: ['t-1'],
+        ),
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 'grand-1',
+        ),
+        Topic(
+          id: 'child-1',
+          subjectId: 'sub-1',
+          title: 'Child',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 't-1',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      fakeDepRepo.seed(TopicDependency(
+        topicId: 't-1',
+        prerequisites: ['t-2'],
+        downstreamTopics: ['t-2'],
+      ));
+      fakeDepRepo.seed(TopicDependency(
+        topicId: 't-2',
+        prerequisites: ['t-1'],
+        downstreamTopics: ['t-1'],
+        parentTopicId: 't-1',
+      ));
+      fakeSubjectRepo.seed(
+          Subject(id: 'sub-1', name: 'Math', topicIds: [
+        'grand-1',
+        't-1',
+        'child-1',
+        't-2',
+      ]));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // Delete Algebra (second topic): its popup menu.
+      await tester.tap(find.byType(PopupMenuButton<String>).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic deleted'), findsOneWidget);
+      expect(fakeTopicRepo.hasKey('t-1'), isFalse);
+      // Own dependency record removed via the new delete().
+      expect(fakeDepRepo.deleteCalls, contains('t-1'));
+      expect(fakeDepRepo.hasRow('t-1'), isFalse);
+      // Other topics no longer reference the deleted topic.
+      expect(fakeDepRepo.stored('t-2')?.prerequisites, isNot(contains('t-1')));
+      expect(
+          fakeDepRepo.stored('t-2')?.downstreamTopics, isNot(contains('t-1')));
+      expect(fakeDepRepo.stored('t-2')?.parentTopicId, 'grand-1');
+      // Child reparented to the deleted topic's parent, none dangling.
+      final child = await fakeTopicRepo.get('child-1');
+      expect(child.data?.parentId, 'grand-1');
+      final grand = await fakeTopicRepo.get('grand-1');
+      expect(grand.data?.childTopicIds, isNot(contains('t-1')));
+      final subject = await fakeSubjectRepo.get('sub-1');
+      expect(subject.data?.topicIds, isNot(contains('t-1')));
+    });
+
+    testWidgets('delete topic reparents children to root when deleted topic had no parent (#509)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 'child-1',
+          subjectId: 'sub-1',
+          title: 'Child',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 't-1',
+        ),
+      ]);
+      fakeDepRepo.seed(TopicDependency(topicId: 't-1'));
+      fakeDepRepo.seed(TopicDependency(
+        topicId: 'child-1',
+        parentTopicId: 't-1',
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic deleted'), findsOneWidget);
+      final child = await fakeTopicRepo.get('child-1');
+      expect(child.data?.parentId, isNull);
+      expect(fakeDepRepo.stored('child-1')?.parentTopicId, isNull);
+      expect(fakeDepRepo.hasRow('t-1'), isFalse);
+    });
+
+    testWidgets('delete topic reports failure when dependency cleanup fails (#509)',
+        (tester) async {
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Desc',
+        syllabusText: 'Syllabus',
+      ));
+      fakeDepRepo.seed(TopicDependency(topicId: 't-1'));
+      fakeDepRepo.deleteReturnsFailure = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Failed to delete topic'), findsOneWidget);
+      expect(find.text('Topic deleted'), findsNothing);
+      expect(fakeDepRepo.deleteCalls, ['t-1']);
+      // Subject unlink was not reached after the failed cleanup.
+      expect(fakeSubjectRepo.removeTopicCalls, isEmpty);
     });
   });
 }

@@ -130,6 +130,8 @@ Widget _buildWidget({
   QuestionRepository? questionRepo,
   SubjectRepository? subjectRepo,
   TestNavigatorObserver? navigatorObserver,
+  WidgetBuilder? sourceDetailBuilder,
+  WidgetBuilder? uploadBuilder,
 }) {
   final effectiveQuestionRepo = questionRepo ?? _FakeQuestionRepo();
   return ProviderScope(
@@ -148,13 +150,15 @@ Widget _buildWidget({
         if (settings.name == AppRoutes.sourceDetail) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Source Detail')),
+            builder: sourceDetailBuilder ??
+                (_) => const Scaffold(body: Text('Source Detail')),
           );
         }
         if (settings.name == AppRoutes.upload) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Upload')),
+            builder:
+                uploadBuilder ?? (_) => const Scaffold(body: Text('Upload')),
           );
         }
         return null;
@@ -551,6 +555,228 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('Physics Textbook'), findsOneWidget);
       expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  // #945: filter sheets must scroll on a short (640 dp) screen instead of
+  // overflowing as unscrollable Columns capped at 9/16 of the height.
+  group('ContentLibraryScreen filter sheets (#945)', () {
+    Future<void> pumpAt640Height(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(400, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    testWidgets('type filter sheet scrolls without overflow at 640dp and '
+        'last type is tappable', (tester) async {
+      await pumpAt640Height(tester);
+
+      await tester.ensureVisible(find.text('All types').first);
+      await tester.tap(find.text('All types').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListView),
+      );
+      expect(sheetList, findsOneWidget);
+
+      // The 10th type (Document) starts below the fold (ListView's cache
+      // extent may already build it off-screen, so assert geometry, not
+      // presence); scrolling the sheet must bring it into reach.
+      final documentBefore =
+          find.widgetWithText(CheckboxListTile, 'Document');
+      expect(documentBefore, findsOneWidget);
+      expect(
+        tester.getCenter(documentBefore).dy,
+        greaterThan(tester.getCenter(find.byType(BottomSheet)).dy),
+      );
+      await tester.drag(sheetList, const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final lastType = find.widgetWithText(CheckboxListTile, 'Document');
+      expect(lastType, findsOneWidget);
+      await tester.ensureVisible(lastType);
+      await tester.tap(lastType);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('subject filter sheet scrolls without overflow at 640dp',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final manySubjects = [
+        for (var i = 1; i <= 30; i++)
+          Subject(id: 'sub$i', name: 'Subject $i', color: 'blue', topicIds: []),
+      ];
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(manySubjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.ensureVisible(find.text('All subjects').first);
+      await tester.tap(find.text('All subjects').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListView),
+      );
+      expect(sheetList, findsOneWidget);
+      expect(find.text('Subject 30'), findsNothing);
+
+      await tester.drag(sheetList, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Subject 30'), findsOneWidget);
+    });
+
+    testWidgets('status filter sheet opens without overflow at 640dp',
+        (tester) async {
+      await pumpAt640Height(tester);
+
+      await tester.ensureVisible(find.text('All statuses').first);
+      await tester.tap(find.text('All statuses').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(ListView),
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(CheckboxListTile, 'Failed'), findsOneWidget);
+    });
+  });
+
+  // #2339: returning from a pushed screen must reload, not show stale rows.
+  group('ContentLibraryScreen reload on return (#2339)', () {
+    testWidgets('delete in source detail then pop refreshes library',
+        (tester) async {
+      final navigatorObserver = TestNavigatorObserver();
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        navigatorObserver: navigatorObserver,
+        sourceDetailBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async {
+              await sourceRepo.delete('src1');
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('DeleteAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      await tester.tap(find.text('Physics Textbook'));
+      await tester.pumpAndSettle();
+      expect(find.text('DeleteAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('DeleteAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(
+        navigatorObserver.poppedRoutes.any(
+          (r) => r.settings.name == AppRoutes.sourceDetail,
+        ),
+        isTrue,
+      );
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('upload then pop refreshes empty library', (tester) async {
+      final sourceRepo = _FakeSourceRepo([]);
+      final uploaded = Source(
+        id: 'src-new',
+        title: 'Uploaded Notes',
+        type: SourceType.document,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        createdAt: DateTime(2024, 3, 1),
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        uploadBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async {
+              await sourceRepo.create(uploaded);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('UploadAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources available'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('UploadAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('UploadAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed reload on return surfaces error, not empty state',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        sourceDetailBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () {
+              sourceRepo.setFailureOnGetAll(true);
+              Navigator.pop(ctx);
+            },
+            child: const Text('FailAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      await tester.tap(find.text('Physics Textbook'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('FailAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Physics Textbook'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

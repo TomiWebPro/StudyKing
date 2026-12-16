@@ -162,7 +162,7 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -170,16 +170,18 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    if (onGenerateLesson != null) {
-      return onGenerateLesson!(
-        subjectId: subjectId,
-        topicId: topicId,
-        topicTitle: topicTitle,
-        localeName: localeName,
-        feature: feature,
-      );
-    }
-    return null;
+    final lesson = onGenerateLesson != null
+        ? await onGenerateLesson!(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: localeName,
+            feature: feature,
+          )
+        : null;
+    return lesson == null
+        ? Result.failure('Failed to generate lesson')
+        : Result.success(lesson);
   }
 }
 
