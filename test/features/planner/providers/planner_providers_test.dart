@@ -167,6 +167,7 @@ class _FakePlanService extends PersonalLearningPlanService {
   bool throwsOnGenerate = false;
   bool throwsOnSyllabus = false;
   bool throwsOnRedistribute = false;
+  bool failsOnRedistribute = false;
   String? lastRedistributeStrategy;
   int? lastRedistributeMinutes;
   int? lastExtendDays;
@@ -238,6 +239,7 @@ class _FakePlanService extends PersonalLearningPlanService {
     String strategy = 'days:3',
   }) async {
     if (throwsOnRedistribute) throw Exception('redistribute error');
+    if (failsOnRedistribute) return Result.failure('redistribute failed');
     lastRedistributeStrategy = strategy;
     lastRedistributeMinutes = missedMinutes;
     return Result.success(null);
@@ -1693,6 +1695,16 @@ void main() {
         final failingNotifier = PlannerNotifier(failingService);
         await failingNotifier.redistributeWorkload(30, l10n);
         expect(failingNotifier.currentState.error, 'Failed to redistribute workload');
+      });
+
+      test('sets error (not success) when service returns a failure result', () async {
+        // Issue #2292: the service now propagates load/save failures as
+        // Result.failure instead of masking them as success; the notifier
+        // must surface that as an error, never a success message.
+        fakePlanService.failsOnRedistribute = true;
+        await notifier.redistributeWorkload(30, l10n);
+        expect(notifier.currentState.error, 'Failed to redistribute workload');
+        expect(notifier.currentState.successMessage, isNull);
       });
     });
 

@@ -619,6 +619,11 @@ class PersonalLearningPlanService {
     try {
       await _adherenceRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w('Failed to load plan for adherence record for $studentId',
+            planResult.error);
+        return Result.failure(planResult.error);
+      }
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
 
@@ -638,6 +643,15 @@ class PersonalLearningPlanService {
       // under-reports multi-session days and can trigger redistribution
       // while the day is still on track.
       final existingResult = await _adherenceRepository.getByStudent(studentId);
+      // A failed read is not "no records today": the earlier sessions'
+      // actuals are unknown, so the day row cannot be computed safely.
+      // Return failure before writing or redistributing on partial data.
+      if (existingResult.isFailure) {
+        _logger.w(
+            'Failed to read adherence records for $studentId',
+            existingResult.error);
+        return Result.failure(existingResult.error);
+      }
       final existingToday = (existingResult.data ?? [])
           .where((r) => r.date.dateOnly == today.dateOnly)
           .toList()
@@ -825,6 +839,12 @@ class PersonalLearningPlanService {
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w(
+            'Failed to load plan for redistribution for $studentId',
+            planResult.error);
+        return Result.failure(planResult.error);
+      }
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
       return await redistributeMissedWorkload(studentId, missedMinutes, plan, strategy: strategy);
@@ -959,7 +979,11 @@ class PersonalLearningPlanService {
         summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
         metadata: updatedMetadata,
       );
-      await _planRepository.savePlan(updated);
+      final saveResult = await _planRepository.savePlan(updated);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save redistributed plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save redistributed plan', e);
@@ -971,6 +995,11 @@ class PersonalLearningPlanService {
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w('Failed to load plan for extension for $studentId',
+            planResult.error);
+        return Result.failure(planResult.error);
+      }
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
 
@@ -1004,7 +1033,11 @@ class PersonalLearningPlanService {
         planDurationDays: plan.planDurationDays + extraDays,
       );
 
-      await _planRepository.savePlan(updated);
+      final saveResult = await _planRepository.savePlan(updated);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save extended plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save extended plan', e);
