@@ -332,7 +332,6 @@ void main() {
         final service65 = FocusPracticeService(
           srService: srService,
           masteryGraphService: weak65Service,
-          sessionRepository: fakeSessionRepo,
           questionRepository: fakeQuestionRepo,
         );
         fakeQuestionRepo.seed(_q(
