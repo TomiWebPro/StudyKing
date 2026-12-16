@@ -59,7 +59,10 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   static final Logger _logger = const Logger('PrepBudgetSettingsController');
   final PrepBudgetRepository _repository;
   final void Function(String? error)? _onLoadErrorChanged;
-  bool _initialized = false;
+
+  /// In-flight load, shared so overlapping [reload] calls never start a
+  /// second load while one is pending (issue #2677).
+  Future<void>? _loadFuture;
 
   /// Error from the most recent failed load/init, or null when the last
   /// load succeeded. Exposed so the Settings UI (and tests) can surface the
@@ -79,7 +82,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     void Function(String? error)? onLoadErrorChanged,
   })  : _onLoadErrorChanged = onLoadErrorChanged,
         super(PrepBudget.denyAll) {
-    _load();
+    _startLoad();
   }
 
   void _setLoadError(String? error) {
@@ -88,32 +91,48 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   }
 
   /// Retries loading the persisted budget (Settings "Retry" affordance).
+  ///
+  /// Waits for any in-flight load first, then forces exactly one fresh load.
+  /// Loads are serialized, so a slow older load can never overwrite the value
+  /// of a newer one (issue #2677).
   Future<void> reload() async {
-    _initialized = false;
-    await _load();
+    final inFlight = _loadFuture;
+    if (inFlight != null) await inFlight;
+    await _startLoad();
   }
 
-  Future<void> _load() async {
-    if (_initialized) return;
-    _initialized = true;
-    final initResult = await _repository.init();
-    if (!mounted) return;
-    if (initResult.isFailure) {
-      final error = initResult.error ?? 'Failed to open prep budget storage';
-      _logger.w('Prep budget repository init failed: $error');
-      _failLoad(error);
-      return;
-    }
-    final result = _repository.load();
-    if (result.isSuccess && result.data != null) {
-      _setLoadError(null);
-      state = result.data!;
-      // Notify the reactive preparation gate so IdleExecutor's subject-opt-in
-      // predicate reflects the loaded budget instead of stale defaults.
-      preparationGate?.onBudgetChanged(result.data!);
-    } else {
-      _logger.w('Failed to load prep budget: ${result.error}');
-      _failLoad(result.error ?? 'Failed to load prep budget');
+  Future<void> _startLoad() {
+    final inFlight = _loadFuture;
+    if (inFlight != null) return inFlight;
+    final future = _runLoad();
+    _loadFuture = future;
+    return future;
+  }
+
+  Future<void> _runLoad() async {
+    try {
+      final initResult = await _repository.init();
+      if (!mounted) return;
+      if (initResult.isFailure) {
+        final error = initResult.error ?? 'Failed to open prep budget storage';
+        _logger.w('Prep budget repository init failed: $error');
+        _failLoad(error);
+        return;
+      }
+      final result = _repository.load();
+      if (!mounted) return;
+      if (result.isSuccess && result.data != null) {
+        _setLoadError(null);
+        state = result.data!;
+        // Notify the reactive preparation gate so IdleExecutor's subject-opt-in
+        // predicate reflects the loaded budget instead of stale defaults.
+        preparationGate?.onBudgetChanged(result.data!);
+      } else {
+        _logger.w('Failed to load prep budget: ${result.error}');
+        _failLoad(result.error ?? 'Failed to load prep budget');
+      }
+    } finally {
+      _loadFuture = null;
     }
   }
 

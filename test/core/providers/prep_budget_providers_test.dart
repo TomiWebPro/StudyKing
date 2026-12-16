@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -40,6 +42,47 @@ class FakePrepBudgetRepositoryImpl extends PrepBudgetRepository {
 Future<void> _waitForLoad() async {
   for (var i = 0; i < 5; i++) {
     await Future.delayed(Duration.zero);
+  }
+}
+
+/// Fake whose [init] calls can be gated one by one, so a test can hold a load
+/// in flight, and whose [load] serves a per-init-call budget so an older load
+/// and a newer load can be made to carry different values (issue #2677).
+class DelayedPrepBudgetRepository extends FakePrepBudgetRepositoryImpl {
+  final Map<int, Completer<void>> initGates = {};
+  final Map<int, PrepBudget> budgetByInitCall = {};
+  final List<int> _completedInitCalls = [];
+  int loadCallCount = 0;
+  int activeInits = 0;
+  int maxConcurrentInits = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCallCount++;
+    final call = initCallCount;
+    activeInits++;
+    if (activeInits > maxConcurrentInits) maxConcurrentInits = activeInits;
+    try {
+      final gate = initGates[call];
+      if (gate != null) await gate.future;
+      if (shouldFail) return Result.failure('Simulated init failure');
+      _completedInitCalls.add(call);
+      return Result.success(null);
+    } finally {
+      activeInits--;
+    }
+  }
+
+  @override
+  Result<PrepBudget> load() {
+    loadCallCount++;
+    // Each load follows the init that completed most recently, so two
+    // overlapping loads can be made to carry different values.
+    final call =
+        _completedInitCalls.isEmpty ? initCallCount : _completedInitCalls.removeAt(0);
+    final scripted = budgetByInitCall[call];
+    if (scripted != null) return Result.success(scripted);
+    return super.load();
   }
 }
 
@@ -194,6 +237,85 @@ void main() {
         expect(budget.enabled, isFalse);
         expect(budget.caps[PrepCategory.background], 10000);
         expect(budget.disabledSubjects, contains('math'));
+      });
+    });
+
+    // Issue #2677: reload must not start a second load while the first is
+    // still in flight, and the older load's result must never win.
+    group('overlapping loads (#2677)', () {
+      test('reload waits for the in-flight load and the newest value wins',
+          () async {
+        final fakeRepo = DelayedPrepBudgetRepository()
+          ..budgetByInitCall[1] = PrepBudget(
+            enabled: false,
+            caps: {PrepCategory.background: 1000},
+          )
+          ..budgetByInitCall[2] = PrepBudget(
+            enabled: false,
+            caps: {PrepCategory.background: 2000},
+          );
+        final firstInit = Completer<void>();
+        fakeRepo.initGates[1] = firstInit;
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        expect(fakeRepo.initCallCount, 1);
+
+        // Retry while the constructor's load is still awaiting init.
+        final reloadFuture = controller.reload();
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeRepo.initCallCount, 1,
+            reason:
+                'reload must not start a second load while one is in flight');
+
+        firstInit.complete();
+        await reloadFuture;
+
+        expect(fakeRepo.initCallCount, 2,
+            reason: 'reload forces exactly one fresh load after the first');
+        expect(fakeRepo.loadCallCount, 2);
+        final budget = container.read(prepBudgetSettingsProvider);
+        expect(budget.caps[PrepCategory.background], 2000,
+            reason: 'the older load must never overwrite the newer one');
+      });
+
+      test('overlapping reloads never run two loads at once', () async {
+        final fakeRepo = DelayedPrepBudgetRepository();
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+
+        final secondInit = Completer<void>();
+        fakeRepo.initGates[2] = secondInit;
+        final thirdInit = Completer<void>();
+        fakeRepo.initGates[3] = thirdInit;
+
+        final firstReload = controller.reload();
+        await Future<void>.delayed(Duration.zero);
+        final secondReload = controller.reload();
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeRepo.initCallCount, 2,
+            reason: 'the second reload waits for the first fresh load');
+
+        secondInit.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeRepo.initCallCount, 3);
+
+        thirdInit.complete();
+        await Future.wait([firstReload, secondReload]);
+        expect(fakeRepo.maxConcurrentInits, 1,
+            reason: 'loads are serialized, never overlapping');
       });
     });
 
