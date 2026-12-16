@@ -1518,6 +1518,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // Student studied today — streak is safe, show milestone message
         sessionRepo.setTodayDurationMs(1800000); // 30 min
@@ -1537,6 +1538,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // Student studied today — streak is safe
         sessionRepo.setTodayDurationMs(1800000); // 30 min
@@ -1550,7 +1552,7 @@ void main() {
       test('does not show streak milestone for fewer than 3 consecutive days when studied today', () async {
         final sessionRepo = _FakeSessionRepo();
         sessionRepo.setAllSessions([
-          Session(id: 's1', studentId: 'test-student', startTime: DateTime.now(), completed: true),
+          Session(id: 's1', studentId: 'test-student', startTime: DateTime.now(), completed: true, actualDurationMs: 1800000),
         ]);
         // Student studied today — no at-risk, no milestone (only 1 day)
         sessionRepo.setTodayDurationMs(1800000);
@@ -1574,6 +1576,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // No study session today — streak is at risk
         sessionRepo.setTodayDurationMs(0);
@@ -1596,6 +1599,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // Student studied today — streak is safe
         sessionRepo.setTodayDurationMs(1200000); // 20 min

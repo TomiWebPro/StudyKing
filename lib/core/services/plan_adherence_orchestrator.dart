@@ -2,6 +2,7 @@ import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import '../utils/study_streak.dart';
 import '../utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -95,11 +96,41 @@ class PlanAdherenceOrchestrator {
       }
 
       final lowDaysResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      if (lowDaysResult.isFailure) {
+        _logger.w(
+          'checkAdherence failed to read consecutive low-adherence days '
+          'for $studentId',
+          lowDaysResult.error,
+        );
+        return Result.failure(
+          lowDaysResult.error ??
+              'Failed to read consecutive low-adherence days',
+        );
+      }
       final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
+      if (avgAdherenceResult.isFailure) {
+        _logger.w(
+          'checkAdherence failed to read average adherence for $studentId',
+          avgAdherenceResult.error,
+        );
+        return Result.failure(
+          avgAdherenceResult.error ?? 'Failed to read average adherence',
+        );
+      }
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
-      final missedMinutes =
+      final missedMinutesResult =
           await _computeMissedMinutes(studentId, lowDays);
+      if (missedMinutesResult.isFailure) {
+        _logger.w(
+          'checkAdherence failed to compute missed minutes for $studentId',
+          missedMinutesResult.error,
+        );
+        return Result.failure(
+          missedMinutesResult.error ?? 'Failed to compute missed minutes',
+        );
+      }
+      final missedMinutes = missedMinutesResult.data ?? 0;
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -150,14 +181,36 @@ class PlanAdherenceOrchestrator {
   /// rest days). Only when a day has no planned-minutes data at all does it
   /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
   /// daily target alone is never used as the missed amount.
-  Future<int> _computeMissedMinutes(String studentId, int lowDays) async {
-    if (lowDays <= 0) return 0;
+  Future<Result<int>> _computeMissedMinutes(
+      String studentId, int lowDays) async {
+    if (lowDays <= 0) return Result.success(0);
     try {
       final recordsResult = await _adherenceRepository.getByStudent(studentId);
+      if (recordsResult.isFailure) {
+        _logger.w(
+          '_computeMissedMinutes failed to read adherence records '
+          'for $studentId',
+          recordsResult.error,
+        );
+        return Result.failure(
+          recordsResult.error ?? 'Failed to read adherence records',
+        );
+      }
       final records = recordsResult.data ?? [];
-      if (records.isEmpty) return 0;
+      if (records.isEmpty) return Result.success(0);
 
       final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        // The plan is an auxiliary target source here: recorded
+        // planned minutes still drive the shortfall. Log and
+        // continue with no plan instead of masking a streak-data
+        // read failure (records above propagate).
+        _logger.w(
+          '_computeMissedMinutes failed to load plan for $studentId; '
+          'using recorded targets only',
+          planResult.error,
+        );
+      }
       final plan = planResult.data;
       final planTargetByDay = <DateTime, int>{
         for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
@@ -183,18 +236,27 @@ class PlanAdherenceOrchestrator {
         countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
-      var expected = DateTime.now().dateOnly;
-      if (!scoreSumByDay.containsKey(expected)) {
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
+      // Canonical streak semantics (#351): the low-adherence streak
+      // days (today-or-yesterday anchor) come from study_streak.dart;
+      // at most [lowDays] of them are summed (mirrors the repository
+      // streak in PlanAdherenceRepository).
+      final dayScores = <DateTime, double>{
+        for (final day in scoreSumByDay.keys)
+          day: scoreSumByDay[day]! / countByDay[day]!,
+      };
+      final lowDaySet = dayScores.entries
+          .where((e) => e.value < 0.5)
+          .map((e) => e.key)
+          .toSet();
+      final streakDays = currentStreakDays(
+        lowDaySet,
+        DateTime.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ).take(lowDays);
 
       var missed = 0;
-      var streak = 0;
-      while (streak < lowDays) {
-        final scoreSum = scoreSumByDay[expected];
-        if (scoreSum == null) break;
-        final dayScore = scoreSum / countByDay[expected]!;
-        if (dayScore >= 0.5) break;
+      for (final expected in streakDays) {
+        final dayScore = dayScores[expected]!;
 
         final recordedPlanned = plannedByDay[expected] ?? 0;
         final dayPlanned = recordedPlanned > 0
@@ -208,14 +270,11 @@ class PlanAdherenceOrchestrator {
                   plan.targetMinutesPerDay)
               .round();
         }
-
-        streak++;
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
-      return missed;
+      return Result.success(missed);
     } catch (e) {
       _logger.w('_computeMissedMinutes failed for $studentId', e);
-      return 0;
+      return Result.failure(e.toString());
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -333,31 +334,14 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<int>> getConsecutiveStudyDays() async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      if (allResult.isFailure) return 0;
-      final all = allResult.data!;
-      if (all.isEmpty) return 0;
-      final studyDays = all.where((s) =>
-        s.completed || s.actualDurationMs > 0
-      ).map((s) =>
-        s.startTime.dateOnly
-      ).toSet().toList()..sort((a, b) => b.compareTo(a));
-      int consecutive = 0;
-      final now = _clock.now();
-      final today = now.dateOnly;
-      for (var i = 0; i < studyDays.length; i++) {
-        // Calendar-day step: `Duration(days: i)` is an absolute 24h×i
-        // span, which lands on 23:00/01:00 across a DST transition and
-        // can never equal the calendar midnights stored in studyDays.
-        final expected = DateTime(today.year, today.month, today.day - i);
-        if (studyDays[i] == expected) {
-          consecutive++;
-        } else {
-          break;
-        }
-      }
-      return consecutive;
-    }, context: 'getConsecutiveStudyDays');
+    // Canonical streak semantics (#351/#979): today-or-yesterday
+    // anchor and real-study qualifying days live in study_streak.dart,
+    // and a failed session read propagates as Result.failure via
+    // currentStreakLengthFromSessionsResult — never a successful 0.
+    // Cancelled / zero-duration sessions do not qualify.
+    return currentStreakLengthFromSessionsResult(
+      await getAll(),
+      _clock.now(),
+    );
   }
 }

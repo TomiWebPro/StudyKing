@@ -1,20 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
 
 final _logger = const Logger('AdherenceProviders');
-
-/// Calendar-day difference `a - b` in whole days. Both arguments are
-/// local calendar midnights; the computation is done on UTC-normalized
-/// dates so a DST transition (a 23h or 25h calendar day) cannot shift
-/// the result the way elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
-}
 
 class AdherenceSummaryData {
   final double averageAdherence;
@@ -75,55 +66,24 @@ final adherenceSummaryProvider =
             totalDays
         : 0.0;
 
-    final sortedDays = dayScores.keys.toList()..sort();
     final now = ref.watch(clockProvider).now().dateOnly;
 
-    // Walk backwards over distinct days while they are consecutive
-    // and good. The first accepted day may be today or yesterday
-    // (daysDiff <= 1); each older day must sit exactly one day
-    // before the previously accepted one.
-    int currentStreak = 0;
-    int anchorOffset = 0;
-    for (var i = sortedDays.length - 1; i >= 0; i--) {
-      final day = sortedDays[i];
-      final daysDiff = _calendarDayDiff(now, day);
-      if (dayScores[day]! < 0.5 || daysDiff < 0) {
-        break;
-      }
-      if (currentStreak == 0) {
-        if (daysDiff > 1) {
-          break;
-        }
-        anchorOffset = daysDiff;
-        currentStreak = 1;
-      } else if (daysDiff == anchorOffset + currentStreak) {
-        currentStreak++;
-      } else {
-        break;
-      }
-    }
-
-    // Best streak: longest run of consecutive calendar days with
-    // adherence >= 0.5 (a gap day breaks the run).
-    int bestStreak = 0;
-    int runStreak = 0;
-    DateTime? previousDay;
-    for (final day in sortedDays) {
-      if (dayScores[day]! >= 0.5) {
-        if (previousDay != null &&
-            _calendarDayDiff(day, previousDay) == 1) {
-          runStreak++;
-        } else {
-          runStreak = 1;
-        }
-        if (runStreak > bestStreak) {
-          bestStreak = runStreak;
-        }
-      } else {
-        runStreak = 0;
-      }
-      previousDay = day;
-    }
+    // Canonical streak semantics (#351): a day qualifies when its
+    // mean adherence is >= 0.5; the today-or-yesterday anchor for the
+    // current streak and the consecutive-run rule for the best streak
+    // both come from study_streak.dart.
+    final goodDays = dayScores.entries
+        .where((e) => e.value >= 0.5)
+        .map((e) => e.key)
+        .toSet();
+    // Every recorded day is evaluated: a low record today breaks the
+    // good streak rather than falling back to yesterday.
+    final currentStreak = currentStreakLength(
+      goodDays,
+      now,
+      evaluatedDays: dayScores.keys.toSet(),
+    );
+    final bestStreak = longestStreakLength(goodDays);
 
     final trend = <double>[];
     for (var i = 6; i >= 0; i--) {

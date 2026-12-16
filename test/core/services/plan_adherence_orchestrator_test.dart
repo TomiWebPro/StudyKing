@@ -19,6 +19,8 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _storage = [];
   bool failOnInit = false;
   bool failOnGetAverage = false;
+  bool failOnLowDays = false;
+  bool failOnGetByStudent = false;
 
   @override
   Future<Result<void>> init() async {
@@ -34,6 +36,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+    if (failOnGetByStudent) return Result.failure('adherence fetch failed');
     return Result.success(_storage.where((m) => m.studentId == studentId).toList());
   }
 
@@ -47,6 +50,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async {
+    if (failOnLowDays) return Result.failure('low days read failed');
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     int consecutive = 0;
     for (final metric in metrics) {
@@ -73,6 +77,8 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? storedPlan;
   bool failOnInit = false;
+  bool failOnLoadPlan = false;
+  bool throwOnLoadPlan = false;
   int initCallCount = 0;
 
   @override
@@ -84,6 +90,8 @@ class _FakePlanRepository extends PlanRepository {
 
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
+    if (throwOnLoadPlan) throw Exception('plan load exploded');
+    if (failOnLoadPlan) return Result.failure('plan load failed');
     return Result.success(storedPlan);
   }
 
@@ -248,6 +256,25 @@ void main() {
         expect(result.data!.missedMinutes, 180);
       });
 
+      test('missedMinutes sums a low streak ending yesterday '
+          '(#351 canonical anchor, no record today)', () async {
+        for (var i = 1; i <= 2; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_yday_$i',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(Duration(days: i)),
+            plannedMinutes: 60,
+            actualMinutes: 50,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 20);
+      });
+
       test('missedMinutes uses each affected day\'s own target, including '
           'rest days at zero', () async {
         // (planned, actual) per day going back: 60/55, 0/0 (rest), 30/10.
@@ -320,6 +347,89 @@ void main() {
         final result = await adapter.checkAdherence('student-1');
 
         expect(result.isFailure, true);
+      });
+
+      test('propagates failure when consecutive low-days read fails '
+          '(#979 failure-as-empty)', () async {
+        adherenceRepo.failOnLowDays = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, 'low days read failed');
+      });
+
+      test('propagates failure when average adherence read fails '
+          '(#979 failure-as-empty)', () async {
+        adherenceRepo.failOnGetAverage = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, 'adherence avg read failed');
+      });
+
+      test('propagates failure when missed-minutes record read fails '
+          '(#979 failure-as-empty)', () async {
+        final now = DateTime.now();
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_rec_$i',
+            studentId: 'student-1',
+            date: DateTime(now.year, now.month, now.day - i, 12),
+            plannedMinutes: 60,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+        adherenceRepo.failOnGetByStudent = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, 'adherence fetch failed');
+      });
+
+      test('succeeds on recorded targets when auxiliary plan load '
+          'fails (#964 spirit)', () async {
+        final now = DateTime.now();
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_aux_$i',
+            studentId: 'student-1',
+            date: DateTime(now.year, now.month, now.day - i, 12),
+            plannedMinutes: 60,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+        planRepo.failOnLoadPlan = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.missedMinutes, 15);
+      });
+
+      test('propagates failure when missed-minutes computation throws '
+          '(#979 failure-as-empty)', () async {
+        final now = DateTime.now();
+        for (var i = 0; i < 3; i++) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_throw_$i',
+            studentId: 'student-1',
+            date: DateTime(now.year, now.month, now.day - i, 12),
+            plannedMinutes: 60,
+            actualMinutes: 55,
+            adherenceScore: 0.3,
+          ));
+        }
+        planRepo.throwOnLoadPlan = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, contains('plan load exploded'));
       });
 
       test('succeeds when unused plan repository cannot open (#964)', () async {

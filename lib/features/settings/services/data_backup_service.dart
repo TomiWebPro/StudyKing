@@ -155,7 +155,8 @@ class DataBackupService {
   ///
   /// A separate method (rather than direct Hive access) so tests can
   /// substitute a throwing [RestoreTarget] and verify that a mid-restore
-  /// failure leaves every box in its pre-restore state.
+  /// failure leaves every box in its pre-restore state. Also used by
+  /// [clearStudyData] so a throwing clear can be injected the same way.
   @visibleForTesting
   RestoreTarget openRestoreTarget(String name) =>
       _HiveRestoreTarget(_openBackupBox(name));
@@ -343,19 +344,51 @@ class DataBackupService {
     if (before.isNotEmpty) await target.writeAll(before);
   }
 
+  /// Clears every open study-data box atomically: each box is snapshotted
+  /// before the first clear, and if any clear throws, all touched boxes are
+  /// rolled back to their snapshots so the database is never left partially
+  /// wiped. The failure names the box whose clear failed.
   Future<Result<void>> clearStudyData() async {
+    final targets = <String, RestoreTarget>{};
+    final snapshots = <String, Map<dynamic, dynamic>>{};
+    String? failingBox;
     try {
-      final boxes = [
-        for (final name in HiveBoxNames.allStudyDataBoxes)
-          if (Hive.isBoxOpen(name)) _openBackupBox(name).box,
-      ];
-      for (final box in boxes) {
-        await box.clear();
+      for (final name in HiveBoxNames.allStudyDataBoxes) {
+        if (!Hive.isBoxOpen(name)) continue;
+        final target = openRestoreTarget(name);
+        snapshots[name] = Map<dynamic, dynamic>.from(target.readAll());
+        targets[name] = target;
+      }
+      for (final entry in targets.entries) {
+        failingBox = entry.key;
+        await entry.value.clear();
       }
       return Result.success(null);
     } catch (e, stackTrace) {
-      _logger.w('Could not clear study data', e, stackTrace);
-      return Result.failure('Could not clear study data');
+      _logger.w(
+        'Could not clear study data${failingBox == null ? '' : ' (box: $failingBox)'}',
+        e,
+        stackTrace,
+      );
+      for (final entry in targets.entries) {
+        try {
+          await _rollbackRestoreTarget(
+            entry.value,
+            snapshots[entry.key] ?? const {},
+          );
+        } catch (rollbackError, rollbackStackTrace) {
+          _logger.w(
+            'Could not roll back box ${entry.key} after failed clear',
+            rollbackError,
+            rollbackStackTrace,
+          );
+        }
+      }
+      return Result.failure(
+        failingBox == null
+            ? 'Could not clear study data: $e'
+            : 'Could not clear study data: $failingBox failed to clear: $e',
+      );
     }
   }
 
@@ -707,6 +740,7 @@ abstract interface class RestoreTarget {
   Map<dynamic, dynamic> readAll();
   Future<void> writeAll(Map<dynamic, dynamic> records);
   Future<void> deleteKeys(Iterable<dynamic> keys);
+  Future<void> clear();
 }
 
 class _HiveRestoreTarget implements RestoreTarget {
@@ -731,6 +765,9 @@ class _HiveRestoreTarget implements RestoreTarget {
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) =>
       _box.box.deleteAll(keys.toList());
+
+  @override
+  Future<void> clear() => _box.box.clear();
 }
 
 class _RestoreWrite {

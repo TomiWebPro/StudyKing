@@ -972,7 +972,15 @@ class PlannerService {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
-      final cancelled = result.data!.copyWith(completed: true);
+      // Explicit cancelled status (#351): `completed: true` alone is
+      // the legacy overload that made cancelled lessons count as
+      // study days; the canonical streak rule excludes cancelled
+      // sessions outright. `completed` stays true so the lesson
+      // leaves the scheduled/missed lists.
+      final cancelled = result.data!.copyWith(
+        completed: true,
+        status: SessionStatus.cancelled,
+      );
       final ns = _notificationService;
       if (ns != null) {
         final cancelResult = await ns.cancelLessonReminder(cancelled.id);
@@ -1104,7 +1112,13 @@ class PlannerService {
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
       for (final session in missed) {
-        final dismissed = session.copyWith(completed: true);
+        // Explicit cancelled status (#351), as in cancelLesson: a
+        // dismissed missed lesson is not study and must not extend a
+        // streak; `completed` stays true to clear it from missed.
+        final dismissed = session.copyWith(
+          completed: true,
+          status: SessionStatus.cancelled,
+        );
         final saveResult = await sessionRepo.save(dismissed.id, dismissed);
         if (saveResult.isFailure) {
           _logger.w(

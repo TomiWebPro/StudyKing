@@ -12,6 +12,8 @@ import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
+import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeAttemptRepo extends AttemptRepository {
@@ -93,7 +95,26 @@ class _FakeExportService extends ProgressExportService {
       Result.success('{}');
 }
 
-Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker}) {
+class _FailingBackupService extends DataBackupService {
+  @override
+  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
+
+  @override
+  Future<Result<String>> exportAllData({
+    required Map<String, List<Map<String, dynamic>>> boxData,
+    String? filename,
+    String? outputDir,
+    bool compress = true,
+    String? encryptionPassword,
+  }) async =>
+      Result.failure('simulated backup failure');
+}
+
+Widget _buildTestApp(
+  Widget child, {
+  StudyProgressTracker? tracker,
+  DataBackupService? backupService,
+}) {
   return ProviderScope(
     overrides: [
       dashboardStudyProgressTrackerProvider.overrideWithValue(
@@ -105,6 +126,8 @@ Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker}) {
       dashboardExportServiceProvider.overrideWithValue(
         _FakeExportService(),
       ),
+      if (backupService != null)
+        dataBackupServiceProvider.overrideWithValue(backupService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -240,6 +263,36 @@ void main() {
       // The share sheet must not open and the error SnackBar must be shown.
       expect(shareCalls, isEmpty);
       expect(find.text('Export failed: Something went wrong'), findsOneWidget);
+    });
+
+    testWidgets(
+        'backup export failure shows error SnackBar with the failure error',
+        (tester) async {
+      // Regression (#980): a Result.failure from exportAllData fell through
+      // silently after the confirmation dialog closed.
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: _FailingBackupService(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.backup));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Failed to export backup: simulated backup failure'),
+        findsOneWidget,
+      );
     });
   });
 }

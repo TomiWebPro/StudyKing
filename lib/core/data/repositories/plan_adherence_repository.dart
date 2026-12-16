@@ -4,6 +4,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -99,24 +100,22 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           day: dayTotals[day]! / dayCounts[day]!,
       };
 
-      // Walk back from today one calendar day at a time (construction,
-      // not Duration arithmetic, so DST days step correctly). A good
-      // day or a missing day breaks the chain, so stale records from
-      // weeks ago never surface as a current streak. If today has no
-      // record yet, yesterday's streak is still current; a latest
-      // record older than yesterday is stale and counts as 0.
-      var consecutive = 0;
-      var expected = _clock.now().dateOnly;
-      if (!dayScores.containsKey(expected)) {
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
-      while (true) {
-        final score = dayScores[expected];
-        if (score == null || score >= threshold) break;
-        consecutive++;
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
-      return Result.success(consecutive);
+      // Canonical streak semantics (#351): a low day qualifies when
+      // its mean score is below [threshold]; the today-or-yesterday
+      // anchor and calendar-day stepping come from study_streak.dart.
+      // Every recorded day is an evaluated day, so a good record
+      // today breaks the low streak instead of falling back to
+      // yesterday. A missing day breaks the chain, so stale records
+      // from weeks ago never surface as a current streak.
+      final lowDays = dayScores.entries
+          .where((e) => e.value < threshold)
+          .map((e) => e.key)
+          .toSet();
+      return Result.success(currentStreakLength(
+        lowDays,
+        _clock.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ));
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
