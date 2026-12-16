@@ -15,6 +15,7 @@ import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
 import '../services/settings_service.dart';
 import '../utils/number_format_utils.dart';
+import '../utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
@@ -24,15 +25,29 @@ import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 
-class EngagementSchedulerConfig {
-  /// Id used when the persisted student id is unavailable (tests, or a very
-  /// early startup read). Production wiring must pass the real id.
-  static const String fallbackStudentId = 'default';
+/// Whether [studentId] identifies a real persisted student.
+///
+/// Empty ids (the persisted id has not loaded yet, or the read failed) and
+/// the legacy fabricated `'default'` id are not usable: nudges created
+/// under them would be silently attributed to a student that does not
+/// exist, so the scheduler must refuse to run instead of minting an id.
+bool isUsableSchedulerStudentId(String? studentId) {
+  final normalized = studentId?.normalized ?? '';
+  return normalized.isNotEmpty && normalized != 'default';
+}
 
+class EngagementSchedulerConfig {
   final int checkHour;
   final int checkMinute;
   final int eveningCheckHour;
   final int eveningCheckMinute;
+
+  /// The persisted student id the scheduler attributes nudges to.
+  ///
+  /// Empty means no usable id was available when this config was built;
+  /// the scheduler refuses to create nudges in that state (see
+  /// [isUsableSchedulerStudentId]) rather than falling back to a
+  /// fabricated id.
   final String studentId;
 
   const EngagementSchedulerConfig({
@@ -40,8 +55,11 @@ class EngagementSchedulerConfig {
     this.checkMinute = 0,
     this.eveningCheckHour = 21,
     this.eveningCheckMinute = 0,
-    this.studentId = fallbackStudentId,
+    this.studentId = '',
   });
+
+  /// Whether [studentId] identifies a real persisted student.
+  bool get hasUsableStudentId => isUsableSchedulerStudentId(studentId);
 
   Duration get nextCheckDelay {
     final now = DateTime.now();
@@ -248,6 +266,16 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> init() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'EngagementScheduler.init skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       if (_isInitialized) return Result.success(null);
       _isInitialized = true;
@@ -402,6 +430,16 @@ class EngagementScheduler {
   /// today's study total is still ~0, so it is evaluated by the evening
   /// check instead. Also invoked by the morning timer.
   Future<Result<void>> runMorningChecksNow() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'runMorningChecksNow skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       await _persistSchedulerLastRun();
       await _sendRevisionNudges(_config.studentId);
@@ -422,6 +460,16 @@ class EngagementScheduler {
   /// meaningful once the day's sessions have happened. Also invoked by
   /// the evening timer.
   Future<Result<void>> runEveningChecksNow() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'runEveningChecksNow skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       await _persistSchedulerLastRun();
       await _sendOverworkNudges(_config.studentId);
