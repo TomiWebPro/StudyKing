@@ -6,14 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -28,14 +26,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
-class _FakeSessionRepository extends SessionRepository {
-  @override
-  Future<Result<void>> save(String key, Session item) async => Result.success(null);
-
-  @override
-  Future<Result<List<Session>>> getAll() async => Result.success([]);
-}
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -156,7 +146,6 @@ Widget _buildTestApp(
         FocusPracticeService(
           srService: srService,
           masteryGraphService: mgService,
-          sessionRepository: _FakeSessionRepository(),
           questionRepository: fakeQRepo,
         ),
       ),

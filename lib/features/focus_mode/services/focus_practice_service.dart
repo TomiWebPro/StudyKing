@@ -1,8 +1,6 @@
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -12,17 +10,14 @@ class FocusPracticeService {
   static final Logger _logger = const Logger('FocusPracticeService');
   final SpacedRepetitionService _srService;
   final MasteryGraphService _masteryGraphService;
-  final SessionRepository _sessionRepository;
   final QuestionRepository _questionRepository;
 
   FocusPracticeService({
     required SpacedRepetitionService srService,
     required MasteryGraphService masteryGraphService,
-    required SessionRepository sessionRepository,
     required QuestionRepository questionRepository,
   })  : _srService = srService,
         _masteryGraphService = masteryGraphService,
-        _sessionRepository = sessionRepository,
         _questionRepository = questionRepository;
 
   Future<Result<List<Question>>> getDueQuestions({
@@ -142,54 +137,6 @@ class FocusPracticeService {
     } catch (e) {
       _logger.w('Failed to get questions for session type', e);
       return Result.failure('FocusPracticeService.getQuestionsForSessionType: $e');
-    }
-  }
-
-  Future<Result<Session>> startPracticeSession({
-    required String studentId,
-    List<String>? subjectIds,
-    int durationMinutes = 25,
-  }) async {
-    try {
-      final session = Session(
-        id: 'focus_${DateTime.now().millisecondsSinceEpoch}',
-        studentId: studentId,
-        type: SessionType.focus,
-        startTime: DateTime.now(),
-        plannedDurationMinutes: durationMinutes,
-        subjectId: subjectIds?.firstOrNull,
-      );
-      final saveResult = await _sessionRepository.save(session.id, session);
-      if (saveResult.isFailure) {
-        _logger.w(
-            'Failed to persist started practice session: ${saveResult.error}');
-        return Result.failure(saveResult.error);
-      }
-      return Result.success(session);
-    } catch (e) {
-      _logger.w('Failed to start practice session', e);
-      return Result.failure('FocusPracticeService.startPracticeSession: $e');
-    }
-  }
-
-  Future<Result<void>> endPracticeSession(Session session, {int questionsAnswered = 0, int correctAnswers = 0}) async {
-    try {
-      final updated = session.copyWith(
-        status: SessionStatus.completed,
-        completed: true,
-        endTime: DateTime.now(),
-        questionsAnswered: questionsAnswered,
-        correctAnswers: correctAnswers,
-      );
-      final saveResult = await _sessionRepository.save(updated.id, updated);
-      if (saveResult.isFailure) {
-        _logger.w('Failed to save ended practice session: ${saveResult.error}');
-        return Result.failure(saveResult.error);
-      }
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to end practice session', e);
-      return Result.failure('FocusPracticeService.endPracticeSession: $e');
     }
   }
 }

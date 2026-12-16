@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +35,20 @@ import '../../../helpers/navigator_observer_helper.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, studentIdValueProvider;
 
 final _today = DateTime.now();
+
+final List<String> _capturedLogs = [];
+DebugPrintCallback? _originalDebugPrint;
+void _installLogCapture() {
+  _capturedLogs.clear();
+  _originalDebugPrint = debugPrint;
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) _capturedLogs.add(message);
+  };
+}
+
+void _uninstallLogCapture() {
+  debugPrint = _originalDebugPrint ?? debugPrintThrottled;
+}
 
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> subjects;
@@ -317,6 +332,41 @@ class _DelayedMidSessionCapService extends FakeStudyTimerService {
   Future<Result<Session>> completeSession() {
     completeCallCount++;
     return super.completeSession();
+  }
+}
+
+/// Cap read fails (#1795); the isDailyCapReached fallback decides.
+class _FakeCapFailureService extends FakeStudyTimerService {
+  final bool fallbackFails;
+  int startCallCount = 0;
+  _FakeCapFailureService({this.fallbackFails = false});
+
+  @override
+  Future<Result<int>> getDailyCapMinutes() async =>
+      Result.failure('cap read failed');
+
+  @override
+  Future<Result<bool>> isDailyCapReached(int additionalMinutes) async =>
+      fallbackFails
+          ? Result.failure('cap check failed')
+          : Result.success(false);
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) {
+    startCallCount++;
+    return super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
   }
 }
 
@@ -1113,7 +1163,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('shows error snackbar when start fails', (tester) async {
+    testWidgets('shows error snackbar when start fails (#1759)', (tester) async {
+      _installLogCapture();
       final errorService = _FakeStartErrorService();
       await tester.pumpWidget(_wrapApp(
         const FocusTimerScreen(),
@@ -1130,7 +1181,112 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
+      _uninstallLogCapture();
       expect(find.text('New Focus Session'), findsOneWidget);
+      // Snackbar carries the failure reason, not an empty placeholder.
+      expect(find.text('Error starting session: Start failed'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to start focus session') &&
+            l.contains('Start failed')),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'cap read failure falls back to isDailyCapReached and still starts (#1795)',
+        (tester) async {
+      _installLogCapture();
+      final service = _FakeCapFailureService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      _uninstallLogCapture();
+      expect(find.text('Daily Cap Warning'), findsNothing);
+      expect(find.text('Pause'), findsOneWidget);
+      expect(service.startCallCount, 1);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to read daily cap') &&
+            l.contains('cap read failed')),
+        isTrue,
+      );
+    });
+
+    testWidgets('cap failure with failing fallback blocks start (#1795)',
+        (tester) async {
+      _installLogCapture();
+      final service = _FakeCapFailureService(fallbackFails: true);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      _uninstallLogCapture();
+      expect(service.startCallCount, 0);
+      expect(find.text('New Focus Session'), findsOneWidget);
+      expect(find.text('Pause'), findsNothing);
+      expect(find.text('Error starting session: cap check failed'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to check daily cap') &&
+            l.contains('cap check failed')),
+        isTrue,
+      );
+    });
+
+    testWidgets('stat labels appear exactly once in semantics (#1757)',
+        (tester) async {
+      final repo = _FakeSubjectRepo(subjects: [
+        Subject(id: '1', name: 'Mathematics'),
+      ]);
+      await tester.pumpWidget(_buildTestApp(
+        const _SubjectsGate(),
+        subjectRepo: repo,
+        settingsRepo: _FakeSettingsRepository(
+          box: SettingsBox(firstFocusVisit: false),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      for (final label in ['Due for Review', 'Subjects']) {
+        final finder = find.text(label, skipOffstage: false);
+        expect(finder, findsOneWidget);
+        await tester.ensureVisible(finder);
+        await tester.pump(const Duration(milliseconds: 100));
+        final semanticsLabel = tester.getSemantics(find.text(label)).label;
+        expect(
+          label.allMatches(semanticsLabel).length,
+          1,
+          reason: '"$label" must be announced once, got: $semanticsLabel',
+        );
+      }
     });
 
     testWidgets('shows slider on tablet width', (tester) async {

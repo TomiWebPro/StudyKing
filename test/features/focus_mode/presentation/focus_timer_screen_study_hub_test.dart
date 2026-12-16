@@ -130,7 +130,6 @@ class _FakeFocusPracticeService extends FocusPracticeService {
       : super(
           srService: _FakeSpacedRepetitionService([]),
           masteryGraphService: _FakeMasteryGraphService([]),
-          sessionRepository: _FakeSessionRepo(),
           questionRepository: _FakeQuestionRepository([]),
         );
 
