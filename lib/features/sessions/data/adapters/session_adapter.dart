@@ -12,6 +12,10 @@ class SessionAdapter extends TypeAdapter<Session> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
+    final endTime = fields[6] != null
+        ? DateTime.fromMillisecondsSinceEpoch(fields[6] as int)
+        : null;
+    final completed = fields[11] as bool? ?? false;
     return Session(
       id: fields[0] as String,
       studentId: fields[1] as String,
@@ -19,14 +23,12 @@ class SessionAdapter extends TypeAdapter<Session> {
       topicId: fields[3] as String?,
       type: SessionType.values[fields[4] as int],
       startTime: DateTime.fromMillisecondsSinceEpoch(fields[5] as int),
-      endTime: fields[6] != null
-          ? DateTime.fromMillisecondsSinceEpoch(fields[6] as int)
-          : null,
+      endTime: endTime,
       plannedDurationMinutes: fields[7] as int?,
       actualDurationMs: fields[8] as int? ?? 0,
       questionsAnswered: fields[9] as int? ?? 0,
       correctAnswers: fields[10] as int? ?? 0,
-      completed: fields[11] as bool? ?? false,
+      completed: completed,
       sourceId: fields[12] as String?,
       sourceIds: fields[13] != null
           ? List<String>.from(fields[13] as List)
@@ -45,16 +47,27 @@ class SessionAdapter extends TypeAdapter<Session> {
           : null,
       lessonReady: fields[18] as bool? ?? true,
       tutorSessionId: fields[19] as String?,
-      status: _readStatus(fields[20] as int?),
+      status: _readStatus(
+        fields[20] as int?,
+        completed: completed,
+        endTime: endTime,
+      ),
       reminderScheduled: fields[21] as bool? ?? false,
     );
   }
 
-  SessionStatus _readStatus(int? index) {
+  SessionStatus _readStatus(
+    int? index, {
+    required bool completed,
+    DateTime? endTime,
+  }) {
     if (index == null ||
         index < 0 ||
         index >= SessionStatus.values.length) {
-      return SessionStatus.planned;
+      // Field 20 was added after the first session frames were written.
+      // Legacy frames still carry `completed` and `endTime`, so infer the
+      // status from those instead of defaulting finished history to planned.
+      return Session.legacyStatus(completed: completed, endTime: endTime);
     }
     return SessionStatus.values[index];
   }

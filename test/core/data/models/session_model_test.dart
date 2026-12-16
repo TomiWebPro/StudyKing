@@ -660,6 +660,52 @@ void main() {
         expect(session.tags, isEmpty);
       });
 
+      test('derives completed status from the completed flag', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': now.add(const Duration(minutes: 20)).toIso8601String(),
+          'completed': true,
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.completed);
+      });
+
+      test('derives inProgress status from endTime when status is absent', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': now.add(const Duration(minutes: 20)).toIso8601String(),
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.inProgress);
+      });
+
+      test('keeps an explicit status over legacy completion markers', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': now.add(const Duration(minutes: 20)).toIso8601String(),
+          'completed': true,
+          'status': 'cancelled',
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.cancelled);
+      });
+
+      test('defaults to planned without status or completion markers', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.planned);
+      });
+
       test('handles null type defaults to practice', () {
         final json = {
           'id': 's1',

@@ -6,6 +6,36 @@ import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
+/// Writes a frame in the pre-field-20 format (indices 0..19, no `status`).
+void writeLegacySessionFrame(
+  BinaryWriterImpl writer, {
+  required bool completed,
+  int? endTimeMs,
+}) {
+  final now = DateTime(2025, 6, 15);
+  writer.writeByte(20);
+  writer.writeByte(0); writer.write('legacy-status');
+  writer.writeByte(1); writer.write('student-1');
+  writer.writeByte(2); writer.write(null);
+  writer.writeByte(3); writer.write(null);
+  writer.writeByte(4); writer.write(SessionType.focus.index);
+  writer.writeByte(5); writer.write(now.millisecondsSinceEpoch);
+  writer.writeByte(6); writer.write(endTimeMs);
+  writer.writeByte(7); writer.write(null);
+  writer.writeByte(8); writer.write(0);
+  writer.writeByte(9); writer.write(0);
+  writer.writeByte(10); writer.write(0);
+  writer.writeByte(11); writer.write(completed);
+  writer.writeByte(12); writer.write(null);
+  writer.writeByte(13); writer.write(null);
+  writer.writeByte(14); writer.write(null);
+  writer.writeByte(15); writer.write(null);
+  writer.writeByte(16); writer.write(now.millisecondsSinceEpoch);
+  writer.writeByte(17); writer.write(null);
+  writer.writeByte(18); writer.write(true);
+  writer.writeByte(19); writer.write(null);
+}
+
 void main() {
   group('SessionAdapter', () {
     test('typeId is 36', () {
@@ -516,6 +546,47 @@ void main() {
       expect(restored.status, SessionStatus.planned);
       expect(restored.lessonReady, isTrue);
       expect(restored.tutorSessionId, isNull);
+    });
+
+    test('legacy frame without status reads completed from the completed flag',
+        () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+
+      final writer = BinaryWriterImpl(registry);
+      writeLegacySessionFrame(
+        writer,
+        completed: true,
+        endTimeMs: DateTime(2025, 6, 15, 11).millisecondsSinceEpoch,
+      );
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.completed, isTrue);
+      expect(restored.status, SessionStatus.completed);
+    });
+
+    test('legacy frame without status reads inProgress from endTime', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+
+      final writer = BinaryWriterImpl(registry);
+      writeLegacySessionFrame(
+        writer,
+        completed: false,
+        endTimeMs: DateTime(2025, 6, 15, 11).millisecondsSinceEpoch,
+      );
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.completed, isFalse);
+      expect(restored.status, SessionStatus.inProgress);
     });
 
     test('reading a record with an out-of-range status index falls back to planned', () {

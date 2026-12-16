@@ -45,6 +45,7 @@ class HiveBoxNames {
   static const String conceptMaps = 'concept_maps';
   static const String learningPreferences = 'learning_preferences';
   static const String llmResponseCache = 'llm_response_cache';
+  static const String webScraperCache = 'web_scraper_cache';
   static const String lessonFeedback = 'lesson_feedback';
   static const String lessonRecaps = 'lesson_recaps';
   static const String idleTasks = 'idle_tasks';
@@ -150,5 +151,6 @@ class HiveBoxNames {
         lessonFeedback,
         lessonRecaps,
         llmResponseCache,
+        webScraperCache,
       ];
 }
