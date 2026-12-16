@@ -459,9 +459,36 @@ class PlannerService {
       final combinedGoals = [...existingGoals, newGoal];
       final dims = PlannerService.computeSyllabusDimensions(combinedGoals);
 
+      // `adjustPace` rescales the daily targets without rewriting
+      // `syllabus_goals`, so the goals alone can be stale. Adding a subject
+      // must extend the plan's current pace by the new subject's hours
+      // instead of recomputing the target from the goals and silently
+      // discarding a pace change (#2546).
+      final double targetMinutesPerDay;
+      if (existingPlan.targetMinutesPerDay > 0) {
+        targetMinutesPerDay =
+            existingPlan.targetMinutesPerDay + newGoal.targetHoursPerDay * 60;
+      } else {
+        // Legacy plan without a pace target: fall back to the goals.
+        targetMinutesPerDay = (dims.hours * 60).toDouble();
+      }
+
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0 && targetMinutesPerDay > capMinutes) {
+        _logger.w(
+          'addSubjectToPlan blocked by daily cap: requested '
+          '${targetMinutesPerDay.round()}min/day exceeds cap ${capMinutes}min/day',
+        );
+        return Result.failure(
+          'Adding ${newGoal.subjectTitle} would raise the daily target to '
+          '${targetMinutesPerDay.round()} minutes, above the daily study cap '
+          'of $capMinutes minutes',
+        );
+      }
+
       planService.config = PlanGenerationConfig(
         planDurationDays: dims.days.clamp(1, 365),
-        targetMinutesPerDay: (dims.hours * 60).toDouble(),
+        targetMinutesPerDay: targetMinutesPerDay,
         targetQuestionsPerDay: defaultQuestionsPerDay,
       );
 
