@@ -50,7 +50,11 @@ final plansProvider = FutureProvider<List<PersonalLearningPlan>>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final result = await service.getPlans();
-  return result.data ?? [];
+  if (result.isFailure) {
+    // A failed read must surface as an error, not as an empty plan list.
+    throw StateError(result.error ?? 'Failed to load plans');
+  }
+  return result.data ?? const <PersonalLearningPlan>[];
 });
 
 class PlannerState {
@@ -123,6 +127,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   PlannerState get currentState => state;
   set currentState(PlannerState newState) => state = newState;
 
+  /// Localized planner load error when the notifier runs inside a
+  /// ProviderScope (production); the l10n key fallback keeps unit tests
+  /// that construct the notifier without a Ref readable.
+  String get _plannerLoadError =>
+      _ref?.read(l10nProvider)?.plannerLoadFailed ?? 'failedToLoadPlan';
+
   void setActiveTab(int index) {
     state = state.copyWith(activeTab: index);
   }
@@ -158,7 +168,10 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     try {
       final result = await _service.setActivePlanId(planId);
       if (result.isFailure) {
+        // Keep the previous selection but tell the student the switch
+        // failed instead of silently snapping back.
         _logger.w('Failed to set active plan id: ${result.error}');
+        state = state.copyWith(error: _plannerLoadError);
         return;
       }
       final notifier = _ref?.read(activePlanIdProvider.notifier);
@@ -170,6 +183,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       _ref?.invalidate(syllabusProgressForCardsProvider(_service.studentId));
     } catch (e) {
       _logger.w('Failed to switch active plan', e);
+      state = state.copyWith(error: _plannerLoadError);
     }
   }
 
@@ -214,8 +228,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
     try {
       final roadmapsResult = await _service.loadRoadmaps();
+      if (roadmapsResult.isFailure) {
+        // A failed read is not an empty roadmap list.
+        _logger.w('Failed to load roadmaps', roadmapsResult.error);
+        state = state.copyWith(
+          isLoadingRoadmaps: false,
+          error: _plannerLoadError,
+        );
+        return;
+      }
       state = state.copyWith(
-        roadmaps: roadmapsResult.data ?? [],
+        roadmaps: roadmapsResult.data ?? const <RoadmapModel>[],
         isLoadingRoadmaps: false,
       );
     } catch (e) {
@@ -230,9 +253,18 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> loadPendingActions() async {
     try {
       final actionsResult = await _service.loadPendingActions();
-      state = state.copyWith(pendingActions: actionsResult.data ?? []);
+      if (actionsResult.isFailure) {
+        // A failed read is not an empty pending list.
+        _logger.w('Failed to load pending actions', actionsResult.error);
+        state = state.copyWith(error: _plannerLoadError);
+        return;
+      }
+      state = state.copyWith(
+        pendingActions: actionsResult.data ?? const <PendingActionModel>[],
+      );
     } catch (e) {
       _logger.w('Failed to load pending actions', e);
+      state = state.copyWith(error: _plannerLoadError);
     }
   }
 
@@ -257,7 +289,15 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> dismissAllMissed(AppLocalizations l10n) async {
     try {
-      await _service.dismissAllMissed();
+      final result = await _service.dismissAllMissed();
+      if (result.isFailure) {
+        // The service writes the whole batch in one box write, so a
+        // failure means nothing was dismissed - never announce success.
+        _logger.w('Failed to dismiss all missed lessons', result.error);
+        state = state.copyWith(error: l10n.failedToDismissMissed);
+        return;
+      }
+      await loadMissedLessons();
       state = state.copyWith(successMessage: l10n.missedDismissed);
     } catch (e) {
       _logger.w('Failed to dismiss all missed lessons', e);

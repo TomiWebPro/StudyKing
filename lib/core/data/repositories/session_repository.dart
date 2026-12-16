@@ -20,6 +20,18 @@ class SessionRepository extends Repository<Session> {
     }, context: 'SessionRepository.init');
   }
 
+  /// Persists every entry of [items] with a single box write.
+  ///
+  /// Unlike a loop of [save] calls, the batch is all-or-nothing at the
+  /// [Result] boundary: a failure means no entry is reported as written,
+  /// so callers can never announce a half-applied bulk update as done.
+  Future<Result<void>> saveAll(Map<String, Session> items) async {
+    if (items.isEmpty) return Result.success(null);
+    return Result.capture(() async {
+      await box.putAll(items);
+    }, context: 'SessionRepository.saveAll');
+  }
+
   @override
   Future<Result<void>> save(String key, Session item) async {
     return super.put(key, item);

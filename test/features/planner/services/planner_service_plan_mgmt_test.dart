@@ -1063,8 +1063,10 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('loadRoadmaps returns failure when error occurs', () async {
+    test('loadRoadmaps propagates a failed read instead of an empty list',
+        () async {
       final badRepo = FakeRoadmapRepository();
+      badRepo.failOnGetRoadmaps = true;
       final svc2 = createPlannerService(
         repository: masteryRepo,
         topicRepository: topicRepo,
@@ -1075,11 +1077,15 @@ void main() {
         planOrchestrator: planOrchestrator,
       );
       final result = await svc2.loadRoadmaps();
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('get roadmaps failure'));
     });
 
-    test('loadPendingActions returns failure when error occurs', () async {
+    test('loadPendingActions propagates a failed read instead of an empty list',
+        () async {
       final badRepo = FakePendingActionRepository();
+      badRepo.failOnGetPending = true;
       final svc2 = createPlannerService(
         repository: masteryRepo,
         topicRepository: topicRepo,
@@ -1090,7 +1096,9 @@ void main() {
         planOrchestrator: planOrchestrator,
       );
       final result = await svc2.loadPendingActions();
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('get pending failure'));
     });
 
     test('getAdherenceRecords returns failure when adherenceRepo throws', () async {

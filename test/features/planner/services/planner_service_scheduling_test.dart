@@ -1147,6 +1147,35 @@ void main() {
       final missed = (await service.getMissedLessons()).data!;
       expect(missed.where((m) => m.topicId == 'dismiss-fail-topic'), isNotEmpty);
     });
+
+    test('a failed batch write dismisses nothing (no partial apply)',
+        () async {
+      final now = DateTime.now();
+      Session seed(String id, Duration ago) => Session(
+            id: id,
+            studentId: 'test-student',
+            subjectId: 'sub_physics',
+            topicId: id,
+            startTime: now.subtract(ago),
+            type: SessionType.tutoring,
+            status: SessionStatus.planned,
+          );
+      await sessionRepo.save(
+          'dismiss-batch-1', seed('dismiss-batch-1', const Duration(hours: 3)));
+      await sessionRepo.save(
+          'dismiss-batch-2', seed('dismiss-batch-2', const Duration(hours: 5)));
+      sessionRepo.failOnSaveAll = true;
+      final result = await service.dismissAllMissed();
+      expect(result.isFailure, isTrue);
+      // The whole batch is one write: a failure leaves every missed
+      // lesson untouched instead of cancelling the first ones.
+      expect(sessionRepo.saveAllCalls, 1);
+      final missed = (await service.getMissedLessons()).data!;
+      expect(
+        missed.map((m) => m.id),
+        containsAll(['dismiss-batch-1', 'dismiss-batch-2']),
+      );
+    });
   });
 
   group('lesson reminder OS scheduling', () {

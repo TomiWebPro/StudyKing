@@ -9,6 +9,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -31,14 +32,21 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
+  final Map<String, PersonalLearningPlan> _plans = {};
   bool _throwOnLoadPlan = false;
   final bool _throwOnSavePlan = false;
+  bool _failOnGetAllPlans = false;
+  bool _failOnInit = false;
 
   void setThrowOnLoadPlan() => _throwOnLoadPlan = true;
   void setPlan(PersonalLearningPlan p) => _plan = p;
+  void addPlan(PersonalLearningPlan p) => _plans[p.planId] = p;
+  void setFailOnGetAllPlans() => _failOnGetAllPlans = true;
+  void setFailOnInit() => _failOnInit = true;
 
   @override
   Future<Result<void>> init() async {
+    if (_failOnInit) return Result.failure('plan init failure');
     return Result.success(null);
   }
 
@@ -49,9 +57,25 @@ class _FakePlanRepository extends PlanRepository {
   }
 
   @override
+  Future<Result<PersonalLearningPlan?>> loadPlanById(String planId) async {
+    if (_throwOnLoadPlan) throw Exception('load plan error');
+    return Result.success(_plans[planId]);
+  }
+
+  @override
+  Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(
+      String studentId) async {
+    if (_failOnGetAllPlans) return Result.failure('get all plans failure');
+    return Result.success(
+      _plans.values.where((p) => p.studentId == studentId).toList(),
+    );
+  }
+
+  @override
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
     if (_throwOnSavePlan) throw Exception('save plan error');
     _plan = plan;
+    _plans[plan.planId] = plan;
     return Result.success(null);
   }
 }
@@ -122,10 +146,12 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   bool _throwOnGetRoadmaps = false;
   bool _throwOnSaveRoadmap = false;
   bool _throwOnLoadRoadmap = false;
+  bool _failOnGetRoadmaps = false;
 
   void setThrowOnGetRoadmaps() => _throwOnGetRoadmaps = true;
   void setThrowOnSaveRoadmap() => _throwOnSaveRoadmap = true;
   void setThrowOnLoadRoadmap() => _throwOnLoadRoadmap = true;
+  void setFailOnGetRoadmaps() => _failOnGetRoadmaps = true;
   void addRoadmap(RoadmapModel r) => _roadmaps[r.id] = r;
 
   @override
@@ -136,6 +162,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<List<RoadmapModel>>> getRoadmapsByStudent(String studentId) async {
     if (_throwOnGetRoadmaps) throw Exception('get roadmaps error');
+    if (_failOnGetRoadmaps) return Result.failure('get roadmaps failure');
     return Result.success(_roadmaps.values.where((r) => r.studentId == studentId).toList());
   }
 
@@ -246,10 +273,38 @@ class _FakePlanService extends PersonalLearningPlanService {
   }
 }
 
+class _FakePlanContextRepository extends PlanContextRepository {
+  final Map<String, String> _active = {};
+  bool failOnInit = false;
+
+  @override
+  Future<Result<void>> init() async => failOnInit
+      ? Result.failure('context init failure')
+      : Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.success(_active[studentId]);
+
+  @override
+  Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    _active[studentId] = planId;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> clearActivePlanId(String studentId) async {
+    _active.remove(studentId);
+    return Result.success(null);
+  }
+}
+
 class _FakeSessionRepo extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool _throwOnGetSessions = false;
   bool returnFailureOnGetAll = false;
+  bool failOnSaveAll = false;
+  int saveAllCalls = 0;
 
   void setThrowOnGetSessions() => _throwOnGetSessions = true;
   void addSession(Session s) => _sessions[s.id] = s;
@@ -260,6 +315,14 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session session) async {
     _sessions[session.id] = session;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveAll(Map<String, Session> items) async {
+    saveAllCalls++;
+    if (failOnSaveAll) return Result.failure('save all failure');
+    _sessions.addAll(items);
     return Result.success(null);
   }
 
@@ -277,8 +340,10 @@ class _FakeSessionRepo extends SessionRepository {
 class _FakePendingActionRepo extends PendingActionRepository {
   final Map<String, PendingActionModel> _actions = {};
   bool _throwOnGetPending = false;
+  bool _failOnGetPending = false;
 
   void setThrowOnGetPending() => _throwOnGetPending = true;
+  void setFailOnGetPending() => _failOnGetPending = true;
   void addAction(PendingActionModel action) => _actions[action.id] = action;
 
   @override
@@ -287,6 +352,7 @@ class _FakePendingActionRepo extends PendingActionRepository {
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
     if (_throwOnGetPending) throw Exception('get pending error');
+    if (_failOnGetPending) return Result.failure('get pending failure');
     return Result.success(_actions.values
         .where((a) => a.studentId == studentId && a.status == 'pending')
         .toList());
@@ -577,6 +643,7 @@ PlannerService _createService({
   _FakeAdherenceRepo? adherenceRepo,
   SyllabusResolver? syllabusResolver,
   PersonalLearningPlanService? planService,
+  PlanContextRepository? planContextRepo,
   String? fixedStudentId,
 }) {
   final pRepo = planRepo ?? _FakePlanRepository();
@@ -601,6 +668,7 @@ PlannerService _createService({
     planOrchestrator: adapter,
     adherenceRepo: adherenceRepo,
     syllabusResolver: resolver,
+    planContextRepo: planContextRepo,
     planService: planService ??
         _FakePlanService(
           masteryService: _FakeMasteryGraphService(),
@@ -714,6 +782,7 @@ void main() {
     late _FakeSessionRepo sessionRepo;
     late _FakePendingActionRepo pendingActionRepo;
     late _FakePlanAdherenceOrchestrator planOrchestrator;
+    late _FakePlanContextRepository planContextRepo;
     late _FakePlanService fakePlanService;
     late PlannerService service;
     late PlannerNotifier notifier;
@@ -727,6 +796,7 @@ void main() {
       sessionRepo = _FakeSessionRepo();
       pendingActionRepo = _FakePendingActionRepo();
       planOrchestrator = _FakePlanAdherenceOrchestrator();
+      planContextRepo = _FakePlanContextRepository();
 
       final syllabusResolver = SyllabusResolver(
         topicRepository: topicRepo,
@@ -749,6 +819,7 @@ void main() {
         sessionRepo: sessionRepo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
+        planContextRepo: planContextRepo,
         syllabusResolver: syllabusResolver,
         planService: fakePlanService,
       );
@@ -1430,6 +1501,16 @@ void main() {
         expect(notifier.currentState.isLoadingRoadmaps, false);
         expect(notifier.currentState.roadmaps, isEmpty);
       });
+
+      test('sets an error state when the read fails', () async {
+        roadmapRepo.setFailOnGetRoadmaps();
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, isNotNull);
+        expect(notifier.currentState.isLoadingRoadmaps, false);
+        expect(notifier.currentState.roadmaps, isEmpty);
+      });
     });
 
     group('loadPendingActions', () {
@@ -1453,6 +1534,82 @@ void main() {
         await notifier.loadPendingActions();
 
         expect(notifier.currentState.pendingActions, isEmpty);
+      });
+
+      test('sets an error state when the read fails', () async {
+        pendingActionRepo.setFailOnGetPending();
+
+        await notifier.loadPendingActions();
+
+        expect(notifier.currentState.error, isNotNull);
+        expect(notifier.currentState.pendingActions, isEmpty);
+      });
+    });
+
+    group('switchActivePlan', () {
+      PersonalLearningPlan planA() => PersonalLearningPlan(
+            studentId: 'test-student',
+            planId: 'plan-a',
+            generatedAt: DateTime.now(),
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          );
+
+      test('sets an error state when the plan read fails', () async {
+        planRepo.setFailOnGetAllPlans();
+
+        await notifier.switchActivePlan('plan-a');
+
+        expect(notifier.currentState.error, isNotNull);
+      });
+
+      test('switches and reloads the plan when the write succeeds', () async {
+        planRepo.addPlan(planA());
+
+        await notifier.switchActivePlan('plan-a');
+
+        expect(notifier.currentState.error, isNull);
+        expect(notifier.currentState.plan?.planId, 'plan-a');
+      });
+    });
+
+    group('dismissAllMissed', () {
+      Session missedSession(String id) => Session(
+            id: id,
+            studentId: 'test-student',
+            subjectId: 'sub_physics',
+            topicId: 'topic-$id',
+            startTime: DateTime.now().subtract(const Duration(hours: 3)),
+            type: SessionType.tutoring,
+            status: SessionStatus.planned,
+          );
+
+      test('shows the success message only when the write succeeds', () async {
+        sessionRepo.addSession(missedSession('missed-1'));
+
+        await notifier.dismissAllMissed(l10n);
+
+        expect(notifier.currentState.successMessage, l10n.missedDismissed);
+        expect(notifier.currentState.error, isNull);
+      });
+
+      test('shows the error message, never success, when the write fails',
+          () async {
+        sessionRepo.addSession(missedSession('missed-2'));
+        sessionRepo.failOnSaveAll = true;
+
+        await notifier.dismissAllMissed(l10n);
+
+        expect(notifier.currentState.error, l10n.failedToDismissMissed);
+        expect(notifier.currentState.successMessage, isNull);
       });
     });
 

@@ -39,6 +39,13 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
+  Future<Result<void>> saveAll(Map<String, Session> items) async {
+    if (_failNextOperations) return Result.failure('Simulated failure');
+    _store.addAll(items);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<Session?>> get(String key) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     return Result.success(_store[key]);
@@ -328,6 +335,36 @@ void main() {
         await repo.save('s1', createSession(id: 's1', actualDurationMs: 200));
         final result = await repo.get('s1');
         expect(result.data?.actualDurationMs, 200);
+      });
+    });
+
+    group('saveAll', () {
+      test('persists every entry of the batch', () async {
+        final result = await repo.saveAll({
+          's1': createSession(id: 's1'),
+          's2': createSession(id: 's2'),
+        });
+        expect(result.isSuccess, isTrue);
+        expect((await repo.getAll()).data, hasLength(2));
+      });
+
+      test('a failed batch writes nothing', () async {
+        repo.setFailNextOperations(true);
+        final result = await repo.saveAll({
+          's1': createSession(id: 's1'),
+          's2': createSession(id: 's2'),
+        });
+        expect(result.isFailure, isTrue);
+        repo.setFailNextOperations(false);
+        expect((await repo.getAll()).data, isEmpty);
+      });
+
+      test('reports failure when the underlying box is not open', () async {
+        // Exercises the real SessionRepository implementation: without an
+        // open box the batch write must fail as a Result, not throw.
+        final real = SessionRepository();
+        final result = await real.saveAll({'s1': createSession(id: 's1')});
+        expect(result.isFailure, isTrue);
       });
     });
 

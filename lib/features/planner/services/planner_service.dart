@@ -233,9 +233,17 @@ class PlannerService {
 
   Future<Result<List<PersonalLearningPlan>>> getPlans() async {
     try {
-      await planRepo.init();
+      final initResult = await planRepo.init();
+      if (initResult.isFailure) {
+        _logger.w('getPlans failed to initialise plan store', initResult.error);
+        return Result.failure(initResult.error);
+      }
       final result = await planRepo.getAllPlansForStudent(studentId);
-      return Result.success(result.data ?? []);
+      if (result.isFailure) {
+        _logger.w('getPlans failed to read plans for $studentId', result.error);
+        return Result.failure(result.error);
+      }
+      return Result.success(result.data ?? const <PersonalLearningPlan>[]);
     } catch (e) {
       _logger.w('getPlans failed', e);
       return Result.failure(e.toString());
@@ -255,10 +263,29 @@ class PlannerService {
 
   Future<Result<void>> setActivePlanId(String planId) async {
     try {
-      await planRepo.init();
-      await planContextRepo.init();
+      final planInitResult = await planRepo.init();
+      if (planInitResult.isFailure) {
+        _logger.w(
+            'setActivePlanId failed to initialise plan store',
+            planInitResult.error);
+        return Result.failure(planInitResult.error);
+      }
+      final contextInitResult = await planContextRepo.init();
+      if (contextInitResult.isFailure) {
+        _logger.w(
+            'setActivePlanId failed to initialise plan context store',
+            contextInitResult.error);
+        return Result.failure(contextInitResult.error);
+      }
       final plansResult = await planRepo.getAllPlansForStudent(studentId);
-      final plans = plansResult.data ?? [];
+      if (plansResult.isFailure) {
+        // A failed read is a load error, never an ownership verdict.
+        _logger.w(
+            'setActivePlanId failed to load plans for $studentId',
+            plansResult.error);
+        return Result.failure(plansResult.error);
+      }
+      final plans = plansResult.data ?? const <PersonalLearningPlan>[];
       if (!plans.any((p) => p.planId == planId)) {
         return Result.failure('Plan $planId does not belong to student');
       }
@@ -348,9 +375,21 @@ class PlannerService {
 
   Future<Result<List<RoadmapModel>>> loadRoadmaps() async {
     try {
-      await roadmapRepo.init();
+      final initResult = await roadmapRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+            'loadRoadmaps failed to initialise roadmap store', initResult.error);
+        return Result.failure(initResult.error);
+      }
       final result = await roadmapRepo.getRoadmapsByStudent(studentId);
-      return Result.success(result.data ?? []);
+      if (result.isFailure) {
+        // `[]` is only a successful empty read, never a failed one.
+        _logger.w(
+            'loadRoadmaps failed to read roadmaps for $studentId',
+            result.error);
+        return Result.failure(result.error);
+      }
+      return Result.success(result.data ?? const <RoadmapModel>[]);
     } catch (e) {
       _logger.w('loadRoadmaps failed', e);
       return Result.failure(e.toString());
@@ -359,9 +398,21 @@ class PlannerService {
 
   Future<Result<List<PendingActionModel>>> loadPendingActions() async {
     try {
-      await pendingActionRepo.init();
+      final initResult = await pendingActionRepo.init();
+      if (initResult.isFailure) {
+        _logger.w('loadPendingActions failed to initialise pending store',
+            initResult.error);
+        return Result.failure(initResult.error);
+      }
       final result = await pendingActionRepo.getPending(studentId);
-      return Result.success(result.data ?? []);
+      if (result.isFailure) {
+        // `[]` is only a successful empty read, never a failed one.
+        _logger.w(
+            'loadPendingActions failed to read pending actions for $studentId',
+            result.error);
+        return Result.failure(result.error);
+      }
+      return Result.success(result.data ?? const <PendingActionModel>[]);
     } catch (e) {
       _logger.w('loadPendingActions failed', e);
       return Result.failure(e.toString());
@@ -1247,10 +1298,12 @@ class PlannerService {
       final missedResult = await getMissedLessons();
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
+      final now = DateTime.now();
+      final dismissed = <String, Session>{};
       for (final session in missed) {
         // Defense in depth (#2627): never dismiss a session that is
         // still running, even if it somehow reached the missed list.
-        if (_isStillRunning(session, DateTime.now())) {
+        if (_isStillRunning(session, now)) {
           _logger.w(
             'Skipping dismiss for still-running lesson ${session.id}',
           );
@@ -1258,18 +1311,22 @@ class PlannerService {
         }
         // Dismissed lessons did not happen (#2288): persist cancelled
         // with completed:false, never completed:true.
-        final dismissed = session.copyWith(
+        dismissed[session.id] = session.copyWith(
           completed: false,
           status: SessionStatus.cancelled,
         );
-        final saveResult = await sessionRepo.save(dismissed.id, dismissed);
-        if (saveResult.isFailure) {
-          _logger.w(
-            'Failed to dismiss missed lesson ${dismissed.id}',
-            saveResult.error,
-          );
-          return Result.failure(saveResult.error);
-        }
+      }
+      if (dismissed.isEmpty) return Result.success(null);
+      // One box write for the whole batch: on failure no lesson is
+      // reported as dismissed, so a partial dismissal cannot happen.
+      final saveResult = await sessionRepo.saveAll(dismissed);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to dismiss ${dismissed.length} missed lessons; '
+          'none was written',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
       }
       return Result.success(null);
     } catch (e) {

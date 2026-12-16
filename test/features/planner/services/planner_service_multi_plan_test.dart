@@ -167,6 +167,38 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('setActivePlanId propagates a plan read failure, not an ownership error',
+        () async {
+      await planRepo.savePlan(
+          _samplePlan(studentId: 'test-student', planId: 'plan-a'));
+      planRepo.failOnGetAllPlans = true;
+
+      final result = await service.setActivePlanId('plan-a');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get all plans failure'));
+      expect(result.error, isNot(contains('does not belong')));
+    });
+
+    test('setActivePlanId propagates a plan store init failure', () async {
+      planRepo.failOnInit = true;
+
+      final result = await service.setActivePlanId('plan-a');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('plan init failure'));
+    });
+
+    test('getPlans propagates a failed read instead of an empty list', () async {
+      planRepo.failOnGetAllPlans = true;
+
+      final result = await service.getPlans();
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('get all plans failure'));
+    });
+
     test('deletePlan removes the plan and clears the active selection', () async {
       final plan = _samplePlan(studentId: 'test-student', planId: 'plan-a', name: 'A');
       await planRepo.savePlan(plan);

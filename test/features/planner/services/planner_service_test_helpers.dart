@@ -84,9 +84,12 @@ class FakePlanRepository extends PlanRepository {
   bool throwOnSave = false;
   bool failOnSave = false;
   bool failOnDelete = false;
+  bool failOnInit = false;
+  bool failOnGetAllPlans = false;
 
   @override
   Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan init failure');
     return Result.success(null);
   }
 
@@ -112,8 +115,10 @@ class FakePlanRepository extends PlanRepository {
   }
 
   @override
-  Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(String studentId) async =>
-      Result.success(_plans.values.where((p) => p.studentId == studentId).toList());
+  Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(String studentId) async {
+    if (failOnGetAllPlans) return Result.failure('get all plans failure');
+    return Result.success(_plans.values.where((p) => p.studentId == studentId).toList());
+  }
 
   @override
   Future<Result<void>> deletePlanById(String planId) async {
@@ -133,6 +138,7 @@ class FakePlanRepository extends PlanRepository {
 
 class FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
+  bool failOnGetRoadmaps = false;
 
   @override
   Future<Result<void>> init() async {
@@ -150,6 +156,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<List<RoadmapModel>>> getRoadmapsByStudent(String studentId) async {
+    if (failOnGetRoadmaps) return Result.failure('get roadmaps failure');
     return Result.success(_roadmaps.values.where((r) => r.studentId == studentId).toList());
   }
 
@@ -170,8 +177,10 @@ class FakeSessionRepository extends SessionRepository {
   bool throwOnGetAll = false;
   bool returnFailureOnGetAll = false;
   bool returnFailureOnSave = false;
+  bool failOnSaveAll = false;
   int failSaveFromCall = 0;
   int _saveCallCount = 0;
+  int saveAllCalls = 0;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -185,6 +194,18 @@ class FakeSessionRepository extends SessionRepository {
       return Result.failure('save session failure');
     }
     _sessions[session.id] = session;
+    return Result.success(null);
+  }
+
+  /// Mirrors the real batch write: either every entry lands or none does.
+  @override
+  Future<Result<void>> saveAll(Map<String, Session> items) async {
+    saveAllCalls++;
+    if (throwOnSave) throw Exception('save session error');
+    if (returnFailureOnSave || failOnSaveAll) {
+      return Result.failure('save session failure');
+    }
+    _sessions.addAll(items);
     return Result.success(null);
   }
 
@@ -209,12 +230,14 @@ class FakePendingActionRepository extends PendingActionRepository {
   bool failOnMarkCompleted = false;
   bool failOnMarkRejected = false;
   bool failOnMarkExecuting = false;
+  bool failOnGetPending = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
+    if (failOnGetPending) return Result.failure('get pending failure');
     return Result.success(_actions.values
         .where((a) => a.studentId == studentId && a.status == 'pending')
         .toList());
