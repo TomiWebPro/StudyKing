@@ -79,6 +79,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   bool _showOnboarding = false;
 
   bool _inlinePracticeActive = false;
+  bool _savingSummary = false;
   Subject? _inlinePracticeSubject;
   DateTime? _inlinePracticeStartedAt;
   FocusSession? _lastFocusSession;
@@ -1216,6 +1217,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     await _captureMasteryBefore();
     if (!mounted) return;
     setState(() {
+      _savingSummary = false;
       _inlinePracticeActive = true;
       _inlinePracticeSubject = subject;
       _inlinePracticeStartedAt = DateTime.now();
@@ -1226,6 +1228,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     await _captureMasteryBefore();
     if (!mounted) return;
     setState(() {
+      _savingSummary = false;
       _inlinePracticeActive = true;
       _inlinePracticeSubject = null;
       _inlinePracticeStartedAt = DateTime.now();
@@ -1236,6 +1239,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
+    // Synchronous guard, set before any await (mirrors _starting): a
+    // second Close tap while the summary is being computed/saved must
+    // not re-enter, double-persist a FocusSession, or recompute the
+    // mastery delta from the already-consumed baseline (#2700).
+    if (_savingSummary) return;
+    _savingSummary = true;
     var studentId = ref.read(studentIdValueProvider);
     final now = DateTime.now();
     final accuracy = total > 0 ? correct / total : 0.0;
@@ -1324,6 +1333,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         });
       }
     }
+    _savingSummary = false;
     _loadDueCounts();
   }
 

@@ -23,6 +23,7 @@ class FocusPracticeService {
   Future<Result<List<Question>>> getDueQuestions({
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async {
     try {
@@ -40,6 +41,11 @@ class FocusPracticeService {
 
       if (subjectIds != null && subjectIds.isNotEmpty) {
         dueQuestions = dueQuestions.where((q) => subjectIds.contains(q.subjectId)).toList();
+      }
+      // Filter by topic BEFORE shuffle/take(limit): filtering a truncated
+      // sample afterwards can starve the requested topic (#2671).
+      if (topicId != null && topicId.isNotEmpty) {
+        dueQuestions = dueQuestions.where((q) => q.topicId == topicId).toList();
       }
 
       final weakResult = await _masteryGraphService.getWeakTopics(studentId);
@@ -67,6 +73,7 @@ class FocusPracticeService {
   Future<Result<List<Question>>> getWeakAreaQuestions({
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async {
     try {
@@ -91,6 +98,9 @@ class FocusPracticeService {
       if (subjectIds != null && subjectIds.isNotEmpty) {
         filtered = filtered.where((q) => subjectIds.contains(q.subjectId)).toList();
       }
+      if (topicId != null && topicId.isNotEmpty) {
+        filtered = filtered.where((q) => q.topicId == topicId).toList();
+      }
 
       filtered.shuffle();
       return Result.success(filtered.take(limit).toList());
@@ -104,6 +114,7 @@ class FocusPracticeService {
     required FocusSessionType sessionType,
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async {
     try {
@@ -118,12 +129,16 @@ class FocusPracticeService {
           if (subjectIds != null && subjectIds.isNotEmpty) {
             all = all.where((q) => subjectIds.contains(q.subjectId)).toList();
           }
+          if (topicId != null && topicId.isNotEmpty) {
+            all = all.where((q) => q.topicId == topicId).toList();
+          }
           all.shuffle();
           return Result.success(all.take(limit).toList());
         case FocusSessionType.weakAreaAttack:
           return await getWeakAreaQuestions(
             studentId: studentId,
             subjectIds: subjectIds,
+            topicId: topicId,
             limit: limit,
           );
         case FocusSessionType.spacedRepetition:
@@ -131,6 +146,7 @@ class FocusPracticeService {
           return await getDueQuestions(
             studentId: studentId,
             subjectIds: subjectIds,
+            topicId: topicId,
             limit: limit,
           );
       }

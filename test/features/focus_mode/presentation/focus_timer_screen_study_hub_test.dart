@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -138,6 +140,7 @@ class _FakeFocusPracticeService extends FocusPracticeService {
     required FocusSessionType sessionType,
     required String studentId,
     List<String>? subjectIds,
+    String? topicId,
     int limit = 20,
   }) async =>
       Result.success(List.from(_questions));
@@ -403,6 +406,32 @@ class _FakeFocusSessionRepository extends FocusSessionRepository {
 
   @override
   Future<Result<void>> save(FocusSession session) async {
+    _latest = session;
+    return Result.success(null);
+  }
+}
+
+// Delayed-save fake for the #2700 double-tap test: save() blocks on
+// [saveGate] so the completion flow stays in flight while a second
+// Close tap is issued.
+class _DelayedFocusSessionRepository extends FocusSessionRepository {
+  int saveAttempts = 0;
+  final List<FocusSession> saved = [];
+  final Completer<void> saveGate = Completer<void>();
+  FocusSession? _latest;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<FocusSession?>> getLatest(String studentId) async =>
+      Result.success(_latest?.studentId == studentId ? _latest : null);
+
+  @override
+  Future<Result<void>> save(FocusSession session) async {
+    saveAttempts++;
+    await saveGate.future;
+    saved.add(session);
     _latest = session;
     return Result.success(null);
   }
@@ -1114,6 +1143,68 @@ void main() {
       // per-topic ids the breakdown was built from.
       expect(session.subjectIds, ['s1']);
       expect(session.subjectIds, isNot(contains('t1')));
+    });
+
+    testWidgets('double tap on Close during delayed save persists exactly one session (#2700)',
+        (tester) async {
+      final focusSessionRepo = _DelayedFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([halfAccuracyTopic()]),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      // Start inline practice.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      // Answer and finish — but do not close yet, the save must be
+      // blocked in flight when the second tap lands.
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final closeFinder = find.widgetWithText(FilledButton, 'Close');
+      expect(closeFinder, findsOneWidget);
+
+      // First tap starts the (gated) save.
+      await tester.tap(closeFinder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(focusSessionRepo.saveAttempts, 1);
+      expect(tester.widget<FilledButton>(closeFinder).onPressed, isNull);
+
+      // Second tap while the save is still in flight must be a no-op.
+      await tester.tap(closeFinder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(focusSessionRepo.saveAttempts, 1);
+
+      // Let the save finish: exactly one session, with the mastery
+      // delta computed from the real pre-practice baseline (0.5 -> 0.5).
+      focusSessionRepo.saveGate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(focusSessionRepo.saveAttempts, 1);
+      expect(focusSessionRepo.saved, hasLength(1));
+      expect(focusSessionRepo.saved.single.masteryChanges['t1'], closeTo(0.0, 1e-9));
     });
   });
 
