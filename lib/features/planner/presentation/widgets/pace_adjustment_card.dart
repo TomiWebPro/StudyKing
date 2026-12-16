@@ -8,6 +8,7 @@ import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
 class PaceAdjustmentCard extends ConsumerStatefulWidget {
@@ -18,6 +19,13 @@ class PaceAdjustmentCard extends ConsumerStatefulWidget {
 }
 
 class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
+  /// The slider range, derived from the single pace bound declared on
+  /// [PlannerService] (#2850) - never a second literal.
+  static const double _minPaceHours = PlannerService.minPaceMinutesPerDay / 60.0;
+  static const double _maxPaceHours = PlannerService.maxPaceMinutesPerDay / 60.0;
+  static const int _paceDivisions =
+      (PlannerService.maxPaceMinutesPerDay - PlannerService.minPaceMinutesPerDay) ~/ 30;
+
   double _paceHours = 1.0;
   bool _initialized = false;
 
@@ -49,8 +57,9 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
       // grid: a persisted pace such as 100 min/day (1.667 h/day) is
       // off-grid and must not reach the Slider unaligned.
       final persistedHours = (state.plan!.targetMinutesPerDay / 60)
-          .clamp(0.5, 8.0);
-      _paceHours = ((persistedHours * 2).round() / 2).clamp(0.5, 8.0);
+          .clamp(_minPaceHours, _maxPaceHours);
+      _paceHours =
+          ((persistedHours * 2).round() / 2).clamp(_minPaceHours, _maxPaceHours);
       _initialized = true;
     }
 
@@ -83,7 +92,8 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
 
       return _buildPaceAdjustmentCard(
         onApply: () {
-          final newTargetMinutes = (_paceHours.clamp(0.5, 8.0) * 60).round();
+          final newTargetMinutes =
+              (_paceHours.clamp(_minPaceHours, _maxPaceHours) * 60).round();
           ref.read(plannerProvider.notifier).adjustPace(
             newTargetMinutes.toDouble(),
             l10n,
@@ -102,9 +112,9 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
             const SizedBox(height: 8),
             Slider(
               value: _paceHours,
-              min: 0.5,
-              max: 8.0,
-              divisions: 15,
+              min: _minPaceHours,
+              max: _maxPaceHours,
+              divisions: _paceDivisions,
               label: '${formatDecimal(_paceHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
               onChanged: (value) {
                 setState(() => _paceHours = value);

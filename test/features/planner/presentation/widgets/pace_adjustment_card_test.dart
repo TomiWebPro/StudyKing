@@ -205,6 +205,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('single-subject slider uses the shared pace range constants',
+        (tester) async {
+      await tester.pumpWidget(
+        buildApp(
+          const PaceAdjustmentCard(),
+          _FakePlannerService(plan: _singleSubjectPlan()),
+        ),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.min, PlannerService.minPaceMinutesPerDay / 60.0);
+      expect(slider.max, PlannerService.maxPaceMinutesPerDay / 60.0);
+    });
+
     testWidgets('renders one slider per syllabus goal for multi-subject plans',
         (tester) async {
       await tester.pumpWidget(
