@@ -672,6 +672,67 @@ void main() {
     });
   });
 
+  group('QuestionVariantService concurrent generation', () {
+    test('derives the group id deterministically from the source id', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final source = buildSourceQuestion();
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(repo.store[source.id]!.variantGroupId, 'vq_${source.id}');
+    });
+
+    test('two concurrent calls share one group and union variantIds', () async {
+      final repo = FakeQuestionRepository();
+      final source = buildSourceQuestion();
+      repo.store[source.id] = source.copyWith(variantIds: ['qv-preexisting']);
+      final llm = FakeLlmService(queuedResponses: [
+        Result.success(validVariantJson),
+        Result.success(validVariantJson),
+      ]);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final results = await Future.wait([
+        service.generateVariants(source, count: 2),
+        service.generateVariants(source, count: 2),
+      ]);
+
+      expect(results.every((result) => result.isSuccess), isTrue);
+      final allVariants = [
+        for (final result in results) ...result.data!,
+      ];
+      expect(allVariants.length, 4);
+      expect(llm.callCount, 2);
+
+      final savedSource = repo.store[source.id]!;
+      expect(savedSource.variantGroupId, isNotEmpty);
+      for (final variant in allVariants) {
+        expect(variant.variantGroupId, savedSource.variantGroupId);
+        expect(savedSource.variantIds, contains(variant.id));
+      }
+      // The pre-existing link survives the concurrent saves and no id is
+      // duplicated in the union.
+      expect(savedSource.variantIds, contains('qv-preexisting'));
+      expect(
+        savedSource.variantIds.toSet().length,
+        savedSource.variantIds.length,
+      );
+    });
+  });
+
   group('QuestionVariantService variantGroupId + family', () {
     test('assigns a shared variantGroupId to source and variants', () async {
       final repo = FakeQuestionRepository();

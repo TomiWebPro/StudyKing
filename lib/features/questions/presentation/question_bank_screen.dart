@@ -18,6 +18,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
@@ -42,8 +43,12 @@ class QuestionBankScreen extends ConsumerStatefulWidget {
   ConsumerState<QuestionBankScreen> createState() => _QuestionBankScreenState();
 }
 
-class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
+class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
+    with InFlightStateMixin<QuestionBankScreen> {
   static final Logger _logger = const Logger('QuestionBankScreen');
+  static const Object _textImportKey = 'import:text';
+
+  String _variantKey(String questionId) => 'variants:$questionId';
   late final QuestionRepository _questionRepo;
   late final SubjectRepository _subjectRepo;
   late final TopicRepository _topicRepo;
@@ -325,7 +330,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     );
   }
 
-  Future<void> _generateVariants(Question question) async {
+  Future<void> _generateVariants(Question question) =>
+      runInFlight<void>(_variantKey(question.id), () => _generateVariantsOnce(question));
+
+  Future<void> _generateVariantsOnce(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     if (!mounted) return;
 
@@ -434,7 +442,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     }
   }
 
-  Future<void> _batchImportQuestions() async {
+  Future<void> _batchImportQuestions() =>
+      runInFlight<void>(_textImportKey, _batchImportQuestionsOnce);
+
+  Future<void> _batchImportQuestionsOnce() async {
     final l10n = AppLocalizations.of(context)!;
     final textController = TextEditingController();
     try {
@@ -492,11 +503,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       } else if (importResult.isSuccess && importResult.data != null && mounted) {
         var saved = 0;
         var failed = 0;
+        // Start from the current bank and extend it per saved item: the
+        // pre-loop snapshot goes stale as soon as the first create awaits.
+        final seenTexts = _allQuestions.map((q) => q.text.normalized).toSet();
         for (final q in importResult.data!) {
-          final saveResult = await _questionRepo.create(q);
+          if (seenTexts.contains(q.text.normalized)) {
+            continue;
+          }
+          // createIfTextUnique also dedupes against a concurrently running
+          // import at the data layer, where the check-and-write is atomic.
+          final saveResult = await _questionRepo.createIfTextUnique(q);
           if (saveResult.isSuccess) {
-            saved++;
-            _allQuestions.add(q);
+            if (saveResult.data == true) {
+              saved++;
+              _allQuestions.add(q);
+              seenTexts.add(q.text.normalized);
+            }
           } else {
             failed++;
             _logger.w('Failed to save imported question ${q.id}', saveResult.error);
@@ -1575,7 +1597,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               },
               itemBuilder: (_) => [
                 PopupMenuItem(value: 'export', child: Text(l10n.exportCsv)),
-                PopupMenuItem(value: 'import', child: Text(l10n.importBackup)),
+                PopupMenuItem(
+                  value: 'import',
+                  enabled: !isInFlight(_textImportKey),
+                  child: Text(l10n.importBackup),
+                ),
                 PopupMenuItem(value: 'importCsv', child: Text('${l10n.importBackup} (CSV)')),
               ],
             ),
@@ -1696,6 +1722,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                   PopupMenuItem(value: 'edit', child: Text(l10n.edit)),
                                                   PopupMenuItem(
                                                     value: 'variants',
+                                                    enabled: !isInFlight(_variantKey(q.id)),
                                                     child: Text(l10n.generateVariants),
                                                   ),
                                                   if (q.validationStatus == ValidationStatus.pending ||
