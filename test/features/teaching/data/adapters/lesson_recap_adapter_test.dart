@@ -92,5 +92,59 @@ void main() {
       expect(restored.providerName, isNull);
       expect(restored.generatedAt, model.generatedAt);
     });
+
+    test('missing generatedAt keeps an identifiable sentinel, never now',
+        () {
+      // #2616: a frame written before field 16 existed must not claim the
+      // recap happened at migration time.
+      final recap = LessonRecapAdapter.fromFields({
+        0: 'r3',
+        1: 's3',
+        3: 'student-3',
+        4: 'subj-3',
+        5: 'topic-3',
+        6: 'Topic',
+      });
+
+      expect(recap.generatedAt, LessonRecapModel.unknownGeneratedAt);
+      expect(recap.generatedAt.isUtc, isTrue);
+      expect(recap.hasKnownGeneratedAt, isFalse);
+    });
+
+    test('persists the UTC flag so a UTC instant stays UTC', () {
+      final adapter = LessonRecapAdapter();
+      final model = LessonRecapModel(
+        id: 'r4',
+        sessionId: 's4',
+        studentId: 'student-4',
+        subjectId: 'subj-4',
+        topicId: 'topic-4',
+        topicTitle: 'Topic',
+        generatedAt: DateTime.utc(2026, 7, 8, 9, 10, 11),
+      );
+
+      final cache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(cache), model);
+
+      final restored = adapter.read(TestBinaryReader(cache));
+      expect(restored.generatedAt.isUtc, isTrue);
+      expect(restored.generatedAt, model.generatedAt);
+    });
+
+    test('legacy frame without the UTC flag decodes as local time', () {
+      final local = DateTime(2026, 3, 4, 5, 6, 7);
+      final recap = LessonRecapAdapter.fromFields({
+        0: 'r5',
+        1: 's5',
+        3: 'student-5',
+        4: 'subj-5',
+        5: 'topic-5',
+        6: 'Topic',
+        16: local.millisecondsSinceEpoch,
+      });
+
+      expect(recap.generatedAt.isUtc, isFalse);
+      expect(recap.generatedAt, local);
+    });
   });
 }

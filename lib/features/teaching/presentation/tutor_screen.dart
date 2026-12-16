@@ -209,6 +209,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
       final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
+      final fallbackReason = manager.lessonPlanFallbackReason;
+      if (fallbackReason != null && mounted) {
+        _logger.w('Lesson plan fell back to default: $fallbackReason');
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.lessonPlanDefaultNotice)),
+        );
+      }
       _timer?.cancel();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {

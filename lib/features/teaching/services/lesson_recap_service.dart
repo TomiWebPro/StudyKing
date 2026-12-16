@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
@@ -88,21 +88,7 @@ class LessonRecapService {
   }
 
   Map<String, dynamic>? _parseRecapJson(String raw) {
-    try {
-      var cleaned = raw.trim();
-      if (cleaned.startsWith('```')) {
-        cleaned = cleaned
-            .replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '');
-        final end = cleaned.lastIndexOf('```');
-        if (end != -1) cleaned = cleaned.substring(0, end);
-        cleaned = cleaned.trim();
-      }
-      final decoded = jsonDecode(cleaned);
-      if (decoded is Map<String, dynamic>) return decoded;
-    } catch (e) {
-      _logger.w('Failed to parse lesson recap JSON from LLM response', e);
-    }
-    return null;
+    return LlmJson.decodeObject(raw, context: 'LessonRecapService');
   }
 
   LessonRecapModel _buildFromJson({

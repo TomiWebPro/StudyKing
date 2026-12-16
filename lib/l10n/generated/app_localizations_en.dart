@@ -4538,6 +4538,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get defaultLessonGoal => 'Understand the topic';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'We couldn\'t tailor this lesson plan, so a standard plan for the topic is being used.';
+
+  @override
   String get sectionIntroduction => 'Introduction';
 
   @override

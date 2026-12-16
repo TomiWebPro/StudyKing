@@ -23,36 +23,34 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
   }
 
   Future<Result<LessonRecapModel?>> getBySession(String sessionId) async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      for (final recap in all) {
-        if (recap.sessionId == sessionId) return recap;
-      }
-      return null;
-    }, context: 'getBySession');
+    final allResult = await getAll();
+    // A failed read is not "no recap": propagating it keeps callers from
+    // regenerating a recap that may already exist on disk.
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    for (final recap in allResult.data ?? const <LessonRecapModel>[]) {
+      if (recap.sessionId == sessionId) return Result.success(recap);
+    }
+    return Result.success(null);
   }
 
   Future<Result<LessonRecapModel?>> getByLesson(String lessonId) async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      for (final recap in all) {
-        if (recap.lessonId == lessonId) return recap;
-      }
-      return null;
-    }, context: 'getByLesson');
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    for (final recap in allResult.data ?? const <LessonRecapModel>[]) {
+      if (recap.lessonId == lessonId) return Result.success(recap);
+    }
+    return Result.success(null);
   }
 
   Future<Result<List<LessonRecapModel>>> getStudentRecaps(
       String studentId) async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      final matching = all.where((r) => r.studentId == studentId).toList();
-      matching.sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
-      return matching;
-    }, context: 'getStudentRecaps');
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    final matching = (allResult.data ?? const <LessonRecapModel>[])
+        .where((r) => r.studentId == studentId)
+        .toList();
+    matching.sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
+    return Result.success(matching);
   }
 
   Future<Result<void>> deleteForSession(String sessionId) async {
