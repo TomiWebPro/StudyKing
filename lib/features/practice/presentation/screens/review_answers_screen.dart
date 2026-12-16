@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -44,7 +46,13 @@ class ReviewAnswersScreen extends StatelessWidget {
     PracticeAnswerRecord record,
     int index,
   ) {
-    final correctAnswer = question.markscheme?.correctAnswer ?? '';
+    final isMultiChoice = question.type == QuestionType.multiChoice;
+    final correctAnswer = isMultiChoice
+        ? MultiAnswerCodec.display(question.markscheme?.correctAnswer ?? '')
+        : question.markscheme?.correctAnswer ?? '';
+    final userAnswer = isMultiChoice
+        ? MultiAnswerCodec.display(record.userAnswer)
+        : record.userAnswer;
     final isCorrect = record.isCorrect;
     return Semantics(
       label: '$index: ${question.text}',
@@ -89,7 +97,7 @@ class ReviewAnswersScreen extends StatelessWidget {
               _buildDetailRow(
                 context,
                 l10n.yourAnswer,
-                record.userAnswer,
+                userAnswer,
                 isCorrect ? null : theme.colorScheme.error,
               ),
               if (correctAnswer.isNotEmpty) ...[

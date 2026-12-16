@@ -7,6 +7,7 @@ import '../../core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/utils/answer_comparator.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import '../data/models/question_model.dart';
@@ -489,13 +490,19 @@ class QuestionAnswerValidator {
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
         );
       case QuestionType.multiChoice:
-        // Practice multi-select answers are joined with '||' (see
-        // PracticeSessionQuestionCard), while markschemes use ','. Accept
-        // both delimiters on the user side for backward compatibility.
-        final userAnswers = userAnswer.split(RegExp(r'\|\||,')).map((a) => a.normalized).toList();
-        final correctAnswers = markscheme.correctAnswer.split(',').map((a) => a.normalized).toList();
-        final isAllCorrect = userAnswers.every((a) => correctAnswers.contains(a)) &&
-            correctAnswers.every((a) => userAnswers.contains(a));
+        // One canonical encoding for multi-answers (widget storage, markscheme
+        // key and this validator all go through MultiAnswerCodec); legacy
+        // ','/'||' values still decode for persisted data.
+        final userAnswers = MultiAnswerCodec.decode(userAnswer)
+            .map((a) => a.normalized)
+            .toSet();
+        final correctAnswers = MultiAnswerCodec.decode(markscheme.correctAnswer)
+            .map((a) => a.normalized)
+            .toSet();
+        final isAllCorrect = userAnswers.isNotEmpty &&
+            correctAnswers.isNotEmpty &&
+            userAnswers.length == correctAnswers.length &&
+            userAnswers.containsAll(correctAnswers);
         return ValidationResult(
           isCorrect: isAllCorrect,
           explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.someAnswersIncorrect(''),

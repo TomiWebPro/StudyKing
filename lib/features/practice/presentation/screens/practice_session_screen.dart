@@ -9,6 +9,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
@@ -1315,7 +1316,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(correctAnswer: correctTexts.first, acceptableAnswers: correctTexts.skip(1).toList());
+          markscheme = Markscheme(correctAnswer: MultiAnswerCodec.encode(correctTexts));
         }
       } else {
         final correctAnswerText = correctAnswerController.text.trim();

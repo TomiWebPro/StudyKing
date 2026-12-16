@@ -11,6 +11,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -1926,8 +1927,12 @@ void main() {
       await tapSave(tester);
 
       expect(stored.single.options, ['Alpha', 'Beta', 'Gamma', 'Delta']);
-      expect(stored.single.markscheme?.correctAnswer, 'Beta');
-      expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+      // Canonical multi-answer key: the whole correct set lives in
+      // correctAnswer through MultiAnswerCodec; acceptableAnswers is not a
+      // second half of the key.
+      expect(stored.single.markscheme?.correctAnswer,
+          MultiAnswerCodec.encode(['Beta', 'Delta']));
+      expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
     });
 
     testWidgets('removing an option shifts multi-choice correct set (#1003)',
@@ -1953,8 +1958,9 @@ void main() {
       await tapSave(tester);
 
       expect(stored.single.options, ['Beta', 'Gamma', 'Delta']);
-      expect(stored.single.markscheme?.correctAnswer, 'Beta');
-      expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+      expect(stored.single.markscheme?.correctAnswer,
+          MultiAnswerCodec.encode(['Beta', 'Delta']));
+      expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
     });
 
     testWidgets('clearing an option before the correct one keeps the correct answer (#1004)',

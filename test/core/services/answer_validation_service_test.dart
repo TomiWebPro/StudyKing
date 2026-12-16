@@ -9,6 +9,7 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/services/handwriting_recognition_service.dart';
 
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
@@ -236,6 +237,38 @@ void main() {
         markscheme,
       );
       expect(result.isCorrect, isTrue);
+    });
+
+    test('multi-select answer containing the separator grades exactly', () {
+      final markscheme = Markscheme(
+        questionId: 'q1',
+        correctAnswer: MultiAnswerCodec.encode(['A, B', 'C']),
+      );
+      final exact = service.validateWithMarkscheme(
+        MultiAnswerCodec.encode(['C', 'A, B']),
+        QuestionType.multiChoice,
+        markscheme,
+      );
+      expect(exact.isCorrect, isTrue);
+
+      // Selecting 'A' and 'B' separately must not pass for the one option
+      // 'A, B' - the ambiguity that a plain separator split silently allowed.
+      final ambiguous = service.validateWithMarkscheme(
+        MultiAnswerCodec.encode(['A', 'B', 'C']),
+        QuestionType.multiChoice,
+        markscheme,
+      );
+      expect(ambiguous.isCorrect, isFalse);
+    });
+
+    test('multi-select empty markscheme key never grades correct', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
+      final result = service.validateWithMarkscheme(
+        '',
+        QuestionType.multiChoice,
+        markscheme,
+      );
+      expect(result.isCorrect, isFalse);
     });
 
     test('returns incorrect for canvas drawing answer via validateAnswerForQuestion (string input is not valid canvas data)', () {

@@ -19,6 +19,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -646,7 +647,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       }
       if (question.type == QuestionType.multiChoice) {
         for (final text in [
-          correct,
+          ...MultiAnswerCodec.decode(correct),
           ...question.markscheme!.acceptableAnswers,
         ]) {
           final idx = _indexOfOption(question.options, text);
@@ -999,8 +1000,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
-            correctAnswer: correctTexts.first,
-            acceptableAnswers: correctTexts.skip(1).toList(),
+            correctAnswer: MultiAnswerCodec.encode(correctTexts),
           );
         }
       } else {
@@ -1129,8 +1129,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
-            correctAnswer: correctTexts.first,
-            acceptableAnswers: correctTexts.skip(1).toList(),
+            correctAnswer: MultiAnswerCodec.encode(correctTexts),
           );
         }
       } else if (!_isChoiceType(selectedType)) {

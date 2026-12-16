@@ -12,6 +12,7 @@ import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../core/providers/service_providers.dart' show visionInterpretationServiceProvider;
 import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'single_answer_widget.dart';
 import 'canvas_drawing_widget.dart';
@@ -65,7 +66,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
         widget.currentAnswer!.isNotEmpty) {
       _multiSelected
         ..clear()
-        ..addAll(widget.currentAnswer!.split('||').map((e) => e.trim()).where((e) => e.isNotEmpty));
+        ..addAll(MultiAnswerCodec.decode(widget.currentAnswer!));
     }
   }
 
@@ -79,10 +80,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
       if (widget.question.type == QuestionType.multiChoice) {
         _multiSelected
           ..clear()
-          ..addAll((widget.currentAnswer ?? '')
-              .split('||')
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty));
+          ..addAll(MultiAnswerCodec.decode(widget.currentAnswer ?? ''));
       }
     }
   }
@@ -283,7 +281,8 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                         } else {
                           _multiSelected.remove(option);
                         }
-                        _localAnswer = _multiSelected.join('||');
+                        _localAnswer =
+                            MultiAnswerCodec.encode(_multiSelected);
                       });
                       widget.onAnswerChanged?.call(_localAnswer);
                     },
@@ -480,17 +479,16 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     final correct = _getCorrectAnswer();
     if (correct == null || _localAnswer == null) return false;
     if (widget.question.type == QuestionType.multiChoice) {
-      final selected = _localAnswer!
-          .split('||')
+      final selected = MultiAnswerCodec.decode(_localAnswer!)
           .map((e) => e.normalized)
-          .where((e) => e.isNotEmpty)
           .toSet();
-      final expected = correct
-          .split(',')
+      final expected = MultiAnswerCodec.decode(correct)
           .map((e) => e.normalized)
-          .where((e) => e.isNotEmpty)
           .toSet();
-      return selected.length == expected.length && selected.containsAll(expected);
+      return selected.isNotEmpty &&
+          expected.isNotEmpty &&
+          selected.length == expected.length &&
+          selected.containsAll(expected);
     }
     return AnswerComparator.areEquivalent(_localAnswer!, correct);
   }

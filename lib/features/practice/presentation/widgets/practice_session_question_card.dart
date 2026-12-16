@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -66,12 +67,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
 
     final selected = <String>{};
     if (currentAnswer != null && currentAnswer!.isNotEmpty) {
-      selected.addAll(
-        currentAnswer!
-            .split('||')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty),
-      );
+      selected.addAll(MultiAnswerCodec.decode(currentAnswer!));
     }
 
     return ConstrainedBox(
@@ -96,7 +92,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                         updated.remove(option);
                       }
                       onAnswerSelected(
-                        updated.isEmpty ? null : updated.join('||'),
+                        updated.isEmpty
+                            ? null
+                            : MultiAnswerCodec.encode(updated),
                       );
                     },
               controlAffinity: ListTileControlAffinity.leading,
