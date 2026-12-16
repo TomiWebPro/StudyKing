@@ -135,7 +135,10 @@ class TranscriptionExtractor {
     }
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
-        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        final asrResult = await _asrEngine.transcribeFile(
+          filePath: filePath,
+          language: _localeName,
+        );
         if (asrResult.text.isNotEmpty) {
           return asrResult;
         }

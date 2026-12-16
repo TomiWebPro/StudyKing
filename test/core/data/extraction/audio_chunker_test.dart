@@ -136,6 +136,135 @@ Uint8List _buildMp3Stream({
   return bytes;
 }
 
+// ---------------------------------------------------------------------------
+// Real container builders: Ogg (Opus), MP4/M4A and WebM.
+// ---------------------------------------------------------------------------
+
+/// Builds one Ogg page carrying a single packet [payload].
+Uint8List _buildOggPage({
+  required int headerType,
+  required int granulePosition,
+  required int serial,
+  required int sequence,
+  required List<int> payload,
+}) {
+  final segments = <int>[];
+  var remaining = payload.length;
+  while (remaining >= 255) {
+    segments.add(255);
+    remaining -= 255;
+  }
+  segments.add(remaining);
+
+  final bb = BytesBuilder()
+    ..add('OggS'.codeUnits)
+    ..addByte(0) // version
+    ..addByte(headerType)
+    ..add(_packLe(granulePosition, 8))
+    ..add(_packLe(serial, 4))
+    ..add(_packLe(sequence, 4))
+    ..add([0, 0, 0, 0]) // CRC (not validated by the chunker)
+    ..addByte(segments.length)
+    ..add(segments)
+    ..add(payload);
+  return Uint8List.fromList(bb.toBytes());
+}
+
+/// Builds a real Ogg Opus stream: `OpusHead` (BOS), `OpusTags`, then
+/// [audioPages] audio pages of [samplesPerPage] samples each (granule
+/// positions are in 48 kHz samples, as the Opus mapping requires).
+Uint8List _buildOggOpus({
+  required int audioPages,
+  int samplesPerPage = 24000,
+}) {
+  const serial = 42;
+  final pages = <Uint8List>[
+    _buildOggPage(
+      headerType: 0x02, // BOS
+      granulePosition: 0,
+      serial: serial,
+      sequence: 0,
+      payload: [...'OpusHead'.codeUnits, 1, 1, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0],
+    ),
+    _buildOggPage(
+      headerType: 0x00,
+      granulePosition: 0,
+      serial: serial,
+      sequence: 1,
+      payload: [...'OpusTags'.codeUnits, 0, 0, 0, 0, 0, 0, 0, 0],
+    ),
+  ];
+  var granule = 0;
+  for (var i = 0; i < audioPages; i++) {
+    granule += samplesPerPage;
+    pages.add(_buildOggPage(
+      headerType: i == audioPages - 1 ? 0x04 : 0x00, // EOS on the last page
+      granulePosition: granule,
+      serial: serial,
+      sequence: 2 + i,
+      // First payload byte is the page index so tests can prove no audio
+      // page is dropped or duplicated when chunking.
+      payload: [i & 0xFF, ...List.filled(399, 0x11)],
+    ));
+  }
+  return Uint8List.fromList([for (final page in pages) ...page]);
+}
+
+/// Lengths of the whole Ogg pages in [bytes], in order.
+List<int> _oggPageLengths(Uint8List bytes) {
+  final lengths = <int>[];
+  var o = 0;
+  while (o + 27 <= bytes.length &&
+      String.fromCharCodes(bytes.sublist(o, o + 4)) == 'OggS') {
+    final nseg = bytes[o + 26];
+    var payload = 0;
+    for (var i = 0; i < nseg; i++) {
+      payload += bytes[o + 27 + i];
+    }
+    final length = 27 + nseg + payload;
+    lengths.add(length);
+    o += length;
+  }
+  return lengths;
+}
+
+/// Walks the Ogg page chain and returns the offset just past the last whole
+/// page. Equality with `bytes.length` proves a buffer ends on a page boundary.
+int _oggValidEnd(Uint8List bytes) {
+  var o = 0;
+  while (o + 27 <= bytes.length &&
+      String.fromCharCodes(bytes.sublist(o, o + 4)) == 'OggS') {
+    final nseg = bytes[o + 26];
+    var payload = 0;
+    for (var i = 0; i < nseg; i++) {
+      payload += bytes[o + 27 + i];
+    }
+    o += 27 + nseg + payload;
+  }
+  return o;
+}
+
+/// A minimal but structurally real MP4/M4A file: an `ftyp` box declaring the
+/// `M4A ` brand, followed by [padding] bytes.
+Uint8List _buildMp4({int padding = 0}) {
+  final bb = BytesBuilder()
+    ..add([0x00, 0x00, 0x00, 0x18]) // ftyp box size
+    ..add('ftyp'.codeUnits)
+    ..add('M4A '.codeUnits) // major brand
+    ..add([0x00, 0x00, 0x00, 0x00]) // minor version
+    ..add('M4A isom'.codeUnits) // compatible brands
+    ..add(Uint8List(padding));
+  return Uint8List.fromList(bb.toBytes());
+}
+
+/// A WebM/Matroska header start: EBML magic + an empty element.
+Uint8List _buildWebm({int padding = 0}) {
+  final bb = BytesBuilder()
+    ..add([0x1A, 0x45, 0xDF, 0xA3, 0x80])
+    ..add(Uint8List(padding));
+  return Uint8List.fromList(bb.toBytes());
+}
+
 void main() {
   group('AudioChunker detection', () {
     test('detects MP3 by leading frame sync', () {
@@ -495,6 +624,102 @@ void main() {
       expect(result.isSuccess, isFalse);
       expect(result.errorMessage, isNotNull);
       expect(result.estimatedDurationSeconds, greaterThan(0));
+    });
+  });
+
+  group('AudioChunker Ogg chunking', () {
+    test('splits a real Ogg Opus stream at page boundaries', () {
+      // 4s of 48 kHz Opus audio in 0.5s pages.
+      final bytes = _buildOggOpus(audioPages: 8);
+      final result = AudioChunker(targetSeconds: 1).chunk(bytes);
+
+      expect(result.isSuccess, isTrue, reason: result.errorMessage ?? '');
+      expect(result.chunks.length, 4);
+
+      var totalDuration = 0.0;
+      for (final chunk in result.chunks) {
+        // Each chunk must be decodable alone: it starts with the OpusHead
+        // header page repeated from the start of the stream ...
+        expect(
+          String.fromCharCodes(chunk.bytes.sublist(28, 36)),
+          'OpusHead',
+        );
+        // ... and ends exactly on a page boundary, never mid-page.
+        expect(_oggValidEnd(chunk.bytes), chunk.bytes.length);
+        expect(chunk.durationSeconds, greaterThan(0));
+        totalDuration += chunk.durationSeconds;
+      }
+      expect(totalDuration, closeTo(4.0, 0.01));
+      expect(result.estimatedDurationSeconds, closeTo(4.0, 0.01));
+    });
+
+    test('keeps every audio page exactly once across chunks', () {
+      final bytes = _buildOggOpus(audioPages: 6);
+      final result = AudioChunker(targetSeconds: 1).chunk(bytes);
+
+      expect(result.isSuccess, isTrue, reason: result.errorMessage ?? '');
+      final audioPageMarkers = <int>[];
+      for (final chunk in result.chunks) {
+        final pageLengths = _oggPageLengths(chunk.bytes);
+        // The first two pages are the repeated codec header pages.
+        var offset = pageLengths[0] + pageLengths[1];
+        for (var i = 2; i < pageLengths.length; i++) {
+          final nseg = chunk.bytes[offset + 26];
+          audioPageMarkers.add(chunk.bytes[offset + 27 + nseg]);
+          offset += pageLengths[i];
+        }
+      }
+      // Every source audio page appears exactly once, in order.
+      expect(audioPageMarkers, [0, 1, 2, 3, 4, 5]);
+    });
+
+    test('header-only Ogg fails with a specific no-audio error', () {
+      final full = _buildOggOpus(audioPages: 0);
+      final result = AudioChunker().chunk(full);
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, contains('no decodable audio pages'));
+    });
+
+    test('truncated Ogg fails with a parse error, not a generic format error',
+        () {
+      final full = _buildOggOpus(audioPages: 4);
+      final truncated = Uint8List.fromList(full.sublist(0, full.length ~/ 2));
+      final result = AudioChunker().chunk(truncated);
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, contains('Ogg stream could not be parsed'));
+    });
+  });
+
+  group('AudioChunker unsplittable containers', () {
+    test('detects MP4/M4A and names it in the error', () {
+      final bytes = _buildMp4(padding: 512);
+      expect(
+        AudioChunker.detectContainer(bytes),
+        AudioContainer.mp4,
+      );
+      final result = AudioChunker().chunk(bytes);
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, contains('MP4/M4A'));
+      expect(result.errorMessage, contains('Convert'));
+    });
+
+    test('detects WebM and names it in the error', () {
+      final bytes = _buildWebm(padding: 512);
+      expect(
+        AudioChunker.detectContainer(bytes),
+        AudioContainer.webm,
+      );
+      final result = AudioChunker().chunk(bytes);
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, contains('WebM'));
+      expect(result.errorMessage, contains('Convert'));
+    });
+
+    test('detects Ogg', () {
+      expect(
+        AudioChunker.detectContainer(_buildOggOpus(audioPages: 1)),
+        AudioContainer.ogg,
+      );
     });
   });
 }

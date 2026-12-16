@@ -234,7 +234,10 @@ class WhisperTranscriptionService extends TranscriptionService {
 
   final AsrEngine _asrEngine;
 
-  WhisperTranscriptionService({required AsrEngine asrEngine})
+  /// Optional ISO-639-1 language hint forwarded to the ASR engine.
+  final String? language;
+
+  WhisperTranscriptionService({required AsrEngine asrEngine, this.language})
       : _asrEngine = asrEngine;
 
   @override
@@ -246,7 +249,10 @@ class WhisperTranscriptionService extends TranscriptionService {
       return Result.failure('ASR engine is not configured');
     }
     try {
-      final result = await _asrEngine.transcribeFile(filePath: audioData);
+      final result = await _asrEngine.transcribeFile(
+        filePath: audioData,
+        language: language,
+      );
       final text = result.text.trim();
       if (text.isEmpty) {
         return Result.failure(

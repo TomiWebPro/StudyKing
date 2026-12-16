@@ -1,7 +1,11 @@
 import 'dart:typed_data';
 
 /// Audio containers the chunker knows how to split safely.
-enum AudioContainer { mp3, wav, unknown }
+///
+/// [mp4] covers MP4/M4A (both are the ISO base media file format) and [webm]
+/// covers WebM/Matroska; those are detected so the caller can give a
+/// container-specific answer, even when they cannot be split here.
+enum AudioContainer { mp3, wav, ogg, mp4, webm, unknown }
 
 /// One frame-aware chunk.
 ///
@@ -44,6 +48,14 @@ class AudioChunkResult {
 ///  - MP3: scans for valid MPEG frame syncs and cuts only on frame boundaries.
 ///  - WAV: parses the `fmt`/`data` chunks and splits at sample-boundary
 ///    offsets, re-emitting a complete RIFF header per chunk.
+///  - OGG: cuts on whole-page boundaries and repeats the codec header pages
+///    (identification/comment/setup) in every chunk so each chunk decodes on
+///    its own.
+///
+/// MP4/M4A and WebM are detected but not split: doing that safely needs a
+/// demuxer/remuxer. They return a fail-loud [AudioChunkResult] naming the
+/// container, and the caller may still send the file whole to an ASR backend
+/// that can decode it.
 ///
 /// Any other container (or an MP3 with no decodable frames) returns a
 /// fail-loud [AudioChunkResult] with a guidance message and a best-effort
@@ -53,6 +65,11 @@ class AudioChunker {
   final int targetSeconds;
 
   const AudioChunker({this.targetSeconds = 30});
+
+  /// Detects the container of [bytes], for callers that need to react to the
+  /// container when chunking cannot proceed.
+  static AudioContainer detectContainer(Uint8List bytes) =>
+      _detectContainer(bytes);
 
   AudioChunkResult chunk(Uint8List bytes) {
     if (bytes.isEmpty) {
@@ -64,10 +81,28 @@ class AudioChunker {
         return _chunkMp3(bytes);
       case AudioContainer.wav:
         return _chunkWav(bytes);
+      case AudioContainer.ogg:
+        return _chunkOgg(bytes);
+      case AudioContainer.mp4:
+        return AudioChunkResult(
+          errorMessage: 'MP4/M4A recordings cannot be split into chunks '
+              'safely; the ASR backend may still accept the file whole. '
+              'Convert the recording to MP3 or WAV, or split it into shorter '
+              'segments.',
+          estimatedDurationSeconds: _estimateDurationFromSize(bytes),
+        );
+      case AudioContainer.webm:
+        return AudioChunkResult(
+          errorMessage: 'WebM recordings cannot be split into chunks '
+              'safely; the ASR backend may still accept the file whole. '
+              'Convert the recording to MP3 or WAV, or split it into shorter '
+              'segments.',
+          estimatedDurationSeconds: _estimateDurationFromSize(bytes),
+        );
       case AudioContainer.unknown:
         return AudioChunkResult(
           errorMessage: 'Unsupported audio format for chunked transcription; '
-              'convert to MP3 or WAV, or split the recording into shorter segments.',
+              'convert to MP3, WAV or OGG, or split the recording into shorter segments.',
           estimatedDurationSeconds: _estimateDurationFromSize(bytes),
         );
     }
@@ -91,6 +126,21 @@ class AudioChunker {
     }
     if (b.length >= 12 && _startsWith(b, 0, 'RIFF') && _startsWith(b, 8, 'WAVE')) {
       return AudioContainer.wav;
+    }
+    if (b.length >= 4 && _startsWith(b, 0, 'OggS')) {
+      return AudioContainer.ogg;
+    }
+    // ISO base media (MP4/M4A/MOV): a `ftyp` box right after its 4-byte size.
+    if (b.length >= 12 && _startsWith(b, 4, 'ftyp')) {
+      return AudioContainer.mp4;
+    }
+    // EBML magic, shared by WebM and Matroska.
+    if (b.length >= 4 &&
+        b[0] == 0x1A &&
+        b[1] == 0x45 &&
+        b[2] == 0xDF &&
+        b[3] == 0xA3) {
+      return AudioContainer.webm;
     }
     return AudioContainer.unknown;
   }
@@ -414,12 +464,160 @@ class AudioChunker {
   }
 
   // ---------------------------------------------------------------------------
+  // Ogg page-boundary chunking
+  // ---------------------------------------------------------------------------
+
+  /// Splits an Ogg stream on whole-page boundaries.
+  ///
+  /// A page is the Ogg multiplexing unit, so a run of whole pages is always a
+  /// structurally valid Ogg stream. Each emitted chunk additionally repeats
+  /// the stream's codec header pages (OpusHead/OpusTags, Vorbis id/comment/
+  /// setup, ...), which only occur once at the start of the original file but
+  /// are required for a decoder to make sense of any later page.
+  AudioChunkResult _chunkOgg(Uint8List b) {
+    final pages = _parseOggPages(b);
+    if (pages == null || pages.isEmpty) {
+      return AudioChunkResult(
+        errorMessage: 'Ogg stream could not be parsed (invalid page structure).',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
+
+    // Follow the first logical stream; chained/multiplexed streams keep their
+    // own pages and would interleave header pages confusingly.
+    final serial = pages.first.serial;
+    final streamPages = pages.where((p) => p.serial == serial).toList();
+
+    // The first audio page is the first page that completes packets, i.e.
+    // carries a positive granule position. Everything before it is codec
+    // header data.
+    final firstAudio = streamPages.indexWhere((p) => p.granulePosition > 0);
+    if (firstAudio <= 0) {
+      return AudioChunkResult(
+        errorMessage: 'Ogg file has no decodable audio pages.',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
+
+    final headerBytes = <int>[
+      for (final page in streamPages.sublist(0, firstAudio))
+        ...b.sublist(page.offset, page.offset + page.length),
+    ];
+    final sampleRate = _oggSampleRate(b, streamPages.first) ?? 48000;
+
+    final chunks = <AudioChunk>[];
+    var startIdx = firstAudio;
+    var startGranule = streamPages[firstAudio - 1].granulePosition;
+    if (startGranule < 0) startGranule = 0;
+    var chunkDuration = 0.0;
+
+    for (var i = firstAudio; i < streamPages.length; i++) {
+      final page = streamPages[i];
+      if (page.granulePosition >= 0) {
+        chunkDuration = (page.granulePosition - startGranule) / sampleRate;
+      }
+      final isLast = i == streamPages.length - 1;
+      // Only cut before a page that starts a fresh packet: a page whose
+      // "continued" flag is set begins mid-packet, so cutting there would
+      // truncate it.
+      final nextIsCuttable =
+          isLast || (streamPages[i + 1].headerType & 0x01) == 0;
+      final reachedTarget = chunkDuration >= targetSeconds;
+      if (isLast || (reachedTarget && nextIsCuttable)) {
+        final audioBytes = <int>[
+          for (var j = startIdx; j <= i; j++)
+            ...b.sublist(
+              streamPages[j].offset,
+              streamPages[j].offset + streamPages[j].length,
+            ),
+        ];
+        chunks.add(AudioChunk(
+          Uint8List.fromList([...headerBytes, ...audioBytes]),
+          chunkDuration,
+        ));
+        startIdx = i + 1;
+        if (page.granulePosition >= 0) startGranule = page.granulePosition;
+        chunkDuration = 0;
+      }
+    }
+
+    final lastGranule = streamPages.last.granulePosition;
+    return AudioChunkResult(
+      chunks: chunks,
+      estimatedDurationSeconds: lastGranule > 0
+          ? lastGranule / sampleRate
+          : _estimateDurationFromSize(b),
+    );
+  }
+
+  /// Parses the Ogg page chain, or returns null when the stream is truncated
+  /// or not a valid chain of pages.
+  static List<_OggPage>? _parseOggPages(Uint8List b) {
+    final pages = <_OggPage>[];
+    var o = 0;
+    while (o < b.length) {
+      if (o + 27 > b.length || !_startsWith(b, o, 'OggS')) return null;
+      final nseg = b[o + 26];
+      if (o + 27 + nseg > b.length) return null;
+      var payload = 0;
+      for (var i = 0; i < nseg; i++) {
+        payload += b[o + 27 + i];
+      }
+      final length = 27 + nseg + payload;
+      if (o + length > b.length) return null;
+      pages.add(_OggPage(
+        offset: o,
+        length: length,
+        granulePosition: _le64(b, o + 6),
+        headerType: b[o + 5],
+        serial: _le(b, o + 14, 4),
+      ));
+      o += length;
+    }
+    return pages;
+  }
+
+  /// Sample rate (Hz) the Ogg granule position is expressed in, read from the
+  /// codec identification header, or null for an unknown codec.
+  ///
+  /// Opus always uses a 48 kHz granule clock regardless of the input rate;
+  /// Vorbis and Speex carry their rate in the identification header.
+  static int? _oggSampleRate(Uint8List b, _OggPage firstHeaderPage) {
+    final nseg = b[firstHeaderPage.offset + 26];
+    final payload = firstHeaderPage.offset + 27 + nseg;
+
+    if (_startsWith(b, payload, 'OpusHead')) return 48000;
+    // Vorbis id header: type(1) 'vorbis' version(4) channels(1) rate(4).
+    if (payload + 16 <= b.length &&
+        b[payload] == 1 &&
+        _startsWith(b, payload + 1, 'vorbis')) {
+      return _le(b, payload + 12, 4);
+    }
+    // Speex header: 'Speex   ' version(20) version_id(4) header_size(4) rate(4).
+    if (_startsWith(b, payload, 'Speex   ') && payload + 40 <= b.length) {
+      return _le(b, payload + 36, 4);
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
   // Shared helpers
   // ---------------------------------------------------------------------------
 
   static int _le(Uint8List b, int offset, int bytes) {
     var v = 0;
     for (var i = 0; i < bytes; i++) {
+      v |= (b[offset + i] & 0xFF) << (8 * i);
+    }
+    return v;
+  }
+
+  /// 64-bit little-endian read. Ogg granule positions are unsigned 64-bit but
+  /// use all-ones to mean "no packet completed"; Dart's signed 64-bit int
+  /// yields -1 for exactly that case, which callers check for.
+  static int _le64(Uint8List b, int offset) {
+    var v = 0;
+    for (var i = 0; i < 8; i++) {
       v |= (b[offset + i] & 0xFF) << (8 * i);
     }
     return v;
@@ -448,5 +646,21 @@ class _Mp3Frame {
     required this.size,
     required this.samples,
     required this.sampleRate,
+  });
+}
+
+class _OggPage {
+  final int offset;
+  final int length;
+  final int granulePosition;
+  final int headerType;
+  final int serial;
+
+  const _OggPage({
+    required this.offset,
+    required this.length,
+    required this.granulePosition,
+    required this.headerType,
+    required this.serial,
   });
 }

@@ -15,6 +15,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider;
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
     show whisperAsrEngineProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -85,7 +86,10 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
       llmService: llmService,
       modelId: modelId,
     ),
-    transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
+    transcriptionService: WhisperTranscriptionService(
+      asrEngine: asrEngine,
+      language: ref.watch(localeProvider).languageCode,
+    ),
     messages: ValidationMessagesForEvaluator.english,
   );
 });
