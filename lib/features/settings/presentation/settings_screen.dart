@@ -126,9 +126,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           '${collection.skippedBoxes.join(', ')}',
         );
       }
-      var boxData = collection.data;
-      // Exclude sensitive data from auto-backup
-      boxData.remove(HiveBoxNames.settings);
+      // Copy before excluding: BackupCollection.data belongs to the collection
+      // (const/unmodifiable in tests, potentially shared by other consumers)
+      // and must never be mutated in place.
+      final boxData = Map<String, List<Map<String, dynamic>>>.from(
+        collection.data,
+      )..remove(HiveBoxNames.settings);
       final backupService = ref.read(dataBackupServiceProvider);
       final result = await backupService.exportAllData(
         boxData: boxData,
@@ -1221,7 +1224,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
-      var boxData = collected.data!.data;
+      // Copy: never mutate the collection's own map in place (it may be
+      // const/unmodifiable or shared with another consumer).
+      var boxData = Map<String, List<Map<String, dynamic>>>.from(
+        collected.data!.data,
+      );
       var skippedBoxes = collected.data!.skippedBoxes;
 
       // If user chose to exclude sensitive data

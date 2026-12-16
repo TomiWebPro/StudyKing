@@ -761,7 +761,9 @@ void main() {
         }));
         await metrics.put('m2', buildMetric(key: 'm2'));
 
-        final data = service.collectAllBoxData();
+        final collected = service.collectAllBoxData();
+        expect(collected.isSuccess, isTrue, reason: collected.error);
+        final data = collected.data!.data;
         final settingsRecords = data[HiveBoxNames.settings]!;
         expect(
           settingsRecords
