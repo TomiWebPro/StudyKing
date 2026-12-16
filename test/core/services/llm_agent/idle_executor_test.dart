@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -2604,6 +2605,52 @@ void main() {
 
       // Unknown id — no-op without throwing.
       await executor.retryTaskNow('missing-task');
+
+      executor.dispose();
+    });
+
+    test(
+        'reactive preparation gate defers a disabled subject and '
+        'retryTaskNow keeps it queued with the gate reason', () async {
+      // The reactive gate is consulted before the injection-time callback
+      // (fresh predicates from async-loaded budget).
+      PreparationGate().onBudgetChanged(const PrepBudget(
+        enabled: true,
+        caps: {},
+        disabledSubjects: {'chemistry'},
+      ));
+      addTearDown(() => PreparationGate.current = null);
+      final executor = IdleExecutor();
+
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'chemistry prep',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'question_variants',
+        taskType: 'question_variants',
+        subjectId: 'chemistry',
+      );
+
+      expect(ran, isFalse);
+      final id = executor.queue.single.id;
+      expect(
+        executor.queue.single.deferredReason,
+        PrepDeferralReason.subjectDisabled,
+      );
+
+      // Per-card "try now" still honours the gate: it stays queued and its
+      // reason is kept in sync instead of being silently cleared.
+      await executor.retryTaskNow(id);
+      expect(ran, isFalse);
+      expect(
+        executor.queue.single.deferredReason,
+        PrepDeferralReason.subjectDisabled,
+      );
+      expect(executor.queue.single.isCompleted, isFalse);
 
       executor.dispose();
     });
