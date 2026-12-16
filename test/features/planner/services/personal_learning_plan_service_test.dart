@@ -253,6 +253,9 @@ class FakeTopicRepository extends TopicRepository {
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool throwOnLoad = false;
+  bool failOnLoad = false;
+  bool failOnSave = false;
+  int saveCallCount = 0;
 
   @override
   Future<Result<void>> init() async {
@@ -262,11 +265,14 @@ class _FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     if (throwOnLoad) throw Exception('load failed');
+    if (failOnLoad) return Result.failure('plan load failed');
     return Result.success(_plan);
   }
 
   @override
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
+    saveCallCount++;
+    if (failOnSave) return Result.failure('plan save failed');
     _plan = plan;
     return Result.success(null);
   }
@@ -281,6 +287,7 @@ class _FakePlanRepository extends PlanRepository {
 class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool failOnCreate = false;
+  bool failOnGetByStudent = false;
   String? createError;
 
   @override
@@ -306,6 +313,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+    if (failOnGetByStudent) return Result.failure('adherence read failed');
     return Result.success(_records.where((m) => m.studentId == studentId).toList()
       ..sort((a, b) => b.date.compareTo(a.date)));
   }
@@ -340,6 +348,41 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<RoadmapModel?>> loadRoadmap(String id) async =>
       Result.success(_roadmaps[id]);
+}
+
+PersonalLearningPlan _testPlan(
+  DateTime base, {
+  int dayCount = 3,
+  int targetMinutes = 60,
+  int targetQuestions = 15,
+}) {
+  return PersonalLearningPlan(
+    studentId: 'student1',
+    generatedAt: base,
+    dailyPlans: [
+      for (var i = 0; i < dayCount; i++)
+        DailyPlan(
+          date: base.add(Duration(days: i)),
+          dayNumber: i + 1,
+          priorityTopics: [],
+          reviewQuestionIds: [],
+          stretchGoalQuestionIds: [],
+          targetQuestions: targetQuestions,
+          targetMinutes: targetMinutes,
+          focus: 'Study',
+        ),
+    ],
+    summary: PlanSummary(
+      totalQuestions: targetQuestions * dayCount,
+      totalMinutes: targetMinutes * dayCount,
+      newTopics: 1,
+      reviewTopics: 0,
+      estimatedCoverage: 0.5,
+      focusAreas: [],
+    ),
+    recommendations: [],
+    planDurationDays: dayCount,
+  );
 }
 
 final _logger = Logger('PlannerPLSPTest');
@@ -1108,6 +1151,57 @@ void main() {
                 l.contains('Failed to persist daily adherence')),
             isTrue,
           );
+        });
+
+        test('returns failure and writes nothing when getByStudent fails', () async {
+          // Issue #2293: a failed read must not be treated as "no records
+          // today" — the day row cannot be computed safely, and no
+          // redistribution may run on partial/unknown actuals.
+          final now = DateTime.now();
+          final yesterday = now.subtract(const Duration(days: 1));
+          await planRepo.savePlan(_testPlan(yesterday, dayCount: 4));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-yesterday',
+            studentId: 'student1',
+            date: yesterday,
+            plannedQuestions: 15,
+            actualQuestions: 0,
+            plannedMinutes: 60,
+            actualMinutes: 0,
+            adherenceScore: 0.0,
+          ));
+
+          adherenceRepo.failOnGetByStudent = true;
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 0,
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'adherence read failed');
+          // Only the seeded yesterday row remains: nothing was written.
+          expect(adherenceRepo.records, hasLength(1));
+          expect(adherenceRepo.records.single.id, 'adh-yesterday');
+          // No redistribution ran on unknown actuals.
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 60);
+          expect(planRepo.storedPlan!.dailyPlans[3].targetMinutes, 60);
+          expect(
+            planRepo.storedPlan!.metadata?['lastRedistributionDate'],
+            isNull,
+          );
+        });
+
+        test('returns failure and writes nothing when plan load fails', () async {
+          planRepo.failOnLoad = true;
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 60,
+          );
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan load failed');
+          expect(adherenceRepo.records, isEmpty);
         });
 
         test('records poor adherence without redistributing the in-progress day', () async {
@@ -2068,6 +2162,58 @@ void main() {
           expect(planRepo.storedPlan!.dailyPlans.single.targetMinutes, 45);
           expect(planRepo.storedPlan!.summary.totalMinutes, 45);
         });
+
+        test('redistributeMissedWorkload returns failure when save fails', () async {
+          // Issue #2292: the save Result must be propagated, not discarded.
+          final now = DateTime.now();
+          final plan = _testPlan(now, dayCount: 3);
+          await planRepo.savePlan(plan);
+          planRepo.failOnSave = true;
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:2',
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          // The failed save left the stored plan untouched.
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 60);
+          expect(planRepo.storedPlan!.dailyPlans[2].targetMinutes, 60);
+        });
+
+        test('redistributeMissedWorkloadForStudent returns failure when plan load fails', () async {
+          // Issue #2292: a failed load is not a missing plan.
+          planRepo.failOnLoad = true;
+          final result = await svc.redistributeMissedWorkloadForStudent(
+            'student1', 30,
+          );
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan load failed');
+        });
+
+        test('redistributeMissedWorkloadForStudent returns success(null) when no plan exists', () async {
+          final result = await svc.redistributeMissedWorkloadForStudent(
+            'student1', 30,
+          );
+          expect(result.isSuccess, isTrue);
+          expect(result.isFailure, isFalse);
+        });
+
+        test('redistributeMissedWorkloadForStudent returns failure when save fails', () async {
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 3));
+          planRepo.failOnSave = true;
+
+          final result = await svc.redistributeMissedWorkloadForStudent(
+            'student1', 30,
+            strategy: 'days:2',
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          expect(planRepo.storedPlan!.dailyPlans[1].targetMinutes, 60);
+        });
       });
 
       group('extendPlan', () {
@@ -2207,6 +2353,30 @@ void main() {
         test('returns success when no plan exists', () async {
           final result = await svc.extendPlan('student1', 2);
           expect(result.isSuccess, isTrue);
+          expect(result.isFailure, isFalse);
+        });
+
+        test('returns failure when plan load fails (not success(null))', () async {
+          // Issue #2292: a failed load must not be masked as a missing plan.
+          planRepo.failOnLoad = true;
+          final result = await svc.extendPlan('student1', 2);
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan load failed');
+          expect(planRepo.storedPlan, isNull);
+        });
+
+        test('returns failure when save fails', () async {
+          // Issue #2292: the save Result must be propagated, not discarded.
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 1));
+          planRepo.failOnSave = true;
+
+          final result = await svc.extendPlan('student1', 2);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          // Stored plan is unchanged by the failed save.
+          expect(planRepo.storedPlan!.dailyPlans, hasLength(1));
         });
 
         test('returns failure when plan has no daily plans', () async {
