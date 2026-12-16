@@ -358,6 +358,7 @@ class _FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled,
+      llmProviderName: update.llmProviderName,
       ocrMode: update.ocrMode,
     );
     return Result.success(null);
@@ -371,10 +372,12 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
+      Result.success(defaultValue);
 
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
+      Result.success(null);
 
   @override
   Future<Result<String?>> getApiKey({required String service}) async => Result.success(null);

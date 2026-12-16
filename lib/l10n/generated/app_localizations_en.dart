@@ -1880,6 +1880,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String connectionLastTested(String date) {
+    return 'Last tested: $date';
+  }
+
+  @override
   String connectionFailed(String error) {
     return 'Connection failed: $error';
   }

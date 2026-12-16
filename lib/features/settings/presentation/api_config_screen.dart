@@ -251,18 +251,29 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
+      final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
             SettingsUpdate(
               apiKey: apiKey,
               apiBaseUrl: baseUrl,
               selectedModel: model,
+              llmProviderName: _selectedProvider.name,
               backupLlmProviderName: _selectedBackupProvider.name,
               backupApiKey: backupApiKey,
               backupBaseUrl: backupBaseUrl,
               backupModel: backupModel,
             ),
-            llmProvider: _selectedProvider,
           );
+      if (persistResult.isFailure) {
+        _logger.w('Failed to persist API config: ${persistResult.error}');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.unableToSaveApiConfig),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
 
       final secureService = ref.read(secureApiKeyServiceProvider);
       await secureService.saveApiKey(apiKey);
@@ -355,10 +366,17 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
       if (!mounted) return;
 
+      final testedAtMs = DateTime.now().millisecondsSinceEpoch;
       if (response.statusCode == 200) {
-        ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(
-          lastConnectionTestMs: DateTime.now().millisecondsSinceEpoch,
-        ));
+        // Persist the real outcome: the health tile renders the last test
+        // time instead of a fabricated 0ms latency (#2643).
+        final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
+          SettingsUpdate(lastConnectionTestMs: testedAtMs, lastLlmError: ''),
+        );
+        if (persistResult.isFailure) {
+          _logger.w('Failed to persist connection test result: ${persistResult.error}');
+        }
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
@@ -366,16 +384,33 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         );
       } else {
+        final errorMessage = 'HTTP ${response.statusCode}';
+        final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
+          SettingsUpdate(lastConnectionTestMs: testedAtMs, lastLlmError: errorMessage),
+        );
+        if (persistResult.isFailure) {
+          _logger.w('Failed to persist connection test failure: ${persistResult.error}');
+        }
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.connectionFailed('HTTP ${response.statusCode}')),
+            content: Text(l10n.connectionFailed(errorMessage)),
             backgroundColor: errorColor,
           ),
         );
       }
     } catch (e) {
-      if (!mounted) return;
       _logger.w('Connection test failed', e);
+      final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
+        SettingsUpdate(
+          lastConnectionTestMs: DateTime.now().millisecondsSinceEpoch,
+          lastLlmError: e.toString(),
+        ),
+      );
+      if (persistResult.isFailure) {
+        _logger.w('Failed to persist connection test error: ${persistResult.error}');
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),

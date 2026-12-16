@@ -34,6 +34,7 @@ class _FailingSignOutBackup extends FakeDataBackupService {
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -105,9 +106,22 @@ void main() {
         matching: find.byType(Slider),
       );
       expect(slider, findsOneWidget);
+      expect(tester.widget<Slider>(slider).value, equals(16.0));
 
       await tester.drag(slider, const Offset(100, 0));
       await tester.pumpAndSettle();
+
+      // The thumb and label must stay at the chosen value: a rebuild used to
+      // re-initialise the local value from the dialog-open size (#2641).
+      final valueAfterDrag = tester.widget<Slider>(slider).value;
+      expect(valueAfterDrag, greaterThan(16.0));
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(valueAfterDrag.round().toString()),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('master enable notifications toggle updates state', (tester) async {
@@ -328,14 +342,16 @@ void main() {
       expect(find.text('Not tested'), findsOneWidget);
     });
 
-    testWidgets('shows connection health tile with success', (tester) async {
+    testWidgets('shows connection health tile with last tested time', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
         lastConnectionTestMs: 1234567890,
         lastLlmError: '',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
-      expect(find.textContaining('Connection successful'), findsOneWidget);
+      expect(find.textContaining('Last tested'), findsOneWidget);
+      // Never a fabricated latency.
+      expect(find.textContaining('Latency'), findsNothing);
     });
 
     testWidgets('shows connection health tile with error state', (tester) async {
@@ -495,6 +511,38 @@ void main() {
 
       expect(find.text('AI Task Monitor'), findsOneWidget);
       expect(find.text('No active AI tasks'), findsOneWidget);
+    });
+
+    testWidgets('updates when a task starts or finishes (#2642)', (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+      expect(find.text('No active AI tasks'), findsOneWidget);
+
+      final runningTask = LlmTask(
+        id: 'task_1',
+        feature: 'general',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.running,
+        startTime: DateTime.now(),
+      );
+      taskManager.setTasks(tasks: [runningTask], activeTasks: [runningTask]);
+      await tester.pump();
+
+      expect(find.text('View active AI inference tasks and token usage'), findsOneWidget);
+      expect(find.text('No active AI tasks'), findsNothing);
+
+      taskManager.setTasks(tasks: [], activeTasks: []);
+      await tester.pump();
+      expect(find.text('No active AI tasks'), findsOneWidget);
+    });
+
+    testWidgets('removes its listener on dispose (#2642)', (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+      expect(taskManager.listenerCount, greaterThan(0));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(taskManager.listenerCount, equals(0));
     });
 
     testWidgets('opens token usage dialog with feature breakdown', (tester) async {

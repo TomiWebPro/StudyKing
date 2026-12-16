@@ -4,7 +4,7 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/keyed_async_queue.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../models/settings_box.dart';
@@ -21,6 +21,13 @@ class SettingsRepository {
   Box<dynamic>? _profileBox;
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
+
+  /// Serializes every write to the settings box (the settings map and the
+  /// auxiliary top-level keys) so overlapping read-modify-write calls cannot
+  /// discard each other's fields (#2611). Static so all repository instances
+  /// in the isolate share one queue.
+  static final KeyedAsyncQueue _settingsWriteQueue = KeyedAsyncQueue();
+  static const String _settingsQueueKey = 'settings_box';
 
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
@@ -81,34 +88,37 @@ class SettingsRepository {
     return _keys.getForService(service);
   }
 
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
+  /// Reads a value stored outside the settings map (daily cap, SR config,
+  /// backup metadata). Returns [defaultValue] when the box is unavailable or
+  /// the stored value does not match [T].
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
     final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    if (boxResult.isFailure) {
+      return Result.failure(boxResult.error);
+    }
     try {
-      await box.put('llmProvider', provider.name);
-      return Result.success(null);
+      final stored = boxResult.data!.get(key, defaultValue: defaultValue);
+      return Result.success(stored is T ? stored : defaultValue);
     } catch (e) {
-      _logger.w('Failed to save provider', e);
-      return Result.failure('Failed to save provider: $e');
+      _logger.w('Failed to read auxiliary settings value "$key"', e);
+      return Result.failure('Failed to read auxiliary settings value: $e');
     }
   }
 
-  Future<Result<LlmProvider>> getProvider() async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
-      final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
-        orElse: () => LlmProvider.openRouter,
-      );
-      return Result.success(provider);
-    } catch (e) {
-      _logger.w('Failed to get provider', e);
-      return Result.failure('Failed to get provider: $e');
-    }
+  /// Writes a value stored outside the settings map (daily cap, SR config,
+  /// backup metadata) through the same serialized write path as the map.
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) {
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      try {
+        await boxResult.data!.put(key, value);
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to save auxiliary settings value "$key"', e);
+        return Result.failure('Failed to save auxiliary settings value: $e');
+      }
+    });
   }
 
   Future<Result<void>> saveProfileData(UserProfile profile) async {
@@ -206,99 +216,109 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final currentResult = await getSettings();
-      if (currentResult.isFailure) return Result.failure(currentResult.error);
+  Future<Result<void>> updateSettings(SettingsUpdate update) {
+    // Re-read inside the critical section: read-modify-write of the whole
+    // settings map must not interleave with another writer (#2611).
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      final box = boxResult.data!;
+      try {
+        final currentResult = await getSettings();
+        if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-      if(update.apiKey!=null){
-        final saved=await _keys.saveApiKey(update.apiKey!);
-        if(saved.isFailure) return saved;
-      }
-      if(update.backupApiKey!=null){
-        final saved=await _keys.saveBackupApiKey(update.backupApiKey!);
-        if(saved.isFailure) return saved;
-      }
-      final updated = currentResult.data!.copyWith(
-        apiBaseUrl: update.apiBaseUrl,
-        selectedModel: update.selectedModel,
-        llmProviderName: update.llmProviderName,
-        lastConnectionTestMs: update.lastConnectionTestMs,
-        lastLlmError: update.lastLlmError,
-        backupLlmProviderName: update.backupLlmProviderName,
-        backupBaseUrl: update.backupBaseUrl,
-        backupModel: update.backupModel,
-        themeModeEnum: update.themeMode,
-        fontSize: update.fontSize,
-        studyRemindersEnabled: update.studyRemindersEnabled,
-        requestTimeoutSeconds: update.requestTimeoutSeconds,
-        sessionDurationMinutes: update.sessionDurationMinutes,
-        highContrastEnabled: update.highContrastEnabled,
-        largeTouchTargets: update.largeTouchTargets,
-        reduceMotion: update.reduceMotion,
-        boldText: update.boldText,
-        revisionRemindersEnabled: update.revisionRemindersEnabled,
-        lessonNotificationsEnabled: update.lessonNotificationsEnabled,
-        overworkAlertsEnabled: update.overworkAlertsEnabled,
-        planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
-        weeklyDigestEnabled: update.weeklyDigestEnabled,
-        breakDurationSeconds: update.breakDurationSeconds,
-        dailyReminderHour: update.dailyReminderHour,
-        dailyReminderMinute: update.dailyReminderMinute,
-        firstFocusVisit: update.firstFocusVisit,
-        dailyReminderEnabled: update.dailyReminderEnabled,
-        ocrMode: update.ocrMode,
-      );
+        if (update.apiKey != null) {
+          final saved = await _keys.saveApiKey(update.apiKey!);
+          if (saved.isFailure) return saved;
+        }
+        if (update.backupApiKey != null) {
+          final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
+          if (saved.isFailure) return saved;
+        }
+        final updated = currentResult.data!.copyWith(
+          apiBaseUrl: update.apiBaseUrl,
+          selectedModel: update.selectedModel,
+          llmProviderName: update.llmProviderName,
+          lastConnectionTestMs: update.lastConnectionTestMs,
+          lastLlmError: update.lastLlmError,
+          backupLlmProviderName: update.backupLlmProviderName,
+          backupBaseUrl: update.backupBaseUrl,
+          backupModel: update.backupModel,
+          themeModeEnum: update.themeMode,
+          fontSize: update.fontSize,
+          studyRemindersEnabled: update.studyRemindersEnabled,
+          requestTimeoutSeconds: update.requestTimeoutSeconds,
+          sessionDurationMinutes: update.sessionDurationMinutes,
+          highContrastEnabled: update.highContrastEnabled,
+          largeTouchTargets: update.largeTouchTargets,
+          reduceMotion: update.reduceMotion,
+          boldText: update.boldText,
+          revisionRemindersEnabled: update.revisionRemindersEnabled,
+          lessonNotificationsEnabled: update.lessonNotificationsEnabled,
+          overworkAlertsEnabled: update.overworkAlertsEnabled,
+          planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+          weeklyDigestEnabled: update.weeklyDigestEnabled,
+          breakDurationSeconds: update.breakDurationSeconds,
+          dailyReminderHour: update.dailyReminderHour,
+          dailyReminderMinute: update.dailyReminderMinute,
+          firstFocusVisit: update.firstFocusVisit,
+          dailyReminderEnabled: update.dailyReminderEnabled,
+          ocrMode: update.ocrMode,
+        );
 
-      await box.put(_settingsKey, updated.toJson());
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to update settings', e);
-      return Result.failure('Failed to update settings: $e');
-    }
+        await box.put(_settingsKey, updated.toJson());
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to update settings', e);
+        return Result.failure('Failed to update settings: $e');
+      }
+    });
   }
 
   Future<Result<void>> updateStats({
     int? sessionCount,
     int? studyTimeMs,
     int? questions,
-  }) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final currentResult = await getSettings();
-      if (currentResult.isFailure) return Result.failure(currentResult.error);
+  }) {
+    // Same critical section as updateSettings: stats and settings share the
+    // one settings map, so one must never overwrite the other (#2611).
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      final box = boxResult.data!;
+      try {
+        final currentResult = await getSettings();
+        if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-      final updated = currentResult.data!.copyWith(
-        totalSessionCount: sessionCount,
-        totalStudyTimeMs: studyTimeMs,
-        totalQuestions: questions,
-      );
-      await box.put(_settingsKey, updated.toJson());
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to update stats', e);
-      return Result.failure('Failed to update stats: $e');
-    }
+        final updated = currentResult.data!.copyWith(
+          totalSessionCount: sessionCount,
+          totalStudyTimeMs: studyTimeMs,
+          totalQuestions: questions,
+        );
+        await box.put(_settingsKey, updated.toJson());
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to update stats', e);
+        return Result.failure('Failed to update stats: $e');
+      }
+    });
   }
 
-  Future<Result<void>> clearSettings() async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final cleared=await _keys.clearAll();
-      if(cleared.isFailure) return cleared;
-      await box.clear();
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to clear settings', e);
-      return Result.failure('Failed to clear settings: $e');
-    }
+  Future<Result<void>> clearSettings() {
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      final box = boxResult.data!;
+      try {
+        final cleared = await _keys.clearAll();
+        if (cleared.isFailure) return cleared;
+        await box.clear();
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to clear settings', e);
+        return Result.failure('Failed to clear settings: $e');
+      }
+    });
   }
 
   Future<Result<void>> clearProfile() async {

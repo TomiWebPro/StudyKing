@@ -25,7 +25,6 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/notification_service.dart';
-import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -58,7 +57,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -116,12 +115,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       if (result.isSuccess) {
         if (!mounted) return true;
-        final box = Hive.box(HiveBoxNames.settings);
         final filePath = result.data!;
-        await box.putAll({
-          'lastAutoBackupDate': DateTime.now().toIso8601String(),
-          'lastAutoBackupPath': filePath,
-        });
+        final repository = ref.read(settingsRepositoryProvider);
+        final dateResult = await repository.saveAuxiliaryValue(
+          'lastAutoBackupDate',
+          DateTime.now().toIso8601String(),
+        );
+        final pathResult = await repository.saveAuxiliaryValue('lastAutoBackupPath', filePath);
+        for (final saveResult in [dateResult, pathResult]) {
+          if (saveResult.isFailure) {
+            _logger.w('Failed to persist auto-backup metadata', saveResult.error);
+          }
+        }
         if (!mounted) return true;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -597,11 +602,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final healthIcon = hasBeenTested
         ? (hasError ? Icons.error_outline : Icons.check_circle)
         : Icons.help_outline;
-    final healthLabel = hasBeenTested
-        ? (hasError
-            ? l10n.errorOccurred
-            : l10n.connectionSuccessful(0))
-        : l10n.notTested;
+    // The stored value is the time of the last test, not a latency, so an
+    // honest "last tested" label is shown instead of a fabricated 0ms (#2643).
+    final healthLabel = hasError
+        ? l10n.errorOccurred
+        : hasBeenTested
+            ? l10n.connectionLastTested(
+                DateFormat.yMMMd(l10n.localeName)
+                    .add_jm()
+                    .format(DateTime.fromMillisecondsSinceEpoch(settings.lastConnectionTestMs)),
+              )
+            : l10n.notTested;
 
     return ListTile(
       leading: Icon(healthIcon, color: healthColor),
@@ -650,13 +661,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    // Kept outside the StatefulBuilder so a tick does not re-initialise it
+    // from the dialog-open value and snap the thumb/label back (#2641).
+    var localSize = currentSize;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.fontSize),
         content: FocusTraversalGroup(
           child: StatefulBuilder(builder: (context, setInnerState) {
-            double localSize = currentSize;
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -775,19 +788,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  String _getDailyCapLabel(AppLocalizations l10n) {
-    try {
-      final cap = SettingsService.getDailyCapMinutes();
-      return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
-    } catch (e) {
-      _logger.w('Failed to get daily cap label', e);
-      return l10n.noLimit;
+  int _readDailyCapMinutes() {
+    final result = ref
+        .read(settingsRepositoryProvider)
+        .readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0);
+    if (result.isFailure) {
+      _logger.w('Failed to read daily cap', result.error);
+      return 0;
     }
+    return result.data!;
+  }
+
+  String _getDailyCapLabel(AppLocalizations l10n) {
+    final cap = _readDailyCapMinutes();
+    return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
   }
 
   Future<void> _showDailyCapDialog() async {
     try {
-      final current = SettingsService.getDailyCapMinutes();
+      final current = _readDailyCapMinutes();
       final options = [0, 30, 60, 90, 120, 180, 240];
       final l10n = AppLocalizations.of(context)!;
       showModalBottomSheet(
@@ -802,13 +821,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                       final messenger = ScaffoldMessenger.of(context);
                       final failureText = l10n.somethingWentWrong;
-                      try {
-                        if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          throw StateError('Settings box is not open');
-                        }
-                        await Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
-                      } catch (e) {
-                        _logger.w('Failed to set daily cap', e);
+                      final saveResult = await ref
+                          .read(settingsRepositoryProvider)
+                          .saveAuxiliaryValue('dailyCapMinutes', m);
+                      if (saveResult.isFailure) {
+                        _logger.w('Failed to set daily cap', saveResult.error);
                         if (mounted) {
                           messenger.showSnackBar(SnackBar(content: Text(failureText)));
                         }
@@ -835,10 +852,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     ];
 
     try {
-      final box = Hive.box(HiveBoxNames.settings);
-      final current = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
-      final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
-      final lastBackupPath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+      final repository = ref.read(settingsRepositoryProvider);
+      final intervalResult =
+          repository.readAuxiliaryValue<int>('autoBackupIntervalDays', defaultValue: 0);
+      final lastBackupDateResult =
+          repository.readAuxiliaryValue<String>('lastAutoBackupDate', defaultValue: '');
+      final lastBackupPathResult =
+          repository.readAuxiliaryValue<String>('lastAutoBackupPath', defaultValue: '');
+      for (final readResult in [intervalResult, lastBackupDateResult, lastBackupPathResult]) {
+        if (readResult.isFailure) {
+          _logger.w('Failed to read auto-backup metadata', readResult.error);
+        }
+      }
+      final current = intervalResult.data ?? 0;
+      final lastBackupStr = lastBackupDateResult.data ?? '';
+      final lastBackupPath = lastBackupPathResult.data ?? '';
 
       showModalBottomSheet(
         context: context,
@@ -893,10 +921,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onTap: () async {
                   final messenger = ScaffoldMessenger.of(ctx);
                   final failureText = l10n.somethingWentWrong;
-                  try {
-                    await box.put('autoBackupIntervalDays', days);
-                  } catch (e) {
-                    _logger.w('Failed to set auto-backup interval', e);
+                  final saveResult = await ref
+                      .read(settingsRepositoryProvider)
+                      .saveAuxiliaryValue('autoBackupIntervalDays', days);
+                  if (saveResult.isFailure) {
+                    _logger.w('Failed to set auto-backup interval', saveResult.error);
                     if (ctx.mounted) {
                       messenger.showSnackBar(SnackBar(content: Text(failureText)));
                     }
@@ -971,23 +1000,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   int _getSrValue(String key, int defaultValue) {
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      return box.get(key, defaultValue: defaultValue) as int;
-    } catch (e) {
-      _logger.w('Failed to read SR config value for key "$key"', e);
+    final result = ref
+        .read(settingsRepositoryProvider)
+        .readAuxiliaryValue<int>(key, defaultValue: defaultValue);
+    if (result.isFailure) {
+      _logger.w('Failed to read SR config value for key "$key"', result.error);
       return defaultValue;
     }
+    return result.data!;
   }
 
   Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) async {
     final messenger = ScaffoldMessenger.of(context);
     final failureText = l10n.somethingWentWrong;
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      await box.put(key, value);
-    } catch (e) {
-      _logger.w('Failed to set SR config', e);
+    final saveResult = await ref
+        .read(settingsRepositoryProvider)
+        .saveAuxiliaryValue(key, value);
+    if (saveResult.isFailure) {
+      _logger.w('Failed to set SR config', saveResult.error);
       if (mounted) {
         messenger.showSnackBar(SnackBar(content: Text(failureText)));
       }
@@ -2260,17 +2290,32 @@ class _AiTaskMonitorTile extends ConsumerStatefulWidget {
 class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
   int _activeCount = 0;
   int _failedCount = 0;
+  late final LlmTaskManager _taskManager;
 
   @override
   void initState() {
     super.initState();
+    _taskManager = ref.read(llmTaskManagerProvider);
+    // The tile must track tasks starting and finishing, not just the
+    // first build (#2642); the dedicated task screen subscribes too.
+    _taskManager.addListener(_handleTasksChanged);
     _updateCounts();
   }
 
+  void _handleTasksChanged() {
+    if (!mounted) return;
+    setState(_updateCounts);
+  }
+
   void _updateCounts() {
-    final taskManager = ref.read(llmTaskManagerProvider);
-    _activeCount = taskManager.activeTasks.length;
-    _failedCount = taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
+    _activeCount = _taskManager.activeTasks.length;
+    _failedCount = _taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
+  }
+
+  @override
+  void dispose() {
+    _taskManager.removeListener(_handleTasksChanged);
+    super.dispose();
   }
 
   @override

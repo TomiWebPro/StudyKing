@@ -1,9 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -11,6 +7,8 @@ void main() {
   setUp(() {
     fakeRepo.settings = SettingsBox();
     fakeRepo.failUpdateSettings = false;
+    fakeRepo.failAuxiliaryWrite = false;
+    fakeRepo.auxiliaryValues.clear();
   });
 
   group('SettingsScreen write failures', () {
@@ -63,11 +61,10 @@ void main() {
     });
 
     testWidgets(
-        'closed settings box daily-cap write is surfaced and sheet stays open (#2265)',
+        'failing daily-cap write is surfaced and sheet stays open (#2265)',
         (tester) async {
-      if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-        await tester.runAsync(() => Hive.box(HiveBoxNames.settings).close());
-      }
+      fakeRepo.failAuxiliaryWrite = true;
+      addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
 
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 
@@ -83,59 +80,24 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       // Sheet did not close as if saved.
       expect(find.text('90 minutes'), findsOneWidget);
-      expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
+      expect(fakeRepo.auxiliaryValues.containsKey('dailyCapMinutes'), isFalse);
     });
 
     testWidgets(
-        'awaited daily-cap write with an open box persists and closes sheet (#2265)',
+        'awaited daily-cap write persists and closes sheet (#2265)',
         (tester) async {
-      late Directory directory;
-      late Box<dynamic> box;
-      // Real I/O only completes while the real event loop runs.
-      await tester.runAsync(() async {
-        directory =
-            await Directory.systemTemp.createTemp('settings_write_failure_');
-        Hive.init(directory.path);
-        box = await Hive.openBox(HiveBoxNames.settings);
-      });
+      await pumpWithSettings(tester, initialSettings: SettingsBox());
 
-      try {
-        await pumpWithSettings(tester, initialSettings: SettingsBox());
+      await scrollToWidget(tester, find.text('Daily Study Cap'));
+      await tester.tap(find.text('Daily Study Cap'));
+      await tester.pumpAndSettle();
 
-        await scrollToWidget(tester, find.text('Daily Study Cap'));
-        await tester.tap(find.text('Daily Study Cap'));
-        await tester.pumpAndSettle();
-        expect(find.text('90 minutes'), findsOneWidget);
+      await tester.tap(find.text('30 minutes').last);
+      await tester.pumpAndSettle();
 
-        await tester.tap(find.text('30 minutes').last);
-        // The handler awaits a real Hive put: pump and run the real
-        // event loop until the write lands and the sheet closes.
-        for (
-          var i = 0;
-          i < 600 &&
-              (box.get('dailyCapMinutes') == null ||
-                  find.text('90 minutes').evaluate().isNotEmpty);
-          i++
-        ) {
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-        }
-        await tester.pumpAndSettle();
-
-        expect(box.get('dailyCapMinutes'), 30);
-        // Sheet closed: its options are gone.
-        expect(find.text('90 minutes'), findsNothing);
-      } finally {
-        // Best-effort cleanup. Hive.close() does not complete inside
-        // the widget-test zone, so just remove the temp directory
-        // (unlinking the open box file is fine on this platform) and
-        // leave the box for process teardown.
-        await tester.runAsync(
-          () => directory.delete(recursive: true),
-        );
-      }
+      expect(fakeRepo.auxiliaryValues['dailyCapMinutes'], 30);
+      // Sheet closed: its options are gone.
+      expect(find.text('90 minutes'), findsNothing);
     });
   });
 }
