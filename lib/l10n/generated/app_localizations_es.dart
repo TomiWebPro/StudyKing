@@ -6313,6 +6313,22 @@ class AppLocalizationsEs extends AppLocalizations {
       'Marca esta carga como un plan de estudios para la generación estructurada de temas';
 
   @override
+  String get curriculumTopicsAvailable =>
+      'Temas del plan de estudios disponibles';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No se encontraron temas del plan de estudios para \"$name\". Puede agregar temas manualmente.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'No se pudieron cargar los temas';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Deshacer omitido: este recurso ya existe de nuevo.';
+
+  @override
   String get backupProvider => 'Proveedor de respaldo';
 
   @override

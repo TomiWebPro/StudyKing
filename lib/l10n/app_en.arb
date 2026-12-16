@@ -8172,6 +8172,25 @@
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
+    "curriculumTopicsAvailable": "Curriculum topics available",
+    "@curriculumTopicsAvailable": {
+      "description": "Marker shown next to a suggested curriculum that has seed topics"
+    },
+    "noCurriculumTopicsFor": "No curriculum topics found for \"{name}\". You can add topics manually.",
+    "@noCurriculumTopicsFor": {
+      "description": "Shown after creating a subject whose name matches no curriculum seed",
+      "placeholders": {
+        "name": { "type": "String" }
+      }
+    },
+    "failedToLoadTopics": "Failed to load topics",
+    "@failedToLoadTopics": {
+      "description": "Inline error in the source detail topic card when topics cannot be read"
+    },
+    "undoSkippedSourceExists": "Undo skipped: this source already exists again.",
+    "@undoSkippedSourceExists": {
+      "description": "Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten"
+    },
     "backupProvider": "Backup Provider",
     "@backupProvider": {
       "description": "Section title for backup AI provider configuration"

@@ -532,6 +532,45 @@ void main() {
       expect(find.text('Mechanics'), findsNothing);
     });
 
+    testWidgets(
+        'topic read failure keeps the source visible and offers inline retry (#2604)',
+        (tester) async {
+      final mechanics = Topic(
+        id: 't1',
+        subjectId: 'sub1',
+        title: 'Mechanics',
+        description: '',
+        syllabusText: '',
+      );
+      final sourceWithTopic = mockSource.copyWith(topicId: 't1');
+      final topicRepo = _FakeTopicRepo([mechanics])..failOnGetBySubject = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithTopic}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: topicRepo,
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // The loaded source is not hidden by the auxiliary topic read.
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.textContaining('summary of physics'), findsOneWidget);
+      // The assigned topic id stays visible and the card reports the
+      // failure inline with a retry.
+      expect(find.text('t1'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      topicRepo.failOnGetBySubject = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mechanics'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsNothing);
+    });
+
     // #945: the topic picker must scroll on a short screen instead of
     // overflowing as an unscrollable Column.
     testWidgets('topic picker sheet scrolls without overflow at 640dp and '
@@ -1325,8 +1364,10 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
-    testWidgets('topics read Result.failure shows an error with retry',
-        (tester) async {
+    // #2604: the topic list is auxiliary - a failed read is reported inline
+    // in the topic card, never as a full-screen error over a loaded source.
+    testWidgets('topics read Result.failure keeps the source and shows inline '
+        'error with retry', (tester) async {
       final topicRepo = _FakeTopicRepo()..failOnGetBySubject = true;
 
       await tester.pumpWidget(_buildWidget(
@@ -1338,8 +1379,11 @@ void main() {
       ));
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
       expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.textContaining('summary of physics'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     });
 

@@ -186,8 +186,16 @@ class ContentPipeline {
     return null;
   }
 
-  String userFriendlyError(dynamic error) {
-    final l10n = _l10n;
+  String userFriendlyError(dynamic error) =>
+      userFriendlyErrorMessage(error, _l10n);
+
+  /// Maps a raw pipeline error to a student-readable, localized message.
+  ///
+  /// Static so UI that holds only a raw job error (e.g. the bulk job tile)
+  /// can translate it without constructing a pipeline. Raw internal codes
+  /// such as `DUPLICATE:<sourceId>:<title>` never reach the student.
+  static String userFriendlyErrorMessage(
+      dynamic error, AppLocalizations l10n) {
     final msg = error.toString();
     // Duplicate uploads are reported internally as
     // `DUPLICATE:<sourceId>:<title>` (#944); never surface the raw code
@@ -240,6 +248,10 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    // Syllabus intent carried separately from [type] (#2605): media inputs
+    // keep their real type so OCR/ASR runs, while topic extraction still
+    // treats the extracted text as a syllabus.
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
@@ -479,7 +491,8 @@ class ContentPipeline {
           }
         }
         _logger.d('Stage 2 complete: topic classified');
-      } else if (subjectId.isNotEmpty && type == SourceType.syllabus) {
+      } else if (subjectId.isNotEmpty &&
+          (type == SourceType.syllabus || syllabusMode)) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
         final extractedTopicIds = await _extractTopicsFromSyllabus(

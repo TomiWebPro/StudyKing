@@ -226,6 +226,32 @@ void main() {
       expect(subjects.data, hasLength(1));
     });
 
+    testWidgets('saving a suggestion without a seed states no curriculum topics',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The student is told why the subject has no topics instead of
+      // silently getting an empty subject (#2601).
+      expect(
+        find.text(
+            'No curriculum topics found for "SAT Math". You can add topics manually.'),
+        findsOneWidget,
+      );
+      final subjects = await repo.getAll();
+      expect(subjects.data, hasLength(1));
+    });
+
     testWidgets('shows validation error when name is empty on save', (tester) async {
       final box = _FakeSubjectBox();
       final repo = _FakeSubjectRepository(box);

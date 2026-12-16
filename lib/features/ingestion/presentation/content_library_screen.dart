@@ -12,6 +12,8 @@ import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show contentPipelineProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
@@ -287,6 +289,17 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         }
       }
 
+      // Cancel any in-flight pipeline work (the shared singleton also backs
+      // bulk ingestion) so it cannot re-save this source by id after the
+      // delete and resurrect the deleted record (#2602). Mirrors the
+      // SourceDetailScreen delete flow.
+      try {
+        ref.read(contentPipelineProvider).cancel();
+      } catch (e) {
+        _logger.w(
+            'Failed to cancel pipeline before deleting source ${source.id}', e);
+      }
+
       // Delete the source FIRST: if this fails the row stays and its
       // questions must not already be destroyed.
       final result = await _sourceRepo.delete(source.id);
@@ -366,6 +379,31 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         action: SnackBarAction(
           label: l10n.undo,
           onPressed: () async {
+            // The pipeline (or another writer) may have re-created this
+            // source after the delete; never overwrite the live record with
+            // the deletion snapshot (#2602).
+            final existingResult = await _sourceRepo.get(source.id);
+            if (existingResult.isFailure) {
+              _logger.w('Failed to check source ${source.id} before undo',
+                  existingResult.error);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.somethingWentWrong)),
+                );
+              }
+              return;
+            }
+            if (existingResult.data != null) {
+              _logger.w(
+                  'Undo skipped: source ${source.id} was re-created after delete');
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.undoSkippedSourceExists)),
+                );
+              }
+              return;
+            }
+
             final deletedQuestions =
                 _deletedQuestionsBySourceId[source.id] ?? const <Question>[];
             // Recreate the questions first so a restored source never

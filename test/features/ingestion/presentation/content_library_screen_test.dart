@@ -1,14 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/presentation/content_library_screen.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show contentPipelineProvider;
+import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -115,6 +122,50 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 }
 
+class _FakeLlmService extends LlmService {
+  _FakeLlmService()
+      : super(
+          config: LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test',
+          ),
+        );
+}
+
+/// Pipeline fake simulating an in-flight run that persists its in-memory
+/// source copy by id at the end of a stage unless it was cancelled. Used to
+/// prove the library's swipe-delete cancels the run first (#2602).
+class _MidRunPipeline extends ContentPipeline {
+  final _FakeSourceRepo repo;
+  final Completer<void> finishRun = Completer<void>();
+  bool cancelled = false;
+  int cancelCalls = 0;
+
+  _MidRunPipeline(this.repo)
+      : super(
+          llmService: _FakeLlmService(),
+          sourceRepository: repo,
+          topicRepository: TopicRepository(),
+          questionRepository: _FakeQuestionRepo(),
+          transcriptionModelId: 'test-model',
+          localeName: 'en',
+        );
+
+  @override
+  void cancel() {
+    cancelCalls++;
+    cancelled = true;
+    super.cancel();
+  }
+
+  Future<void> runToNextStageSave(Source source) async {
+    await finishRun.future;
+    if (cancelled) return;
+    repo._sources.removeWhere((s) => s.id == source.id);
+    repo._sources.add(source);
+  }
+}
+
 Question _question(String id) => Question(
       id: id,
       text: 'Question $id',
@@ -132,6 +183,7 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   WidgetBuilder? sourceDetailBuilder,
   WidgetBuilder? uploadBuilder,
+  ContentPipeline? pipeline,
 }) {
   final effectiveQuestionRepo = questionRepo ?? _FakeQuestionRepo();
   return ProviderScope(
@@ -139,6 +191,7 @@ Widget _buildWidget({
       if (sourceRepo != null) sourceRepositoryProvider.overrideWithValue(sourceRepo),
       questionRepositoryProvider.overrideWithValue(effectiveQuestionRepo),
       if (subjectRepo != null) subjectRepositoryProvider.overrideWithValue(subjectRepo),
+      if (pipeline != null) contentPipelineProvider.overrideWithValue(pipeline),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -335,6 +388,67 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Physics Textbook'), findsOneWidget);
+    });
+
+    testWidgets(
+        'swipe delete cancels the in-flight pipeline so it cannot resurrect the source',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      final pipeline = _MidRunPipeline(sourceRepo);
+      final run = pipeline.runToNextStageSave(mockSources.first);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        pipeline: pipeline,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.cancelCalls, 1);
+      expect(sourceRepo._sources.where((s) => s.id == 'src1'), isEmpty);
+
+      // The stage save the run would have performed must not resurrect it.
+      pipeline.finishRun.complete();
+      await run;
+      expect(sourceRepo._sources.where((s) => s.id == 'src1'), isEmpty);
+    });
+
+    testWidgets('undo does not clobber a source re-created after the delete',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // Another writer (e.g. a pipeline stage) re-created the record.
+      await sourceRepo.create(
+        mockSources.first.copyWith(title: 'Resurrected Textbook'),
+      );
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final live = sourceRepo._sources.where((s) => s.id == 'src1').toList();
+      expect(live, hasLength(1));
+      expect(live.single.title, 'Resurrected Textbook');
+      expect(find.text('Undo skipped: this source already exists again.'),
+          findsOneWidget);
     });
 
     testWidgets('undo does not restore source when recreate write fails', (tester) async {
