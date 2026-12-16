@@ -914,6 +914,40 @@ void main() {
       expect(find.text('Gravity pulls'), findsOneWidget);
       expect(find.text('Your Answer'), findsOneWidget);
     });
+
+    testWidgets('switching answerState re-seeds the text controllers',
+        (tester) async {
+      // The parent can hand the same card a different state object (e.g.
+      // a new student's per-block map); didUpdateWidget must re-seed the
+      // controllers from the incoming state instead of keeping stale text.
+      final quizBlock = LessonBlock(
+        id: 'swap-quiz',
+        subjectId: 's1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'What is 2+2?',
+        answerKey: '4',
+      );
+      Widget buildWith(LessonBlockAnswerState state) => buildApp(
+            LessonBlockCard(
+              key: const ValueKey('swap-card'),
+              block: quizBlock,
+              answerState: state,
+            ),
+          );
+
+      final firstState = LessonBlockAnswerState()..quizAnswer = 'first draft';
+      final secondState = LessonBlockAnswerState()..quizAnswer = 'second draft';
+
+      await tester.pumpWidget(buildWith(firstState));
+      await tester.pumpAndSettle();
+      expect(find.text('first draft'), findsOneWidget);
+
+      await tester.pumpWidget(buildWith(secondState));
+      await tester.pumpAndSettle();
+      expect(find.text('second draft'), findsOneWidget);
+      expect(find.text('first draft'), findsNothing);
+    });
   });
 
   group('LessonBlockCard - Visual / Analogy', () {
