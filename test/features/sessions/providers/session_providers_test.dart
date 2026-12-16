@@ -321,11 +321,14 @@ void main() {
 
     test('aggregates multiple sessions correctly', () async {
       final now = DateTime.now();
+      // Anchor inside today instead of now-minus-minutes: just after
+      // midnight, now-30m falls yesterday and todayStats drops session1.
+      final startOfToday = DateTime(now.year, now.month, now.day);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now.subtract(const Duration(minutes: 30)),
+        startTime: startOfToday.add(const Duration(hours: 1)),
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -334,7 +337,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: now.subtract(const Duration(minutes: 10)),
+        startTime: startOfToday.add(const Duration(hours: 2)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
