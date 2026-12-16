@@ -8,7 +8,9 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import '../shared_test_helpers.dart';
@@ -38,6 +40,76 @@ class _MistakeReviewServiceWithMistakes extends FakeMistakeReviewService {
     required String subjectId,
     DateTime? after,
   }) async => Result.success([_mistake]);
+}
+
+class _MutableClock implements Clock {
+  DateTime _now;
+  _MutableClock(this._now);
+
+  @override
+  DateTime now() => _now;
+
+  void advance(Duration d) => _now = _now.add(d);
+}
+
+class _CapturedAttempt {
+  final int timeSpentMs;
+  final int confidence;
+  const _CapturedAttempt({required this.timeSpentMs, required this.confidence});
+}
+
+class _CapturingMasteryRecorder extends FakeMasteryRecorder {
+  final List<_CapturedAttempt> attempts = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts.add(
+      _CapturedAttempt(timeSpentMs: timeSpentMs, confidence: confidence),
+    );
+    return Result.success(null);
+  }
+}
+
+class _FailingMistakeReviewService extends FakeMistakeReviewService {
+  int calls = 0;
+
+  @override
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({
+    required String studentId,
+    required String subjectId,
+    DateTime? after,
+  }) async {
+    calls++;
+    return Result.failure('attempt box read failed');
+  }
+}
+
+class _FlakyMistakeReviewService extends FakeMistakeReviewService {
+  _FlakyMistakeReviewService(this._mistake);
+
+  final MistakeEntry _mistake;
+  int calls = 0;
+
+  @override
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({
+    required String studentId,
+    required String subjectId,
+    DateTime? after,
+  }) async {
+    calls++;
+    if (calls == 1) return Result.failure('attempt box read failed');
+    return Result.success([_mistake]);
+  }
 }
 
 /// The real orchestrator writes adherence to Hive boxes that are not
@@ -381,5 +453,228 @@ void main() {
         expect(submit.onPressed, isNull);
       },
     );
+  });
+
+  group('failed mistake lookup (#1001)', () {
+    Future<void> answerWrongAndTapNext(WidgetTester tester) async {
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'wrong');
+      await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('failure does not silently finalise the session', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final q1 = question(
+        id: 'q1',
+        text: 'Only question',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      );
+      final mistakeService = _FailingMistakeReviewService();
+      final orchestrator = _FakePlanOrchestrator();
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          orderedQuestionIds: const ['q1'],
+          mistakeReviewService: mistakeService,
+          planOrchestrator: orchestrator,
+        ),
+      );
+      await answerWrongAndTapNext(tester);
+
+      // Still on the session (not popped/finalised), error surfaced.
+      expect(find.text(_l10n.somethingWentWrong), findsWidgets);
+      expect(find.byType(MistakeReviewWidget), findsNothing);
+      expect(find.text('Open Session'), findsNothing);
+      expect(mistakeService.calls, 1);
+      expect(orchestrator.recordCalls, 1);
+    });
+
+    testWidgets('retry on next tap shows the review after a failure', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final q1 = question(
+        id: 'q1',
+        text: 'Only question',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      );
+      final mistakeService = _FlakyMistakeReviewService(
+        MistakeEntry(question: q1, correctAnswer: 'a'),
+      );
+      final orchestrator = _FakePlanOrchestrator();
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          orderedQuestionIds: const ['q1'],
+          mistakeReviewService: mistakeService,
+          planOrchestrator: orchestrator,
+        ),
+      );
+      await answerWrongAndTapNext(tester);
+      expect(find.byType(MistakeReviewWidget), findsNothing);
+      expect(find.text('Open Session'), findsNothing);
+
+      // Staying on the session lets the student retry with Next.
+      await tester.ensureVisible(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MistakeReviewWidget), findsOneWidget);
+      expect(mistakeService.calls, 2);
+      // Adherence is not double-counted on the retry.
+      expect(orchestrator.recordCalls, 1);
+    });
+  });
+
+  group('redo resets question start time (#1002)', () {
+    Future<void> answerWrongOpenReview(
+      WidgetTester tester,
+      _MutableClock clock,
+    ) async {
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'wrong');
+      await tester.pump();
+      clock.advance(const Duration(seconds: 5));
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      // Confidence 5 on the wrong answer must not leak into the redo.
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ConfidenceSelector),
+          matching: find.text('5'),
+        ),
+      );
+      await tester.pump();
+      // Time spent reading the mistake review sheet.
+      clock.advance(const Duration(seconds: 60));
+      await tester.ensureVisible(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.next));
+      await tester.pumpAndSettle();
+      expect(find.byType(MistakeReviewWidget), findsOneWidget);
+    }
+
+    Future<void> answerRedoCorrectly(
+      WidgetTester tester,
+      _MutableClock clock,
+    ) async {
+      clock.advance(const Duration(seconds: 2));
+      await tester.enterText(find.byType(TextField).first, 'a');
+      await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('mistake redo timer starts at the redo', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final recorder = _CapturingMasteryRecorder();
+      final q1 = question(
+        id: 'q1',
+        text: 'Only question',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      );
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          orderedQuestionIds: const ['q1'],
+          mistakeReviewService: _MistakeReviewServiceWithMistakes(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+          masteryRecorder: recorder,
+          planOrchestrator: _FakePlanOrchestrator(),
+          clock: clock,
+        ),
+      );
+      await answerWrongOpenReview(tester, clock);
+      expect(
+        recorder.attempts.single.timeSpentMs,
+        5000,
+      );
+
+      await tester.ensureVisible(find.text(_l10n.redoIncorrectQuestions));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.redoIncorrectQuestions));
+      await tester.pumpAndSettle();
+      await answerRedoCorrectly(tester, clock);
+
+      expect(recorder.attempts, hasLength(2));
+      // 2s from the redo start, not 67s including the review sheet.
+      expect(recorder.attempts.last.timeSpentMs, 2000);
+      expect(recorder.attempts.last.confidence, 3);
+    });
+
+    testWidgets('variant redo timer starts at the redo', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final recorder = _CapturingMasteryRecorder();
+      final q1 = question(
+        id: 'q1',
+        text: 'Only question',
+        type: QuestionType.typedAnswer,
+        markschemeText: 'a',
+      ).copyWith(variantIds: const ['v1']);
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success([q1]),
+          orderedQuestionIds: const ['q1'],
+          mistakeReviewService: _MistakeReviewServiceWithMistakes(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+          masteryRecorder: recorder,
+          planOrchestrator: _FakePlanOrchestrator(),
+          clock: clock,
+        ),
+      );
+      await answerWrongOpenReview(tester, clock);
+
+      await tester.ensureVisible(find.text(_l10n.tryVariant));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.tryVariant));
+      await tester.pumpAndSettle();
+      await answerRedoCorrectly(tester, clock);
+
+      expect(recorder.attempts, hasLength(2));
+      expect(recorder.attempts.last.timeSpentMs, 2000);
+      expect(recorder.attempts.last.confidence, 3);
+    });
   });
 }

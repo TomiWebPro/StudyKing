@@ -272,6 +272,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       );
     }
     final lesson = _lesson!;
+    // Ordered slide deck for the full-screen viewer (#950): only slide
+    // blocks participate, in lesson order.
+    final slideBlocks = lesson.blocks
+        .where((b) => b.type == LessonBlockType.slide)
+        .toList();
     final needsReview = lesson.generatedBy == GeneratedBy.ai &&
         lesson.validationStatus == ValidationStatus.pending;
 
@@ -357,15 +362,21 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                 itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
                 itemBuilder: (context, i) {
                   if (i < lesson.blocks.length) {
+                    final block = lesson.blocks[i];
+                    final slideIndex = block.type == LessonBlockType.slide
+                        ? slideBlocks.indexWhere((b) => b.id == block.id)
+                        : -1;
                     return Semantics(
-                      label: lesson.blocks[i].content,
+                      label: block.content,
                       child: LessonBlockCard(
-                        key: ValueKey(lesson.blocks[i].id),
-                        block: lesson.blocks[i],
+                        key: ValueKey(block.id),
+                        block: block,
                         answerState: _answerStates.putIfAbsent(
-                          lesson.blocks[i].id,
+                          block.id,
                           LessonBlockAnswerState.new,
                         ),
+                        allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
+                        blockIndex: slideIndex >= 0 ? slideIndex : null,
                       ),
                     );
                   }
