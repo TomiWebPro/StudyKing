@@ -58,3 +58,19 @@ class SuccessResult<T> extends Result<T> {
 class FailureResult<T> extends Result<T> {
   const FailureResult(String? error) : super(error: error);
 }
+
+/// A read that succeeded overall but could not decode every record.
+///
+/// A plain [Result.success] cannot distinguish "no data" from "some records
+/// were unreadable and got skipped". [failedKeys] carries the identity of the
+/// records that were dropped, so callers can decide whether [data] is
+/// trustworthy instead of silently treating a partial read as complete.
+class PartialResult<T> {
+  const PartialResult(this.data, {this.failedKeys = const []});
+
+  final T data;
+  final List<String> failedKeys;
+
+  bool get isComplete => failedKeys.isEmpty;
+  bool get isPartial => failedKeys.isNotEmpty;
+}
