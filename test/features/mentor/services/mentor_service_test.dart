@@ -632,6 +632,28 @@ void main() {
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Mentor response'));
       });
+
+      // #2508: an oversized digit run in the message must never escape chat
+      // as a FormatException (the old regex + int.parse extraction path is
+      // gone; the LLM resolver bounds integers with int.tryParse).
+      test('oversized number in a mentor message does not throw', () async {
+        final chunks = await service
+            .chat('schedule a lesson for 123456789012345678901234567890 minutes')
+            .toList();
+        expect(chunks, isNotEmpty);
+      });
+
+      // #2559: the non-agent path keeps the localized dialog wording because
+      // the system confirmation dialog really appears there.
+      test('non-agent system prompt keeps the scheduling dialog wording',
+          () async {
+        await service.chat('Hello mentor').toList();
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(
+          llmService.capturedSystemPrompt,
+          contains(l10n.mentorSystemPromptScheduling),
+        );
+      });
     });
 
     group('chat - agent streaming path', () {
@@ -706,6 +728,23 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      // #2559: agent mode has no automatic confirmation dialog, so the
+      // localized suffix promising one must not be part of the prompt; the
+      // agent rules are the sole confirmation instruction.
+      test('agent system prompt does not promise a confirmation dialog',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('Schedule a lesson').toList();
+
+        final prompt = agent.capturedSystemPrompts.single;
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(prompt, isNot(contains(l10n.mentorSystemPromptScheduling)));
+        expect(prompt, contains('AGENT SCHEDULING RULE'));
+        expect(prompt, contains('AGENT PLAN-MUTATION RULE'));
       });
 
       // #1744: canonical role mapping — system stays `system` (tool
