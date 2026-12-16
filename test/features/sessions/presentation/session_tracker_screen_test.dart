@@ -560,7 +560,8 @@ void main() {
       expect(find.text('1 day'), findsOneWidget);
     });
 
-    testWidgets('only a planned session today yields a zero streak',
+    testWidgets('only a planned session today preserves yesterday\'s '
+        'streak (#351 canonical today-or-yesterday anchor)',
         (tester) async {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day, 10);
@@ -581,7 +582,9 @@ void main() {
       await tester.pumpWidget(_buildTestApp(repo));
       await tester.pumpAndSettle();
 
-      expect(find.text('0 days'), findsOneWidget);
+      // The planned lesson today is not study, but yesterday's real
+      // session still anchors a live 1-day streak under the grace rule.
+      expect(find.text('1 day'), findsOneWidget);
     });
 
     testWidgets('streak survives the DST spring-forward transition',

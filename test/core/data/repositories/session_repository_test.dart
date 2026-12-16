@@ -1134,5 +1134,103 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, 1);
     });
+
+    test('streak ending yesterday is preserved before studying today '
+        '(#351 today-or-yesterday anchor)', () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 9, 0)));
+      await repository.init();
+      await repository.save(
+        'd-2',
+        createSession(
+          id: 'd-2',
+          startTime: DateTime(2026, 3, 28, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+      await repository.save(
+        'd-1',
+        createSession(
+          id: 'd-1',
+          startTime: DateTime(2026, 3, 29, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+    });
+
+    test('yesterday-only streak survives the spring-forward day '
+        '(#351 DST + anchor)', () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 9, 0)));
+      await repository.init();
+      await repository.save(
+        'd-1',
+        createSession(
+          id: 'd-1',
+          startTime: DateTime(2026, 3, 29, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+    });
+
+    test('a cancelled lesson today does not extend the streak (#351)',
+        () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 12, 0)));
+      await repository.init();
+      await repository.save(
+        'yesterday',
+        createSession(
+          id: 'yesterday',
+          startTime: DateTime(2026, 3, 29, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+      // Explicit cancelled status, as cancelLesson now persists it.
+      await repository.save(
+        'cancelled-today',
+        createSession(
+          id: 'cancelled-today',
+          startTime: DateTime(2026, 3, 30, 10, 0),
+          completed: true,
+          actualDurationMs: 0,
+          status: SessionStatus.cancelled,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      // Yesterday's real study still counts (grace anchor); the
+      // cancelled lesson adds no day.
+      expect(result.data, 1);
+    });
+
+    test('a legacy cancelled lesson (completed:true, zero duration) '
+        'does not count as a study day (#351)', () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 12, 0)));
+      await repository.init();
+      await repository.save(
+        'today',
+        createSession(
+          id: 'today',
+          startTime: DateTime(2026, 3, 30, 10, 0),
+          completed: true,
+          actualDurationMs: 0,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 0);
+    });
   });
 }
