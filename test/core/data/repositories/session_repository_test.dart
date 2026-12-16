@@ -194,25 +194,27 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final now = _clock.now();
     final weekAgo = now.subtract(const Duration(days: 7));
     final total = _store.values
-        .where((s) => s.startTime.isAfter(weekAgo))
+        .where((s) =>
+            s.startTime.isAfter(weekAgo) && (type == null || s.type == type))
         .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     return Result.success(total);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final now = _clock.now();
     final start = DateTime(now.year, now.month, now.day);
     final end = DateTime(start.year, start.month, start.day + 1);
     final sessions = _store.values.where((s) =>
         !s.startTime.isBefore(start) &&
-        s.startTime.isBefore(end)).toList();
+        s.startTime.isBefore(end) &&
+        (type == null || s.type == type)).toList();
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     final completed = sessions.where((s) => s.completed).length;
     final plannedMinutes = sessions.fold<int>(0, (sum, s) =>
@@ -661,7 +663,7 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, actualDurationMs: 1000));
         await repo.save('s2', createSession(id: 's2', startTime: today.subtract(const Duration(days: 3)), actualDurationMs: 2000));
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 3000);
       });
@@ -670,15 +672,44 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, actualDurationMs: 1000));
         await repo.save('s2', createSession(id: 's2', startTime: today.subtract(const Duration(days: 10)), actualDurationMs: 5000));
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 1000);
       });
 
       test('returns 0 when no sessions this week', () async {
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
+      });
+
+      test('filters by explicit type; null counts every type (#2686)', () async {
+        final today = clock.now();
+        await repo.save(
+          'f1',
+          createSession(
+            id: 'f1',
+            type: SessionType.focus,
+            startTime: today,
+            actualDurationMs: 1000,
+          ),
+        );
+        await repo.save(
+          't1',
+          createSession(
+            id: 't1',
+            type: SessionType.tutoring,
+            startTime: today.subtract(const Duration(days: 3)),
+            actualDurationMs: 2000,
+          ),
+        );
+
+        final focusOnly =
+            await repo.getWeeklyDurationMs(type: SessionType.focus);
+        final all = await repo.getWeeklyDurationMs(type: null);
+
+        expect(focusOnly.data, 1000);
+        expect(all.data, 3000);
       });
     });
 
@@ -734,11 +765,49 @@ void main() {
           id: 's1', startTime: today, actualDurationMs: 5000,
           completed: true, plannedDurationMinutes: 30,
         ));
-        final result = await repo.getTodayStats();
+        final result = await repo.getTodayStats(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data!['totalMs'], 5000);
         expect(result.data!['completedSessions'], 1);
         expect(result.data!['totalSessions'], 1);
+      });
+
+      test('filters by explicit type; tutor session does not count (#2686)',
+          () async {
+        final today = clock.now();
+        await repo.save(
+          'f1',
+          createSession(
+            id: 'f1',
+            type: SessionType.focus,
+            startTime: today,
+            actualDurationMs: 5000,
+            completed: true,
+            plannedDurationMinutes: 30,
+          ),
+        );
+        await repo.save(
+          't1',
+          createSession(
+            id: 't1',
+            type: SessionType.tutoring,
+            startTime: today,
+            actualDurationMs: 3000,
+            completed: true,
+            plannedDurationMinutes: 45,
+          ),
+        );
+
+        final focusOnly =
+            await repo.getTodayStats(type: SessionType.focus);
+        expect(focusOnly.data!['totalMs'], 5000);
+        expect(focusOnly.data!['completedSessions'], 1);
+        expect(focusOnly.data!['totalSessions'], 1);
+        expect(focusOnly.data!['plannedMinutes'], 30);
+
+        final all = await repo.getTodayStats(type: null);
+        expect(all.data!['totalMs'], 8000);
+        expect(all.data!['totalSessions'], 2);
       });
     });
 
@@ -880,7 +949,7 @@ void main() {
       });
 
       test('getWeeklyDurationMs returns failure', () async {
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(type: null);
         expect(result.isFailure, isTrue);
       });
 
@@ -891,7 +960,7 @@ void main() {
       });
 
       test('getTodayStats returns failure', () async {
-        final result = await repo.getTodayStats();
+        final result = await repo.getTodayStats(type: null);
         expect(result.isFailure, isTrue);
       });
 

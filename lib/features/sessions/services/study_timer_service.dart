@@ -101,7 +101,8 @@ class StudyTimerService {
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
-      final todayStatsResult = await _repository.getTodayStats();
+      // Daily cap counts all study time: explicit all-types (type: null, #2686).
+      final todayStatsResult = await _repository.getTodayStats(type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
@@ -122,10 +123,11 @@ class StudyTimerService {
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
-      final todayStatsResult = await _repository.getTodayStats();
+      // Daily cap counts all study time: explicit all-types (type: null, #2686).
+      final todayStatsResult = await _repository.getTodayStats(type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final totalMs = (todayStatsResult.data!['totalMs'] as int? ?? 0);
-      // getTodayStats() sums actualDurationMs of persisted sessions; the
+      // getTodayStats sums actualDurationMs of persisted sessions; the
       // in-progress session is persisted with actualDurationMs == 0 at
       // startSession, so totalMs already excludes its live elapsed time.
       // Add the current session's elapsed time (mirrors isDailyCapReached's
@@ -145,7 +147,8 @@ class StudyTimerService {
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(-1);
-      final todayStatsResult = await _repository.getTodayStats();
+      // Daily cap counts all study time: explicit all-types (type: null, #2686).
+      final todayStatsResult = await _repository.getTodayStats(type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
@@ -431,9 +434,12 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<int>> getWeeklyDurationMs() async {
+  /// Weekly duration for [type], or all types when [type] is null.
+  /// Required with no default so callers state their type explicitly
+  /// (#2686, canonical-study-time redirect).
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     try {
-      final result = await _repository.getWeeklyDurationMs();
+      final result = await _repository.getWeeklyDurationMs(type: type);
       if (result.isFailure) {
         _logger.w('getWeeklyDurationMs failed', result.error);
         return Result.failure(result.error);
@@ -473,9 +479,13 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  /// Today's stats for [type], or all types when [type] is null.
+  /// Required with no default so callers state their type explicitly
+  /// (#2686, canonical-study-time redirect).
+  Future<Result<Map<String, dynamic>>> getTodayStats(
+      {required SessionType? type}) async {
     try {
-      final result = await _repository.getTodayStats();
+      final result = await _repository.getTodayStats(type: type);
       if (result.isFailure) {
         _logger.w('getTodayStats failed', result.error);
         return Result.failure(result.error);

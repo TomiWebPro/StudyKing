@@ -101,7 +101,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     WidgetsBinding.instance.addObserver(this);
     _service = ref.read(studyTimerServiceProvider);
     if (widget.defaultDurationMinutes != null && widget.defaultDurationMinutes! > 0) {
-      _selectedMinutes = widget.defaultDurationMinutes!;
+      // Clamp to the setup Slider range (1..180): a route-supplied
+      // duration above 180 would otherwise trip the Slider assert (#2672).
+      _selectedMinutes = widget.defaultDurationMinutes!.clamp(1, 180);
     }
     _initService();
   }
@@ -156,7 +158,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final settings = ref.read(settingsProvider);
       _breakDuration = settings.breakDurationSeconds;
       if (widget.defaultDurationMinutes == null && settings.sessionDurationMinutes > 0) {
-        _selectedMinutes = settings.sessionDurationMinutes;
+        // Restored settings can carry any int (e.g. from a backup); clamp
+        // to the Slider range so setup renders without an assert (#2672).
+        _selectedMinutes = settings.sessionDurationMinutes.clamp(1, 180);
       }
 
       if (settings.firstFocusVisit) {
@@ -209,12 +213,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (_subjects.isEmpty) return;
     try {
       final srService = ref.read(spacedRepetitionServiceProvider);
-      final dueCounts = <String, int>{};
-      for (final subject in _subjects) {
-        final result = await srService.getPracticeQuestions(subject.id);
-        final questions = result.data ?? [];
-        dueCounts[subject.id] = questions.length;
+      // One grouped pass over the question box for all subjects instead
+      // of a sequential full scan per subject (#2673).
+      final result = await srService.getPracticeCountsBySubject(
+        _subjects.map((s) => s.id).toList(),
+      );
+      if (result.isFailure) {
+        _logger.w('Failed to load due counts', result.error);
+        if (mounted) {
+          setState(() => _dueCountsError = true);
+        }
+        return;
       }
+      final dueCounts = result.data ?? <String, int>{};
       if (mounted) {
         setState(() {
           _dueCounts = dueCounts;
@@ -374,12 +385,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadStats() async {
     try {
-      final statsResult = await _service.getTodayStats();
-      final weeklyResult = await _service.getWeeklyDurationMs();
+      // The Focus tab card is titled "Focus Time", so it must count only
+      // focus sessions — matching the dashboard focus card (#2686,
+      // canonical-study-time redirect: explicit required type).
+      final statsResult = await _service.getTodayStats(type: SessionType.focus);
+      final weeklyResult =
+          await _service.getWeeklyDurationMs(type: SessionType.focus);
       final recentResult = await _service.getRecentSessions();
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
-      final recent = recentResult.data ?? [];
+      final recent = (recentResult.data ?? [])
+          .where((s) => s.type == SessionType.focus)
+          .toList();
       if (mounted) {
         setState(() {
           _todayStats = stats;
@@ -1498,10 +1515,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               children: [
                 Icon(Icons.timer_outlined, color: theme.colorScheme.primary),
                 const SizedBox(width: 8),
-                Text(
-                  l10n.newFocusSession,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: AppWeight.emphasis,
+                Expanded(
+                  child: Text(
+                    l10n.newFocusSession,
+                    softWrap: true,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: AppWeight.emphasis,
+                    ),
                   ),
                 ),
               ],
