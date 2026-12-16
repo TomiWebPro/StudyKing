@@ -9,8 +9,10 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -19,9 +21,12 @@ import '../../../../helpers/locale_switch_harness.dart';
 class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
+  PersonalLearningPlan? plan;
+  bool failMetrics = false;
+
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
-    return Result.success(null);
+    return Result.success(plan);
   }
 
   @override
@@ -46,6 +51,7 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+    if (failMetrics) return Result.failure('adherence read failed');
     return Result.success({});
   }
 
@@ -55,10 +61,19 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  PlannerService? plannerService,
+  PlannerNotifier? plannerNotifier,
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? _FakePlannerService(),
+      ),
+      if (plannerNotifier != null)
+        plannerProvider.overrideWith((ref) => plannerNotifier),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
     ],
@@ -102,6 +117,31 @@ class _ThrowingSubjectRepository extends SubjectRepository {
     throw Exception('Failed to load subjects');
   }
 }
+
+PersonalLearningPlan _singleDayPlan() => PersonalLearningPlan(
+      studentId: 'test-student',
+      generatedAt: DateTime(2026, 3, 30, 12, 0),
+      dailyPlans: [
+        DailyPlan(
+          date: DateTime(2026, 3, 30, 10, 0),
+          dayNumber: 1,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: 15,
+          targetMinutes: 60,
+        ),
+      ],
+      summary: PlanSummary(
+        totalQuestions: 15,
+        totalMinutes: 60,
+        newTopics: 1,
+        reviewTopics: 0,
+        estimatedCoverage: 0.5,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    );
 
 void main() {
   testWidgets('subject selector stacks at double text on desktop', (
@@ -175,6 +215,42 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('StudyPlanTab - plan progress', () {
+    testWidgets(
+        'failed adherence metrics render the retry state, never a TypeError',
+        (tester) async {
+      final service = _FakePlannerService()
+        ..plan = _singleDayPlan()
+        ..failMetrics = true;
+      final notifier = PlannerNotifier(service)
+        ..currentState = PlannerState(plan: _singleDayPlan());
+
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        subjects: _SubjectList(),
+        plannerService: service,
+        plannerNotifier: notifier,
+      ));
+      await tester.pumpAndSettle();
+
+      // Pre-fix the failed read was flattened to an empty map and then
+      // re-read as `null as int`, so the provider errored with a
+      // TypeError; the section must instead render the explicit retry
+      // state, never zeros that look like a genuinely empty day.
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Could not load the planner.'), findsOneWidget);
+
+      service.failMetrics = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+      expect(find.byType(ProgressOverlayWidget), findsOneWidget);
     });
   });
 

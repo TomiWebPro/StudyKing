@@ -1,6 +1,25 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+
+/// Unwraps today's adherence metrics without flattening a failed read to
+/// zeros: zeros are kept only for a successful empty read, while a failure
+/// is logged and surfaced as an error so the progress section renders its
+/// retry state instead of a false "0 minutes studied today" (#2628).
+class _PlanProgressMetrics {
+  static final Logger _logger = const Logger('PlanProgressMetrics');
+
+  static Map<String, int> read(Result<Map<String, int>> result) {
+    if (result.isFailure) {
+      final error = result.error ?? 'Failed to load adherence metrics';
+      _logger.w('Failed to load adherence metrics: $error');
+      throw Exception(error);
+    }
+    return result.data ?? <String, int>{};
+  }
+}
 
 class PlanProgressData {
   final int plannedMinutesToday;
@@ -60,9 +79,9 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   }
 
   final metricsResult = await service.getAdherenceMetrics();
-  final metrics = metricsResult.data ?? <String, int>{};
-  final actualMinutesToday = metrics['actualMinutesToday'] as int;
-  final actualQuestionsToday = metrics['actualQuestionsToday'] as int;
+  final metrics = _PlanProgressMetrics.read(metricsResult);
+  final actualMinutesToday = metrics['actualMinutesToday'] ?? 0;
+  final actualQuestionsToday = metrics['actualQuestionsToday'] ?? 0;
 
   final todayProgress = plannedMinutesToday > 0
       ? (actualMinutesToday / plannedMinutesToday).clamp(0.0, 1.5)

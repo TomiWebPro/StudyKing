@@ -14,6 +14,7 @@ class _FakePlannerService extends PlannerService {
   PersonalLearningPlan? _plan;
   List<PlanAdherenceModel> _adherenceRecords = [];
   Map<String, int> _metrics = {};
+  bool failMetrics = false;
 
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
@@ -49,6 +50,7 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+    if (failMetrics) return Result.failure('adherence read failed');
     return Result.success(_metrics);
   }
 
@@ -65,6 +67,31 @@ class _FixedClock implements Clock {
   @override
   DateTime now() => _now;
 }
+
+PersonalLearningPlan _singleDayPlan(DateTime date) => PersonalLearningPlan(
+      studentId: 'test-student',
+      generatedAt: date,
+      dailyPlans: [
+        DailyPlan(
+          date: date,
+          dayNumber: 1,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: 15,
+          targetMinutes: 60,
+        ),
+      ],
+      summary: PlanSummary(
+        totalQuestions: 15,
+        totalMinutes: 60,
+        newTopics: 1,
+        reviewTopics: 0,
+        estimatedCoverage: 0.5,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    );
 
 void main() {
   group('PlanProgressData', () {
@@ -308,6 +335,53 @@ void main() {
         expect(entry.date.hour, 0);
         expect(entry.date.minute, 0);
       }
+    });
+
+    test('a failed adherence read surfaces an error instead of zeros',
+        () async {
+      final service = _FakePlannerService()
+        ..setPlan(_singleDayPlan(DateTime(2026, 3, 30)))
+        ..failMetrics = true;
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider
+              .overrideWithValue(_FixedClock(DateTime(2026, 3, 30, 12, 0))),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Pre-fix the failed read was flattened to an empty map and then
+      // re-read with `as int`, throwing a TypeError; either way the
+      // failure must never be reported as a successful zero-day.
+      await expectLater(
+        container.read(planProgressProvider.future),
+        throwsA(
+          isA<Exception>().having(
+            (e) => e.toString(),
+            'message',
+            contains('adherence read failed'),
+          ),
+        ),
+      );
+    });
+
+    test('a successful empty metrics read keeps zeros', () async {
+      final service =
+          _FakePlannerService()..setPlan(_singleDayPlan(DateTime(2026, 3, 30)));
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider
+              .overrideWithValue(_FixedClock(DateTime(2026, 3, 30, 12, 0))),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final progress = await container.read(planProgressProvider.future);
+      expect(progress.actualMinutesToday, 0);
+      expect(progress.actualQuestionsToday, 0);
+      expect(progress.todayProgress, 0.0);
     });
 
     test('a single >=0.5 record does not complete a low-mean day (#966)',
