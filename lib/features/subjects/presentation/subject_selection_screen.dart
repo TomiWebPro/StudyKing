@@ -44,6 +44,11 @@ class _SubjectSelectionScreenState
   bool _isLoading = false;
   String _selectedColor = ColorUtils.defaultColorHex;
 
+  /// The subject row persisted by a save attempt whose seed-topic attach
+  /// failed afterwards (#2532). A retry must update this row (and reuse the
+  /// seed topics it already created) instead of inserting a second subject.
+  Subject? _partiallySavedSubject;
+
   @override
   void initState() {
     super.initState();
@@ -86,10 +91,11 @@ class _SubjectSelectionScreenState
     setState(() => _isLoading = true);
 
     try {
+      final partial = _partiallySavedSubject;
       final subject = Subject(
         id: widget.isEditing
             ? widget.editingSubject!.id
-            : IdGenerator.generate('subject'),
+            : (partial?.id ?? IdGenerator.generate('subject')),
         name: _nameController.text.trim(),
         code: _codeController.text.trim().isEmpty
             ? null
@@ -104,16 +110,25 @@ class _SubjectSelectionScreenState
             ? null
             : _descriptionController.text.trim(),
         color: _selectedColor,
-        topicIds: widget.isEditing ? widget.editingSubject!.topicIds : null,
-        createdAt: widget.isEditing ? widget.editingSubject!.createdAt : null,
+        topicIds: widget.isEditing
+            ? widget.editingSubject!.topicIds
+            : partial?.topicIds,
+        createdAt: widget.isEditing
+            ? widget.editingSubject!.createdAt
+            : partial?.createdAt,
       );
 
       final repo = await ref.read(subjectsRepositoryProvider.future);
-      final createResult = await repo.create(subject);
+      // #2532: retrying after a partial save updates the row created by the
+      // previous attempt instead of inserting a second subject.
+      final createResult = partial != null
+          ? await repo.put(subject.id, subject)
+          : await repo.create(subject);
       if (createResult.isFailure) {
         _showSaveError('Failed to save subject', createResult.error);
         return;
       }
+      _partiallySavedSubject = subject;
 
       final seedEntry = !widget.isEditing
           ? findSeedEntry(_nameController.text.trim())
@@ -124,21 +139,28 @@ class _SubjectSelectionScreenState
             _logger.w('Skipping seed topic creation: topics box not open', null);
             throw Exception('Hive topics box not open');
           }
-          final topicRepo = TopicRepository();
-          await topicRepo.init();
-          final createdTopicsResult =
-              await createSeedTopics(topicRepo, subject.id, seedEntry);
-          if (createdTopicsResult.isFailure) {
-            _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
-            return;
+          // #2532: a retry after a failed attach reuses the seed topics the
+          // previous attempt already created instead of seeding again.
+          var topicIds = subject.topicIds;
+          if (topicIds.isEmpty) {
+            final topicRepo = TopicRepository();
+            await topicRepo.init();
+            final createdTopicsResult =
+                await createSeedTopics(topicRepo, subject.id, seedEntry);
+            if (createdTopicsResult.isFailure) {
+              _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
+              return;
+            }
+            topicIds = createdTopicsResult.data ?? [];
+            _partiallySavedSubject = subject.copyWith(topicIds: topicIds);
           }
-          final createdTopicIds = createdTopicsResult.data ?? [];
-          final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
+          final updatedSubject = subject.copyWith(topicIds: topicIds);
           final putResult = await repo.put(updatedSubject.id, updatedSubject);
           if (putResult.isFailure) {
             _showSaveError('Failed to attach seed topics to subject', putResult.error);
             return;
           }
+          _partiallySavedSubject = null;
           if (mounted) {
             final choice = await _showTopicsCreatedDialog(
                 context, l10n, seedEntry.topics);

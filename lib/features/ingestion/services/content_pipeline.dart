@@ -174,16 +174,19 @@ class ContentPipeline {
   }
 
   Future<Source?> _findDuplicateByHash(String hash) async {
+    final matches = await _findAllByHash(hash);
+    return matches.firstOrNull;
+  }
+
+  Future<List<Source>> _findAllByHash(String hash) async {
     try {
       final allResult = await _sourceRepository.getAll();
       final all = allResult.data ?? [];
-      for (final s in all) {
-        if (s.contentHash == hash) return s;
-      }
+      return all.where((s) => s.contentHash == hash).toList();
     } catch (e) {
       _logger.w('Failed to check duplicates', e);
+      return const [];
     }
-    return null;
   }
 
   String userFriendlyError(dynamic error) {
@@ -247,28 +250,49 @@ class ContentPipeline {
     List<String> oldQuestionIds = const [],
   }) async {
     _cancelled = false;
-    final sourceId = existingSourceId ?? IdGenerator.generate('src');
     Source source;
+    late final String sourceId;
     try {
       final contentHash = _computeContentHash(content);
+      // #2531: a retry (bulk auto-retry or manual retry) after a mid-pipeline
+      // failure must resume on the Source row the failed attempt persisted,
+      // not be rejected as DUPLICATE of it. A failed Source of the same
+      // student is reused; any other match stays a duplicate.
+      var reuseSourceId = existingSourceId;
       if (existingSourceId == null) {
-        final duplicate = await _findDuplicateByHash(contentHash);
-        if (duplicate != null && duplicate.id != sourceId) {
-          return Result.failure(
-            'DUPLICATE:${duplicate.id}:${duplicate.title}',
-          );
+        final duplicates = await _findAllByHash(contentHash);
+        // A source that already finished ingesting outranks a failed row.
+        final duplicate = duplicates
+                .where(
+                  (s) => s.processingStatus != ProcessingStatus.failed.name,
+                )
+                .firstOrNull ??
+            duplicates.firstOrNull;
+        if (duplicate != null) {
+          if (duplicate.processingStatus == ProcessingStatus.failed.name &&
+              duplicate.studentId == studentId) {
+            reuseSourceId = duplicate.id;
+            _logger.d(
+              'Retrying failed source ${duplicate.id} for the same content',
+            );
+          } else {
+            return Result.failure(
+              'DUPLICATE:${duplicate.id}:${duplicate.title}',
+            );
+          }
         }
       }
+      sourceId = reuseSourceId ?? IdGenerator.generate('src');
       // #1898: a reprocess must start from the stored source so topic /
       // syllabus links, createdAt and already-generated artefacts survive
       // unless this run regenerates them. Building a fresh Source here
       // wiped all of those when save() replaced the stored row.
       Source? existingSource;
-      if (existingSourceId != null) {
-        final existingResult = await _sourceRepository.get(existingSourceId);
+      if (reuseSourceId != null) {
+        final existingResult = await _sourceRepository.get(reuseSourceId);
         if (existingResult.isFailure) {
           _logger.w(
-            'Failed to load existing source $existingSourceId for '
+            'Failed to load existing source $reuseSourceId for '
             'reprocess; falling back to the refreshed fields only',
             existingResult.error,
           );
@@ -311,7 +335,7 @@ class ContentPipeline {
               createdAt: DateTime.now(),
               contentHash: contentHash,
             );
-      final persistResult = existingSourceId != null
+      final persistResult = reuseSourceId != null
           ? await _sourceRepository.save(sourceId, source)
           : await _sourceRepository.create(source);
       if (persistResult.isFailure) {

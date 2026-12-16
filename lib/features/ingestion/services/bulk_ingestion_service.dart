@@ -313,6 +313,9 @@ class BulkIngestionService extends ChangeNotifier {
     // reach disk instead of living only in memory (issue #1899).
     _persistJobs();
     _registerTaskReconstructor();
+    // #2534: a job waiting on the in-memory backoff retry has nothing left
+    // to run it after a restart; resume those retries here.
+    await _resumePendingRetries();
   }
 
   void _loadJobsFromBox() {
@@ -400,6 +403,43 @@ class BulkIngestionService extends ChangeNotifier {
       final jobToProcess = job;
       return () => IdleTask.runPrep(() => _processJob(jobToProcess));
     });
+  }
+
+  /// Re-enqueues restored jobs that were waiting on an in-memory backoff
+  /// retry when the previous process terminated (#2534).
+  ///
+  /// The retry is scheduled with `Future.delayed` and is not durable, so a
+  /// restored [BulkJobStatus.pending] job with a positive
+  /// [BulkIngestionJob.retryCount] would otherwise sit forever with nothing
+  /// to run it. A queued idle task for the same job (restored by the
+  /// [IdleExecutor] and re-attached by [_registerTaskReconstructor]) is left
+  /// alone so the job never runs twice.
+  Future<void> _resumePendingRetries() async {
+    final retryable =
+        _jobs.where((j) => j.isPending && j.retryCount > 0).toList();
+    if (retryable.isEmpty) return;
+    final queuedJobIds = _idleExecutor.queue
+        .where((t) => !t.isCompleted && t.jobId != null)
+        .map((t) => t.jobId!)
+        .toSet();
+    for (final job in retryable) {
+      if (queuedJobIds.contains(job.id)) continue;
+      _logger.i(
+        'Resuming pending retry for "${job.fileName}" after restart '
+        '(attempt ${job.retryCount}/$maxRetries)',
+      );
+      await _idleExecutor.enqueuePrepTool(
+        'Retry "${job.fileName}"',
+        () => _processJob(job),
+        requiresHeavy: true,
+        feature: PrepCategory.pdfIngestion.taskTypeKey,
+        taskType: PrepCategory.pdfIngestion.taskTypeKey,
+        subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+        estimatedInputTokens: estimatedIngestionInputTokens,
+        estimatedOutputTokens: estimatedIngestionOutputTokens,
+        jobId: job.id,
+      );
+    }
   }
 
   /// Enqueues a list of files for background processing.

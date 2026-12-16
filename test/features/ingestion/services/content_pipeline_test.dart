@@ -198,6 +198,30 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
   void dispose() {}
 }
 
+/// Fails the first extraction (mid-pipeline, after the Source was persisted)
+/// and succeeds afterwards, modelling a transient failure followed by a retry
+/// (#2531).
+class ThrowOnceDocumentExtractor extends FakeDocumentExtractor {
+  int calls = 0;
+
+  ThrowOnceDocumentExtractor(super.resultToReturn);
+
+  @override
+  Future<ExtractionResult> extractText({
+    required String rawContent,
+    required SourceType sourceType,
+    String? sourceUrl,
+  }) async {
+    calls++;
+    if (calls == 1) throw TimeoutException('timed out');
+    return super.extractText(
+      rawContent: rawContent,
+      sourceType: sourceType,
+      sourceUrl: sourceUrl,
+    );
+  }
+}
+
 class FakeChunkedContentProcessor extends ChunkedContentProcessor {
   final ClassificationResult classificationResult;
   bool classifyCalled = false;
@@ -2838,6 +2862,113 @@ void main() {
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test(
+        'a retry after a mid-pipeline failure reuses the failed source '
+        'instead of returning DUPLICATE (#2531)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final extractor = ThrowOnceDocumentExtractor(ExtractionResult(
+        text: 'extracted text',
+        extractionMethod: 'pdf_text_direct',
+      ));
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      Future<Result<Source>> run() => pipeline.processFullPipeline(
+            title: 'T',
+            content: 'retryable content',
+            type: SourceType.pdf,
+            studentId: 's1',
+            classificationModelId: 'm',
+            summarizationModelId: 'm',
+            generationModelId: 'm',
+          );
+
+      final first = await run();
+      expect(first.isFailure, isTrue);
+      final afterFirst = (await sourceRepo.getAll()).data!;
+      expect(afterFirst, hasLength(1));
+      expect(afterFirst.single.processingStatus, ProcessingStatus.failed.name);
+
+      final second = await run();
+      expect(
+        second.isSuccess,
+        isTrue,
+        reason: 'the retry must not be rejected as DUPLICATE of the failed '
+            'source it is retrying',
+      );
+      final afterRetry = (await sourceRepo.getAll()).data!;
+      expect(
+        afterRetry,
+        hasLength(1),
+        reason: 'the retry must reuse the failed source row, not add another',
+      );
+      expect(afterRetry.single.id, afterFirst.single.id);
+      expect(
+        afterRetry.single.processingStatus,
+        ProcessingStatus.completed.name,
+      );
+    });
+
+    test(
+        'a failed source of another student is still reported as a '
+        'duplicate (#2531)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final otherStudent = await pipeline.processUpload(
+        title: 'Other',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 's2',
+      );
+      expect(otherStudent.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(otherStudent.data!.id)!;
+      await sourceRepo.save(
+        stored.id,
+        stored.copyWith(processingStatus: ProcessingStatus.failed.name),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('DUPLICATE'));
     });
   });
 

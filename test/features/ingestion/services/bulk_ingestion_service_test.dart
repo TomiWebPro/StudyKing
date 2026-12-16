@@ -1316,6 +1316,101 @@ void main() {
     });
 
     test(
+        'a pending job waiting for a backoff retry is resumed after restart '
+        '(#2534)', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      final persistedJob = BulkIngestionJob(
+        id: 'bulk_retry_2534',
+        fileName: 'retry.pdf',
+        title: 'Retry',
+        filePath: '/test/retry.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+        createdAt: DateTime(2024, 1, 1, 9, 0, 0),
+      )
+        ..status = BulkJobStatus.pending
+        ..retryCount = 2
+        ..error = '429 rate limited';
+      await box.put(persistedJob.id, persistedJob.toPersistJson());
+
+      final pipeline = FakeContentPipeline();
+      final executor = _SyncIdleExecutor();
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      // The in-memory backoff died with the previous process; init must
+      // re-enqueue exactly one task so the restored job can finish.
+      expect(
+        executor.enqueuedPrepTools.where((t) => t.jobId == persistedJob.id),
+        hasLength(1),
+        reason: 'the pending retry must be re-enqueued exactly once',
+      );
+      expect(pipeline.callCount, 1);
+      expect(service.jobs.single.isCompleted, isTrue);
+
+      service.dispose();
+      await service.persistenceComplete;
+    });
+
+    test(
+        'a pending retry that already has a queued idle task is not '
+        'enqueued twice (#2534)', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      final persistedJob = BulkIngestionJob(
+        id: 'bulk_retry_dup_2534',
+        fileName: 'retry_dup.pdf',
+        title: 'Retry Dup',
+        filePath: '/test/retry_dup.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+        createdAt: DateTime(2024, 1, 1, 9, 0, 0),
+      )
+        ..status = BulkJobStatus.pending
+        ..retryCount = 1;
+      await box.put(persistedJob.id, persistedJob.toPersistJson());
+
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+      await executor.enqueuePrepTool(
+        'Retry "retry_dup.pdf"',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: PrepCategory.pdfIngestion.taskTypeKey,
+        taskType: PrepCategory.pdfIngestion.taskTypeKey,
+        jobId: persistedJob.id,
+      );
+
+      final pipeline = FakeContentPipeline();
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      expect(
+        executor.queue.where((t) => t.jobId == persistedJob.id),
+        hasLength(1),
+        reason: 'a queued retry task must not be duplicated on restore',
+      );
+      expect(pipeline.callCount, 0);
+
+      service.dispose();
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+    });
+
+    test(
         'job state mutated just before dispose reaches the box (#1902)',
         () async {
       final pipeline = FakeContentPipeline();
