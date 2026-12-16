@@ -31,6 +31,13 @@ class DocumentExtractor {
   /// safe limits for downstream classification/summarization/generation.
   static const int maxCharsPerSource = 250000;
 
+  /// Ceiling on the bytes of one source file read into memory. The whole
+  /// file (PDF, ZIP office document, ...) is buffered before extraction, so
+  /// an unbounded input is an OOM/ANR on a mid-range phone long before the
+  /// character ceiling above can apply. Checked against `File.length()`
+  /// before any bytes are loaded.
+  static const int defaultMaxBytesPerSource = 64 * 1024 * 1024;
+
   /// Per-chunk ceiling mirroring [ChunkedContentProcessor.maxCharsPerChunk].
   /// Extraction chunks are pre-split to this size so the pipeline never
   /// builds a single giant prompt from one oversized chunk, and the capped
@@ -64,6 +71,10 @@ class DocumentExtractor {
   final TranscriptionPipeline? _transcriptionPipeline;
   final String modelId;
 
+  /// Per-source byte ceiling (see [defaultMaxBytesPerSource]); injectable so
+  /// tests can exercise rejection without writing tens of megabytes.
+  final int maxBytesPerSource;
+
   DocumentExtractor({
     PdfExtractor? pdfExtractor,
     OcrExtractor? ocrExtractor,
@@ -74,6 +85,7 @@ class DocumentExtractor {
     required String localeName,
     OcrMode ocrMode = OcrMode.hybrid,
     AsrEngine? asrEngine,
+    this.maxBytesPerSource = defaultMaxBytesPerSource,
   })  : _pdfExtractor = pdfExtractor ?? PdfExtractor(),
         _ocrExtractor = ocrExtractor ??
             OcrExtractor(
@@ -378,6 +390,24 @@ class DocumentExtractor {
       final file = File(filePath);
       if (file.existsSync()) {
         try {
+          // Bound the input BEFORE loading it: readAsBytesSync of a giant
+          // PDF/ZIP would OOM the UI isolate before any character ceiling
+          // could apply (#1993).
+          final length = file.lengthSync();
+          if (length > maxBytesPerSource) {
+            _logger.w(
+              'Source file exceeds the $maxBytesPerSource-byte ceiling: '
+              '$filePath ($length bytes)',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod: 'file_too_large',
+              errorMessage: 'This file is too large to process '
+                  '(${length ~/ (1024 * 1024)} MB; limit '
+                  '${maxBytesPerSource ~/ (1024 * 1024)} MB). '
+                  'Try a smaller file or split it.',
+            );
+          }
           final bytes = file.readAsBytesSync();
           final isZip = bytes.length >= 4 &&
               bytes[0] == 0x50 && bytes[1] == 0x4B &&
