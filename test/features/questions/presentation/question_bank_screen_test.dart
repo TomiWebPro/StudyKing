@@ -1908,6 +1908,77 @@ void main() {
       expect(stored.single.explanation, 'Keep me');
     });
 
+    testWidgets('changing difficulty clears the stale difficultyText (#2571)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'diff-q',
+          text: 'What is 2+2?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          difficultyText: 'Easy (from ingestion)',
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['3', '4'],
+          markscheme: Markscheme(correctAnswer: '4'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('What is 2+2?'));
+      await tester.pumpAndSettle();
+
+      final dropdowns = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(DropdownButton<String>),
+      );
+      // subject(0), topic(1), type(2), difficulty(3)
+      await tester.ensureVisible(dropdowns.at(3));
+      await tester.tap(dropdowns.at(3));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hard').last);
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored.single.difficulty, 3);
+      expect(stored.single.difficultyText, isNull);
+    });
+
+    testWidgets('unchanged difficulty keeps the ingested difficultyText (#2571)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'diff-q2',
+          text: 'What is 3+3?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          difficultyText: 'Easy (from ingestion)',
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['5', '6'],
+          markscheme: Markscheme(correctAnswer: '6'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('What is 3+3?'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), 'What is 3+3 (edited)?');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.difficulty, 1);
+      expect(stored.single.difficultyText, 'Easy (from ingestion)');
+    });
+
     testWidgets('multi-choice correct options are preloaded and survive save (#1003)',
         (tester) async {
       final stored = [multiChoiceQuestion()];
