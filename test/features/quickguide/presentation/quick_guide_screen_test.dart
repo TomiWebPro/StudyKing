@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +67,53 @@ class _DelayedChatLlmService extends FakeLlmService {
     await Future<void>.delayed(chatDelay);
     return Result.failure('Simulated summarizer failure after delay');
   }
+}
+
+/// Hand-written fake that yields [gatedChunks] one at a time, pausing
+/// after each chunk on a test-controlled gate, so a test can move the
+/// transcript scroll position between streamed chunks (#2685).
+class _GatedChunkLlmService extends FakeLlmService {
+  _GatedChunkLlmService(this.gatedChunks)
+      : gates = List<Completer<void>>.generate(
+          gatedChunks.length - 1,
+          (_) => Completer<void>(),
+        );
+
+  final List<String> gatedChunks;
+  final List<Completer<void>> gates;
+
+  void openGate(int index) => gates[index].complete();
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    capturedMessage = message;
+    for (var i = 0; i < gatedChunks.length; i++) {
+      yield gatedChunks[i];
+      if (i < gates.length) await gates[i].future;
+    }
+    streamConsumed = true;
+  }
+}
+
+String _tallChunk(String label, int lines) => List.generate(
+      lines,
+      (i) => '$label line $i with streamed text to read',
+    ).join('\n');
+
+ScrollPosition _transcriptPosition(WidgetTester tester) {
+  final scrollable =
+      tester.state<ScrollableState>(find.byType(Scrollable).first);
+  return scrollable.position;
 }
 
 void main() {
@@ -2048,6 +2097,230 @@ void main() {
         find.textContaining('¡Hola! Soy la Guía Rápida de StudyKing'),
         findsNothing,
       );
+    });
+  });
+
+  group('QuickGuideScreen - duplicate user turn (#2760)', () {
+    testWidgets('one send reaches the LLM with exactly one user turn',
+        (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.add('Reply about fractions.');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Unique alpha question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(llm.capturedMessage, equals('Unique alpha question'));
+      final sent = llm.capturedSentMessages!;
+      expect(
+        sent.where(
+          (m) => m['role'] == 'user' && m['content'] == 'Unique alpha question',
+        ),
+        hasLength(1),
+      );
+      expect(sent, hasLength(1));
+    });
+
+    testWidgets('follow-up turn still contains the earlier turns',
+        (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.add('Reply one.');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'First unique question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      llm.chunks
+        ..clear()
+        ..add('Reply two.');
+
+      await tester.enterText(
+          find.byType(TextField), 'Second unique question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(llm.capturedSentMessages, equals([
+        {'role': 'user', 'content': 'First unique question'},
+        {'role': 'assistant', 'content': 'Reply one.'},
+        {'role': 'user', 'content': 'Second unique question'},
+      ]));
+    });
+  });
+
+  group('QuickGuideScreen - keyless local provider (#2699)', () {
+    testWidgets(
+        'Ollama with an empty key reaches chatStream and shows no banner',
+        (tester) async {
+      final llm = FakeLlmService(apiKey: '', provider: LlmProvider.ollama);
+      llm.chunks.add('Ollama reply.');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('API Key Required'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'Local question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(llm.streamConsumed, isTrue);
+      expect(llm.capturedMessage, equals('Local question'));
+      expect(find.text('Ollama reply.'), findsOneWidget);
+    });
+
+    testWidgets(
+        'cloud provider with an empty key still shows message and banner, '
+        'and the input leaves the loading state', (tester) async {
+      final llm = FakeLlmService(apiKey: '');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('API Key Required'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Blocked question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(llm.streamConsumed, isFalse);
+      expect(
+        find.textContaining('StudyKing needs an API key'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    });
+  });
+
+  group('QuickGuideScreen - streaming auto-scroll (#2685)', () {
+    testWidgets('scrolling up during streaming stays where the user put it',
+        (tester) async {
+      final llm = _GatedChunkLlmService([
+        _tallChunk('Chunk A', 30),
+        _tallChunk('Chunk B', 30),
+        _tallChunk('Chunk C', 30),
+      ]);
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(
+          find.byType(TextField), 'Stream a long answer');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      llm.openGate(0);
+      // Fixed pumps (not pumpAndSettle): the streaming bubble animates
+      // continuously while the stream is open.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final position = _transcriptPosition(tester);
+      expect(position.maxScrollExtent, greaterThan(48));
+      // Drag the transcript up, away from the bottom, as a reader
+      // scrolling back to re-read earlier text would.
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      final scrolledUpPixels = position.pixels;
+      expect(position.maxScrollExtent - position.pixels, greaterThan(48));
+
+      llm.openGate(1);
+      // Fixed pumps (not pumpAndSettle): the streaming bubble animates
+      // continuously while the stream is open.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(position.pixels, closeTo(scrolledUpPixels, 1));
+      expect(position.maxScrollExtent - position.pixels, greaterThan(48));
+      expect(llm.streamConsumed, isTrue);
+    });
+
+    testWidgets('new streamed chunks scroll into view when at the bottom',
+        (tester) async {
+      final llm = _GatedChunkLlmService([
+        _tallChunk('Chunk A', 30),
+        _tallChunk('Chunk B', 30),
+        _tallChunk('Chunk C', 30),
+      ]);
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(
+          find.byType(TextField), 'Stream a long answer');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      llm.openGate(0);
+      // Fixed pumps (not pumpAndSettle): the streaming bubble animates
+      // continuously while the stream is open.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      llm.openGate(1);
+      // Fixed pumps (not pumpAndSettle): the streaming bubble animates
+      // continuously while the stream is open.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final position = _transcriptPosition(tester);
+      expect(position.pixels, closeTo(position.maxScrollExtent, 1));
+      expect(find.textContaining('Chunk C line 29'), findsOneWidget);
+      expect(llm.streamConsumed, isTrue);
     });
   });
 }

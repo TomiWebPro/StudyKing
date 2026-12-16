@@ -137,6 +137,33 @@ void main() {
       expect(config.baseUrl, 'http://localhost:11434');
     });
 
+    test('needsApiKey is false for keyless Ollama with an empty key', () {
+      const config = LlmConfiguration(provider: LlmProvider.ollama);
+      expect(config.needsApiKey, isFalse);
+    });
+
+    test('needsApiKey is true for cloud providers with an empty key', () {
+      for (final provider in [
+        LlmProvider.openRouter,
+        LlmProvider.openAI,
+        LlmProvider.custom,
+      ]) {
+        expect(
+          LlmConfiguration(provider: provider).needsApiKey,
+          isTrue,
+          reason: provider.name,
+        );
+      }
+    });
+
+    test('needsApiKey is false when a key is set', () {
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'test_key',
+      );
+      expect(config.needsApiKey, isFalse);
+    });
+
     test('stores onTokenUsage callback', () {
       int? capturedInput;
       int? capturedOutput;

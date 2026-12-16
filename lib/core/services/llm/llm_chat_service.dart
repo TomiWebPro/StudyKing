@@ -70,6 +70,12 @@ class LlmConfiguration {
       (backupProvider == LlmProvider.ollama ||
           backupApiKey?.isNotEmpty == true);
 
+  /// True when no key is set for a provider that requires one. Keyless
+  /// local providers (Ollama) never need a key: their calls send no
+  /// Authorization header.
+  bool get needsApiKey =>
+      apiKey.isEmpty && provider != LlmProvider.ollama;
+
   LlmConfiguration copyWithBackup({
     LlmProvider? backupProvider,
     String? backupApiKey,
@@ -788,7 +794,7 @@ class LlmService {
     // no Authorization header, so the fail-fast below applies only to cloud
     // providers (agent_must_read.md local-first + offline support;
     // dry-run scenario_new_user_learn_chemistry step 3).
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.needsApiKey) {
       return Result.failure('API key is empty');
     }
     if (modelId.isEmpty) {
@@ -915,7 +921,7 @@ class LlmService {
   }) async* {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.needsApiKey) {
       yield 'API key not configured. Please set up an API key in Settings to use AI features.';
       return;
     }
