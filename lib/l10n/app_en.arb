@@ -610,6 +610,10 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No due questions for this topic - showing due questions from the whole subject.",
+  "@noDueQuestionsForTopic": {
+    "description": "Message when topic-scoped spaced-repetition practice falls back to the subject's due questions because the topic has none due"
+  },
   "dueQuestionsCount": "{count,plural,=1{1 due} other{{count} due}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",

@@ -1484,6 +1484,66 @@ void main() {
           expect(find.text('SR Q1'), findsOneWidget);
         });
 
+        testWidgets('lesson-blocks SR practice only contains the lesson topic',
+            (tester) async {
+          final questions = [
+            question(
+              id: 'q1',
+              text: 'Lesson topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+              topicId: 'topic-a',
+            ),
+            question(
+              id: 'q2',
+              text: 'Other topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'b',
+              topicId: 'topic-b',
+            ),
+          ];
+          final srService = _SrServiceWithData(questions);
+
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            isSpacedRepetition: true,
+            topicId: 'topic-a',
+            srService: srService,
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Lesson topic Q'), findsOneWidget);
+          expect(find.text('Other topic Q'), findsNothing);
+        });
+
+        testWidgets(
+            'falls back to the subject with an explicit message when the topic has no due questions',
+            (tester) async {
+          final questions = [
+            question(
+              id: 'q2',
+              text: 'Other topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'b',
+              topicId: 'topic-b',
+            ),
+          ];
+          final srService = _SrServiceWithData(questions);
+
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            isSpacedRepetition: true,
+            topicId: 'topic-a',
+            srService: srService,
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+
+          expect(find.text(_l10n.noDueQuestionsForTopic), findsOneWidget);
+          expect(find.text('Other topic Q'), findsOneWidget);
+        });
+
         testWidgets('shows no questions dialog when SR returns empty', (tester) async {
           await tester.pumpWidget(sessionApp(
             result: Result.success([]),

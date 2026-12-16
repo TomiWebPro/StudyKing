@@ -902,6 +902,12 @@ abstract class AppLocalizations {
   /// **'No reviews scheduled.'**
   String get noReviewsScheduled;
 
+  /// Message when topic-scoped spaced-repetition practice falls back to the subject's due questions because the topic has none due
+  ///
+  /// In en, this message translates to:
+  /// **'No due questions for this topic - showing due questions from the whole subject.'**
+  String get noDueQuestionsForTopic;
+
   /// Badge showing number of due questions
   ///
   /// In en, this message translates to:

@@ -34,58 +34,88 @@ class PracticeDataService {
     return Result.success(result.data ?? []);
   }
 
-  Future<Map<String, int>> loadDueCounts(List<Subject> subjects) async {
+  /// Due counts per subject.
+  ///
+  /// Returns a failure instead of a silent `0` for a subject whose due-count
+  /// read failed: "unknown" must never render as "nothing due".
+  Future<Result<Map<String, int>>> loadDueCounts(List<Subject> subjects) async {
     final dueCounts = <String, int>{};
     for (final subject in subjects) {
       final result = await _srService.getSubjectDueCount(subject.id);
-      if (result.isSuccess && result.data != null) {
-        dueCounts[subject.id] = result.data!;
-      } else {
-        dueCounts[subject.id] = 0;
+      if (result.isFailure || result.data == null) {
+        _logger.w(
+          'Failed to load due count for subject ${subject.id}',
+          result.error,
+        );
+        return Result.failure(
+          result.error ?? 'Failed to load due count for ${subject.name}',
+        );
       }
+      dueCounts[subject.id] = result.data!;
     }
-    return dueCounts;
+    return Result.success(dueCounts);
   }
 
-  Future<Map<String, String>> loadTopicsWithNames(QuestionRepository questionRepo) async {
+  Future<Result<Map<String, String>>> loadTopicsWithNames(
+      QuestionRepository questionRepo) async {
     final questionsResult = await questionRepo.getAll();
+    if (questionsResult.isFailure) {
+      _logger.w('Failed to load topics with names', questionsResult.error);
+      return Result.failure(questionsResult.error);
+    }
     final questions = questionsResult.data ?? [];
-    if (questions.isEmpty) return {};
     final topicMap = <String, String>{};
     for (final q in questions) {
       if (q.topicId.isNotEmpty && (q.topic?.isNotEmpty == true)) {
         topicMap.putIfAbsent(q.topicId, () => q.topic!);
       }
     }
-    return topicMap;
+    return Result.success(topicMap);
   }
 
-  Future<List<String>> loadTopicIds(QuestionRepository questionRepo) async {
+  Future<Result<List<String>>> loadTopicIds(QuestionRepository questionRepo) async {
     final questionsResult = await questionRepo.getAll();
+    if (questionsResult.isFailure) {
+      _logger.w('Failed to load topic ids', questionsResult.error);
+      return Result.failure(questionsResult.error);
+    }
     final questions = questionsResult.data ?? [];
-    if (questions.isEmpty) return [];
-    return questions
-        .where((q) => q.topicId.isNotEmpty)
-        .map((q) => q.topicId)
-        .toSet()
-        .toList();
+    return Result.success(
+      questions
+          .where((q) => q.topicId.isNotEmpty)
+          .map((q) => q.topicId)
+          .toSet()
+          .toList(),
+    );
   }
 
-  Future<List<Question>> loadWeakAreaQuestions(
+  Future<Result<List<Question>>> loadWeakAreaQuestions(
       MasteryGraphService masteryService) async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    final studentIdResult = _studentIdService.getStudentId();
+    final studentId = studentIdResult.data;
+    if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+      _logger.w(
+        'Student id unavailable for weak-area questions',
+        studentIdResult.error,
+      );
+      return Result.failure(studentIdResult.error ?? 'Student id unavailable');
+    }
     final weakTopicsResult = await masteryService.getWeakTopics(studentId);
-    if (weakTopicsResult.isFailure ||
-        weakTopicsResult.data == null ||
-        weakTopicsResult.data!.isEmpty) {
-      return [];
+    if (weakTopicsResult.isFailure || weakTopicsResult.data == null) {
+      _logger.w('Failed to load weak topics', weakTopicsResult.error);
+      return Result.failure(weakTopicsResult.error);
     }
     final weakTopicIds =
         weakTopicsResult.data!.map((s) => s.topicId).toSet();
+    if (weakTopicIds.isEmpty) return Result.success(<Question>[]);
     final allQuestionsResult = await _questionRepo.getAll();
+    if (allQuestionsResult.isFailure) {
+      _logger.w('Failed to load questions for weak areas', allQuestionsResult.error);
+      return Result.failure(allQuestionsResult.error);
+    }
     final allQuestions = allQuestionsResult.data ?? [];
-    return allQuestions
-        .where((q) => weakTopicIds.contains(q.topicId))
-        .toList();
+    return Result.success(
+      allQuestions.where((q) => weakTopicIds.contains(q.topicId)).toList(),
+    );
   }
 }

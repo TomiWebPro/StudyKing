@@ -267,6 +267,29 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         return;
       }
       var dueQuestions = result.data!;
+      // A lesson-blocks caller passes its lesson's topicId; without this
+      // filter the SR path served due questions from every topic of the
+      // subject and the topicId argument was dead on this route.
+      final topicId = widget.args.topicId;
+      if (topicId != null && topicId.isNotEmpty) {
+        final topicQuestions =
+            dueQuestions.where((q) => q.topicId == topicId).toList();
+        if (topicQuestions.isEmpty) {
+          // Nothing due in this topic: keep the student unblocked, but say
+          // explicitly that the session now spans the whole subject.
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.noDueQuestionsForTopic,
+                ),
+              ),
+            );
+          }
+        } else {
+          dueQuestions = topicQuestions;
+        }
+      }
       dueQuestions.sort((a, b) => (a.nextReview ?? DateTime.now())
           .compareTo(b.nextReview ?? DateTime.now()));
       final count = PracticeSessionSizer.cappedCount(
