@@ -342,6 +342,18 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
+/// Planner service stub whose scheduled-lesson read is delayed, used to
+/// hold a lesson check in flight while the scheduler is disposed (#2270).
+class _DelayedPlannerService extends PlannerService {
+  final List<Session> lessons = [];
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    return Result.success(lessons);
+  }
+}
+
 /// Minimal LlmService subclass used solely to satisfy the MentorService
 /// constructor in scheduler unit tests (the wellbeing-nudge path does not
 /// call the LLM).
@@ -666,6 +678,85 @@ void main() {
         ),
         l10n: lookupAppLocalizations(const Locale('en')),
       );
+    });
+
+    group('dispose (#2270)', () {
+      EngagementScheduler buildScheduler({
+        PlannerService? planner,
+        NotificationService? notif,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif ?? NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('dispose cancels all timers, resets initialized, and is terminal',
+          () async {
+        final s = buildScheduler();
+
+        final initResult = await s.init();
+        expect(initResult.isSuccess, true);
+        expect(s.isInitialized, true);
+        expect(s.hasActiveTimers, true);
+
+        s.dispose();
+
+        expect(s.isDisposed, true);
+        expect(s.isInitialized, false);
+        expect(s.hasActiveTimers, false);
+
+        // Disposal is terminal: re-init fails and arms no new timers.
+        final reinitResult = await s.init();
+        expect(reinitResult.isFailure, true);
+        expect(s.hasActiveTimers, false);
+
+        // Disposing twice is safe.
+        s.dispose();
+        expect(s.hasActiveTimers, false);
+      });
+
+      test('dispose during an in-flight lesson check drops its reminders',
+          () async {
+        final recording = _LessonReminderRecordingNotificationService();
+        final planner = _DelayedPlannerService()
+          ..lessons.add(
+            Session(
+              id: 'lesson-soon',
+              studentId: 'test-student',
+              topicId: 'topic-soon',
+              // Inside the 30-minute reminder window, so the check
+              // would remind if it were allowed to finish.
+              startTime: DateTime.now().add(const Duration(minutes: 10)),
+              status: SessionStatus.planned,
+            ),
+          );
+        final s = buildScheduler(planner: planner, notif: recording);
+
+        // init() starts the lesson check, which is now awaiting the
+        // delayed planner read.
+        await s.init();
+        s.dispose();
+
+        // Let the delayed read (and the check that follows it) settle.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(recording.lessonReminders, isEmpty);
+      });
     });
 
     group('getOverworkNudge', () {

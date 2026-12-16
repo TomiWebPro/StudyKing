@@ -43,10 +43,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   // Mutable: availability defaults (new bookings) and the time picker
   // both update it after initState, so it cannot be `late final`.
   late TimeOfDay _selectedTime;
-  late final DateTime _selectedDate;
+  // Not final: the date picker callback reassigns it after initState
+  // (like _selectedTime above), and a second assignment to a
+  // `late final` field throws LateInitializationError.
+  late DateTime _selectedDate;
   int _durationMinutes = 30;
   bool _isScheduling = false;
   bool _hasConflict = false;
+  bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
 
   @override
@@ -223,7 +227,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               ],
             ),
           ),
-          if (_hasConflict)
+          if (_hasConflict || _conflictCheckFailed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
@@ -239,7 +243,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        l10n.timeConflict,
+                        _conflictCheckFailed
+                            ? l10n.errorOccurred
+                            : l10n.timeConflict,
                         style: theme.textTheme.labelMedium?.copyWith(
                             color: theme.colorScheme.onErrorContainer),
                       ),
@@ -287,12 +293,31 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         durationMinutes: _durationMinutes,
         excludeSessionId: widget.excludeSessionId,
       );
+      // Fail closed (#2033/#2048): a failed conflict read is not "no
+      // conflict" — block booking until a check succeeds.
+      if (conflictResult.isFailure) {
+        _logger.w(
+          'Failed to check scheduling conflict; blocking booking',
+          conflictResult.error,
+        );
+        if (mounted) {
+          setState(() {
+            _conflictCheckFailed = true;
+            _hasConflict = false;
+          });
+        }
+        return;
+      }
       if (mounted) {
-        setState(() => _hasConflict = conflictResult.data ?? false);
+        setState(() {
+          _conflictCheckFailed = false;
+          _hasConflict = conflictResult.data ?? false;
+        });
       }
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
       if (mounted) {
+        setState(() => _conflictCheckFailed = true);
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.errorOccurred)),
@@ -315,6 +340,16 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         _selectedTime.hour,
         _selectedTime.minute,
       );
+      if (_conflictCheckFailed || _isCheckingConflict) {
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorOccurred)),
+          );
+        }
+        setState(() => _isScheduling = false);
+        return;
+      }
       if (_hasConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;

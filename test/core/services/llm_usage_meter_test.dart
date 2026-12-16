@@ -378,6 +378,71 @@ void main() {
           reason: 'taskType is derived from feature, not stored as pdf_ingestion');
     });
 
+    // Issue #893: rolling prep-budget window aggregates.
+    test('getTotalTokensPerTaskTypeSince excludes records older than the cutoff', () {
+      final cutoff = DateTime(2026, 1, 8, 12);
+      meter.recordUsage(
+        id: 'old',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 9000,
+        outputTokens: 1000,
+        taskType: 'embeddings',
+        timestamp: cutoff.subtract(const Duration(days: 1)),
+      );
+      meter.recordUsage(
+        id: 'edge',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 2000,
+        outputTokens: 0,
+        taskType: 'embeddings',
+        timestamp: cutoff, // exactly at the cutoff: inclusive
+      );
+      meter.recordUsage(
+        id: 'fresh',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 3000,
+        outputTokens: 1000,
+        taskType: 'embeddings',
+        timestamp: cutoff.add(const Duration(hours: 1)),
+      );
+
+      expect(meter.getTotalTokensPerTaskTypeSince(cutoff)['embeddings'], 6000);
+      // All-time aggregate is unchanged and still sees the old record.
+      expect(meter.getTotalTokensPerTaskType()['embeddings'], 16000);
+    });
+
+    test('getTotalCostPerTaskTypeSince excludes records older than the cutoff', () {
+      final cutoff = DateTime(2026, 1, 8, 12);
+      meter.recordUsage(
+        id: 'old',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 100000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+        timestamp: cutoff.subtract(const Duration(days: 30)),
+      );
+      meter.recordUsage(
+        id: 'fresh',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 100000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+        timestamp: cutoff,
+      );
+
+      final windowed = meter.getTotalCostPerTaskTypeSince(cutoff);
+      final allTime = meter.getTotalCostPerTaskType();
+      expect(windowed['pdf_ingestion'], greaterThan(0));
+      expect(windowed['pdf_ingestion'], lessThan(allTime['pdf_ingestion']!));
+      // Equal token counts → windowed cost is exactly half the all-time cost.
+      expect(windowed['pdf_ingestion']! * 2, closeTo(allTime['pdf_ingestion']!, 1e-9));
+    });
+
     test('getTotalCost sums all records', () {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
       meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);

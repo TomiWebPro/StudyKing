@@ -77,8 +77,9 @@ class SessionExportService {
 
   static Future<List<int>> sessionsToPDF(
     List<Session> sessions,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Map<String, String> subjectNames = const {},
+  }) async {
     final pdf = pw.Document();
 
     pdf.addPage(
@@ -122,7 +123,9 @@ class SessionExportService {
                     : '-';
                 return [
                   '$i',
-                  s.subjectId ?? '',
+                  // PDF is a user-facing document: show the subject name
+                  // when resolved, falling back to the raw ID (#1119).
+                  subjectNames[s.subjectId] ?? s.subjectId ?? '',
                   date,
                   dur,
                   '${formatDecimal(s.correctAnswers.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(s.questionsAnswered.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
@@ -237,13 +240,14 @@ class SessionExportService {
     List<Session> sessions,
     String filename,
     AppLocalizations l10n, {
+    Map<String, String> subjectNames = const {},
     Directory? directory,
   }) async {
     if (kIsWeb) {
       return Result.failure('File operations are not supported on web');
     }
     try {
-      final pdfBytes = await sessionsToPDF(sessions, l10n);
+      final pdfBytes = await sessionsToPDF(sessions, l10n, subjectNames: subjectNames);
       final dir = directory ?? await getTemporaryDirectory();
       final file = File('${dir.path}/$filename.pdf');
       await file.writeAsBytes(pdfBytes);
@@ -338,12 +342,13 @@ class SessionExportService {
     List<Session> sessions,
     String filename,
     AppLocalizations l10n, {
+    Map<String, String> subjectNames = const {},
     AppLocalizations? shareL10n,
     @visibleForTesting Directory? directory,
   }) async {
     if (kIsWeb) {
       try {
-        final pdfBytes = await sessionsToPDF(sessions, l10n);
+        final pdfBytes = await sessionsToPDF(sessions, l10n, subjectNames: subjectNames);
         await SharePlus.instance.share(
           ShareParams(
             files: [
@@ -362,7 +367,7 @@ class SessionExportService {
         return Result.failure(e.toString());
       }
     }
-    final writeResult = await writePDFFile(sessions, filename, l10n, directory: directory);
+    final writeResult = await writePDFFile(sessions, filename, l10n, subjectNames: subjectNames, directory: directory);
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }

@@ -187,14 +187,48 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
     return options;
   }
 
-  String _quizQuestionContent(List<String> options) {
-    if (options.isEmpty) return widget.block.content;
-    final questionLines = widget.block.content.split('\n').where((line) {
+  /// Question text shown to the student before submission.
+  ///
+  /// Strips option lines (`- ...`), the legacy `?` marker line, and any
+  /// declared-answer segment (`answer: ...`, on its own line or inline
+  /// after the question) — that segment is exactly what [_submitQuiz]
+  /// grades against, so rendering it would spoil the answer. Grading
+  /// still reads [LessonBlock.content] directly, so the declared answer
+  /// is only hidden from display, and is revealed after submission via
+  /// [_expectedQuizAnswer].
+  String _quizQuestionContent() {
+    final questionLines = <String>[];
+    for (final line in widget.block.content.split('\n')) {
       final trimmed = line.trim();
-      return !(trimmed.startsWith('-') &&
-          trimmed.substring(1).trim().isNotEmpty);
-    }).toList();
+      if (trimmed == '?') continue;
+      if (trimmed.startsWith('-') && trimmed.substring(1).trim().isNotEmpty) {
+        continue;
+      }
+      final answerMatch = _declaredAnswerPattern.firstMatch(line);
+      if (answerMatch != null) {
+        final visible = line.substring(0, answerMatch.start).trim();
+        if (visible.isNotEmpty) questionLines.add(visible);
+        continue;
+      }
+      questionLines.add(line);
+    }
     return questionLines.join('\n').trim();
+  }
+
+  /// First expected answer (from `answerKey`, else the declared
+  /// `answer:` segment), for the post-submit reveal only.
+  String _expectedQuizAnswer() {
+    final keyed = widget.block.answerKey.trim();
+    final source = keyed.isNotEmpty
+        ? keyed
+        : (_declaredAnswerPattern.firstMatch(widget.block.content)
+                ?.group(1) ??
+            '');
+    for (final alternative in source.split('||')) {
+      final trimmed = alternative.trim();
+      if (trimmed.isNotEmpty) return trimmed;
+    }
+    return '';
   }
 
   Widget _buildQuizCard(BuildContext context) {
@@ -222,7 +256,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
             ),
             const SizedBox(height: 12),
             RichContentRenderer(
-              content: _quizQuestionContent(options),
+              content: _quizQuestionContent(),
               textStyle: theme.textTheme.bodyLarge,
             ),
             const SizedBox(height: 16),
@@ -256,6 +290,13 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                   color: _quizCorrect ? cs.primary : cs.error,
                 ),
               ),
+              if (_expectedQuizAnswer().isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  l10n.correctAnswerIs(_expectedQuizAnswer()),
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ],
               const SizedBox(height: 8),
               if (widget.onStartTutor != null)
                 OutlinedButton.icon(

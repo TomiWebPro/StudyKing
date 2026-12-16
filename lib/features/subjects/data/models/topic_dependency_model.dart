@@ -50,6 +50,10 @@ class TopicDependency extends HiveObject {
   });
 
   bool isReady(List<String> completedTopicIds, double? readinessScore) {
+    // Optional topics ("can be skipped") are always ready: honour the
+    // persisted [isRequired] flag so turning the Required switch off
+    // actually bypasses the prerequisite/readiness gate.
+    if (!isRequired) return true;
     if (prerequisites.isEmpty) return true;
     final allPrereqsMet = prerequisites.every((p) => completedTopicIds.contains(p));
     if (!allPrereqsMet) return false;
@@ -130,6 +134,7 @@ class TopicDependency extends HiveObject {
     double? masteryThreshold,
     bool? isRequired,
     String? parentTopicId,
+    bool clearParentTopicId = false,
     int? sortOrder,
   }) {
     return TopicDependency(
@@ -142,7 +147,8 @@ class TopicDependency extends HiveObject {
       estimatedMinutes: estimatedMinutes ?? this.estimatedMinutes,
       masteryThreshold: masteryThreshold ?? this.masteryThreshold,
       isRequired: isRequired ?? this.isRequired,
-      parentTopicId: parentTopicId ?? this.parentTopicId,
+      parentTopicId:
+          clearParentTopicId ? null : parentTopicId ?? this.parentTopicId,
       sortOrder: sortOrder ?? this.sortOrder,
     );
   }

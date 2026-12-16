@@ -2,6 +2,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 
 /// Agent tool that sets the student's active syllabus focus so that
 /// subsequent mentor tool calls (scheduling, question selection, lesson
@@ -63,8 +64,12 @@ class SwitchSyllabusFocusTool extends AgentTool {
           'days': {
             'type': 'integer',
             'description': 'Optional focus duration in days (e.g. 14 for '
-                '"next 2 weeks"). If omitted, the focus is indefinite '
+                '"next 2 weeks"). The focus expires after this many days. '
+                'Maximum ${SyllabusFocusService.maxFocusDays} days; larger '
+                'values are clamped. If omitted, the focus is indefinite '
                 'until changed.',
+            'minimum': 1,
+            'maximum': SyllabusFocusService.maxFocusDays,
           },
         },
         'required': ['subjectId'],
@@ -95,10 +100,23 @@ class SwitchSyllabusFocusTool extends AgentTool {
       };
     }
 
+    // Clamp an untrusted, unbounded duration (#1048) and report/store
+    // only the effective value, so the "for N days" claim matches the
+    // expiry SyllabusFocusService actually records.
+    final effectiveDays =
+        days != null && days > SyllabusFocusService.maxFocusDays
+            ? SyllabusFocusService.maxFocusDays
+            : days;
+    if (effectiveDays != days) {
+      _logger.w(
+        'switch_syllabus_focus clamped days $days to $effectiveDays',
+      );
+    }
+
     final result = await onFocusChanged(
       subjectId: subjectId,
       subjectTitle: subjectTitle,
-      days: days,
+      days: effectiveDays,
     );
 
     if (result.isFailure) {
@@ -110,12 +128,13 @@ class SwitchSyllabusFocusTool extends AgentTool {
       };
     }
 
-    final durationNote = days != null ? ' for $days days' : '';
+    final durationNote =
+        effectiveDays != null ? ' for $effectiveDays days' : '';
     return {
       'success': true,
       'subjectId': subjectId,
       if (subjectTitle != null) 'subjectTitle': subjectTitle,
-      if (days != null) 'days': days,
+      if (effectiveDays != null) 'days': effectiveDays,
       'message': subjectTitle != null
           ? 'Active syllabus focus set to "$subjectTitle"$durationNote.'
           : 'Active syllabus focus set to "$subjectId"$durationNote.',
