@@ -564,6 +564,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
       expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
@@ -620,6 +621,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
       expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
@@ -647,6 +649,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
       expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
