@@ -17,6 +17,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
+import 'package:studyking/core/utils/multi_answer_key.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
@@ -640,22 +641,27 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
     if (question.markscheme != null) {
       final correct = question.markscheme!.correctAnswer;
-      final optIdx = _indexOfOption(question.options, correct);
-      if (optIdx >= 0) {
-        selectedCorrectOption = optIdx;
-      }
       if (question.type == QuestionType.multiChoice) {
+        // The stored key is the shared multi-answer encoding (',', legacy
+        // '||'): resolve every selected choice so the edit dialog preloads
+        // them all instead of treating the joined key as one option.
         for (final text in [
-          correct,
+          ...parseMultiAnswerKey(correct),
           ...question.markscheme!.acceptableAnswers,
         ]) {
           final idx = _indexOfOption(question.options, text);
           if (idx >= 0) selectedCorrectOptions.add(idx);
         }
-      } else if (!_isChoiceType(question.type.name)) {
-        correctAnswerController.text = correct;
-        acceptableAnswersController.text =
-            question.markscheme!.acceptableAnswers.join(', ');
+      } else {
+        final optIdx = _indexOfOption(question.options, correct);
+        if (optIdx >= 0) {
+          selectedCorrectOption = optIdx;
+        }
+        if (!_isChoiceType(question.type.name)) {
+          correctAnswerController.text = correct;
+          acceptableAnswersController.text =
+              question.markscheme!.acceptableAnswers.join(', ');
+        }
       }
     }
 

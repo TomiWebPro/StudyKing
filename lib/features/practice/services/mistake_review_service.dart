@@ -78,6 +78,13 @@ class MistakeReviewService {
         processedQuestions.add(attempt.questionId);
 
         final questionResult = await _questionRepo.get(attempt.questionId);
+        if (questionResult.isFailure) {
+          _logger.w(
+            'Failed to load question ${attempt.questionId} for mistake review',
+            questionResult.error,
+          );
+          return Result.failure(questionResult.error);
+        }
         final question = questionResult.data;
         if (question == null) continue;
 
@@ -119,15 +126,34 @@ class MistakeReviewService {
 
       final pendingMistakes = <MistakeEntry>[];
       for (final entry in questionLastAttempts.entries) {
-        entry.value.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-        final lastAttempt = entry.value.first;
+        // Newest-first. Dart's sort is unstable, so break timestamp ties
+        // by later position in repository order (later-recorded wins) to
+        // keep the outcome deterministic when timestamps are equal.
+        final attempts = entry.value.indexed.toList()
+          ..sort((a, b) {
+            final byTimestamp = b.$2.timestamp.compareTo(a.$2.timestamp);
+            return byTimestamp != 0 ? byTimestamp : b.$1.compareTo(a.$1);
+          });
+        final sortedAttempts = attempts.map((e) => e.$2).toList();
+        final lastAttempt = sortedAttempts.first;
 
-        final recentCorrectIndex = entry.value.indexWhere(
-          (a) => a.isCorrect && a.id != lastAttempt.id,
-        );
+        // Only a correct answer newer than the newest incorrect attempt
+        // clears the mistake. Entries are newest-first, so a correct
+        // attempt appears before the first incorrect one only when it is
+        // newer than that mistake; an older correct answer (e.g.
+        // wrong -> correct -> wrong) must not hide the newer mistake.
+        final newestIncorrectIndex = sortedAttempts.indexWhere((a) => !a.isCorrect);
+        final hasCorrectSinceLastMistake = newestIncorrectIndex > 0;
 
-        if (!lastAttempt.isCorrect && recentCorrectIndex == -1) {
+        if (!lastAttempt.isCorrect && !hasCorrectSinceLastMistake) {
           final questionResult = await _questionRepo.get(entry.key);
+          if (questionResult.isFailure) {
+            _logger.w(
+              'Failed to load question ${entry.key} for pending mistake review',
+              questionResult.error,
+            );
+            return Result.failure(questionResult.error);
+          }
           final question = questionResult.data;
           if (question == null) continue;
 

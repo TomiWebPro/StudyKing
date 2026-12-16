@@ -946,6 +946,21 @@ void main() {
         expect(find.text('Correct!'), findsOneWidget);
       });
 
+      testWidgets('correct multi choice answer in canonical comma encoding shows Correct',
+          (tester) async {
+        final question = _questionWithOptions(
+          id: 'q5', text: 'Select:', type: QuestionType.multiChoice,
+          options: ['A', 'B', 'C'], correctAnswer: 'A, B',
+        );
+        await tester.pumpWidget(buildWidget(
+          question: question,
+          currentAnswer: 'A,B',
+          isSubmitted: true,
+        ));
+
+        expect(find.text('Correct!'), findsOneWidget);
+      });
+
       testWidgets('incorrect multi choice answer shows Incorrect', (tester) async {
         final question = _questionWithOptions(
           id: 'q5', text: 'Select:', type: QuestionType.multiChoice,
@@ -1516,8 +1531,8 @@ void main() {
         await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Answer'));
         await tester.pump();
 
-        expect(submittedAnswer, contains('A'));
-        expect(submittedAnswer, contains('B'));
+        // Canonical grading separator (#1887), not the legacy '||' join.
+        expect(submittedAnswer, 'A,B');
       });
     });
 

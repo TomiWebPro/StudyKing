@@ -17,6 +17,7 @@ import 'package:studyking/features/questions/presentation/widgets/file_upload_wi
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/multi_answer_key.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show settingsProvider;
 import 'package:studyking/core/providers/service_providers.dart'
@@ -64,15 +65,10 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       return Text(AppLocalizations.of(context)!.noOptionsAvailable);
     }
 
-    final selected = <String>{};
-    if (currentAnswer != null && currentAnswer!.isNotEmpty) {
-      selected.addAll(
-        currentAnswer!
-            .split('||')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty),
-      );
-    }
+    // One canonical multi-answer encoding (','; accepts legacy '||'),
+    // resolved onto the current options so stored labels still bind after
+    // option case/whitespace drift.
+    final selected = resolveMultiAnswerSelection(currentAnswer, options);
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -95,9 +91,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                       } else {
                         updated.remove(option);
                       }
-                      onAnswerSelected(
-                        updated.isEmpty ? null : updated.join('||'),
-                      );
+                      final encoded = serializeMultiAnswerKey(updated);
+                      onAnswerSelected(encoded.isEmpty ? null : encoded);
                     },
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,

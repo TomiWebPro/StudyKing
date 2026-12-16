@@ -869,7 +869,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           ),
           Expanded(
             child: Slider(
-              value: value.toDouble(),
+              // Defensive clamp: a difficulty count must never exceed the
+              // selected question count or the Slider(value > max) assert
+              // fires. The question-count selector clamps the state too.
+              value: value.clamp(0, _questionCount).toDouble(),
               min: 0,
               max: _questionCount.toDouble(),
               divisions: _questionCount,
@@ -879,7 +882,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           ),
           SizedBox(
             width: 32,
-            child: Text(formatDecimal(value.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            child: Text(formatDecimal(value.clamp(0, _questionCount).toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis)),
           ),
         ],
@@ -903,6 +906,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             onSelected: (_) => {
               setState(() {
                 _questionCount = c;
+                // Clamp difficulty counts so none exceeds the new total;
+                // otherwise the sliders build with value > max and crash.
+                _easyCount = _easyCount.clamp(0, c);
+                _mediumCount = _mediumCount.clamp(0, c);
+                _hardCount = _hardCount.clamp(0, c);
                 _isReloadingQuestions = true;
               }),
               _loadQuestions(),

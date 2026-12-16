@@ -546,6 +546,30 @@ void main() {
       expect(result.isCorrect, isTrue);
     });
 
+    test('validateMCQAnswer multi-choice accepts legacy ||-joined user answer', () {
+      // Widgets used to join multi-select answers with '||' while the
+      // markscheme uses ','; a fully correct selection must still grade
+      // as correct (#1887).
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'Alpha,Beta');
+      final result =
+          service.validateWithMarkscheme('Alpha||Beta', QuestionType.multiChoice, markscheme);
+      expect(result.isCorrect, isTrue);
+    });
+
+    test('validateMCQAnswer multi-choice accepts ||-joined markscheme', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'Alpha||Beta');
+      final result =
+          service.validateWithMarkscheme('Beta,Alpha', QuestionType.multiChoice, markscheme);
+      expect(result.isCorrect, isTrue);
+    });
+
+    test('validateMCQAnswer multi-choice partial ||-joined answer stays incorrect', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'Alpha,Beta');
+      final result =
+          service.validateWithMarkscheme('Alpha', QuestionType.multiChoice, markscheme);
+      expect(result.isCorrect, isFalse);
+    });
+
     test('validateMathExpression normalizes spaces', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'x=2');
       final result = service.validateWithMarkscheme('x = 2', QuestionType.mathExpression, markscheme);
