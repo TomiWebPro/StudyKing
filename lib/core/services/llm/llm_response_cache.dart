@@ -79,9 +79,27 @@ class LlmResponseCache {
     return expiresAt is int ? expiresAt : 0;
   }
 
+  /// Ordering timestamp for a write happening at [nowMs]: strictly
+  /// greater than every `createdAt` already in the box. Two writes in
+  /// the same millisecond (or with a frozen injected clock) therefore
+  /// still order by insertion, instead of tying and being evicted by
+  /// Hive's arbitrary key iteration order.
+  static int _nextCreatedAtMs(
+    Map<dynamic, Map<dynamic, dynamic>> entries,
+    int nowMs,
+  ) {
+    var next = nowMs;
+    for (final entry in entries.values) {
+      final createdAt = _createdAtMs(entry);
+      if (createdAt >= next) next = createdAt + 1;
+    }
+    return next;
+  }
+
   /// Keys of the [count] oldest entries, oldest `createdAt` first.
-  /// Insertion order breaks ties (entries written within the same
-  /// millisecond), so eviction is deterministic.
+  /// Entries written by [set] carry strictly increasing `createdAt`
+  /// values; box iteration order only breaks ties between legacy
+  /// entries and is stable for a given box state.
   static List<dynamic> _oldestKeys(
     Map<dynamic, Map<dynamic, dynamic>> entries,
     int count, {
@@ -192,7 +210,9 @@ class LlmResponseCache {
     final expiresAt = now.add(ttl).millisecondsSinceEpoch;
     // Prune expired entries and evict the oldest entries on write so
     // the box stays bounded during the session, not only at startup.
-    final keysToDelete = _keysToEvictForInsert(_box!.toMap(), key, nowMs);
+    final snapshot = _box!.toMap();
+    final createdAt = _nextCreatedAtMs(snapshot, nowMs);
+    final keysToDelete = _keysToEvictForInsert(snapshot, key, nowMs);
     unawaited(
       _write(() async {
         // Invoke both operations before awaiting either: Hive applies
@@ -205,7 +225,7 @@ class LlmResponseCache {
         final putFuture = _box!.put(key, {
           'response': response,
           'expiresAt': expiresAt,
-          'createdAt': nowMs,
+          'createdAt': createdAt,
           'modelId': modelId,
         });
         await deleteFuture;

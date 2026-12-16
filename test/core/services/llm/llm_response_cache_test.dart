@@ -276,6 +276,23 @@ void main() {
       expect(bounded.get('model-a', 'sp', 'newest'), equals('resp-newest'));
     });
 
+    test('evicts oldest writes even when the clock does not advance', () async {
+      // A frozen clock puts every write in the same millisecond:
+      // insertion order must still decide eviction, not Hive key order.
+      final frozen = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 2, clock: () => frozen);
+      await bounded.init();
+      bounded.clear();
+
+      for (var i = 0; i < 5; i++) {
+        bounded.set('model-a', 'sp', 'same-ms-$i', 'resp-$i');
+      }
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'same-ms-3'), equals('resp-3'));
+      expect(bounded.get('model-a', 'sp', 'same-ms-4'), equals('resp-4'));
+    });
+
     test('prunes expired entries on set without a restart', () async {
       var now = DateTime(2026, 1, 1, 12);
       final bounded = LlmResponseCache(maxEntries: 10, clock: () => now);
