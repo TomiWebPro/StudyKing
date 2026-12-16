@@ -352,6 +352,40 @@ class _CloseDialogIntent extends Intent {
   const _CloseDialogIntent();
 }
 
+/// App keyboard shortcuts: [WidgetsApp.defaultShortcuts] merged with the
+/// Escape close-dialog binding (#2075). Passing only Escape would replace
+/// the entire default table, dropping Tab traversal and activation.
+Map<ShortcutActivator, Intent> studyKingShortcuts() => {
+  ...WidgetsApp.defaultShortcuts,
+  LogicalKeySet(LogicalKeyboardKey.escape): const _CloseDialogIntent(),
+};
+
+/// App keyboard actions: [WidgetsApp.defaultActions] merged with the
+/// Escape handler, so supplying the custom map does not drop the default
+/// focus-traversal/activation actions (#2075). The Escape handler must
+/// not capture the [StudyKingApp] build context: that context sits above
+/// `MaterialApp`, so it has no `Navigator` ancestor and `Navigator.of`
+/// would throw (#2072). Resolve the Navigator from the primary-focus
+/// context instead.
+Map<Type, Action<Intent>> studyKingActions() => {
+  ...WidgetsApp.defaultActions,
+  _CloseDialogIntent: CallbackAction<_CloseDialogIntent>(
+    onInvoke: (_) => _closeTopRouteFromFocus(),
+  ),
+};
+
+Object? _closeTopRouteFromFocus() {
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext == null) {
+    _mainLogger.w('Escape pressed with no focused context; nothing to close');
+    return null;
+  }
+  final navigator = Navigator.maybeOf(focusContext, rootNavigator: true);
+  if (navigator == null || !navigator.canPop()) return null;
+  navigator.pop();
+  return null;
+}
+
 class DestinationData {
   final IconData icon;
   final IconData selectedIcon;
@@ -538,20 +572,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         );
       },
       scrollBehavior: const _AppScrollBehavior(),
-      shortcuts: {
-        LogicalKeySet(LogicalKeyboardKey.escape): const _CloseDialogIntent(),
-      },
-      actions: {
-        _CloseDialogIntent: CallbackAction<_CloseDialogIntent>(
-          onInvoke: (intent) {
-            final navigator = Navigator.of(context, rootNavigator: true);
-            if (navigator.canPop()) {
-              navigator.pop();
-            }
-            return null;
-          },
-        ),
-      },
+      shortcuts: studyKingShortcuts(),
+      actions: studyKingActions(),
       theme: useHighContrast
           ? AppTheme.highContrastLightTheme(
               fontSize: effectiveFontSize,
