@@ -1055,6 +1055,49 @@ void main() {
       expect(find.text('No matches found in this source'), findsNothing);
     });
 
+    testWidgets('highlighting text whose lowercase expands does not throw (#2811)',
+        (tester) async {
+      final source = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        extractedText: '\u0130\u0130a',
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': source}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'a');
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      // The matched 'a' is a highlighted span, not plain text.
+      final highlightedTexts = <String>[];
+      for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+        void collect(InlineSpan span) {
+          if (span is TextSpan) {
+            if (span.style?.backgroundColor != null && span.text != null) {
+              highlightedTexts.add(span.text!);
+            }
+            span.children?.forEach(collect);
+          }
+        }
+
+        collect(rich.text);
+      }
+      expect(highlightedTexts, contains('a'));
+      expect(find.text('\u0130\u0130a'), findsNothing);
+    });
+
     testWidgets('typing an absent term shows the no-match state',
         (tester) async {
       await tester.pumpWidget(_buildWidget(
