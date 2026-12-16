@@ -932,6 +932,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importSuccess => 'Data restored successfully';
 
   @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records restored',
+      one: '1 record restored',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records skipped',
+      one: '1 record skipped',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'Could not clear study data: $error';
+  }
+
+  @override
   String get importFailed => 'Failed to restore data';
 
   @override

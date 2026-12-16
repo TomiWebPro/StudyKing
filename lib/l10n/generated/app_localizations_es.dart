@@ -940,6 +940,37 @@ class AppLocalizationsEs extends AppLocalizations {
   String get importSuccess => 'Datos restaurados exitosamente';
 
   @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros restaurados',
+      one: '1 registro restaurado',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros omitidos',
+      one: '1 registro omitido',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'No se pudieron borrar los datos de estudio: $error';
+  }
+
+  @override
   String get importFailed => 'Error al restaurar los datos';
 
   @override
