@@ -344,13 +344,15 @@ class MentorService {
       'appears, so the chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: modify_plan and add_subject_to_plan never '
-      'change the plan on their first call either. They return '
-      'requiresConfirmation=true and a confirmationToken. Present the proposed '
-      'pace/duration/subject change to the student and ask them to explicitly '
-      'confirm. Do NOT say the plan was changed yet. Only after the student '
-      'agrees, call the same tool again with the same arguments plus the '
-      'confirmationToken.';
+      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan and '
+      'add_subject_to_plan never change the plan on their first call either. '
+      'They return requiresConfirmation=true and a confirmationToken. '
+      'Present the proposed new/replacement plan, pace/duration/subject '
+      'change to the student and ask them to explicitly confirm. Do NOT say '
+      'the plan was created or changed yet. Only after the student agrees, '
+      'call the same tool again with the same arguments plus the '
+      'confirmationToken. For create_plan replacing an active plan, the '
+      'arguments must also carry replaceExisting=true.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));

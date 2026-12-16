@@ -4232,6 +4232,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
 
   @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lección programada: $topicTitle';
   }

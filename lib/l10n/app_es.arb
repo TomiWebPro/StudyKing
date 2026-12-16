@@ -5485,6 +5485,13 @@
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
   },
+  "mentorScheduleTopicNotFound": "No encontré un tema llamado \"{topic}\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.",
+  "@mentorScheduleTopicNotFound": {
+    "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",
+    "placeholders": {
+      "topic": { "type": "String" }
+    }
+  },
   "toolScheduleLessonResult": "Lección programada: {topicTitle}",
   "@toolScheduleLessonResult": {
     "description": "Result message when a lesson is scheduled via tool",

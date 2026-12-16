@@ -4187,6 +4187,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'I was unable to schedule the lesson. Please try again or check your planner.';
 
   @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lesson scheduled: $topicTitle';
   }
