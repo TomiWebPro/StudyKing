@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, InternetAddress;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -328,7 +328,10 @@ void main() {
 
       test('behavioral: fetches content through overridden HTTP client', () async {
         final fakeClient = _FakeHttpClient();
-        final fakeScraper = WebScraper(httpClient: fakeClient);
+        final fakeScraper = WebScraper(
+          httpClient: fakeClient,
+          hostResolver: (host) async => [InternetAddress('93.184.216.34')],
+        );
         final container = ProviderContainer(
           overrides: [
             webScraperProvider.overrideWithValue(fakeScraper),
@@ -344,7 +347,10 @@ void main() {
 
       test('error-state: handles HTTP 500 from overridden client', () async {
         final failingClient = _FailingHttpClient();
-        final fakeScraper = WebScraper(httpClient: failingClient);
+        final fakeScraper = WebScraper(
+          httpClient: failingClient,
+          hostResolver: (host) async => [InternetAddress('93.184.216.34')],
+        );
         final container = ProviderContainer(
           overrides: [
             webScraperProvider.overrideWithValue(fakeScraper),

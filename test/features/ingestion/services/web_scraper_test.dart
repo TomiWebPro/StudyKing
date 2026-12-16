@@ -1,8 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
+
+/// Stub DNS resolver returning a public address so scraper tests stay
+/// hermetic (no real DNS/network) while exercising the SSRF host guard.
+Future<List<InternetAddress>> _publicHostResolver(String host) async => [
+      InternetAddress('93.184.216.34'),
+    ];
 
 void main() {
   const htmlBody = '<html><head><title>Page</title></head>'
@@ -28,7 +36,7 @@ void main() {
           headers: {'content-type': 'text/html; charset=utf-8'},
         );
       });
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
 
       final result = await scraper.fetchPageContent('https://example.com');
 
@@ -41,7 +49,7 @@ void main() {
 
     test('returns failure for an invalid url', () async {
       final client = MockClient((_) async => http.Response('x', 200));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
 
       final result = await scraper.fetchPageContent('not-a-url');
 
@@ -51,7 +59,7 @@ void main() {
 
     test('does not send requests for unsupported URL schemes or missing hosts', () async {
       final client = MockClient((_) async => throw StateError('unexpected fetch'));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
       addTearDown(scraper.dispose);
       for (final url in ['mailto:student@example.com', 'https:/missing-host']) {
         final result = await scraper.fetchPageContent(url);
@@ -62,7 +70,7 @@ void main() {
     test('rejects a response that exceeds the download size limit', () async {
       final client = MockClient((_) async =>
           http.Response.bytes(List<int>.filled(8 * 1024 * 1024 + 1, 0), 200));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
       addTearDown(scraper.dispose);
       final result = await scraper.fetchPageContent('https://example.com');
       expect(result.error, contains('download size limit'));
@@ -70,7 +78,7 @@ void main() {
 
     test('returns failure for a non-200 response', () async {
       final client = MockClient((_) async => http.Response('err', 404));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
 
       final result = await scraper.fetchPageContent('https://example.com');
 
@@ -84,7 +92,7 @@ void main() {
         200,
         headers: {'content-type': 'text/html'},
       ));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
 
       final result = await scraper.fetchPageContent('https://example.com');
 
@@ -104,7 +112,11 @@ void main() {
         );
       });
       final cache = InMemoryScrapeCache();
-      final scraper = WebScraper(httpClient: client, cache: cache);
+      final scraper = WebScraper(
+        httpClient: client,
+        cache: cache,
+        hostResolver: _publicHostResolver,
+      );
       addTearDown(scraper.dispose);
 
       final result = await scraper.fetchPageContent('https://example.com/doc.pdf');
@@ -133,7 +145,7 @@ void main() {
               200,
               headers: {'content-type': contentType},
             ));
-        final scraper = WebScraper(httpClient: client);
+        final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
         addTearDown(scraper.dispose);
         final result =
             await scraper.fetchPageContent('https://example.com/resource');
@@ -151,7 +163,7 @@ void main() {
             200,
             headers: {'content-type': 'text/plain; charset=utf-8'},
           ));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
       addTearDown(scraper.dispose);
 
       final result = await scraper.fetchPageContent('https://example.com/notes.txt');
@@ -167,7 +179,7 @@ void main() {
             200,
             headers: {'content-type': 'application/atom+xml; charset=utf-8'},
           ));
-      final scraper = WebScraper(httpClient: client);
+      final scraper = WebScraper(httpClient: client, hostResolver: _publicHostResolver);
       addTearDown(scraper.dispose);
 
       final result = await scraper.fetchPageContent('https://example.com/feed');
@@ -188,6 +200,7 @@ void main() {
       final scraper = WebScraper(
         httpClient: client,
         cache: InMemoryScrapeCache(),
+        hostResolver: _publicHostResolver,
       );
 
       final first = await scraper.fetchPageContent('https://example.com');
@@ -210,6 +223,7 @@ void main() {
       final scraper = WebScraper(
         httpClient: client,
         cache: InMemoryScrapeCache(ttl: const Duration(milliseconds: 100)),
+        hostResolver: _publicHostResolver,
       );
 
       final first = await scraper.fetchPageContent('https://example.com');
@@ -235,6 +249,7 @@ void main() {
       final scraper = WebScraper(
         httpClient: client,
         politenessDelay: const Duration(milliseconds: 400),
+        hostResolver: _publicHostResolver,
       );
 
       await scraper.fetchPageContent('https://example.com/first');
@@ -252,6 +267,7 @@ void main() {
       final scraper = WebScraper(
         httpClient: client,
         politenessDelay: const Duration(seconds: 5),
+        hostResolver: _publicHostResolver,
       );
 
       final result = await scraper.fetchPageContent('https://example.com');
@@ -259,6 +275,116 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
       scraper.dispose();
+    });
+  });
+
+  group('web scraper SSRF host guard (#2333)', () {
+    test('rejects loopback/private/metadata hosts with zero requests sent',
+        () async {
+      var requestCount = 0;
+      final client = MockClient((_) async {
+        requestCount++;
+        return okResponse();
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+      for (final url in [
+        'http://127.0.0.1:8790/api/jobs',
+        'https://[::1]/',
+        'http://10.0.0.5/page',
+        'https://192.168.1.10/page',
+        'http://169.254.169.254/latest/meta-data',
+        'https://localhost/page',
+        'https://[64:ff9b::a9fe:a9fe]/page',
+        'https://[2002:7f00:1::]/page',
+      ]) {
+        final result = await scraper.fetchPageContent(url);
+        expect(result.isFailure, isTrue, reason: url);
+        expect(result.error, contains('Blocked URL'), reason: url);
+      }
+      expect(requestCount, 0);
+    });
+
+    test('rejects a hostname resolving to a private address', () async {
+      var requestCount = 0;
+      final client = MockClient((_) async {
+        requestCount++;
+        return okResponse();
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: (host) async => [InternetAddress('192.168.1.10')],
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Blocked URL'));
+      expect(requestCount, 0);
+    });
+
+    test('rejects a redirect to a metadata address without requesting it',
+        () async {
+      final requestedUrls = <Uri>[];
+      final followedRedirects = <bool>[];
+      final client = MockClient((request) async {
+        requestedUrls.add(request.url);
+        followedRedirects.add(request.followRedirects);
+        return http.Response(
+          '',
+          302,
+          headers: {
+            'location': 'http://169.254.169.254/latest/meta-data',
+          },
+        );
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Blocked URL'));
+      // Only the initial public request was sent (with redirects disabled);
+      // the metadata hop was re-validated and never requested.
+      expect(requestedUrls, hasLength(1));
+      expect(requestedUrls.single.host, 'example.com');
+      expect(followedRedirects, [false]);
+    });
+
+    test('follows a public-to-public redirect after re-validation', () async {
+      var requestCount = 0;
+      final client = MockClient((request) async {
+        requestCount++;
+        if (request.url.path == '/start') {
+          return http.Response(
+            '',
+            302,
+            headers: {'location': 'https://example.com/real'},
+          );
+        }
+        return okResponse();
+      });
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/start');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('web page content used by'));
+      expect(requestCount, 2);
     });
   });
 }
