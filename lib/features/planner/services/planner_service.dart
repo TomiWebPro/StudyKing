@@ -1749,12 +1749,26 @@ class PlannerService {
       }
 
       final target = date.dateOnly;
-      final matches = plan.dailyPlans.where((d) => d.date.dateOnly == target);
+      final matches = plan.dailyPlans.where((d) => d.date.dateOnly == target).toList();
       if (matches.isEmpty) {
         // No daily plan exists for that calendar day (plan ended or date out
         // of range). Report success:false so the agent surfaces a clear
         // message instead of silently doing nothing.
         return Result.success(false);
+      }
+
+      // Rest days only protect future workload. Rewriting an elapsed day
+      // would zero targets that were already due and count it as completed
+      // (plan_providers counts rest days as completed), so refuse it unless
+      // the day already is a rest day (idempotent re-mark).
+      final today = _clock.now().dateOnly;
+      if (target.isBefore(today) && matches.every((d) => !d.isRestDay)) {
+        _logger.w(
+          'markRestDay refused elapsed non-rest day $target (today $today)',
+        );
+        return Result.failure(
+          'Cannot mark an elapsed day as a rest day: $target',
+        );
       }
 
       final restFocus = l10n.planFocusRestAndReview;

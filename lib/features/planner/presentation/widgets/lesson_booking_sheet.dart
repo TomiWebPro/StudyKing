@@ -56,16 +56,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   @override
   void initState() {
     super.initState();
-    final now = (widget.clock ?? SystemClock()).now();
-    var date = now;
-    // Default to one hour from now, wrapping past midnight so the hour stays
-    // within 0–23. TimeOfDay performs no validation, so hour 24 would render
-    // as "12:00 PM" in 12-hour locales and "24:00" in 24-hour locales even
-    // though the scheduled time is actually midnight.
-    var time = TimeOfDay(
-      hour: (now.hour + 1) % TimeOfDay.hoursPerDay,
-      minute: 0,
-    );
+    final now = _now();
+    // Default to one hour from now. Derive both the date and the hour from
+    // now + 1h so the composed time is never in the past: at 23:30 it is
+    // 12:00 AM of the NEXT day, not midnight of the current one.
+    final nextHour = now.add(const Duration(hours: 1));
+    var date = DateTime(nextHour.year, nextHour.month, nextHour.day);
+    var time = TimeOfDay(hour: nextHour.hour, minute: 0);
     if (widget.initialDate != null) {
       date = widget.initialDate!;
       time = TimeOfDay.fromDateTime(widget.initialDate!);
@@ -76,6 +73,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       _durationMinutes = widget.initialDuration!;
     }
     _loadAvailability();
+  }
+
+  Clock get _clock => widget.clock ?? SystemClock();
+
+  DateTime _now() => _clock.now();
+
+  DateTime _compose(DateTime date, TimeOfDay time) {
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
 
   Future<void> _loadAvailability() async {
@@ -93,10 +98,21 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           // initialDate/initialDuration) must win, so never overwrite a
           // value the caller explicitly provided.
           if (widget.initialDate == null) {
-            _selectedTime = TimeOfDay(
+            final preferred = TimeOfDay(
               hour: availability.preferredStartHour,
               minute: 0,
             );
+            _selectedTime = preferred;
+            // The saved preferred hour may already have elapsed today.
+            // Composing it with today's date would book an already-missed
+            // lesson (and consume today's cap), so roll to the next day.
+            if (!_compose(_selectedDate, preferred).isAfter(_now())) {
+              _selectedDate = DateTime(
+                _selectedDate.year,
+                _selectedDate.month,
+                _selectedDate.day + 1,
+              );
+            }
           }
           if (widget.initialDuration == null) {
             _durationMinutes = availability.defaultSessionDurationMinutes;
@@ -274,13 +290,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   DateTime _buildScheduledTime() {
-    return DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _selectedTime.hour,
-      _selectedTime.minute,
-    );
+    return _compose(_selectedDate, _selectedTime);
   }
 
   Future<void> _checkConflicts(DateTime time) async {
@@ -333,13 +343,18 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Future<void> _schedule() async {
     setState(() => _isScheduling = true);
     try {
-      final scheduledTime = DateTime(
-        _selectedDate.year,
-        _selectedDate.month,
-        _selectedDate.day,
-        _selectedTime.hour,
-        _selectedTime.minute,
-      );
+      final scheduledTime = _buildScheduledTime();
+      // Never book a time that already elapsed: it would land straight in
+      // missed lessons and consume that day's study cap.
+      if (!scheduledTime.isAfter(_now())) {
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.lessonTimeInPast)),
+          );
+        }
+        return;
+      }
       if (_conflictCheckFailed || _isCheckingConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;

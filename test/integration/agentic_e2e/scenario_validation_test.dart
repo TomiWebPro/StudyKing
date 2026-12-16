@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -477,6 +478,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: plannerService,
         localeName: 'en',
+        clock: _FixedClock(),
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -2282,4 +2284,11 @@ String? _extractSection(String content, String heading) {
     buffer.add(line);
   }
   return buffer.join('\n');
+}
+
+/// Pins "today" so the fixed rest-day dates in this suite stay in the future
+/// regardless of when it runs (schedule_rest_day refuses elapsed dates).
+class _FixedClock implements Clock {
+  @override
+  DateTime now() => DateTime(2026, 1, 1, 12);
 }

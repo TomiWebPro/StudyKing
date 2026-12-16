@@ -183,12 +183,15 @@ class _FakeTopicRepo extends TopicRepository {
 class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
   final double _avgAdherence;
   final List<PlanAdherenceModel> _weeklyRecords;
+  final bool _failWeekly;
 
   _FakePlanAdherenceRepo({
     double avgAdherence = 0.0,
     List<PlanAdherenceModel> weeklyRecords = const [],
+    bool failWeekly = false,
   })  : _avgAdherence = avgAdherence,
-        _weeklyRecords = weeklyRecords;
+        _weeklyRecords = weeklyRecords,
+        _failWeekly = failWeekly;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -198,7 +201,9 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async =>
-      Result.success(_weeklyRecords);
+      _failWeekly
+          ? Result.failure('weekly adherence unavailable')
+          : Result.success(_weeklyRecords);
 }
 
 class _FakeSessionRepo extends SessionRepository {
@@ -797,6 +802,53 @@ void main() {
       final result = await container.read(dashboardAdherenceDataProvider('s1').future);
       expect(result.averageAdherence, 0.5);
       expect(result.weeklyAdherence, 0.0);
+    });
+
+    test('weeklyAdherence is the mean of per-day means, not per-session rows',
+        () async {
+      // Day A has one session at 0.9; day B has three at 0.2.
+      // Session-weighted mean: (0.9 + 0.2*3) / 4 = 0.375.
+      // Day-weighted mean: (0.9 + 0.2) / 2 = 0.55.
+      final adherenceRepo = _FakePlanAdherenceRepo(
+        avgAdherence: 0.5,
+        weeklyRecords: [
+          PlanAdherenceModel(
+            id: 'a1',
+            studentId: 's1',
+            date: DateTime(2026, 1, 10),
+            adherenceScore: 0.9,
+          ),
+          for (var i = 0; i < 3; i++)
+            PlanAdherenceModel(
+              id: 'b$i',
+              studentId: 's1',
+              date: DateTime(2026, 1, 11),
+              adherenceScore: 0.2,
+            ),
+        ],
+      );
+      final container = _createContainer(adherenceRepo: adherenceRepo);
+      addTearDown(container.dispose);
+
+      final result = await container.read(dashboardAdherenceDataProvider('s1').future);
+      expect(result.weeklyAdherence, closeTo(0.55, 0.001));
+    });
+
+    test('surfaces a failed weekly read instead of reporting 0%', () async {
+      final adherenceRepo = _FakePlanAdherenceRepo(
+        avgAdherence: 0.5,
+        failWeekly: true,
+      );
+      final container = _createContainer(adherenceRepo: adherenceRepo);
+      addTearDown(container.dispose);
+
+      final provider = dashboardAdherenceDataProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<Exception>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
     });
   });
 

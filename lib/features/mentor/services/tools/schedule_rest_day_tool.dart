@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -32,14 +33,17 @@ class ScheduleRestDayTool extends AgentTool {
   final PlannerService _plannerService;
   final String _localeName;
   final ConfirmationGate _gate;
+  final Clock _clock;
 
   ScheduleRestDayTool({
     required PlannerService plannerService,
     required String localeName,
     ConfirmationGate? confirmationGate,
+    Clock? clock,
   })  : _plannerService = plannerService,
         _localeName = localeName,
-        _gate = confirmationGate ?? ConfirmationGate();
+        _gate = confirmationGate ?? ConfirmationGate(),
+        _clock = clock ?? SystemClock();
 
   @override
   String get name => 'schedule_rest_day';
@@ -101,6 +105,20 @@ class ScheduleRestDayTool extends AgentTool {
       return {
         'success': false,
         'message': l10n.toolScheduleRestDayInvalidDate,
+      };
+    }
+
+    // A rest day only protects future workload: rewriting an elapsed day
+    // zeroes targets that were already due and counts the day as completed.
+    // Reject it before any proposal/token is issued so nothing is persisted.
+    final today = _clock.now().dateOnly;
+    if (date.dateOnly.isBefore(today)) {
+      _logger.w(
+        'schedule_rest_day refused elapsed date ${date.dateOnly} (today $today)',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolScheduleRestDayPastDate,
       };
     }
 

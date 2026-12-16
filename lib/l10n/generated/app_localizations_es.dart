@@ -3778,6 +3778,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get failedToScheduleLesson => 'Error al programar la lección';
 
   @override
+  String get lessonTimeInPast => 'Esa hora ya pasó. Elige una hora futura.';
+
+  @override
   String get planRegeneratedFromAdherence =>
       'Plan regenerado según tu cumplimiento';
 
@@ -4263,6 +4266,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolScheduleRestDayInvalidDate =>
       'Fecha no válida. Proporciona una fecha en formato ISO 8601 (p. ej. 2025-01-31).';
+
+  @override
+  String get toolScheduleRestDayPastDate =>
+      'Esa fecha ya pasó. Elige hoy o una fecha futura para un día de descanso.';
 
   @override
   String get toolWellbeingReminderInvalidType =>

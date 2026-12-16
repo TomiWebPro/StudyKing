@@ -549,8 +549,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        // One hour from 23:30 is hour 0, which renders as "12:00 AM" —
-        // not "12:00 PM" (the old hour-24 behavior).
+        // One hour from 23:30 is hour 0 of the NEXT day, which renders as
+        // "12:00 AM" — not "12:00 PM" (the old hour-24 behavior).
         expect(find.text('12:00 AM'), findsOneWidget);
         expect(find.text('12:00 PM'), findsNothing);
 
@@ -558,9 +558,10 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        // The scheduled DateTime must match the displayed midnight time on the
-        // same day, not the next-day normalization of an invalid hour 24.
-        expect(scheduledAt, DateTime(2026, 10, 12, 0, 0));
+        // The scheduled DateTime must match the displayed midnight, on the
+        // day it actually happens: midnight of the next day. Booking
+        // midnight of the current day would be a time in the past.
+        expect(scheduledAt, DateTime(2026, 10, 13, 0, 0));
       },
     );
 
@@ -615,6 +616,9 @@ void main() {
             subjectId: 'subj-1',
             initialDate: DateTime(2026, 1, 10, 10, 0),
             excludeSessionId: 'session-1',
+            // Pin "now" before the lesson time so the booking is not
+            // rejected as an elapsed time.
+            clock: _FakeClock(DateTime(2026, 1, 10, 9, 0)),
             onSchedule: _fakeSchedule,
           ),
           locale: const Locale('es'),
@@ -661,6 +665,7 @@ void main() {
                         subjectId: 'subj-1',
                         initialDate: DateTime(2026, 1, 10, 10, 0),
                         excludeSessionId: 'session-1',
+                        clock: _FakeClock(DateTime(2026, 1, 10, 9, 0)),
                         onSchedule: _fakeSchedule,
                       ),
                     ),
@@ -749,6 +754,7 @@ void main() {
                         initialDate: DateTime(2026, 1, 10, 15, 0),
                         initialDuration: 45,
                         excludeSessionId: 'session-1',
+                        clock: _FakeClock(DateTime(2026, 1, 10, 14, 0)),
                         onSchedule: (time, duration) async {
                           scheduledAt = time;
                           scheduledDuration = duration;
@@ -864,6 +870,86 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'availability default hour already elapsed today rolls to the next day',
+      (tester) async {
+        final box = Hive.box<StudentAvailabilityModel>(
+          HiveBoxNames.studentAvailability,
+        );
+        await tester.runAsync(
+          () => box.put(
+            'test',
+            StudentAvailabilityModel(
+              studentId: 'test',
+              preferredStartHour: 8,
+              defaultSessionDurationMinutes: 30,
+            ),
+          ),
+        );
+
+        DateTime? scheduledAt;
+        await _showSheet(
+          tester,
+          LessonBookingSheet(
+            topicId: 'topic-1',
+            topicTitle: 'Algebra Basics',
+            subjectId: 'subj-1',
+            plannerService:
+                _FakeConflictPlannerService(conflictResult: false),
+            // 4 PM: the 8 AM availability default already elapsed today.
+            clock: _FakeClock(DateTime(2026, 10, 12, 16, 0)),
+            onSchedule: (time, duration) async {
+              scheduledAt = time;
+            },
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // The preferred hour is kept, but on the next day instead of
+        // composing an already-elapsed time.
+        expect(find.text('8:00 AM'), findsOneWidget);
+        expect(
+          find.text(DateFormat.yMd('en').format(DateTime(2026, 10, 13))),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Schedule Lesson').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(scheduledAt, DateTime(2026, 10, 13, 8, 0));
+      },
+    );
+
+    testWidgets('a past composed time is never booked', (tester) async {
+      var onScheduleCalled = false;
+      await _showSheet(
+        tester,
+        LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          // 8 AM while "now" is 4 PM: the composed time is in the past.
+          initialDate: DateTime(2026, 10, 12, 8, 0),
+          clock: _FakeClock(DateTime(2026, 10, 12, 16, 0)),
+          onSchedule: (time, duration) async {
+            onScheduleCalled = true;
+          },
+        ),
+      );
+
+      await tester.tap(find.text('Schedule Lesson').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(onScheduleCalled, isFalse);
+      expect(
+        find.text('That time has already passed. Pick a future time.'),
+        findsOneWidget,
+      );
+    });
   });
 }
 

@@ -11,6 +11,7 @@ import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -49,25 +50,16 @@ void main() {
   late FakeSessionRepository sessionRepo;
   late FakePendingActionRepository pendingActionRepo;
   late FakePlanAdherenceOrchestrator planOrchestrator;
+  late FakeAdherenceRepo adherenceRepo;
   late AppLocalizations l10n;
 
-  setUp(() {
-    masteryRepo = FakeMasteryGraphRepository();
-    topicRepo = FakeTopicRepository();
-    planRepo = FakePlanRepository();
-    roadmapRepo = FakeRoadmapRepository();
-    sessionRepo = FakeSessionRepository();
-    pendingActionRepo = FakePendingActionRepository();
-    planOrchestrator = FakePlanAdherenceOrchestrator();
-    l10n = AppLocalizationsEn();
-
-    final fakeAdherenceRepo = FakeAdherenceRepo();
+  PlannerService buildService({Clock? clock}) {
     final planService = PersonalLearningPlanService(
       masteryService: MasteryGraphService(),
       repository: masteryRepo,
       topicRepository: topicRepo,
       planRepository: planRepo,
-      adherenceRepository: fakeAdherenceRepo,
+      adherenceRepository: adherenceRepo,
       roadmapRepository: roadmapRepo,
       l10n: l10n,
     );
@@ -77,7 +69,7 @@ void main() {
       masteryRepository: masteryRepo,
     );
 
-    service = createPlannerService(
+    return createPlannerService(
       repository: masteryRepo,
       topicRepository: topicRepo,
       planRepo: planRepo,
@@ -86,9 +78,24 @@ void main() {
       pendingActionRepo: pendingActionRepo,
       planOrchestrator: planOrchestrator,
       planService: planService,
-      adherenceRepo: fakeAdherenceRepo,
+      adherenceRepo: adherenceRepo,
       syllabusResolver: syllabusResolver,
+      clock: clock,
     );
+  }
+
+  setUp(() {
+    masteryRepo = FakeMasteryGraphRepository();
+    topicRepo = FakeTopicRepository();
+    planRepo = FakePlanRepository();
+    roadmapRepo = FakeRoadmapRepository();
+    sessionRepo = FakeSessionRepository();
+    pendingActionRepo = FakePendingActionRepository();
+    planOrchestrator = FakePlanAdherenceOrchestrator();
+    adherenceRepo = FakeAdherenceRepo();
+    l10n = AppLocalizationsEn();
+
+    service = buildService();
   });
 
   group('loadExistingPlan', () {
@@ -1179,6 +1186,12 @@ void main() {
   });
 
   group('markRestDay', () {
+    // Pin "today" so the fixed dates in this group keep their intended
+    // past/today/future relationship regardless of when the suite runs.
+    setUp(() {
+      service = buildService(clock: _FixedClock(DateTime(2026, 1, 10, 12)));
+    });
+
     PersonalLearningPlan planWithDays(DateTime start) => PersonalLearningPlan(
           studentId: 'test-student',
           generatedAt: start,
@@ -1273,5 +1286,71 @@ void main() {
       expect(day.isRestDay, isFalse);
       expect(day.targetMinutes, 60);
     });
+
+    test('refuses an elapsed non-rest day and leaves it unchanged', () async {
+      // Today is pinned to 2026-01-10: Jan 6 already elapsed.
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 5)));
+
+      final target = DateTime(2026, 1, 6);
+      final result = await service.markRestDay(target, l10n: l10n);
+
+      expect(result.isFailure, isTrue);
+      final day = (await service.loadExistingPlan()).data!.dailyPlans
+          .firstWhere((d) => d.date.dateOnly == target.dateOnly);
+      expect(day.isRestDay, isFalse);
+      expect(day.targetMinutes, 60);
+      expect(day.targetQuestions, 10);
+    });
+
+    test('accepts today', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+
+      final result =
+          await service.markRestDay(DateTime(2026, 1, 10, 18), l10n: l10n);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+    });
+
+    test('accepts a future day', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+
+      final result =
+          await service.markRestDay(DateTime(2026, 1, 12), l10n: l10n);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+    });
+
+    test('re-marking an already-rest elapsed day stays allowed', () async {
+      final plan = planWithDays(DateTime(2026, 1, 5));
+      final restDay = DateTime(2026, 1, 6).dateOnly;
+      await planRepo.savePlan(plan.copyWith(
+        dailyPlans: plan.dailyPlans
+            .map((d) => d.date.dateOnly == restDay
+                ? d.copyWith(
+                    isRestDay: true,
+                    targetMinutes: 0,
+                    targetQuestions: 0,
+                  )
+                : d)
+            .toList(),
+      ));
+
+      final result =
+          await service.markRestDay(DateTime(2026, 1, 6), l10n: l10n);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+    });
   });
+}
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+
+  _FixedClock(this.fixed);
+
+  @override
+  DateTime now() => fixed;
 }

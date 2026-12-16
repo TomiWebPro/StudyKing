@@ -3739,6 +3739,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get failedToScheduleLesson => 'Failed to schedule lesson';
 
   @override
+  String get lessonTimeInPast =>
+      'That time has already passed. Pick a future time.';
+
+  @override
   String get planRegeneratedFromAdherence =>
       'Plan regenerated based on your adherence';
 
@@ -4218,6 +4222,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get toolScheduleRestDayInvalidDate =>
       'Invalid date. Provide an ISO 8601 date string (e.g. 2025-01-31).';
+
+  @override
+  String get toolScheduleRestDayPastDate =>
+      'That date has already passed. Choose today or a future date for a rest day.';
 
   @override
   String get toolWellbeingReminderInvalidType =>

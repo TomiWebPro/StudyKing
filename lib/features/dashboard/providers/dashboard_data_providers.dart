@@ -4,6 +4,7 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -19,6 +20,7 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -135,27 +137,44 @@ final dashboardFocusStatsProvider =
   }
 });
 
+/// Mean of the per-day mean adherence scores.
+///
+/// Adherence rows are written per finished session, so averaging the raw rows
+/// over-weights days with several sessions. Collapse to one mean per calendar
+/// day first (same convention as `adherence_providers.dart` and
+/// `get_adherence_trends_tool.dart`).
+double _dayWeightedAdherence(List<PlanAdherenceModel> records) {
+  if (records.isEmpty) return 0.0;
+  final scoresByDay = <DateTime, List<double>>{};
+  for (final record in records) {
+    scoresByDay
+        .putIfAbsent(record.date.dateOnly, () => <double>[])
+        .add(record.adherenceScore);
+  }
+  final dayMeans = scoresByDay.values.map(
+    (scores) => scores.fold<double>(0, (sum, s) => sum + s) / scores.length,
+  );
+  return dayMeans.fold<double>(0, (sum, mean) => sum + mean) / dayMeans.length;
+}
+
 final dashboardAdherenceDataProvider =
     FutureProvider.family<AdherenceData, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final adherenceRepo = ref.watch(engagementAdherenceRepoProvider);
-    final avgResult = await adherenceRepo.getAverageAdherence(studentId);
-    final averageAdherence = avgResult.data ?? 0.0;
-    final weeklyResult = await adherenceRepo.getWeekly(studentId);
-    final weeklyRecords = weeklyResult.data ?? [];
-    final weeklyAdherence = weeklyRecords.isEmpty
-        ? 0.0
-        : weeklyRecords.fold<double>(0.0, (sum, r) => sum + r.adherenceScore) /
-            weeklyRecords.length;
-    return AdherenceData(
-      averageAdherence: averageAdherence,
-      weeklyAdherence: weeklyAdherence,
-    );
-  } catch (e) {
-    _dashboardLogger.w('Failed to get adherence data', e);
-    return AdherenceData(averageAdherence: 0.0, weeklyAdherence: 0.0);
+  final adherenceRepo = ref.watch(engagementAdherenceRepoProvider);
+  final avgResult = await adherenceRepo.getAverageAdherence(studentId);
+  final averageAdherence = avgResult.data ?? 0.0;
+  final weeklyResult = await adherenceRepo.getWeekly(studentId);
+  if (weeklyResult.isFailure) {
+    final error = weeklyResult.error ?? 'Failed to load weekly adherence';
+    _dashboardLogger.w('Failed to load weekly adherence', error);
+    // Never report a failed read as 0%: surface it as an async error so the
+    // card shows its retry state instead of a fake zero.
+    throw Exception(error);
   }
+  return AdherenceData(
+    averageAdherence: averageAdherence,
+    weeklyAdherence: _dayWeightedAdherence(weeklyResult.data ?? []),
+  );
 });
 
 final dashboardTopicNamesProvider =

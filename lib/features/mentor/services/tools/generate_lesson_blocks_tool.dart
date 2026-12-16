@@ -36,14 +36,28 @@ class GenerateLessonBlocksTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+    final subjectId = args['subjectId']?.toString().trim() ?? '';
+    final topicId = args['topicId']?.toString().trim() ?? '';
+    final topicTitle = args['topicTitle']?.toString().trim() ?? '';
+
+    // The Lesson is persisted under these ids and only reachable again
+    // through getBySubject/getByTopic: empty ids would save an orphaned,
+    // unreachable Lesson while reporting success.
+    if (subjectId.isEmpty || topicId.isEmpty) {
+      return {
+        'success': false,
+        'message': l10n.toolGenerateBlocksFail,
+        'error': 'subjectId and topicId are required and must be non-empty',
+      };
+    }
+
     final lessonResult = await _lessonAgentService.generateLesson(
-      subjectId: args['subjectId'] as String,
-      topicId: args['topicId'] as String,
-      topicTitle: args['topicTitle'] as String,
+      subjectId: subjectId,
+      topicId: topicId,
+      topicTitle: topicTitle,
       localeName: (args['localeName'] as String?) ?? _localeName,
     );
-
-    final l10n = lookupAppLocalizations(Locale(_localeName));
 
     if (lessonResult.isFailure || lessonResult.data == null) {
       return {

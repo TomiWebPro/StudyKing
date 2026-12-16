@@ -544,6 +544,18 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           isGenerating: false,
           successMessage: l10n.planRegeneratedFromAdherence,
         );
+        // The regenerated plan is persisted under its own id: make it the
+        // active plan context too. Otherwise loadExistingPlan (catch-up,
+        // tab re-entry) keeps resolving the old active plan id and the
+        // regenerated plan silently disappears.
+        final activateResult = await _service.setActivePlanId(plan.planId);
+        if (activateResult.isFailure) {
+          _logger.w(
+            'Failed to activate regenerated plan ${plan.planId}',
+            activateResult.error,
+          );
+        }
+        await _afterPlanCreated(plan);
       } else {
         state = state.copyWith(isGenerating: false, error: l10n.failedToRegeneratePlan);
       }

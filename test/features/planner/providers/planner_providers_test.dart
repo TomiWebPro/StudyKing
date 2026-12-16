@@ -9,6 +9,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -31,11 +32,19 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
+  final Map<String, PersonalLearningPlan> _plansById = {};
   bool _throwOnLoadPlan = false;
   final bool _throwOnSavePlan = false;
 
   void setThrowOnLoadPlan() => _throwOnLoadPlan = true;
-  void setPlan(PersonalLearningPlan p) => _plan = p;
+  void setPlan(PersonalLearningPlan p) {
+    _plan = p;
+    _plansById[p.planId] = p;
+  }
+
+  /// Makes [p] resolvable by id without changing what [loadPlan] returns,
+  /// so tests can seed an "old" active plan and a freshly saved one.
+  void addPlan(PersonalLearningPlan p) => _plansById[p.planId] = p;
 
   @override
   Future<Result<void>> init() async {
@@ -49,9 +58,50 @@ class _FakePlanRepository extends PlanRepository {
   }
 
   @override
+  Future<Result<PersonalLearningPlan?>> loadPlanById(String planId) async {
+    return Result.success(_plansById[planId]);
+  }
+
+  @override
+  Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(
+      String studentId) async {
+    return Result.success(
+      _plansById.values.where((p) => p.studentId == studentId).toList(),
+    );
+  }
+
+  @override
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
     if (_throwOnSavePlan) throw Exception('save plan error');
     _plan = plan;
+    _plansById[plan.planId] = plan;
+    return Result.success(null);
+  }
+}
+
+class _FakePlanContextRepository extends PlanContextRepository {
+  String? _activePlanId;
+
+  String? get activePlanId => _activePlanId;
+  void setActivePlanIdValue(String? planId) => _activePlanId = planId;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async {
+    return Result.success(_activePlanId);
+  }
+
+  @override
+  Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    _activePlanId = planId;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> clearActivePlanId(String studentId) async {
+    _activePlanId = null;
     return Result.success(null);
   }
 }
@@ -575,6 +625,7 @@ PlannerService _createService({
   _FakePendingActionRepo? pendingActionRepo,
   _FakePlanAdherenceOrchestrator? planOrchestrator,
   _FakeAdherenceRepo? adherenceRepo,
+  PlanContextRepository? planContextRepo,
   SyllabusResolver? syllabusResolver,
   PersonalLearningPlanService? planService,
   String? fixedStudentId,
@@ -600,6 +651,7 @@ PlannerService _createService({
     pendingActionRepo: paRepo,
     planOrchestrator: adapter,
     adherenceRepo: adherenceRepo,
+    planContextRepo: planContextRepo,
     syllabusResolver: resolver,
     planService: planService ??
         _FakePlanService(
@@ -715,6 +767,7 @@ void main() {
     late _FakePendingActionRepo pendingActionRepo;
     late _FakePlanAdherenceOrchestrator planOrchestrator;
     late _FakePlanService fakePlanService;
+    late _FakePlanContextRepository planContextRepo;
     late PlannerService service;
     late PlannerNotifier notifier;
 
@@ -727,6 +780,7 @@ void main() {
       sessionRepo = _FakeSessionRepo();
       pendingActionRepo = _FakePendingActionRepo();
       planOrchestrator = _FakePlanAdherenceOrchestrator();
+      planContextRepo = _FakePlanContextRepository();
 
       final syllabusResolver = SyllabusResolver(
         topicRepository: topicRepo,
@@ -749,6 +803,7 @@ void main() {
         sessionRepo: sessionRepo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
+        planContextRepo: planContextRepo,
         syllabusResolver: syllabusResolver,
         planService: fakePlanService,
       );
@@ -1362,6 +1417,39 @@ void main() {
         expect(notifier.currentState.isGenerating, false);
         expect(notifier.currentState.error, l10n.somethingWentWrong);
       });
+
+      test('activates the regenerated plan in the active plan context',
+          () async {
+        // Regression #2289: the regenerated plan was saved under its own id
+        // but the active plan pointer stayed on the old plan, so the next
+        // loadExistingPlan discarded the regenerated plan.
+        final regenerated = PersonalLearningPlan(
+          studentId: 'test-student',
+          planId: 'regenerated-plan',
+          generatedAt: DateTime(2026, 1, 1),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        );
+        planRepo.addPlan(regenerated);
+        planContextRepo.setActivePlanIdValue('old-plan');
+        planOrchestrator.setRegeneratedPlan(regenerated);
+
+        final container = _createContainer(service: service);
+        final containerNotifier = container.read(plannerProvider.notifier);
+
+        await containerNotifier.regenerateFromAdherence(l10n);
+
+        expect(container.read(activePlanIdProvider), 'regenerated-plan');
+        expect(planContextRepo.activePlanId, 'regenerated-plan');
+      });
     });
 
     group('loadExistingPlan', () {
@@ -1765,6 +1853,42 @@ void main() {
 
         expect(fakePlanService.lastRedistributeStrategy, isNull);
         expect(notifier.currentState.error, isNull);
+      });
+
+      test(
+          'regenerate keeps the regenerated plan instead of reloading the old active plan',
+          () async {
+        // Regression #2289: catch-up regenerated the plan, then immediately
+        // reloaded the (still active) old plan, discarding the regeneration.
+        PersonalLearningPlan plan(String planId) => PersonalLearningPlan(
+              studentId: 'test-student',
+              planId: planId,
+              generatedAt: DateTime(2026, 1, 1),
+              dailyPlans: const [],
+              summary: PlanSummary(
+                totalQuestions: 0,
+                totalMinutes: 0,
+                newTopics: 0,
+                reviewTopics: 0,
+                estimatedCoverage: 0.0,
+                focusAreas: const [],
+              ),
+              recommendations: const [],
+            );
+        final oldPlan = plan('old-plan');
+        final regenerated = plan('regenerated-plan');
+        planRepo.setPlan(oldPlan);
+        planRepo.addPlan(regenerated);
+        planContextRepo.setActivePlanIdValue('old-plan');
+        planOrchestrator.setRegeneratedPlan(regenerated);
+
+        final container = _createContainer(service: service);
+        final containerNotifier = container.read(plannerProvider.notifier);
+
+        await containerNotifier.catchUpWithStrategy('regenerate', 1, l10n);
+
+        expect(container.read(activePlanIdProvider), 'regenerated-plan');
+        expect(containerNotifier.currentState.plan?.planId, 'regenerated-plan');
       });
     });
 

@@ -4892,6 +4892,10 @@
   "@failedToScheduleLesson": {
     "description": "Error message when lesson scheduling fails"
   },
+  "lessonTimeInPast": "Esa hora ya pasó. Elige una hora futura.",
+  "@lessonTimeInPast": {
+    "description": "Error message when the composed lesson booking time is in the past"
+  },
   "planRegeneratedFromAdherence": "Plan regenerado según tu cumplimiento",
   "@planRegeneratedFromAdherence": {
     "description": "Success message when plan is regenerated from adherence"
@@ -5525,6 +5529,10 @@
   "toolScheduleRestDayInvalidDate": "Fecha no válida. Proporciona una fecha en formato ISO 8601 (p. ej. 2025-01-31).",
   "@toolScheduleRestDayInvalidDate": {
     "description": "Error message when schedule_rest_day receives an unparseable date"
+  },
+  "toolScheduleRestDayPastDate": "Esa fecha ya pasó. Elige hoy o una fecha futura para un día de descanso.",
+  "@toolScheduleRestDayPastDate": {
+    "description": "Error message when schedule_rest_day receives a date before today"
   },
   "toolWellbeingReminderInvalidType": "Tipo de recordatorio no válido. Usa uno de: bedtime, break, pacing.",
   "@toolWellbeingReminderInvalidType": {

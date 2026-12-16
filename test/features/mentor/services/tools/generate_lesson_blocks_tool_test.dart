@@ -196,5 +196,52 @@ void main() {
 
       expect(capturedLocale, 'es');
     });
+
+    test('execute creates no lesson when subjectId is empty', () async {
+      var generateCalled = false;
+      fakeService.onGenerateLesson = ({
+        required String subjectId,
+        required String topicId,
+        required String topicTitle,
+        String localeName = 'en',
+        String feature = 'lesson_agent',
+      }) async {
+        generateCalled = true;
+        return null;
+      };
+
+      final result = await tool.execute({
+        'subjectId': '   ',
+        'topicId': 'topic-1',
+        'topicTitle': 'Algebra Basics',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], 'Failed to generate lesson blocks');
+      expect(generateCalled, isFalse);
+    });
+
+    test('execute creates no lesson when topicId is empty', () async {
+      var generateCalled = false;
+      fakeService.onGenerateLesson = ({
+        required String subjectId,
+        required String topicId,
+        required String topicTitle,
+        String localeName = 'en',
+        String feature = 'lesson_agent',
+      }) async {
+        generateCalled = true;
+        return null;
+      };
+
+      final result = await tool.execute({
+        'subjectId': 'subj-1',
+        'topicId': '',
+        'topicTitle': 'Algebra Basics',
+      });
+
+      expect(result['success'], isFalse);
+      expect(generateCalled, isFalse);
+    });
   });
 }

@@ -32,10 +32,7 @@ void main() {
     test('first call only proposes a rest day and never mutates the plan',
         () async {
       planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final date = DateTime(2026, 1, 31);
       final result = await tool.execute({
@@ -59,10 +56,7 @@ void main() {
     test('confirmation token marks the rest day exactly once (single-use)',
         () async {
       planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final date = DateTime(2026, 2, 14);
       final proposal = await tool.execute({
@@ -93,10 +87,7 @@ void main() {
 
     test('unknown token never marks the rest day', () async {
       planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final result = await tool.execute({
         'date': DateTime(2026, 3, 3).toIso8601String(),
@@ -111,10 +102,7 @@ void main() {
     test('a proposal for a different date cannot be confirmed with an old token',
         () async {
       planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final proposal = await tool.execute({
         'date': DateTime(2026, 4, 1).toIso8601String(),
@@ -134,10 +122,10 @@ void main() {
     test('an expired proposal cannot be confirmed', () async {
       planner.markRestDayResult = true;
       final clock = _AdvancingClock(DateTime(2026, 5, 5, 9));
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-        confirmationGate: ConfirmationGate(clock: clock),
+      final tool = _makeTool(
+        planner,
+        clock: clock,
+        gate: ConfirmationGate(clock: clock),
       );
 
       final date = DateTime(2026, 5, 5);
@@ -161,10 +149,7 @@ void main() {
     test('equivalent ISO spellings of the same calendar day confirm the proposal',
         () async {
       planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final proposal = await tool.execute({
         'date': '2026-07-04T23:30:00Z',
@@ -184,10 +169,7 @@ void main() {
       // A failed savePlan must surface as a tool failure, never as an
       // applied rest day.
       planner.markRestDayFailure = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final date = DateTime(2026, 6, 20);
       final proposal = await tool.execute({
@@ -206,10 +188,7 @@ void main() {
     test('reports failure when the date has no matching daily plan', () async {
       planner.markRestDayResult = true;
       planner.markRestDayNoMatch = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final date = DateTime(2026, 6, 15);
       final proposal = await tool.execute({
@@ -226,10 +205,7 @@ void main() {
     });
 
     test('returns validation failure for an unparseable date', () async {
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final result = await tool.execute({
         'date': 'not-a-date',
@@ -245,10 +221,7 @@ void main() {
     });
 
     test('returns validation failure when date is missing', () async {
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       final result = await tool.execute({});
 
@@ -259,15 +232,118 @@ void main() {
 
     test('does not alter the plan when date is missing', () async {
       planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = _makeTool(planner);
 
       await tool.execute({});
 
       expect(planner.markRestDayCallCount, 0);
       expect(planner.lastMarkRestDayDate, isNull);
     });
+
+    group('past dates', () {
+      // Any fixed "now" works: the three cases are built relative to it.
+      final now = DateTime(2026, 5, 10, 12);
+      late _AdvancingClock clock;
+
+      setUp(() => clock = _AdvancingClock(now));
+
+      test('a past date is refused and persists nothing', () async {
+        planner.markRestDayResult = true;
+        final tool = _makeTool(planner, clock: clock);
+
+        final result = await tool.execute({
+          'date': DateTime(2026, 5, 9).toIso8601String(),
+        });
+
+        expect(result['success'], isFalse);
+        expect(
+          result['message'],
+          lookupAppLocalizations(const Locale('en'))
+              .toolScheduleRestDayPastDate,
+        );
+        // No proposal/token is issued for an elapsed date, so it can never
+        // be confirmed later either.
+        expect(result['requiresConfirmation'], isNull);
+        expect(result['confirmationToken'], isNull);
+        expect(planner.markRestDayCallCount, 0);
+        expect(planner.lastMarkRestDayDate, isNull);
+      });
+
+      test('a past date is refused even with a valid token for another day',
+          () async {
+        planner.markRestDayResult = true;
+        final tool = _makeTool(planner, clock: clock);
+
+        final proposal = await tool.execute({
+          'date': DateTime(2026, 5, 10).toIso8601String(),
+        });
+        final token = proposal['confirmationToken'] as String;
+
+        final confirmed = await tool.execute({
+          'date': DateTime(2026, 5, 9).toIso8601String(),
+          'confirmationToken': token,
+        });
+
+        expect(confirmed['success'], isFalse);
+        expect(
+          confirmed['message'],
+          lookupAppLocalizations(const Locale('en'))
+              .toolScheduleRestDayPastDate,
+        );
+        expect(planner.markRestDayCallCount, 0);
+      });
+
+      test('today is accepted', () async {
+        planner.markRestDayResult = true;
+        final tool = _makeTool(planner, clock: clock);
+
+        final proposal = await tool.execute({
+          'date': DateTime(2026, 5, 10, 8).toIso8601String(),
+        });
+        expect(proposal['requiresConfirmation'], isTrue);
+
+        final confirmed = await tool.execute({
+          'date': DateTime(2026, 5, 10).toIso8601String(),
+          'confirmationToken': proposal['confirmationToken'] as String,
+        });
+
+        expect(confirmed['success'], isTrue);
+        expect(planner.markRestDayCallCount, 1);
+      });
+
+      test('a future date is accepted', () async {
+        planner.markRestDayResult = true;
+        final tool = _makeTool(planner, clock: clock);
+
+        final proposal = await tool.execute({
+          'date': DateTime(2026, 5, 11).toIso8601String(),
+        });
+        expect(proposal['requiresConfirmation'], isTrue);
+
+        final confirmed = await tool.execute({
+          'date': DateTime(2026, 5, 11).toIso8601String(),
+          'confirmationToken': proposal['confirmationToken'] as String,
+        });
+
+        expect(confirmed['success'], isTrue);
+        expect(planner.markRestDayCallCount, 1);
+      });
+    });
   });
+}
+
+/// Builds the tool with a pinned clock so the fixed dates used throughout
+/// this suite keep their intended past/today/future relationship regardless
+/// of when the suite runs.
+ScheduleRestDayTool _makeTool(
+  FakePlannerService planner, {
+  Clock? clock,
+  ConfirmationGate? gate,
+}) {
+  return ScheduleRestDayTool(
+    plannerService: planner,
+    localeName: 'en',
+    confirmationGate: gate,
+    clock: clock ?? _AdvancingClock(DateTime(2026, 1, 1)),
+  );
 }

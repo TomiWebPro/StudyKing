@@ -6296,6 +6296,12 @@ abstract class AppLocalizations {
   /// **'Failed to schedule lesson'**
   String get failedToScheduleLesson;
 
+  /// Error message when the composed lesson booking time is in the past
+  ///
+  /// In en, this message translates to:
+  /// **'That time has already passed. Pick a future time.'**
+  String get lessonTimeInPast;
+
   /// Success message when plan is regenerated from adherence
   ///
   /// In en, this message translates to:
@@ -7021,6 +7027,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invalid date. Provide an ISO 8601 date string (e.g. 2025-01-31).'**
   String get toolScheduleRestDayInvalidDate;
+
+  /// Error message when schedule_rest_day receives a date before today
+  ///
+  /// In en, this message translates to:
+  /// **'That date has already passed. Choose today or a future date for a rest day.'**
+  String get toolScheduleRestDayPastDate;
 
   /// Error message when wellbeing_adjust_schedule receives an unknown reminderType
   ///
