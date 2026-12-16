@@ -17,6 +17,11 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class LessonAgentService {
   static final Logger _logger = const Logger('LessonAgentService');
 
+  /// Legacy declared-answer segment (`answer: ...`) inside quiz content.
+  /// Deterministic syntax parsing of generated content, not user intent.
+  static final RegExp _declaredAnswerPattern =
+      RegExp(r'answer\s*:\s*(.+)', caseSensitive: false);
+
   final LlmService _llmService;
   final String _modelId;
   final LessonRepository _lessonRepository;
@@ -281,29 +286,88 @@ class LessonAgentService {
       ));
     }
 
-    return blocks;
+    // Text-fallback quizzes carry their key only as a declared
+    // `answer:` segment in content; lift it into `answerKey` so the
+    // generated block itself carries the key the widget grades against
+    // (#500), instead of relying solely on the widget's content fallback.
+    return blocks.map((b) {
+      if (b.type != LessonBlockType.quiz || b.answerKey.normalized.isNotEmpty) {
+        return b;
+      }
+      final extracted = _extractDeclaredAnswer(b.content);
+      return extracted.isEmpty ? b : b.copyWith(answerKey: extracted);
+    }).toList();
   }
 
   LessonBlock? _parseBlock(dynamic item, String subjectId) {
     try {
       final map = item as Map<String, dynamic>;
-      final typeStr = map['type'] as String? ?? 'text';
+      final typeStr = map['type']?.toString() ?? 'text';
       final type = LessonBlockType.values.firstWhere(
         (t) => t.name == typeStr,
         orElse: () => LessonBlockType.text,
       );
+      final rawContent = map['content']?.toString() ?? '';
+      // The prompt asks for `answerKey` on quiz blocks (#500); also accept
+      // the `answer`/`correctAnswer` spellings LLMs commonly emit. Coerce
+      // list/number values (e.g. ["4", "four"] or 4) the same way
+      // SlideDeckGenerator does, so one badly typed field cannot drop the
+      // answer key (or the whole block).
+      var answerKey = _coerceAnswerKey(
+        map['answerKey'] ?? map['answer'] ?? map['correctAnswer'],
+      );
+      if (answerKey.normalized.isEmpty && type == LessonBlockType.quiz) {
+        // Older generations embedded the key as a declared `answer:`
+        // segment in content; lift it so the block carries its key.
+        answerKey = _extractDeclaredAnswer(rawContent);
+      }
       return LessonBlock(
         id: const Uuid().v4(),
         subjectId: subjectId,
         lessonId: '',
         type: type,
-        content: map['content'] as String? ?? '',
+        // Structured `options` become `- ...` lines, which is the shape
+        // LessonBlockCard parses into choice chips.
+        content: _contentWithOptions(rawContent, map['options']),
         order: (map['order'] as num?)?.toInt() ?? 0,
+        answerKey: answerKey,
       );
     } catch (e) {
       _logger.w('Skipping malformed lesson block', e);
       return null;
     }
+  }
+
+  // LLM JSON field types vary (1.0 vs 1, ["A", "B"] vs "A||B"); coerce so
+  // one badly typed field does not drop the whole block (#709 pattern,
+  // mirrored from SlideDeckGenerator).
+  static String _coerceAnswerKey(dynamic value) {
+    if (value == null) return '';
+    if (value is List) {
+      return value
+          .map((e) => e?.toString().trim() ?? '')
+          .where((e) => e.isNotEmpty)
+          .join('||');
+    }
+    return value.toString();
+  }
+
+  static String _extractDeclaredAnswer(String content) {
+    return _declaredAnswerPattern.firstMatch(content)?.group(1)?.trim() ?? '';
+  }
+
+  static String _contentWithOptions(String content, dynamic options) {
+    if (options is! List) return content;
+    final existing = content.split('\n').map((line) => line.normalized).toSet();
+    final buffer = StringBuffer(content);
+    for (final option in options) {
+      final clean = option?.toString().trim() ?? '';
+      if (clean.isEmpty) continue;
+      if (existing.contains('- ${clean.normalized}')) continue;
+      if (buffer.isNotEmpty) buffer.write('\n');
+      buffer.write('- $clean');
+    }
+    return buffer.toString();
   }
 
   List<LessonBlock> _fallbackBlocks(String subjectId, String topicId, String topicTitle, String localeName) {

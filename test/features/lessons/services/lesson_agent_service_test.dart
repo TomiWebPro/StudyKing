@@ -5,6 +5,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -23,6 +24,9 @@ class _FakeLlmService extends LlmService {
 
   /// Captures the most recent `feature` value passed to [chat].
   String lastFeature = 'general';
+
+  /// Captures the most recent prompt `message` passed to [chat].
+  String lastMessage = '';
 
   /// All feature values received across calls, for multi-call assertions.
   final List<String> featureHistory = [];
@@ -47,6 +51,7 @@ class _FakeLlmService extends LlmService {
     String? sessionId,
   }) async {
     lastFeature = feature;
+    lastMessage = message;
     featureHistory.add(feature);
     if (shouldThrow) {
       throw Exception('LLM API error');
@@ -577,6 +582,180 @@ void main() {
         expect(lesson.blocks[1].content, contains('flowchart LR'));
         expect(lesson.blocks[2].type, LessonBlockType.analogy);
         expect(lesson.blocks[2].content, 'Analogy text');
+      });
+    });
+
+    group('quiz answer key (#500)', () {
+      test('prompt asks the LLM for answerKey and options on quiz blocks',
+          () async {
+        await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(fakeLlm.lastMessage, contains('"answerKey"'));
+        expect(fakeLlm.lastMessage, contains('"options"'));
+      });
+
+      test('source prompt also asks for answerKey and options', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'What is 2+2?',
+            'answerKey': '4',
+            'order': 0,
+          },
+        ])));
+
+        await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'From Source',
+          sourceContent: 'Chapter 1',
+          localeName: 'en',
+        );
+
+        expect(fakeLlm.lastMessage, contains('"answerKey"'));
+        expect(fakeLlm.lastMessage, contains('"options"'));
+      });
+
+      test('generated quiz block carries the LLM answerKey', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'What is 2+2?',
+            'answerKey': '4',
+            'order': 0,
+          },
+        ])));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        final quiz = lesson!.blocks.single;
+        expect(quiz.type, LessonBlockType.quiz);
+        expect(quiz.answerKey, '4');
+      });
+
+      test('accepts the answer spelling and coerces list/number keys',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'Capital of France?',
+            'answer': ['Paris', 'City of Light'],
+            'order': 0,
+          },
+          {
+            'type': 'quiz',
+            'content': 'What is 2+2?',
+            'correctAnswer': 4,
+            'order': 1,
+          },
+        ])));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Mixed',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks[0].answerKey, 'Paris||City of Light');
+        expect(lesson.blocks[1].answerKey, '4');
+      });
+
+      test('structured options become - lines in content without duplicates',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'What is 2+2?\n- 3\n- 4',
+            'options': ['3', '4', '5'],
+            'answerKey': '4',
+            'order': 0,
+          },
+        ])));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        final quiz = lesson!.blocks.single;
+        expect(quiz.answerKey, '4');
+        // Already-present options are not duplicated; only '- 5' is appended.
+        expect(
+          quiz.content
+              .split('\n')
+              .where((l) => l.normalized == '- 4')
+              .length,
+          1,
+        );
+        expect(quiz.content, contains('- 5'));
+      });
+
+      test('lifts a declared answer: segment into answerKey for quizzes',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'What is the capital of France?\nanswer: Paris',
+            'order': 0,
+          },
+        ])));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Geography',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.answerKey, 'Paris');
+      });
+
+      test('text-fallback quiz carries its declared answer as answerKey',
+          () async {
+        fakeLlm.setResult(Result.success(
+          '#quiz: What is the capital of France?\nanswer: Paris',
+        ));
+
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Geography',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        final quiz = lesson!.blocks.single;
+        expect(quiz.type, LessonBlockType.quiz);
+        expect(quiz.answerKey, 'Paris');
+      });
+
+      test('non-quiz blocks without an answer key stay empty', () async {
+        final lesson = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.every((b) => b.answerKey.isEmpty), isTrue);
       });
     });
   });

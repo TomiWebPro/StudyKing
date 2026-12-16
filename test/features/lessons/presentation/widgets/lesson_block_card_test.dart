@@ -187,6 +187,30 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
     });
 
+    testWidgets('accepts any || alternative stored in answerKey (#500)',
+        (tester) async {
+      // Shape produced by LessonAgentService for a generated quiz: the
+      // key lives in `answerKey`, not embedded in content.
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: LessonBlock(
+            id: 'q-alt', subjectId: 's1', lessonId: 'l1',
+            type: LessonBlockType.quiz,
+            content: 'What is the capital of France?',
+            answerKey: 'Paris||City of Light',
+          ),
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'city of light');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+      expect(find.text('The correct answer is: Paris'), findsOneWidget);
+    });
+
     testWidgets('scores incorrect answer with answerKey', (tester) async {
       await tester.pumpWidget(buildApp(
         LessonBlockCard(

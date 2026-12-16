@@ -9794,13 +9794,13 @@ abstract class AppLocalizations {
   /// Prompt for generating lesson blocks from LLM
   ///
   /// In en, this message translates to:
-  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.'**
+  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For \"quiz\" blocks, also include \"answerKey\": the correct answer (use \"||\" between acceptable alternatives), and optionally \"options\": an array of answer choices for multiple-choice questions.'**
   String lessonBuildPrompt(String topicTitle, String localeName);
 
   /// Prompt for generating lesson from source material
   ///
   /// In en, this message translates to:
-  /// **'Based on the following source material, generate a structured lesson:\n\n{sourceContent}\n\nTopic: {topicTitle}\nGenerate slides, examples, exercises, and a summary. Respond in {localeName} as a JSON array of blocks.'**
+  /// **'Based on the following source material, generate a structured lesson:\n\n{sourceContent}\n\nTopic: {topicTitle}\nGenerate slides, examples, exercises, and a summary. Respond in {localeName} as a JSON array of blocks, each with \"type\" and \"content\" fields. For \"quiz\" blocks, also include \"answerKey\": the correct answer (use \"||\" between acceptable alternatives), and optionally \"options\": an array of answer choices for multiple-choice questions.'**
   String lessonBuildPromptFromSource(
     String sourceContent,
     String topicTitle,

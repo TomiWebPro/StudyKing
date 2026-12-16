@@ -5986,7 +5986,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.';
+    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For \"quiz\" blocks, also include \"answerKey\": the correct answer (use \"||\" between acceptable alternatives), and optionally \"options\": an array of answer choices for multiple-choice questions.';
   }
 
   @override
@@ -5995,7 +5995,7 @@ class AppLocalizationsEn extends AppLocalizations {
     String topicTitle,
     String localeName,
   ) {
-    return 'Based on the following source material, generate a structured lesson:\n\n$sourceContent\n\nTopic: $topicTitle\nGenerate slides, examples, exercises, and a summary. Respond in $localeName as a JSON array of blocks.';
+    return 'Based on the following source material, generate a structured lesson:\n\n$sourceContent\n\nTopic: $topicTitle\nGenerate slides, examples, exercises, and a summary. Respond in $localeName as a JSON array of blocks, each with \"type\" and \"content\" fields. For \"quiz\" blocks, also include \"answerKey\": the correct answer (use \"||\" between acceptable alternatives), and optionally \"options\": an array of answer choices for multiple-choice questions.';
   }
 
   @override
@@ -6769,7 +6769,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String pipelineErrorDuplicateTitle(String title) {
-    return 'This content was already uploaded as "$title". It was not uploaded again.';
+    return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
 
   @override

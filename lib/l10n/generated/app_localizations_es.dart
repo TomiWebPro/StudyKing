@@ -6049,7 +6049,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Genera un plan de lección estructurado para el tema: \"$topicTitle\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en $localeName. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".';
+    return 'Genera un plan de lección estructurado para el tema: \"$topicTitle\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en $localeName. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques \"quiz\", incluye también \"answerKey\": la respuesta correcta (usa \"||\" entre alternativas aceptables) y, opcionalmente, \"options\": un arreglo de opciones de respuesta para preguntas de opción múltiple.';
   }
 
   @override
@@ -6058,7 +6058,7 @@ class AppLocalizationsEs extends AppLocalizations {
     String topicTitle,
     String localeName,
   ) {
-    return 'Basado en el siguiente material fuente, genera una lección estructurada:\n\n$sourceContent\n\nTema: $topicTitle\nGenera diapositivas, ejemplos, ejercicios y un resumen. Responde en $localeName como un arreglo JSON de bloques.';
+    return 'Basado en el siguiente material fuente, genera una lección estructurada:\n\n$sourceContent\n\nTema: $topicTitle\nGenera diapositivas, ejemplos, ejercicios y un resumen. Responde en $localeName como un arreglo JSON de bloques, cada uno con campos \"type\" y \"content\". Para los bloques \"quiz\", incluye también \"answerKey\": la respuesta correcta (usa \"||\" entre alternativas aceptables) y, opcionalmente, \"options\": un arreglo de opciones de respuesta para preguntas de opción múltiple.';
   }
 
   @override
@@ -6842,7 +6842,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String pipelineErrorDuplicateTitle(String title) {
-    return 'Este contenido ya se había subido como "$title". No se volvió a subir.';
+    return 'Este contenido ya se había subido como \"$title\". No se volvió a subir.';
   }
 
   @override

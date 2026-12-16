@@ -7818,7 +7818,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
+    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques \"quiz\", incluye también \"answerKey\": la respuesta correcta (usa \"||\" entre alternativas aceptables) y, opcionalmente, \"options\": un arreglo de opciones de respuesta para preguntas de opción múltiple.",
     "@lessonBuildPrompt": {
       "description": "Prompt for generating lesson blocks from LLM",
       "placeholders": {
@@ -7826,7 +7826,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPromptFromSource": "Basado en el siguiente material fuente, genera una lección estructurada:\n\n{sourceContent}\n\nTema: {topicTitle}\nGenera diapositivas, ejemplos, ejercicios y un resumen. Responde en {localeName} como un arreglo JSON de bloques.",
+    "lessonBuildPromptFromSource": "Basado en el siguiente material fuente, genera una lección estructurada:\n\n{sourceContent}\n\nTema: {topicTitle}\nGenera diapositivas, ejemplos, ejercicios y un resumen. Responde en {localeName} como un arreglo JSON de bloques, cada uno con campos \"type\" y \"content\". Para los bloques \"quiz\", incluye también \"answerKey\": la respuesta correcta (usa \"||\" entre alternativas aceptables) y, opcionalmente, \"options\": un arreglo de opciones de respuesta para preguntas de opción múltiple.",
     "@lessonBuildPromptFromSource": {
       "description": "Prompt for generating lesson from source material",
       "placeholders": {
