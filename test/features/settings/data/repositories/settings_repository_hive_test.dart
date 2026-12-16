@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -1062,4 +1063,160 @@ void main() {
       });
     });
   });
+
+  // #2819: a failed box write/clear must leave secure-storage
+  // credentials untouched; a failed key save must roll the box and
+  // any already-written key back. Uses a fake box + fake key service
+  // injected via attachBoxes so failures can be forced per-call.
+  group('SettingsRepository atomic credential writes (#2819)', () {
+    _FakeSettingsBox boxWithSettings() => _FakeSettingsBox(storage: {
+          'settings': SettingsBox(fontSize: 18.0).toJson(),
+        });
+
+    SettingsRepository repoWith(
+      _FakeSettingsBox box,
+      _FakeSecureKeys keys,
+    ) =>
+        SettingsRepository(keys: keys)..attachBoxes(settingsBox: box);
+
+    test('a failed settings box write leaves previous API keys intact',
+        () async {
+      final box = boxWithSettings()..failPut = true;
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        backupApiKey: 'new-backup',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed backup key save rolls back box and primary key',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failBackupSave = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        backupApiKey: 'new-backup',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect((await repo.getSettings()).data!.fontSize, 18.0);
+    });
+
+    test('a failed settings clear leaves the API keys intact', () async {
+      final box = boxWithSettings()..failClear = true;
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+    });
+
+    test('a successful clear empties both the box and the keys', () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isSuccess, isTrue);
+      expect(keys.primary, '');
+      expect(keys.backup, '');
+      expect(box.storage, isEmpty);
+    });
+  });
+}
+
+/// In-memory fake secure-storage service with forced-failure switches.
+class _FakeSecureKeys extends SecureApiKeyService {
+  String primary = 'old-key';
+  String backup = 'old-backup';
+  bool failBackupSave = false;
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async {
+    primary = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String>> getApiKey() async => Result.success(primary);
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    if (failBackupSave) {
+      return Result.failure('simulated backup save failure');
+    }
+    backup = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String>> getBackupApiKey() async => Result.success(backup);
+
+  @override
+  Future<Result<void>> clearAll() async {
+    primary = '';
+    backup = '';
+    return Result.success(null);
+  }
+}
+
+/// In-memory fake `Box<dynamic>` with forced put/clear failures.
+class _FakeSettingsBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage;
+  bool failPut = false;
+  bool failClear = false;
+
+  _FakeSettingsBox({Map<dynamic, dynamic>? storage})
+      : storage = Map<dynamic, dynamic>.of(storage ?? {});
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      storage[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    if (failPut) {
+      throw Exception('simulated put failure');
+    }
+    storage[key] = value;
+  }
+
+  @override
+  Future<int> clear() async {
+    if (failClear) {
+      throw Exception('simulated clear failure');
+    }
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(storage);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

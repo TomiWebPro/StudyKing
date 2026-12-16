@@ -87,10 +87,13 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     final today = DateTime.now();
     final startOfDay = DateTime(today.year, today.month, today.day);
     final endOfDay = DateTime(startOfDay.year, startOfDay.month, startOfDay.day + 1);
-    final todayMetrics = _storage.values.where((m) =>
-        m.studentId == studentId &&
-        !m.date.isBefore(startOfDay) &&
-        m.date.isBefore(endOfDay));
+    final todayMetrics = _storage.values
+        .where((m) =>
+            m.studentId == studentId &&
+            !m.date.isBefore(startOfDay) &&
+            m.date.isBefore(endOfDay))
+        .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
     return Result.success(todayMetrics.isNotEmpty ? todayMetrics.first : null);
   }
 
@@ -361,6 +364,19 @@ void main() {
           date: DateTime.now().subtract(const Duration(days: 1))));
         expect((await repository.getToday('s1')).data, isNull);
       });
+
+      test('returns the latest same-day row, not the first inserted (#2823)',
+          () async {
+        final now = DateTime.now();
+        await repository.create(createTestAdherence(
+          id: 'morning', studentId: 's1',
+          date: DateTime(now.year, now.month, now.day, 9)));
+        await repository.create(createTestAdherence(
+          id: 'afternoon', studentId: 's1',
+          date: DateTime(now.year, now.month, now.day, 15)));
+        final result = await repository.getToday('s1');
+        expect(result.data?.id, 'afternoon');
+      });
     });
 
     group('delete', () {
@@ -628,6 +644,19 @@ void main() {
       await repository.create(createTestAdherence(
         id: 'next', studentId: 's1', date: DateTime(2025, 10, 27, 0, 30)));
       expect((await repository.getToday('s1')).data, isNull);
+    });
+
+    test('with two same-day rows getToday returns the latest (#2823)',
+        () async {
+      await repository.create(createTestAdherence(
+        id: 'morning', studentId: 's1',
+        date: DateTime(2025, 10, 26, 9)));
+      await repository.create(createTestAdherence(
+        id: 'evening', studentId: 's1',
+        date: DateTime(2025, 10, 26, 20)));
+      final result = await repository.getToday('s1');
+      expect(result.data, isNotNull);
+      expect(result.data!.id, 'evening');
     });
 
     test('a metric before today\'s midnight is not today', () async {

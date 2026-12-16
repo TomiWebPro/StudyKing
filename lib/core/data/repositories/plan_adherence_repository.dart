@@ -124,6 +124,12 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }
   }
 
+  /// Returns the latest adherence row for today, or null when the
+  /// student has no row today. Several rows are written per day (one
+  /// per finished session, #2823), so "today" is defined as the row
+  /// with the greatest [PlanAdherenceModel.date] — never the first row
+  /// in box (insertion) order, which would resurface the morning row
+  /// after later sessions.
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
     return Result.capture(() async {
       final today = _clock.now();
@@ -131,8 +137,11 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // Calendar-day bound: DST-transition days are 23h/25h long, so a fixed
       // 24h span (`startOfDay.add(Timeouts.day)`) is not the next local midnight.
       final endOfDay = DateTime(startOfDay.year, startOfDay.month, startOfDay.day + 1);
-      final todayMetrics = filterBy((m) => m.studentId, studentId).where(
-          (m) => !m.date.isBefore(startOfDay) && m.date.isBefore(endOfDay));
+      final todayMetrics = filterBy((m) => m.studentId, studentId)
+          .where((m) =>
+              !m.date.isBefore(startOfDay) && m.date.isBefore(endOfDay))
+          .toList()
+        ..sort((a, b) => b.date.compareTo(a.date));
       return todayMetrics.isNotEmpty ? todayMetrics.first : null;
     }, context: 'getToday');
   }

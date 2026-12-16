@@ -5,6 +5,7 @@ import 'package:studyking/features/mentor/presentation/widgets/reported_feedback
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -23,6 +24,14 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
     return Result.success(
         _store.where((f) => f.reportedIncorrect).toList());
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
+      String studentId) async {
+    return Result.success(_store
+        .where((f) => f.reportedIncorrect && f.studentId == studentId)
+        .toList());
   }
 }
 
@@ -57,6 +66,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository([])),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),
@@ -82,6 +92,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository([item])),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),

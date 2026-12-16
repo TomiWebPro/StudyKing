@@ -196,6 +196,19 @@ void main() {
       expect(reported.data!.first.id, 'r1');
     });
 
+    test('getReportedByStudent only returns the requested student (#2818)',
+        () async {
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine', studentId: 's1', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'theirs', studentId: 's2', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine-unreported', studentId: 's1', reportedIncorrect: false));
+      final reported = await repo.getReportedByStudent('s1');
+      expect(reported.data, hasLength(1));
+      expect(reported.data!.first.id, 'mine');
+    });
+
     test('deleteFeedback removes an entry', () async {
       final submit = await repo.submitFeedback(studentId: 's1', targetType: 'explanation');
       final id = submit.data!;
