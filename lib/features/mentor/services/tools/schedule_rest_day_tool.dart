@@ -47,7 +47,10 @@ class ScheduleRestDayTool extends AgentTool {
   @override
   String get description =>
       'Propose a rest day for a specific date to reduce workload and protect '
-      'the student from overwork. IMPORTANT: the first call only creates a '
+      'the student from overwork. Call this only when the student explicitly '
+      'asks for a rest day or a lighter day. Do NOT call it for mere mentions '
+      'of rest, questions about rest days, negations, or hypotheticals. '
+      'IMPORTANT: the first call only creates a '
       'proposal and returns requiresConfirmation=true plus a confirmationToken; '
       'it does NOT change the study plan. Present the proposed rest day to the '
       'student and ask them to explicitly confirm. Only after the student '

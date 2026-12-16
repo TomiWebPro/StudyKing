@@ -248,20 +248,12 @@ class MentorService {
       // word-by-word response while tool calls are executing (vision
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
-      var agentHandledSchedule = false;
-      var agentHandledPlan = false;
       await for (final chunk in _agent.chatStream(
         message: message,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
         onToolCall: (call) async {
-          if (call.toolName == 'schedule_lesson') {
-            agentHandledSchedule = true;
-          }
-          if (call.toolName == 'create_plan') {
-            agentHandledPlan = true;
-          }
           // Tool results are persisted to conversation memory: redact any key
           // material (notably the switch_provider API key) so secrets never
           // reach long-term storage outside the secure credential store.
@@ -277,20 +269,13 @@ class MentorService {
       final content = buffer.toString();
       await _memory.addAssistantMessage(content);
       await _storeMentorSessionSummary(content);
-      // The agent's schedule_lesson/create_plan tools own their confirmation
-      // flows (they return proposal tokens on the first call). The resolver
-      // below must not surface a second proposal for an intent the agent
-      // already handled — Vision §Mentor "no silent schedule changes"
-      // demands exactly one confirmation path per turn.
-      final clarification = await _checkAndHandlePlanningIntent(
-        message,
-        agentHandledSchedule: agentHandledSchedule,
-        agentHandledPlan: agentHandledPlan,
-      );
-      if (clarification != null) {
-        yield clarification;
-        await _memory.addAssistantMessage(clarification);
-      }
+      // The agent's own tools (schedule_lesson, schedule_rest_day,
+      // wellbeing_adjust_schedule, create_plan, modify_plan,
+      // add_subject_to_plan) are the ONLY planning-intent mechanism in agent
+      // mode: their MCP-style descriptions decide when to act and when not
+      // to. Running the separate intent resolver here as well would decide
+      // the same message twice and could surface a second proposal after the
+      // agent already acted (#2549) — so nothing runs after the agent turn.
       return;
     }
 
@@ -442,18 +427,19 @@ class MentorService {
   }
 
   /// Resolves the planning intent of [originalMessage] through the LLM
-  /// tool-call decision ([_planningIntentResolver]) — never through keyword
-  /// matching over the student's text (AGENTS.md binding rule; #1468).
+  /// tool-call decision ([_planningIntentResolver]) for the no-agent chat
+  /// paths — never through keyword matching over the student's text
+  /// (AGENTS.md binding rule; #1468). Agent-mode turns never reach this
+  /// method: there the agent's structured tool calls are the single
+  /// scheduling-intent mechanism (#2549).
   ///
   /// Returns a clarification question the caller must yield to the student
   /// when the decision is ambiguous, and null otherwise. A `no_match`
   /// decision (or a failed resolution) leaves every pending proposal unset so
   /// the message flows on untouched.
   Future<String?> _checkAndHandlePlanningIntent(
-    String originalMessage, {
-    bool agentHandledSchedule = false,
-    bool agentHandledPlan = false,
-  }) async {
+    String originalMessage,
+  ) async {
     final lessonsResult = await _plannerService.getScheduledLessons();
     if (lessonsResult.isFailure) {
       _logger.w(
@@ -504,7 +490,6 @@ class MentorService {
         }
         return _buildPlanningClarification(candidates);
       case MentorPlanningIntent.schedule:
-        if (agentHandledSchedule) return null;
         final topic = decision.topic;
         if (topic == null) {
           // Unresolved topic: the dialog shows the picker and cannot confirm
@@ -523,7 +508,6 @@ class MentorService {
         );
         return null;
       case MentorPlanningIntent.plan:
-        if (agentHandledPlan) return null;
         _pendingPlan = PlanProposal(
           days: decision.days ?? 30,
           goal: decision.goal,
