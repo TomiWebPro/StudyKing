@@ -100,7 +100,8 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _ThrowingSpacedRepetitionService() : super(const []);
 
   @override
-  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
 

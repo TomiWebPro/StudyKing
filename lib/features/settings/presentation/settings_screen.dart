@@ -66,7 +66,7 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, backupApiKeyProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider, backupApiKeyProvider, backupModelProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -182,6 +182,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final apiKey = ref.watch(apiKeyProvider);
       final llmProvider = ref.watch(llmProviderProvider);
       final apiBaseUrl = ref.watch(apiBaseUrlProvider);
+      // Rebuild the token/cost summary when the usage meter records new
+      // usage while this screen is open; watching the meter instance alone
+      // never rebuilds because it is stable (#992).
+      ref.watch(llmUsageRevisionProvider);
       return _buildSettingsBody(context, l10n, settings, apiKey.reveal(), llmProvider, apiBaseUrl);
     } catch (e) {
       _logger.w('Failed to build settings screen', e);
