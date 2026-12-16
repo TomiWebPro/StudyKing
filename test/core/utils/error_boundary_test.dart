@@ -157,5 +157,84 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('An unexpected error occurred.'), findsOneWidget);
     });
+
+    testWidgets('renders without MaterialApp/Directionality ancestor (#2702)',
+        (tester) async {
+      final details = FlutterErrorDetails(
+        exception: Exception('test error'),
+      );
+      await tester.pumpWidget(AppErrorWidgetBuilder.build(details));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(
+        Directionality.maybeOf(
+          tester.element(find.byIcon(Icons.error_outline)),
+        ),
+        TextDirection.ltr,
+      );
+    });
+
+    testWidgets('ErrorBoundary retry fallback renders without MaterialApp (#2702)',
+        (tester) async {
+      final prevBuilder = ErrorWidget.builder;
+      ErrorWidget.builder = AppErrorWidgetBuilder.build;
+      try {
+        await tester.pumpWidget(
+          ErrorBoundary(
+            child: Builder(builder: (_) => throw Exception('boom')),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNotNull);
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+      } finally {
+        ErrorWidget.builder = prevBuilder;
+      }
+    });
+
+    testWidgets(
+        'no overflow at 3x text scale on 360x320 surface; retry reachable (#2675)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 320);
+      addTearDown(tester.view.reset);
+      final prevBuilder = ErrorWidget.builder;
+      ErrorWidget.builder = AppErrorWidgetBuilder.build;
+      try {
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 320),
+              devicePixelRatio: 1,
+              textScaler: TextScaler.linear(3.0),
+            ),
+            child: Scaffold(
+              body: ErrorBoundary(
+                child: Builder(builder: (_) => throw Exception('boom')),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNotNull);
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.byType(SingleChildScrollView), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry'), findsOneWidget);
+        expect(tester.getRect(find.text('Retry')).top, lessThan(320));
+      } finally {
+        ErrorWidget.builder = prevBuilder;
+      }
+    });
   });
 }
