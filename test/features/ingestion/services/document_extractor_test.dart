@@ -1937,4 +1937,237 @@ void main() {
       expect(text.split('\n'), ['x', 'y'], reason: text);
     });
   });
+
+  // --- #2587: HTML/DOCX/ODT tables share one markdown renderer. ---
+  group('DocumentExtractor table markdown (#2587)', () {
+    Future<String> extractZip(
+      String fileName,
+      Map<String, String> files,
+    ) async {
+      final archive = Archive();
+      files.forEach((path, xml) {
+        archive.addFile(
+          ArchiveFile(path, utf8.encode(xml).length, utf8.encode(xml)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_table_2587');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('renders an HTML table as markdown rows instead of loose cells', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><table>'
+        '<tr><th>Name</th><th>Age</th></tr>'
+        '<tr><td>Ann</td><td>30</td></tr>'
+        '</table></body></html>',
+      );
+
+      expect(text, '| Name | Age |\n|---|---|\n| Ann | 30 |');
+    });
+
+    test('HTML and DOCX tables produce identical markdown', () async {
+      final html = DocumentExtractor.stripHtmlToText(
+        '<html><body><table>'
+        '<tr><td>Name</td><td>Age</td></tr>'
+        '<tr><td>Ann</td><td>30</td></tr>'
+        '</table></body></html>',
+      );
+      const docxBody = '<w:tbl>'
+          '<w:tr><w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>Age</w:t></w:r></w:p></w:tc></w:tr>'
+          '<w:tr><w:tc><w:p><w:r><w:t>Ann</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>30</w:t></w:r></w:p></w:tc></w:tr>'
+          '</w:tbl>';
+      final docx = await extractZip('table.docx', {
+        'word/document.xml': '<w:document xmlns:w="w" xmlns:r="r">'
+            '<w:body>$docxBody</w:body></w:document>',
+      });
+
+      expect(docx.trim(), html);
+    });
+
+    test('ODT tables use the same markdown renderer', () async {
+      final odt = await extractZip('table.odt', {
+        'content.xml': '<office:document-content xmlns:office="urn:o" '
+            'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+            '<office:text>'
+            '<table:table>'
+            '<table:table-row>'
+            '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+            '<table:table-cell><text:p>Age</text:p></table:table-cell>'
+            '</table:table-row>'
+            '<table:table-row>'
+            '<table:table-cell><text:p>Ann</text:p></table:table-cell>'
+            '<table:table-cell><text:p>30</text:p></table:table-cell>'
+            '</table:table-row>'
+            '</table:table>'
+            '</office:text></office:document-content>',
+      });
+
+      expect(odt.trim(), '| Name | Age |\n|---|---|\n| Ann | 30 |');
+    });
+
+    test('pads short rows to the widest row', () {
+      final text = DocumentExtractor.renderMarkdownTable([
+        ['A', 'B', 'C'],
+        ['1'],
+        ['2', '3'],
+      ]);
+
+      expect(text, '| A | B | C |\n|---|---|---|\n| 1 |  |  |\n| 2 | 3 |  |\n');
+    });
+
+    test('returns empty for no rows', () {
+      expect(DocumentExtractor.renderMarkdownTable([]), '');
+      expect(DocumentExtractor.renderMarkdownTable([[]]), '');
+    });
+  });
+
+  // --- #2590: worksheet boundaries keep their sheet names in workbook order.
+  group('DocumentExtractor XLSX sheet boundaries (#2590)', () {
+    Future<String> extractXlsx(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_2590');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('two-sheet workbook keeps both sheet names in workbook order',
+        () async {
+      final archive = Archive();
+      void addXml(String path, String xml) {
+        archive.addFile(
+          ArchiveFile(path, utf8.encode(xml).length, utf8.encode(xml)),
+        );
+      }
+
+      addXml(
+        'xl/workbook.xml',
+        '<workbook xmlns:r="r"><sheets>'
+        '<sheet name="Answers" sheetId="2" r:id="rId2"/>'
+        '<sheet name="Questions" sheetId="1" r:id="rId1"/>'
+        '</sheets></workbook>',
+      );
+      addXml(
+        'xl/_rels/workbook.xml.rels',
+        '<Relationships>'
+        '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/>'
+        '</Relationships>',
+      );
+      addXml(
+        'xl/worksheets/sheet1.xml',
+        '<worksheet><sheetData><row><c r="A1"><v>Q1</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+      addXml(
+        'xl/worksheets/sheet2.xml',
+        '<worksheet><sheetData><row><c r="A1"><v>A1</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final text = await extractXlsx(archive);
+
+      expect(text, contains('## Answers'), reason: text);
+      expect(text, contains('## Questions'), reason: text);
+      // Workbook order (Answers first), not worksheet part order.
+      expect(
+        text.indexOf('## Answers'),
+        lessThan(text.indexOf('## Questions')),
+        reason: text,
+      );
+      expect(
+        text.indexOf('## Answers'),
+        lessThan(text.indexOf('A1')),
+        reason: text,
+      );
+      expect(
+        text.indexOf('## Questions'),
+        lessThan(text.indexOf('Q1')),
+        reason: text,
+      );
+    });
+  });
+
+  // --- #2593: markup starting with `<` is parsed even without a closing tag.
+  group('DocumentExtractor web page markup detection (#2593)', () {
+    test('strips unclosed markup that only has opening tags', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: '<p>Hello <b>world',
+        sourceType: SourceType.webPage,
+      );
+
+      expect(result.extractionMethod, 'html_stripped');
+      expect(result.text, contains('Hello'));
+      expect(result.text, contains('world'));
+      expect(result.text, isNot(contains('<p>')));
+      expect(result.text, isNot(contains('<b>')));
+    });
+
+    test('keeps raw text when markup carries no readable text', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: '<div></div>',
+        sourceType: SourceType.webPage,
+      );
+
+      expect(result.extractionMethod, 'web_direct');
+      expect(result.text, '<div></div>');
+    });
+  });
+
+  // --- #2745: bare text in non-terminal containers must not be dropped just
+  // because a terminal block exists elsewhere in the selected root. ---
+  group('DocumentExtractor mixed bare text (#2745)', () {
+    test('keeps div-wrapped prose next to a paragraph', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<div>Plain sentence</div>'
+        '<p>Short.</p>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Plain sentence'));
+      expect(text, contains('Short.'));
+    });
+  });
 }

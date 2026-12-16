@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
-import 'package:html/dom.dart' show Document, Element;
+import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
@@ -579,14 +579,17 @@ class DocumentExtractor {
   }
 
   ExtractionResult _extractWebPage(String rawContent, String? sourceUrl) {
-    final isHtml = rawContent.trim().startsWith('<') &&
-        rawContent.contains('</');
-    if (isHtml) {
+    // #2593: any content starting with markup is parsed as HTML, even when it
+    // only carries opening tags (the DOM parser closes them). The raw-text
+    // path is kept only when stripping yields no readable text.
+    if (rawContent.trimLeft().startsWith('<')) {
       final text = stripHtmlToText(rawContent);
-      return ExtractionResult(
-        text: text,
-        extractionMethod: 'html_stripped',
-      );
+      if (text.isNotEmpty) {
+        return ExtractionResult(
+          text: text,
+          extractionMethod: 'html_stripped',
+        );
+      }
     }
     // A bare URL is not readable content. The upload screen must scrape it
     // first (Fetch) or the student must paste the material directly. Never
@@ -1021,14 +1024,47 @@ class DocumentExtractor {
   static String _renderMainText(Element root) {
     final blocks = <String>[];
 
+    // Ordinary text is split into one block per line, as before. Table
+    // blocks are added whole so their rows stay adjacent.
+    void addText(String text) {
+      for (final line in text.split(RegExp(r'\s*\n\s*'))) {
+        final t = line.trim();
+        if (t.isNotEmpty) blocks.add(t);
+      }
+    }
+
     void collect(Element e) {
       for (final node in e.nodes) {
+        if (node is Text) {
+          // #2745: prose in non-terminal containers (e.g. a bare
+          // `<div>Plain sentence</div>`) must not be lost just because a
+          // terminal block exists elsewhere in the subtree.
+          addText(node.text);
+          continue;
+        }
         if (node is! Element) continue;
         final tag = node.localName?.toLowerCase();
         if (tag == null) continue;
-        if (_terminalBlockTags.contains(tag)) {
-          final t = node.text.trim();
-          if (t.isNotEmpty) blocks.add(t);
+        if (tag == 'table') {
+          // #2587: render a whole table as one markdown table instead of
+          // emitting every cell as its own paragraph.
+          final caption = node.querySelector('caption')?.text.trim();
+          if (caption != null && caption.isNotEmpty) blocks.add(caption);
+          final rows = <List<String>>[];
+          for (final row in node.querySelectorAll('tr')) {
+            final cells = <String>[];
+            for (final cell in row.children) {
+              final cellTag = cell.localName?.toLowerCase();
+              if (cellTag == 'td' || cellTag == 'th') {
+                cells.add(cell.text.trim());
+              }
+            }
+            if (cells.isNotEmpty) rows.add(cells);
+          }
+          final tableText = renderMarkdownTable(rows);
+          if (tableText.isNotEmpty) blocks.add(tableText.trim());
+        } else if (_terminalBlockTags.contains(tag)) {
+          addText(node.text);
         } else {
           collect(node);
         }
@@ -1036,17 +1072,36 @@ class DocumentExtractor {
     }
 
     collect(root);
-    if (blocks.isEmpty) {
-      final t = root.text.trim();
-      if (t.isNotEmpty) blocks.add(t);
+    if (blocks.isEmpty) addText(root.text);
+
+    return blocks.join('\n\n');
+  }
+
+  /// Renders [rows] as a GitHub-style markdown table: the first row is the
+  /// header, followed by the separator, and every row is padded to the widest
+  /// row so cells stay aligned. Shared by the HTML, DOCX and ODT table paths
+  /// (#2587) so all formats emit the same table dialect.
+  static String renderMarkdownTable(List<List<String>> rows) {
+    if (rows.isEmpty) return '';
+    final maxCols =
+        rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
+    if (maxCols == 0) return '';
+
+    final buffer = StringBuffer();
+    void writeRow(List<String> row) {
+      final cells = List<String>.generate(
+        maxCols,
+        (i) => i < row.length ? row[i].trim() : '',
+      );
+      buffer.writeln('| ${cells.join(' | ')} |');
     }
 
-    final lines = blocks
-        .expand((b) => b.split(RegExp(r'\s*\n\s*')))
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .toList();
-    return lines.join('\n\n');
+    writeRow(rows.first);
+    buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+    for (final row in rows.skip(1)) {
+      writeRow(row);
+    }
+    return buffer.toString();
   }
 
   /// Extracts page metadata (title, description, author, publish date, site
@@ -1287,26 +1342,7 @@ class DocumentExtractor {
       }
       rows.add(cells);
     }
-
-    if (rows.isEmpty) return '';
-
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
-    }
-
-    for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
-      }
-      buffer.writeln('| ${row.join(' | ')} |');
-    }
-
-    return buffer.toString();
+    return renderMarkdownTable(rows);
   }
 
   String _resolveDocxImagePath(Archive archive, String rId) {
@@ -1584,7 +1620,52 @@ class DocumentExtractor {
           .toList()
         ..sort(_comparePartNames);
 
-      for (final sheetFile in sheetFiles) {
+      // #2590: keep worksheet boundaries by emitting `## <sheet name>`
+      // before each sheet's rows. Sheet names and their order live in
+      // xl/workbook.xml, which references the worksheet parts through
+      // xl/_rels/workbook.xml.rels. Without that metadata the worksheets
+      // are still extracted in part-name order, just unnamed.
+      final sheetsInWorkbookOrder = <(String?, ArchiveFile)>[];
+      final workbookXml = readFile(archive, 'xl/workbook.xml');
+      final workbookRelsXml = readFile(archive, 'xl/_rels/workbook.xml.rels');
+      if (workbookXml.isNotEmpty && workbookRelsXml.isNotEmpty) {
+        try {
+          final targets = <String, String>{};
+          for (final rel
+              in XmlDocument.parse(workbookRelsXml).findAllElements('Relationship')) {
+            final id = rel.getAttribute('Id');
+            final target = rel.getAttribute('Target');
+            if (id == null || target == null) continue;
+            targets[id] =
+                target.startsWith('/') ? target.substring(1) : 'xl/$target';
+          }
+          for (final sheet in XmlDocument.parse(workbookXml).findAllElements('sheet')) {
+            final name = sheet.getAttribute('name');
+            final rId = sheet.getAttribute('r:id');
+            final part = rId != null ? targets[rId] : null;
+            if (part == null) continue;
+            final file = sheetFiles.firstWhere(
+              (f) => f.name == part,
+              orElse: () => ArchiveFile('', 0, 0),
+            );
+            if (file.size > 0) sheetsInWorkbookOrder.add((name, file));
+          }
+        } catch (e) {
+          _logger.w('Failed to read XLSX sheet names: $e');
+        }
+      }
+      final namedParts =
+          sheetsInWorkbookOrder.map((s) => s.$2.name).toSet();
+      for (final file in sheetFiles) {
+        if (!namedParts.contains(file.name)) {
+          sheetsInWorkbookOrder.add((null, file));
+        }
+      }
+
+      for (final (sheetName, sheetFile) in sheetsInWorkbookOrder) {
+        if (sheetName != null && sheetName.isNotEmpty) {
+          buffer.writeln('## $sheetName');
+        }
         final sheetXml = utf8.decode(sheetFile.content);
         final sheet = XmlDocument.parse(sheetXml);
 
@@ -1910,26 +1991,7 @@ class DocumentExtractor {
       }
       rows.add(cells);
     }
-
-    if (rows.isEmpty) return '';
-
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
-    }
-
-    for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
-      }
-      buffer.writeln('| ${row.join(' | ')} |');
-    }
-
-    return buffer.toString();
+    return renderMarkdownTable(rows);
   }
 
   String _extractRtf(String rawContent) {
