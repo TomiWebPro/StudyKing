@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -584,6 +585,107 @@ void main() {
         expect(settings.fontSize, equals(18.0));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
       });
+
+      test('interleaved updateSettings calls persist every field', () async {
+        // Without serialization both calls read the same snapshot and the
+        // last writer clobbers the other's field.
+        final results = await Future.wait([
+          repository.updateSettings(SettingsUpdate(fontSize: 22.0)),
+          repository.updateSettings(SettingsUpdate(themeMode: ThemeMode.dark)),
+        ]);
+        expect(results.every((result) => result.isSuccess), isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(22.0));
+        expect(settings.themeMode, equals(ThemeMode.dark.index));
+      });
+
+      test('interleaved updateSettings and updateStats preserve both', () async {
+        final results = await Future.wait([
+          repository.updateSettings(SettingsUpdate(fontSize: 22.0)),
+          repository.updateStats(sessionCount: 7),
+        ]);
+        expect(results.every((result) => result.isSuccess), isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(22.0));
+        expect(settings.totalSessionCount, equals(7));
+      });
+    });
+
+    group('write failure leaves settings and keys consistent', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('box write failure leaves the previous key and settings unchanged',
+          () async {
+        await repository.updateSettings(
+          SettingsUpdate(apiKey: 'sk-old', fontSize: 18.0),
+        );
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-old');
+
+        final realBox = await Hive.openBox(HiveBoxNames.settings);
+        final flakyBox = _FlakyWriteBox(realBox);
+        final repo = SettingsRepository(
+          keys: SecureApiKeyService(),
+          settingsBox: flakyBox,
+        );
+        expect((await repo.init()).isSuccess, isTrue);
+
+        flakyBox.failNextPut = true;
+        final result = await repo.updateSettings(
+          SettingsUpdate(apiKey: 'sk-new', fontSize: 24.0),
+        );
+
+        expect(result.isFailure, isTrue);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(18.0));
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-old');
+        expect((await repository.getSettings()).data!.apiKey, isEmpty);
+      });
+
+      test('key save failure rolls the settings document back', () async {
+        await repository.updateSettings(SettingsUpdate(fontSize: 18.0));
+
+        final realBox = await Hive.openBox(HiveBoxNames.settings);
+        final repo = SettingsRepository(
+          keys: _FailingSaveApiKeyService(),
+          settingsBox: _FlakyWriteBox(realBox),
+        );
+        expect((await repo.init()).isSuccess, isTrue);
+
+        final result = await repo.updateSettings(
+          SettingsUpdate(apiKey: 'sk-new', fontSize: 24.0),
+        );
+
+        expect(result.isFailure, isTrue);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(18.0));
+      });
+
+      test('profile pointer write failure restores the previous profile',
+          () async {
+        await repository.saveProfileData(
+          UserProfile(id: 'p1', name: 'Original'),
+        );
+
+        final realBox = await Hive.openBox(HiveBoxNames.profile);
+        final flakyBox = _FlakyWriteBox(realBox)
+          ..failNextPut = true
+          ..putsBeforeFailure = 1; // let the record write succeed, fail the pointer
+        final repo = SettingsRepository(profileBox: flakyBox);
+        expect((await repo.init()).isSuccess, isTrue);
+
+        final result = await repo.saveProfileData(
+          UserProfile(id: 'p2', name: 'New'),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(realBox.get('current_profile'), equals('p1'));
+        expect(realBox.containsKey('p2'), isFalse);
+        expect((realBox.get('p1') as UserProfile).name, equals('Original'));
+      });
     });
 
     group('updateStats', () {
@@ -1062,4 +1164,77 @@ void main() {
       });
     });
   });
+}
+
+/// Wraps a real Hive box and fails a write on demand, simulating a disk or
+/// Hive error without mocking the framework.
+class _FlakyWriteBox implements Box<dynamic> {
+  _FlakyWriteBox(this._inner);
+
+  final Box<dynamic> _inner;
+
+  /// When true, the next write throws (after [putsBeforeFailure] writes).
+  bool failNextPut = false;
+
+  /// Number of writes to let through before [failNextPut] takes effect.
+  int putsBeforeFailure = 0;
+
+  Future<void> _write(Future<void> Function() write) async {
+    if (failNextPut) {
+      if (putsBeforeFailure > 0) {
+        putsBeforeFailure--;
+      } else {
+        failNextPut = false;
+        throw HiveError('injected box write failure');
+      }
+    }
+    await write();
+  }
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  Iterable<dynamic> get keys => _inner.keys;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  bool containsKey(dynamic key) => _inner.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) =>
+      _write(() => _inner.put(key, value));
+
+  @override
+  Future<void> putAll(Map<dynamic, dynamic> entries) =>
+      _write(() => _inner.putAll(entries));
+
+  @override
+  Future<void> delete(dynamic key) => _inner.delete(key);
+
+  @override
+  Future<void> deleteAll(Iterable keys) => _inner.deleteAll(keys);
+
+  @override
+  Future<int> clear() => _inner.clear();
+
+  @override
+  Future<void> compact() => _inner.compact();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
+/// Secure-storage fake whose primary-key write always fails.
+class _FailingSaveApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async => Result.success('sk-old');
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async =>
+      Result.failure('injected key save failure');
 }

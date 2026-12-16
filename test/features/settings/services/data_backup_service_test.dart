@@ -570,6 +570,44 @@ void main() {
       });
     });
 
+    group('collectAllBoxData sensitive-box exclusion', () {
+      test('excluded export omits profile PII and settings credentials', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('llmProvider', 'openRouter');
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+        await profile.put('current_profile', 'p1');
+        await profile.put('p1', {
+          'id': 'p1',
+          'name': 'Ada Lovelace',
+          'studentId': 'student-1',
+          'learningGoal': 'Master analysis',
+        });
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put(1, '{"id":"session-1"}');
+
+        final full = service.collectAllBoxData();
+        expect(full[HiveBoxNames.settings], isNotEmpty);
+        expect(full[HiveBoxNames.profile], isNotEmpty);
+        expect(full[HiveBoxNames.sessions], hasLength(1));
+
+        final redacted = service.collectAllBoxData(excludeSensitive: true);
+        expect(redacted.containsKey(HiveBoxNames.settings), isFalse);
+        expect(redacted.containsKey(HiveBoxNames.profile), isFalse);
+        // Non-sensitive study data is still backed up.
+        expect(redacted[HiveBoxNames.sessions], hasLength(1));
+
+        // The exported archive itself contains no profile field values.
+        final exported = await service.exportAllData(
+          boxData: redacted,
+          compress: false,
+        );
+        final payload = File(exported.data!).readAsStringSync();
+        expect(payload.contains('Ada Lovelace'), isFalse);
+        expect(payload.contains('student-1'), isFalse);
+        expect(payload.contains('Master analysis'), isFalse);
+      });
+    });
+
     group('settings and mastery-improvement backup round trip', () {
       void ensureBackupAdapters() {
         if (!Hive.isAdapterRegistered(4)) {

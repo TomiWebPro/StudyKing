@@ -12,7 +12,9 @@ class _FixedBoxDataBackupService extends FakeDataBackupService {
   _FixedBoxDataBackupService(this._boxData);
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => _boxData;
+  Map<String, List<Map<String, dynamic>>> collectAllBoxData({
+    bool excludeSensitive = false,
+  }) => _boxData;
 }
 
 Map<String, List<Map<String, dynamic>>> _boxDataWithOneRecordPerBox() => {
